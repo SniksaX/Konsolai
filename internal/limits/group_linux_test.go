@@ -82,6 +82,44 @@ func TestEndlessLoopIsStopped(t *testing.T) {
 	})
 }
 
+// The look between two scans finds what the known processes started, also in a
+// session of its own, and forgets what ended.
+func TestFollowProcesses(t *testing.T) {
+	if !listsChildren() {
+		t.Skip("this kernel does not list the children of a process")
+	}
+	cmd := command("setsid -w bash -c 'echo ready; sleep 30 & wait'; true")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := readProcess(cmd.Process.Pid)
+	j := &Job{pid: p.pid, known: map[int]uint64{p.pid: p.start, 1 << 30: 1}}
+	t.Cleanup(func() { j.kill(); _ = cmd.Wait() })
+	if _, err := io.ReadFull(out, make([]byte, 6)); err != nil {
+		t.Fatal(err)
+	}
+	for until := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		names := map[string]int{}
+		for _, p := range followProcesses([]*Job{j})[j] {
+			b, _ := os.ReadFile("/proc/" + strconv.Itoa(p.pid) + "/comm")
+			names[strings.TrimSpace(string(b))]++
+		}
+		if names["bash"] == 2 && names["sleep"] == 1 {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatalf("found %v", names)
+		}
+	}
+	if _, there := j.known[1<<30]; there || len(j.known) != 3 {
+		t.Errorf("known %v", j.known)
+	}
+}
+
 // The larger one is stopped, and the other goes on.
 func TestTwoShareTheLimit(t *testing.T) {
 	ways(t, 100<<20, func(t *testing.T, g *Group) {
@@ -141,7 +179,7 @@ func TestCommandsBehaveAsBefore(t *testing.T) {
 		if got, _ := run("cat", func(c *exec.Cmd) { c.Stdin = strings.NewReader("typed") }); got != "typed" {
 			t.Errorf("stdin: %q", got)
 		}
-		if got, _ := run("cat /proc/$$/oom_score_adj /proc/self/oom_score_adj; ps -o pgid= $$; echo $$", nil); !strings.HasSuffix(got, strconv.Itoa(oomScore)+"\n"+field(got, 2)+"\n"+field(got, 3)+"\n") || field(got, 2) != field(got, 3) {
+		if got, _ := run("cat /proc/$$/oom_score_adj /proc/self/oom_score_adj; cut -d' ' -f5 /proc/$$/stat; echo $$", nil); !strings.HasSuffix(got, strconv.Itoa(oomScore)+"\n"+field(got, 2)+"\n"+field(got, 3)+"\n") || field(got, 2) != field(got, 3) {
 			t.Errorf("score or process group: %q", got)
 		}
 		if _, err := g.Start(context.Background(), exec.Command("/nosuchprogram"), Host); !errors.Is(err, os.ErrNotExist) {
@@ -161,7 +199,7 @@ func TestPriorityBeforeTheCommand(t *testing.T) {
 	ways(t, 0, func(t *testing.T, g *Group) {
 		for _, kind := range []Kind{Host, App} {
 			for range 10 {
-				cmd := command("cat /proc/self/oom_score_adj; ps -o args= $$; echo $0")
+				cmd := command("cat /proc/self/oom_score_adj; tr '\\0' ' ' < /proc/$$/cmdline; echo; echo $0")
 				cmd.Args[0] = "named"
 				var out bytes.Buffer
 				cmd.Stdout, cmd.Stderr = &out, &out
