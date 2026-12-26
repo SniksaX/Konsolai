@@ -329,6 +329,14 @@ func (i *Interactor) lookClarify(ctx context.Context, q interaction.Question) (a
 // only the first most of them.
 func groupsQuestion(q interaction.Question, most int) (d drawn, cut bool) {
 	d.frame = frame{tone: asWarn, title: sentence(q.Title), keys: []fkey{{"y", "keep all", ""}, {"n", "keep none", ""}, {"1,3", "keep those", ""}}}
+	if len(q.Matters) > 0 {
+		var first []frow
+		for _, f := range q.Matters {
+			first = append(first, fileRow(f))
+		}
+		d.above = diffBlocks(q.Diff, q.Matters)
+		d.frame.blocks = append(d.frame.blocks, rows(first...))
+	}
 	d.frame.blocks = append(d.frame.blocks, func(width int) (out []string) {
 		for n, g := range q.Options {
 			first := []seg{{fmt.Sprint(n + 1), asAccent}, plain("  ")}
@@ -370,6 +378,9 @@ func (i *Interactor) lookGroups(ctx context.Context, q interaction.Question, w i
 	most := keepGroupLines
 	for {
 		d, cut := groupsQuestion(q, most)
+		if most != keepGroupLines {
+			d.above = nil // the diffs are there already
+		}
 		list, tries := false, 0
 		open := draw(w, d, false)
 		err = open.ask(ctx, editor, read, 0, func(text string) (string, bool) {
