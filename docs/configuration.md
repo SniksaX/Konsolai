@@ -233,7 +233,7 @@ A value other than these two is refused, also in the file, so a typo cannot chan
 
 `/doctor` and `/status` show the state, and `/doctor` prints the fix. A project folder that is, or contains, your home folder cannot be sandboxed: start Konsolai in a folder of its own. While there is no sandbox, the welcome, the footer and a line on stderr before a one-shot run say so. In a container the text is `container, no inner sandbox`: the container is then the only wall. What the sandbox does and does not protect is in [safety.md](safety.md).
 
-`safety.memory_limit` is the most memory that all commands of the model and the started apps may use together, such as `4GB` or `1500MB`, at least `512MB`. Empty or `auto`, the default, is half of the RAM. In both cases 2 GB of what is free when a command starts stay for your other programs, so the limit can be lower at that moment. It cannot be turned off. `/set memory_limit 4GB` is the short form, and it applies from the next turn. `/doctor` and `/status` show the limit and how it is kept, see [safety.md](safety.md#memory-limit).
+`safety.memory_limit` is the most memory that all commands of the model and the started apps may use together, such as `4GB` or `1500MB`, at least `512MB`. Empty or `auto`, the default, is half of the RAM. In both cases 2 GB of what is free when a command starts stay for your other programs, so the limit can be lower at that moment. When the PC is low on memory, commands run one at a time with 256 MB each, and no app starts. It cannot be turned off. `/set memory_limit 4GB` is the short form, and it applies from the next turn. `/doctor` and `/status` show the limit and how it is kept, see [safety.md](safety.md#memory-limit).
 
 ## Work first or plan first
 
