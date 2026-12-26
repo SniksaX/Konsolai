@@ -27,6 +27,8 @@ import {
   isFieldDirty,
   isReadOnly,
   matchCount,
+  contextNote,
+  contextProblem,
   modelFieldDraft,
   modelFromDraft,
   modelRolesSummary,
@@ -50,6 +52,7 @@ import {
   totalKeys,
   validProviderName,
 } from "../src/settings.ts";
+import { reportedContext } from "../src/config.ts";
 import type { ConfigKey, ConfigResponse, ThemeInfo } from "../src/types.ts";
 
 
@@ -356,16 +359,39 @@ test("settings probe chips and model drafts are tolerant", () => {
     price_cached: "",
     price_out: "0",
     vision: undefined,
+    context: "",
   });
-  assert.deepEqual(modelFieldDraft(null), { model: "", endpoint: "", price_in: "", price_cached: "", price_out: "", vision: undefined });
+  assert.deepEqual(modelFieldDraft(null), { model: "", endpoint: "", price_in: "", price_cached: "", price_out: "", vision: undefined, context: "" });
   assert.equal(readModelProbe(null)["x"], undefined);
   assert.deepEqual(readModelProbe({ a: "online", b: "" }), { a: "online" });
+});
+
+test("the context window of a model: a number of tokens, or not set", () => {
+  const model = { name: "a", model: "m", endpoint: "http://x", remote: true, key_set: true, roles: ["main"], context: 0 };
+  const draft = modelFieldDraft(model);
+  assert.equal(draft.context, "");
+  assert.equal(modelFieldDraft({ ...model, context: 128000 }).context, "128000");
+  assert.equal(modelFromDraft(model, { ...draft, context: "128,000" }).context, 128000);
+  assert.equal(modelFromDraft({ ...model, context: 128000 }, draft).context, 0);
+  for (const bad of ["12k", "-1", "100", "1.5"]) {
+    assert.match(contextProblem(bad) ?? "", /a number of tokens from 4,096/);
+    assert.equal(modelFromDraft(model, { ...draft, context: bad }).context, 0);
+  }
+  assert.equal(contextProblem(""), null);
+});
+
+test("the settings say which window counts while none is set", () => {
+  assert.deepEqual(contextNote({}, null), { text: "Not set. If the server does not say it, Konsolai works with 32,768 tokens, and long work can stop there.", guess: true });
+  assert.match(contextNote({}, 0).text, /^Not set, and the server does not say it: Konsolai works with 32,768 tokens/);
+  assert.deepEqual(contextNote({}, 9000), { text: "Not set: the server says 9,000 tokens.", guess: false });
+  assert.match(contextNote({ provider_context: 128000 }, 0).text, /^Not set: 128,000 tokens, as this provider has/);
+  assert.deepEqual([reportedContext({ context: 0 }), reportedContext({ context: 9 }), reportedContext({}), reportedContext(null)], [0, 9, null, null]);
 });
 
 test("settings model prices: an empty cached price is not set, and 0 is a price", () => {
   const model = { name: "a", model: "m", endpoint: "http://x", remote: true, key_set: true, roles: ["main"], price_in: 0.15, price_out: 0.6 };
   const draft = modelFieldDraft(model);
-  assert.deepEqual(modelFromDraft(model, draft), { ...model, price_cached: undefined, vision: undefined });
+  assert.deepEqual(modelFromDraft(model, draft), { ...model, price_cached: undefined, vision: undefined, context: undefined });
   assert.equal(modelFromDraft(model, { ...draft, price_cached: "0" }).price_cached, 0);
   assert.equal(modelFromDraft(model, { ...draft, price_cached: " 0.003 " }).price_cached, 0.003);
   assert.equal(modelFromDraft({ ...model, price_cached: 0 }, { ...draft, price_cached: "" }).price_cached, undefined);
