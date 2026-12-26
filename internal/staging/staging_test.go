@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -31,6 +32,17 @@ type fakeLayer struct {
 }
 
 func (f *fakeLayer) SetPlan(p []string) { f.plan = p }
+
+// Preview has the held files. A reason "it can run code later" is a late one.
+func (f *fakeLayer) Preview(context.Context) (p sandbox.Preview, err error) {
+	for _, path := range slices.Sorted(maps.Keys(f.held)) {
+		p.Offers = append(p.Offers, sandbox.Held{Change: sandbox.Change{Path: path, Diff: "@@ -0,0 +1 @@\n+x\n", Approval: "ok " + path}, Reason: f.held[path], Late: f.held[path] == late})
+	}
+	return p, nil
+}
+
+const late = "it can run code later"
+
 func (f *fakeLayer) Run(context.Context, sandbox.Command) (sandbox.Outcome, error) {
 	return sandbox.Outcome{}, f.runErr
 }
@@ -44,7 +56,7 @@ func (f *fakeLayer) copy(want func(string) bool, r sandbox.KeepRequest) (rep san
 			continue
 		}
 		c := sandbox.Change{Path: p, Diff: "+x", Approval: "ok " + p}
-		if why := f.held[p]; why != "" && r.Approved[p] != c.Approval {
+		if why := f.held[p]; why != "" && r.Approved[p] != c.Approval && r.Shown[p] != c.Approval {
 			rep.Held = append(rep.Held, sandbox.Held{Change: c, Reason: why})
 			continue
 		}
@@ -289,6 +301,43 @@ func TestSettle(t *testing.T) {
 	}
 }
 
+// TestSettleShowsWhatRunsLater: files that can run code later are the first rows
+// of the one question, and a yes to their group keeps them. A hook in the same
+// group still asks alone.
+func TestSettleShowsWhatRunsLater(t *testing.T) {
+	for name, c := range map[string]struct {
+		answer interaction.Answer
+		kept   int
+		asked  []string
+	}{
+		"yes to all":         {interaction.Answer{Choice: interaction.ChoiceApprove}, 3, []string{"keep ci/hook: a git hook|+x"}},
+		"only another group": {interaction.Answer{Choice: interaction.ChoiceKeepSome, Text: "2"}, 1, nil},
+		"no":                 {interaction.Answer{Choice: interaction.ChoiceReject}, 0, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := &fakeLayer{staged: files("ci/a", "ci/hook", "ci/run.sh", "root.txt"), held: map[string]string{"ci/run.sh": late, "ci/hook": "a git hook"}}
+			for _, p := range []string{"ci/hook", "ci/run.sh"} {
+				l.staged[p] = sandbox.Entry{Kind: sandbox.Added, RunsCode: true}
+			}
+			b := box(l)
+			b.layer = ordered{l}
+			b.SetPlan([]string{"planned.go"})
+			a := asker(false, c.answer)
+			kept, err := b.Settle(context.Background(), a.Asker, Normal)
+			if err != nil || len(kept) != c.kept || !reflect.DeepEqual(a.asked, c.asked) {
+				t.Errorf("kept %v, asked %q, %v", kept, a.asked, err)
+			}
+			q := a.question[0]
+			if len(q.Matters) != 1 || q.Matters[0].Path != "ci/run.sh" || q.Matters[0].Matters != "can run code later" || q.Matters[0].Added != 1 || !strings.Contains(q.Diff, "b/ci/run.sh\n@@") || strings.Contains(q.Diff, "hook") {
+				t.Errorf("rows %+v\n%s", q.Matters, q.Diff)
+			}
+			if q.Options[0] != "ci/ · 3 files, 1 can run code later, 1 runs code and asks again" || !strings.HasPrefix(q.Detail, "1. ci/\n   new      ci/run.sh  (can run code later)\n   new      ci/a\n") {
+				t.Errorf("%q\n%s", q.Options, q.Detail)
+			}
+		})
+	}
+}
+
 // TestSettleKeepsWaitingPlannedFiles: the history was away when their command
 // ended. A stopped turn lists them instead.
 func TestSettleKeepsWaitingPlannedFiles(t *testing.T) {
@@ -320,7 +369,7 @@ type ordered struct{ *fakeLayer }
 func (o ordered) Leftovers(ctx context.Context) ([]sandbox.Entry, sandbox.Packages, error) {
 	var out []sandbox.Entry
 	left, p, err := o.fakeLayer.Leftovers(ctx)
-	for _, want := range []string{"dist/a", "dist/b", "hook/run.sh", "node_modules", "root.txt"} {
+	for _, want := range []string{"ci/a", "ci/hook", "ci/run.sh", "dist/a", "dist/b", "hook/run.sh", "node_modules", "root.txt"} {
 		for _, e := range left {
 			if e.Path == want {
 				out = append(out, e)
@@ -462,7 +511,7 @@ func TestLinksWaitForTheLastAnswer(t *testing.T) {
 			if s := b.Summary(); !strings.Contains(s, "links to other packages that were left out:\n  node_modules/.bin/a (its target is not kept: node_modules/a/run.sh)") {
 				t.Error(s)
 			}
-			if q := question([]sandbox.Group{{Name: "node_modules/.bin", Files: 3, Links: 2, Whole: true}}, true, "", nil, nil); q.Options[0] != "node_modules/.bin/ · 3 files, new and ignored by git, 2 links to other packages in node_modules" ||
+			if q := question([]sandbox.Group{{Name: "node_modules/.bin", Files: 3, Links: 2, Whole: true}}, true, "", nil, nil, nil); q.Options[0] != "node_modules/.bin/ · 3 files, new and ignored by git, 2 links to other packages in node_modules" ||
 				!strings.Contains(q.Detail, "Among them: 2 links to other packages in node_modules.") {
 				t.Errorf("%+v", q)
 			}
@@ -482,11 +531,11 @@ func TestQuestionBuildOutput(t *testing.T) {
 		return g
 	}
 	const line = "client/dist, 2 files, made by npm run build"
-	q := question([]sandbox.Group{group("client/dist/a.js", "client/dist/b.js", "client/x.js")}, true, "", nil, built)
+	q := question([]sandbox.Group{group("client/dist/a.js", "client/dist/b.js", "client/x.js")}, true, "", nil, built, nil)
 	if q.Options[0] != "client/ · 1 file · "+line || !strings.Contains(q.Detail, line) || !strings.Contains(q.Detail, "client/x.js") || strings.Contains(q.Detail, "a.js") {
 		t.Errorf("%q\n%s", q.Options, q.Detail)
 	}
-	if q = question([]sandbox.Group{group("client/dist/a.js", "client/dist/b.js")}, true, "", nil, built); q.Options[0] != "client/ · "+line {
+	if q = question([]sandbox.Group{group("client/dist/a.js", "client/dist/b.js")}, true, "", nil, built, nil); q.Options[0] != "client/ · "+line {
 		t.Errorf("%q", q.Options)
 	}
 }
