@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { frameOrigin, fromProject, pickedWords, readFound, readPicked } from "../src/pick.ts";
+import { frameOrigin, fromProject, pickedWords, readBuilt, readDev, readFound, readPicked } from "../src/pick.ts";
 
 test("pick: a pick of the server is read, and half a place is none", () => {
   const full = { element: "button", text: "Save", selector: "#a > button", components: ["App", 3, ""], file: "src/App.tsx", line: 12, code: "<button>", around: true, extra: 1 };
@@ -15,8 +15,21 @@ test("pick: a pick of the server is read, and half a place is none", () => {
 
 test("pick: the words show everything that is sent, also signs that hide", () => {
   const words = pickedWords({ element: "p", text: "a\u202eb", selector: "body > p", components: ["Card", "App"], file: "src/A.tsx", line: 3, code: "<p>", around: true });
-  assert.deepEqual(words, { element: "<p>", text: "a<U+202E>b", place: "src/A.tsx:3 (what is around it)", code: "<p>", more: "in Card, App · body > p" });
+  assert.deepEqual(words, { name: "<p>", element: "", known: true, text: "a<U+202E>b", place: "src/A.tsx:3 (what is around it)", code: "<p>", more: "in Card, App · body > p" });
   assert.equal(pickedWords({ element: "p" }).place, "The app does not say which file it comes from");
+});
+
+test("pick: the short name comes first, and the tag only beside another name", () => {
+  const named = pickedWords({ element: "nav", name: "Side\u200bbar", text: "Dashboard Tasks Notes" });
+  assert.deepEqual([named.name, named.element], ["Side<U+200B>bar", "<nav>"]);
+  const plain = pickedWords({ element: "div", name: "div" });
+  assert.deepEqual([plain.name, plain.element, plain.known], ["<div>", "", false]);
+  assert.equal(readPicked({ element: "nav", name: "Sidebar" })?.name, "Sidebar");
+});
+
+test("pick: a production build and the dev version are read, and nothing else counts", () => {
+  assert.deepEqual([{ built: true }, { built: false }, { built: "yes" }, {}, null].map(readBuilt), [true, false, null, null, null]);
+  assert.deepEqual([{ dev: "bun run dev" }, { dev: " " }, { dev: 3 }, null].map(readDev), ["bun run dev", null, null, null]);
 });
 
 test("pick: a frame shows only an address at the host name of the page, never the page", () => {
@@ -35,6 +48,8 @@ test("pick: only known parts of an answer of the app go on, and little of each",
   });
   assert.ok(found !== null);
   assert.deepEqual(found.box, { left: 1, top: 2, width: 3, height: 4 });
+  const many = readFound({ konsolai: "element", tag: "p", name: ` ${"n".repeat(99)}`, names: Array(99).fill("Card") });
+  assert.deepEqual([many?.name.length, many?.names.length, many?.tag], [39, 6, "p"]);
   const clues = found.clues as { text: string; selector: string; components: string[]; clues: unknown[] };
   assert.equal(clues.text.length, 2000);
   assert.equal(clues.selector, "");
