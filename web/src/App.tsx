@@ -171,6 +171,7 @@ import type { NoticeMemory } from "./notices";
 import { loadPictures, storedPictures } from "./pictures";
 import type { Picture } from "./pictures";
 import { retryRoute } from "./retry";
+import { saveUseModel } from "./useModel";
 import { readSetupSkipped, writeSetupSkipped } from "./setup";
 import {
   beginBringBack,
@@ -214,6 +215,7 @@ import type {
   StatusResponse,
   TrajectoryResponse,
   TurnCreated,
+  UseModel,
 } from "./types";
 
 type BootState =
@@ -1701,6 +1703,40 @@ export function App(): React.ReactElement {
       .catch((error: unknown) => setBanner({ message: describeError(error), actions: [] }));
   };
 
+  // A failed turn whose user message is already stored is replayed through
+  // regenerate: no second user message.
+  const retryTurn = (text: string): void => {
+    const stored = session !== null && session.id === selectedIdRef.current ? session.messages : null;
+    if (client?.regenerate !== undefined && retryRoute(stored, text) === "regenerate") {
+      regenerate();
+      return;
+    }
+    sendAgain(text);
+  };
+
+  // useOfferedModel saves the id that the server offers and sends the message again.
+  const savingModelRef = React.useRef(false);
+  const useOfferedModel = (use: UseModel, text: string): void => {
+    if (client === null || savingModelRef.current) {
+      return;
+    }
+    const id = selectedIdRef.current;
+    savingModelRef.current = true;
+    void saveUseModel(client, use)
+      .then((fresh) => {
+        setModelsData(fresh);
+        void client.status?.().then((status) => setStatusModels(status.models)).catch(() => undefined);
+        // The user can have opened another session meanwhile.
+        if (selectedIdRef.current === id) {
+          retryTurn(text);
+        }
+      })
+      .catch((error: unknown) => setBanner({ message: describeError(error), actions: [] }))
+      .finally(() => {
+        savingModelRef.current = false;
+      });
+  };
+
   // followOwnTurn starts a turn without a message. The turn it belongs to stays
   // above its question.
   const followOwnTurn = React.useCallback((call: (id: string) => Promise<TurnCreated>, begin: (id: string, before: LiveState) => LiveState, brings: boolean): void => {
@@ -3131,16 +3167,8 @@ export function App(): React.ReactElement {
                   {...(agentScope
                     ? {}
                     : {
-                        onRetry: (text: string) => {
-                          // A failed turn whose user message is already stored is
-                          // replayed through regenerate: no second user message.
-                          const stored = session !== null && session.id === selectedIdRef.current ? session.messages : null;
-                          if (client?.regenerate !== undefined && retryRoute(stored, text) === "regenerate") {
-                            regenerate();
-                            return;
-                          }
-                          sendAgain(text);
-                        },
+                        onRetry: retryTurn,
+                        ...(client?.updateModel !== undefined ? { onUseModel: useOfferedModel } : {}),
                       })}
                   onStop={stopTurn}
                   onAnswer={agentScope ? () => undefined : answerQuestion}
