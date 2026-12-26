@@ -127,6 +127,10 @@ From the shell the same commands are `konsolai /history` and so on. The bare wor
 - `/agents rename <id> <name>` (v0.9.0) renames one sub-agent of the current session, for example `/agents rename a2 route map`. The name is lowercased into a slug (`route-map`, at most 32 bytes), must be unique in the session and must not look like another sub-agent's id. A finished sub-agent's name is stored with its run; the id stays the key in frames, storage and the stop route.
 - Stop one running sub-agent from the view of the sub-agents on the web page; the main agent and the other sub-agents go on. In the terminal, Ctrl+C stops the whole turn, sub-agents included.
 
+## Teams
+
+An experiment, off by default. After `/set team on`, `/team <card> <job>` lets the team of a card do a job: a lead splits it, workers do the parts in sealed copies of their own, and you are asked once at the end. `/team` lists your cards and the open runs of this project, the same command goes on with an open run, and `/team drop <card>` throws it away. A run that reached its money limit ends with exit code 4 and can go on after you raised the limit on the card. See [Teams](design/teams.md) for the card and how it works.
+
 ## Effort
 
 v0.9.0 effort presets: how hard a turn works.
@@ -203,6 +207,7 @@ The `name` cell is `Command.DisplayNames`. The `args` cell lists `Arg.Name`; opt
 | /effort | [preset] | Set the effort of the next turn |
 | /agents | | List the sub-agents of the last turn |
 | /apps | [action] [id] | List the apps that Konsolai started, stop one, or start one again |
+| /team | [card] [job] | Let a team do a job, or list the team cards and open runs |
 | /forget | scope id | Delete a fact |
 | /prune | | Prune old sessions now |
 | /stats | [window] | Show calls, tokens, and latency |
