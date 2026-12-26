@@ -16,7 +16,7 @@ Konsolai is a coding agent for your own computer, in the browser or in the termi
 
 ![The chat with the question at the end: what changed, and whether the check passed](docs/assets/screens/chat.png)
 
-On Linux the model edits and tests in a copy of your project, without network and without your home folder. At the end you see every change and the last check, and answer once. Until then your files stay as they are. A command that needs the network or more of your machine asks first; only a few looks at it, such as `ps`, do not.
+On Linux the model edits and tests in a copy of your project, without network and without your home folder. At the end you see every change and the last check, and answer once. Until then your files stay as they are. Commands that need the network or the rest of your machine ask first, apart from a few that only look, such as ps.
 
 ## Install
 
@@ -25,6 +25,7 @@ On Linux, install the sandbox and git first:
 ```sh
 sudo apt update && sudo apt install bubblewrap git    # Ubuntu, Debian
 sudo dnf install bubblewrap git                       # Fedora
+sudo pacman -S bubblewrap git                         # Arch
 ```
 
 Then Konsolai. On ARM, write `arm64` in place of `amd64`.
@@ -83,6 +84,6 @@ The sandbox shares the Linux kernel; it is not a virtual machine. It cannot tell
 
 ## Documentation
 
-[Install and update](docs/install.md) · [The page](docs/web.md) · [Commands](docs/commands.md) · [Configuration](docs/configuration.md) · [Safety](docs/safety.md) · [MCP](docs/mcp.md) · [Development](docs/development.md) · [Changelog](CHANGELOG.md)
+[Install and update](docs/install.md) · [The page](docs/web.md) · [Commands](docs/commands.md) · [Configuration](docs/configuration.md) · [Safety](docs/safety.md) · [MCP](docs/mcp.md) · [Known issues](docs/known-issues.md) · [Development](docs/development.md) · [Changelog](CHANGELOG.md)
 
 MIT, see [LICENSE](LICENSE).
