@@ -192,7 +192,7 @@ func TestTurnWithPictures(t *testing.T) {
 		t.Errorf("served %d bytes, %v", len(served), h)
 	}
 	if resp, err := http.Get(p.base + "/api/sessions/" + ids.Session + "/pictures/" + shot.Hash); err != nil || resp.StatusCode != http.StatusUnauthorized {
-		t.Errorf("without a cookie: %v %v", resp.Status, err)
+		t.Errorf("without a key: %v %v", resp.Status, err)
 	}
 
 	for _, path := range []string{"/api/sessions/" + ids.Session + "/trajectory", "/api/sessions/" + ids.Session} {
