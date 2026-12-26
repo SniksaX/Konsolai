@@ -30,6 +30,8 @@ func fullProposal() (*carry, proposal) {
 	lock.Install, other.Other = true, true
 	page, script := held("client/dist/index.html", "@@ -0,0 +1 @@\n+page\n"), held("client/dist/app.js", "@@ -0,0 +1 @@\n+script\n")
 	page.Existed, script.Existed = false, false
+	runs := held("Makefile", diff)
+	runs.Reason, runs.Late = "this file runs code later: makefile", true
 	pr := proposal{
 		p: sandbox.Preview{
 			Refused: []sandbox.Refusal{{Path: "sock", Reason: "it is a socket"}},
@@ -40,7 +42,7 @@ func fullProposal() (*carry, proposal) {
 			},
 			Mark: "now",
 		},
-		offers: []sandbox.Held{held("slug.js", diff), held("slug.test.mjs", diff), held("long.txt", diff), seen, open, made, link, gone, lock, other, page, script},
+		offers: []sandbox.Held{held("slug.js", diff), held("slug.test.mjs", diff), held("long.txt", diff), seen, open, made, link, gone, lock, other, page, script, runs},
 		built: []sandbox.Built{{Folder: "client/dist", Files: []string{page.Path, script.Path}, Command: "npm run build"},
 			{Folder: "web/out", Files: []string{"web/out/b.js"}, Command: "make web", Ignored: true, Diff: "diff --git a/web/out/b.js b/web/out/b.js\n+ignored\n"}},
 		folders: []sandbox.Entry{{Path: "build", Files: 77}, {Path: "web/out", Files: 2, Built: &sandbox.Built{}}},
@@ -58,11 +60,11 @@ func fullProposal() (*carry, proposal) {
 			{Path: "node_modules/c", Files: 17, Why: "a script changed it"}},
 	}
 	for _, h := range pr.offers {
-		if h.Path == "slug.js" || h.Path == "slug.test.mjs" {
+		if h.Path == "slug.js" || h.Path == "slug.test.mjs" || h.Late {
 			pr.shown = append(pr.shown, h)
 		}
 	}
-	runs := []commandRun{
+	cmds := []commandRun{
 		{cmd: "npm run test", run: tools.ShellRun{Place: tools.InSandbox}, check: true, mark: "now"},
 		{cmd: "npm run lint", run: tools.ShellRun{Place: tools.InSandbox}, exit: 2, folder: "web/", mark: "now"},
 		{cmd: "npm install --save-dev vitest", run: tools.ShellRun{Place: tools.WithNetwork, Unseen: 2, Saw: []string{"package.json"}}, mark: "old"},
@@ -71,9 +73,9 @@ func fullProposal() (*carry, proposal) {
 		{cmd: "node none.js", run: tools.ShellRun{Place: tools.InSandbox}, noTests: true, mark: "now"},
 	}
 	for i := range 14 {
-		runs = append(runs, commandRun{cmd: fmt.Sprintf("echo %d", 100+i), run: tools.ShellRun{Place: tools.InSandbox}, mark: "now"})
+		cmds = append(cmds, commandRun{cmd: fmt.Sprintf("echo %d", 100+i), run: tools.ShellRun{Place: tools.InSandbox}, mark: "now"})
 	}
-	return &carry{state: &runState{runs: runs}, yes: map[string]string{"package.json": seenAs(seen)}}, pr
+	return &carry{state: &runState{runs: cmds}, yes: map[string]string{"package.json": seenAs(seen)}}, pr
 }
 
 var fullCheck = checked{
@@ -111,6 +113,15 @@ func TestReviewHasEveryFact(t *testing.T) {
 	r := full.Review
 	if n := len(r.Commands); n != 20 {
 		t.Errorf("%d commands", n)
+	}
+	// What matters comes first, and needs no yes of its own.
+	for name, q := range map[string]interaction.Question{"full": full, "conflict": conflict} {
+		if f := q.Review.Files[0]; f.Path != "Makefile" || f.Matters != "can run code later" || f.Approved || f.Why != "" || !f.RunsLater {
+			t.Errorf("%s: %+v", name, f)
+		}
+	}
+	if !strings.Contains(full.Detail, "Files:\n  changed  Makefile  +2 -1  (can run code later)\n") {
+		t.Error(full.Detail)
 	}
 	for _, f := range r.Files {
 		wantYes := f.Path == "package.json" || f.Path == "long.txt" || f.Path == "run.sh" || f.Path == "latest" || f.Path == "old.txt" || f.Path == "build/" || f.Path == "web/out/tool"
