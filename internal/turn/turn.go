@@ -15,6 +15,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/configsvc"
 	"github.com/SniksaX/Konsolai/internal/corestate"
+	"github.com/SniksaX/Konsolai/internal/design"
 	"github.com/SniksaX/Konsolai/internal/embed"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/intent"
@@ -265,6 +266,9 @@ type Request struct {
 	Pictures []llm.Picture
 	held     *heldTurn
 	plan     planBefore
+	// pick is the block of the picked element, which Run takes off Text.
+	pick   string
+	picked *design.Picked
 }
 
 type Result struct {
