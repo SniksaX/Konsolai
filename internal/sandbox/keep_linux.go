@@ -238,7 +238,7 @@ func (l *layer) conflict(rel string, now fingerprint) bool { return l.was(rel) !
 // code later.
 func (l *layer) classify(at func(string) (safety.WriteClass, string), rel string, before, after []byte) (never bool, reason string) {
 	class, why := at(filepath.Join(l.turn.Project, rel))
-	if class == safety.WriteNever {
+	if _, cleaned := l.cleanAt(rel); class == safety.WriteNever || cleaned {
 		return true, reasonGit
 	}
 	if strings.EqualFold(path.Base(rel), "package.json") {
