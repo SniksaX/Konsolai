@@ -97,6 +97,11 @@ func TestTurnPricingPicksTheServingModel(t *testing.T) {
 	if got := r.turnPricing(true); !got.Remote || got.PriceIn != 1.5 || got.PriceOut != 6 {
 		t.Fatalf("main pricing %+v", got)
 	}
+	cheap := 0.1
+	r.Profile.Models["api"] = config.Model{Endpoint: "http://203.0.113.9/v1", PriceIn: 1.5, PriceCached: &cheap}
+	if got := r.turnPricing(true); got.PriceCached == nil || *got.PriceCached != cheap {
+		t.Fatalf("cached pricing %+v", got)
+	}
 	if got := r.turnPricing(false); !got.Remote || got.PriceIn != 0.5 || got.PriceOut != 2 {
 		t.Fatalf("fast pricing %+v", got)
 	}

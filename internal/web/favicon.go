@@ -18,12 +18,8 @@ import (
 // non-method /favicon.ico registration in server.go, so it wins for GET without
 // editing that file, and the base route keeps the historical HEAD answer.
 //
-// The route stays behind the standard middleware: the page only loads after the
-// token exchange has set the cookie, so the real browser request always carries
-// it; a cookie-less request stays the same 401 as every other API/asset route,
-// and the Host/Origin checks are unchanged. The CSP is already the documented
-// `img-src 'self' data:`, which covers this same-origin SVG, and the response
-// keeps the middleware's nosniff/referrer headers.
+// The route needs no key, like the page itself: a browser cannot send one with
+// the icon of a tab. The Host/Origin checks and the CSP are those of every route.
 func init() {
 	extraRoutes = append(extraRoutes, func(s *Server, mux *http.ServeMux) {
 		// WEB-29 T4: the same crisp mark is served at both the historical

@@ -136,6 +136,7 @@ func TestCutNoticeAndContinue(t *testing.T) {
 	client := llm.New(srv.URL+"/v1", "test")
 	r := testRunner(t, client, autoConfirm{})
 	r.Profile = config.Builtin()
+	r.Profile.Agents.Mode = config.AgentsOff // not about scouts, and the server counts requests
 	var out bytes.Buffer
 	r.Out = &out
 	r.Err = io.Discard

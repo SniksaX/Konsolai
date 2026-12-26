@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/SniksaX/Konsolai/internal/limits"
 )
 
 // Kind is the value stored for one leaf key.
@@ -50,6 +52,8 @@ const (
 	CheckNonNeg
 	// CheckEnum refuses a value outside Allowed, also in the file.
 	CheckEnum
+	// CheckSize is a memory limit such as 4GB. Empty and auto are automatic.
+	CheckSize
 )
 
 // Key is one leaf of the config. The table in this file is the only declaration.
@@ -253,9 +257,9 @@ var keyTable = []Key{
 		func(c *Config, v string) { c.Agent.ThinkAct = v }, func(c Config) string { return c.Agent.ThinkAct }).allowed("on", "off", "plan_step", "until_plan").when(ApplyNext),
 	ks("agent.approve", "ask | in_plan | all_safe", "", "ask",
 		func(c *Config, v string) { c.Agent.Approve = v }, func(c Config) string { return c.Agent.Approve }).allowed("ask", "in_plan", "all_safe").named("approve").when(ApplyNow),
-	ks("agent.flow", "ask for a plan first, or work in the sandbox and ask at the end: plan_first | try_first", "", "plan_first",
-		func(c *Config, v string) { c.Agent.Flow = v }, func(c Config) string { return c.Agent.Flow }).
-		chk(CheckEnum).allowed("plan_first", "try_first").named("flow").when(ApplyNext),
+	ks("agent.flow", "show a plan for bigger work and ask at the end: auto | try_first | plan_first", "", "auto",
+		func(c *Config, v string) { c.Agent.Flow, c.Agent.flowSet = v, true }, func(c Config) string { return c.Agent.Flow }).
+		chk(CheckEnum).allowed("auto", "try_first", "plan_first").named("flow").when(ApplyNext),
 	kb("agent.plan.act_low", "require a plan for a low-effort act turn", false,
 		func(c *Config, v bool) { c.Agent.Plan.ActLow = v }, func(c Config) bool { return c.Agent.Plan.ActLow }).named("plan").when(ApplyNext),
 	kb("agent.plan.act_high", "require a plan for a high-effort act turn", true,
@@ -387,6 +391,11 @@ var keyTable = []Key{
 		func(c *Config, v bool) { c.Tools.Web.Enabled = v }, func(c Config) bool { return c.Tools.Web.Enabled }).named("web").when(ApplyNext),
 	knn("tools.web.results", "web result cap; 0 means no cap", 0,
 		func(c *Config, v int) { c.Tools.Web.Results = v }, func(c Config) int { return c.Tools.Web.Results }).when(ApplyNext),
+	ks("tools.web.search", "who searches the web: exa | searxng | off", "", SearchExa,
+		func(c *Config, v string) { c.Tools.Web.Search = v }, func(c Config) string { return c.Tools.Web.Search }).
+		chk(CheckEnum).allowed(SearchExa, SearchSearxng, SearchOff).when(ApplyNext),
+	ks("tools.web.searxng_url", "address of a SearXNG server for searxng", "", "",
+		func(c *Config, v string) { c.Tools.Web.SearxngURL = v }, func(c Config) string { return c.Tools.Web.SearxngURL }).chk(CheckURLOptional).when(ApplyNext),
 	knn("mcp.max_inline_tools", "inline MCP tool cap; larger catalogs are listed on demand", 15,
 		func(c *Config, v int) { c.MCP.MaxInlineTools = v }, func(c Config) int { return c.MCP.MaxInlineTools }).named("mcp").when(ApplyNext),
 
@@ -416,6 +425,9 @@ var keyTable = []Key{
 	ks("safety.sandbox", "run the model's shell commands in a sandbox: auto | off", "", "auto",
 		func(c *Config, v string) { c.Safety.Sandbox = v }, func(c Config) string { return c.Safety.Sandbox }).
 		chk(CheckEnum).allowed("auto", "off").named("sandbox").when(ApplyNext),
+	ks("safety.memory_limit", "most memory for all commands and apps together, such as 4GB; empty is half of the RAM", "", "",
+		func(c *Config, v string) { c.Safety.MemoryLimit = v }, func(c Config) string { return c.Safety.MemoryLimit }).
+		chk(CheckSize).named("memory_limit").when(ApplyNext),
 
 	kli("router.action_verbs", "verbs that suggest an act or build turn", nil,
 		func(c *Config, v []string) { c.Router.ActionVerbs = copyList(v) }, func(c Config) []string { return c.Router.ActionVerbs }),
@@ -429,15 +441,16 @@ var keyTable = []Key{
 		func(c *Config, v []string) { c.Privacy.RemoteRoles = v }, func(c Config) []string { return c.Privacy.RemoteRoles }).when(ApplyNext),
 	knn("privacy.session_token_cap", "stop remote calls after this many tokens; 0 = off", 0,
 		func(c *Config, v int) { c.Privacy.SessionTokenCap = v }, func(c Config) int { return c.Privacy.SessionTokenCap }).when(ApplyNext),
-	kb("agents.enabled", "offer read-only scout agents to the main agent", false,
-		func(c *Config, v bool) { c.Agents.Enabled = v }, func(c Config) bool { return c.Agents.Enabled }).named("agents").when(ApplyNext),
-	ki("agents.max_per_turn", "scouts one turn may start", DefaultAgentsMaxPerTurn,
+	ks("agents.mode", "read-only sub-agents search at the same time: auto (only in a big project) | on | off", "", AgentsAuto,
+		func(c *Config, v string) { c.Agents.Mode, c.Agents.modeSet = v, true }, func(c Config) string { return c.Agents.Mode }).
+		chk(CheckEnum).allowed(AgentsAuto, AgentsOn, AgentsOff).named("agents").when(ApplyNext),
+	ki("agents.max_per_turn", "sub-agents one turn may start", DefaultAgentsMaxPerTurn,
 		func(c *Config, v int) { c.Agents.MaxPerTurn = v }, func(c Config) int { return c.Agents.MaxPerTurn }).when(ApplyNext),
-	ki("agents.depth", "scout depth; fixed at 1 (a scout cannot start scouts)", DefaultAgentsDepth,
+	ki("agents.depth", "fixed at 1: a sub-agent cannot start sub-agents", DefaultAgentsDepth,
 		func(c *Config, v int) { c.Agents.Depth = v }, func(c Config) int { return c.Agents.Depth }).when(ApplyNext),
-	ks("agents.model", "model name scouts use; empty uses the main model", "", "",
+	ks("agents.model", "model name sub-agents use; empty uses the main model", "", "",
 		func(c *Config, v string) { c.Agents.Model = v }, func(c Config) string { return c.Agents.Model }).when(ApplyNext),
-	ki("agents.token_budget", "tokens one scout may spend before it must summarize", DefaultAgentsTokenBudget,
+	ki("agents.token_budget", "tokens one sub-agent may spend before it must summarize", DefaultAgentsTokenBudget,
 		func(c *Config, v int) { c.Agents.TokenBudget = v }, func(c Config) int { return c.Agents.TokenBudget }).when(ApplyNext),
 	knn("agents.max_parallel", "concurrent model requests per endpoint; 0 uses the server slots or the host default", 0,
 		func(c *Config, v int) { c.Agents.MaxParallel = v }, func(c Config) int { return c.Agents.MaxParallel }).when(ApplyNext),
@@ -476,6 +489,7 @@ func init() {
 			insertTrie(a, k)
 		}
 	}
+	insertTrie(oldAgentsEnabled.Path, &oldAgentsEnabled)
 }
 
 func insertTrie(path string, k *Key) {
@@ -817,7 +831,7 @@ func validateConfig(c Config) error {
 // a named scout model must be configured and follow the host rule (Q3).
 func validateAgents(c Config) error {
 	if c.Agents.Depth > MaxAgentsDepth || c.Agents.Depth < 0 {
-		return fmt.Errorf("config: agents.depth must be %d (a scout cannot start scouts), got %d", MaxAgentsDepth, c.Agents.Depth)
+		return fmt.Errorf("config: agents.depth must be %d (a sub-agent cannot start sub-agents), got %d", MaxAgentsDepth, c.Agents.Depth)
 	}
 	if strings.TrimSpace(c.Agents.Model) == "" {
 		return nil
@@ -831,6 +845,10 @@ func (k Key) validate(c Config) error {
 		return nil
 	case CheckEnum:
 		// Only the check of the allowed values below.
+	case CheckSize:
+		if _, err := limits.ParseSize(k.GetStr(c)); err != nil {
+			return fmt.Errorf("config: %s %w, got %q", k.Path, err, k.GetStr(c))
+		}
 	case CheckPositive:
 		n := k.GetInt(c)
 		if n <= 0 {

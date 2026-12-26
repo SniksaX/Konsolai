@@ -1,0 +1,578 @@
+/* The chat: the messages and what stands around them. The steps of a turn are
+   in steps.css. */
+
+/* ---- the page ----------------------------------------------------------- */
+
+.chat-column {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.chat {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 12px 24px 24px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* The page keeps the place itself (follow.ts); two of them would fight. */
+  overflow-anchor: none;
+  scrollbar-gutter: stable both-edges;
+}
+
+.chat > * {
+  width: 100%;
+  max-width: 720px;
+  margin-right: auto;
+  margin-left: auto;
+}
+
+/* A question stands right under the answer, and at the bottom when the chat is long. */
+.chat-column--asking .chat {
+  flex: 0 1 auto;
+}
+
+.ask-dock {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 800px;
+  max-height: 74%;
+  margin: 0 auto;
+  padding: 1px 24px 16px;
+  outline: none;
+}
+
+.composer-dock {
+  flex: none;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 0 24px 16px;
+}
+
+.composer-dock[hidden] {
+  display: none;
+}
+
+/* A thing to know before the next message; the box says it once. */
+.history-line {
+  margin: 0;
+  padding: 0 18px 8px;
+  color: var(--warn);
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.chat__older {
+  display: flex;
+  justify-content: center;
+  padding-bottom: 12px;
+}
+
+.chat__jump {
+  position: absolute;
+  right: 24px;
+  bottom: 170px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  color: var(--text);
+  background: var(--panel-3);
+  border: 0;
+  border-radius: 9px;
+  box-shadow: var(--shadow-soft);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.chat-column--asking .chat__jump {
+  top: 12px;
+  bottom: auto;
+}
+
+.chat__jump .chevron {
+  transform: rotate(90deg);
+}
+
+.chat--loading,
+.chat--empty {
+  padding: 34px 24px;
+}
+
+.empty-state {
+  padding-top: 8vh;
+}
+
+.empty-state--inline {
+  padding: 18px 0;
+}
+
+.empty-state h2,
+.empty-state h3 {
+  margin: 8px 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.empty-state p {
+  color: var(--text-soft);
+}
+
+/* ---- a turn ------------------------------------------------------------- */
+
+.turn,
+.turn-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.turn {
+  margin-bottom: 36px;
+}
+
+.turn:last-of-type {
+  margin-bottom: 0;
+}
+
+.turn--live {
+  scroll-margin-bottom: 24px;
+}
+
+.message-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  align-self: flex-end;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.message--user {
+  max-width: min(572px, 100%);
+  padding: 12px 16px;
+  background: var(--panel-3);
+  border-radius: 16px 16px 4px 16px;
+}
+
+.message__pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.message__picture {
+  display: block;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+/* One size for all, so nothing moves when a picture arrives. */
+.picture-thumb {
+  display: block;
+  width: 76px;
+  height: 48px;
+  overflow: hidden;
+  background: var(--panel-2);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  object-fit: cover;
+}
+
+.picture-large {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: calc(94vh - 90px);
+  margin: 0 auto;
+}
+
+.dialog:has(.picture-large) {
+  width: auto;
+  min-width: min(320px, 100%);
+  max-width: 100%;
+  max-height: 94vh;
+}
+
+.message__body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.answer {
+  position: relative;
+  min-width: 0;
+}
+
+.answer__body p {
+  margin: 0 0 12px;
+}
+
+.answer__body p:last-child {
+  margin-bottom: 0;
+}
+
+.answer__generated {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.answer__failure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 9px 12px;
+  background: var(--bad-soft);
+  border-radius: 10px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.answer__failure span {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.answer__model {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+}
+
+.answer__failure strong {
+  color: color-mix(in srgb, var(--bad) 86%, var(--text));
+  font-weight: 600;
+}
+
+.answer__failure--warning {
+  background: var(--warn-soft);
+}
+
+.answer__failure--warning strong {
+  color: color-mix(in srgb, var(--warn) 86%, var(--text));
+}
+
+/* ---- a decided plan and an answered question ----------------------------- */
+
+.work__plan,
+.answered-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.work__plan-text,
+.answered-line__title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.work__plan--rejected .work__plan-text {
+  text-decoration: line-through;
+}
+
+.answered-line__answer {
+  color: var(--text-soft);
+}
+
+.mention-link {
+  display: inline;
+  padding: 0;
+  color: var(--link);
+  background: none;
+  border: 0;
+  font-family: var(--mono);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.mention-link:hover {
+  text-decoration: underline;
+}
+
+/* ---- notices and commands in the chat ----------------------------------- */
+
+.notices {
+  display: grid;
+  gap: 6px;
+  margin-top: 18px;
+  padding: 0;
+  list-style: none;
+}
+
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 12px;
+  color: var(--text-soft);
+  background: var(--panel-2);
+  border-radius: 10px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.notice svg {
+  flex: none;
+  margin-top: 3px;
+}
+
+.notice span {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.notice--warn {
+  background: var(--warn-soft);
+}
+
+.notice--warn svg {
+  color: var(--warn);
+}
+
+.notice--error {
+  background: var(--bad-soft);
+}
+
+.notice--error svg {
+  color: var(--bad);
+}
+
+.command-results {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.command-run {
+  min-width: 0;
+  background: var(--panel-2);
+  border-radius: 14px;
+}
+
+.command-run__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 0 16px;
+}
+
+.command-run__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--mono);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-run__body {
+  padding: 6px 16px 14px;
+  font-size: 14px;
+  line-height: 21px;
+}
+
+.command-run__body p {
+  margin: 0 0 8px;
+}
+
+/* ---- text of the model --------------------------------------------------- */
+
+.markdown {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.markdown p {
+  margin: 0 0 12px;
+}
+
+.markdown p:last-child {
+  margin-bottom: 0;
+}
+
+.markdown h1,
+.markdown h2,
+.markdown h3,
+.markdown h4 {
+  margin: 18px 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.markdown ul,
+.markdown ol {
+  margin: 0 0 12px;
+  padding-left: 22px;
+}
+
+.markdown ul {
+  list-style: disc;
+}
+
+.markdown ol {
+  list-style: decimal;
+}
+
+.markdown blockquote {
+  margin: 12px 0;
+  padding-left: 14px;
+  color: var(--text-soft);
+  border-left: 2px solid var(--border);
+}
+
+.markdown code {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.markdown :not(pre) > code {
+  padding: 1px 5px;
+  background: var(--panel-2);
+  border-radius: 5px;
+}
+
+.markdown pre,
+.answer__code {
+  margin: 12px 0;
+  padding: 12px 16px;
+  overflow-x: auto;
+  background: var(--well);
+  border-radius: 10px;
+}
+
+.markdown .table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.markdown table {
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.markdown th,
+.markdown td {
+  padding: 6px 14px 6px 0;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.markdown__segment > :first-child {
+  margin-top: 0;
+}
+
+.markdown__segment > :last-child {
+  margin-bottom: 0;
+}
+
+.code-block {
+  margin: 12px 0;
+  overflow: hidden;
+  background: var(--well);
+  border-radius: 10px;
+}
+
+.code-block__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px 0 16px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.code-block__lang {
+  font-family: var(--mono);
+}
+
+.code-block__tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.code-block .code-block__pre {
+  margin: 0;
+  padding: 4px 16px 14px;
+  overflow-x: auto;
+  background: transparent;
+  border-radius: 0;
+  font-family: var(--mono);
+  font-size: 13.5px;
+  line-height: 21px;
+}
+
+.code-block__pre code {
+  font: inherit;
+}
+
+.code-block--wrap .code-block__pre,
+.code-block--wrap .code-block__pre code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---- narrow, and without motion ------------------------------------------ */
+
+@media (max-width: 900px) {
+  .chat {
+    padding-right: 16px;
+    padding-left: 16px;
+    scrollbar-gutter: auto;
+  }
+
+  .ask-dock,
+  .composer-dock {
+    padding-right: 12px;
+    padding-left: 12px;
+  }
+}
+
+@media (max-width: 600px) {
+  .chat {
+    padding-right: 12px;
+    padding-left: 12px;
+  }
+
+  .ask-dock,
+  .composer-dock {
+    padding-right: 8px;
+    padding-left: 8px;
+  }
+}

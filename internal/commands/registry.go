@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/SniksaX/Konsolai/internal/apps"
 	"github.com/SniksaX/Konsolai/internal/clip"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/configsvc"
@@ -97,6 +98,8 @@ type Env struct {
 	ConfigSvc *configsvc.Service
 	Session   map[string]string
 	MCP       MCPManager
+	// Apps are the apps that turns of this process started; nil has none.
+	Apps *apps.Manager
 	// Sandbox reports the shell sandbox; nil shows nothing.
 	Sandbox *SandboxInfo
 	seen    *serverSeen
@@ -367,7 +370,9 @@ func Default() *Registry {
 		Command{Name: "facts", Usage: "facts", Summary: "List remembered facts", Example: "/facts", RunResult: factsData},
 		Command{Name: "effort", Usage: "effort [low|medium|max]", Summary: "Set the effort of the next turn",
 			Args: []Arg{{Name: "preset", Help: "low, medium or max"}}, Tree: effortTree, Example: "/effort max", ReplOnly: true, Run: runEffort},
-		Command{Name: "agents", Usage: "agents", Summary: "List the read-only scouts of the last turn", Example: "/agents", RunResult: agentsData},
+		Command{Name: "agents", Usage: "agents", Summary: "List the sub-agents of the last turn", Example: "/agents", RunResult: agentsData},
+		Command{Name: "apps", Usage: "apps [stop|start [id]]", Summary: "List the apps that Konsolai started, stop one, or start one again",
+			Args: []Arg{{Name: "action", Help: "stop or start"}, {Name: "id", Help: "the app, when it is not of this project"}}, Tree: appsTree, Example: "/apps stop", RunResult: appsData},
 		Command{Name: "forget", Usage: "forget user|project <id>", Summary: "Delete a fact",
 			Args: []Arg{{Name: "scope", Help: "user or project", Required: true}, {Name: "id", Help: "fact id", Required: true}},
 			Tree: forgetTree, Example: "/forget user 3", Run: runForget, RunResult: forgetData},

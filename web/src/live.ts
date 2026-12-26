@@ -4,15 +4,23 @@
 // with recorded fixtures; the malformed-frame behaviour below is the contract
 // the render tests and the replay tests share.
 
-import { humanKind } from "./format.ts";
+import { humanKind, reveal } from "./format.ts";
 import { rateLimitTotalMs, readTrajectoryRateLimits } from "./trajectory.ts";
 import { frameAgent, isAgentFrame, reduceAgents } from "./agents.ts";
 import type { LiveAgent } from "./agents.ts";
 import { displayCommandText, isWorkRowTool } from "./answerView.ts";
+import type { Picture } from "./pictures.ts";
+import { readAppStart, readStartApp } from "./apps.ts";
+import { readAccess, readMatters, readPlace, readReview } from "./review.ts";
+import { SHOW_PLAN_TOOL, answeredPlan, planResult, readShowPlan, withShownPlan } from "./shownPlan.ts";
+import type { PlanAnswer, ShownPlan } from "./shownPlan.ts";
 import type {
   ActivePlanStep,
   ActiveTurn,
+  AppStart,
+  CommandPlace,
   Decision,
+  KeptData,
   NoticeData,
   NoticeLevel,
   PlanData,
@@ -27,7 +35,9 @@ import type {
   TrajectoryToolCall,
   TurnOutcome,
   TurnStats,
+  UseModel,
 } from "./types";
+import { readUseModel } from "./useModel.ts";
 
 /** One live tool line. */
 export interface LiveActivity {
@@ -56,6 +66,11 @@ export interface LiveActivity {
   readonly description?: string;
   /** v0.8.3: the folder a shell call named (from the frame's arguments). */
   readonly cwd?: string;
+  /** Where a finished shell command ran. */
+  readonly place?: CommandPlace;
+  /** The lines of exactly this edit; absent when they are not known. */
+  readonly added?: number;
+  readonly removed?: number;
 }
 
 /** A question this tab has already answered in the live view. */
@@ -99,6 +114,12 @@ export interface LiveTurn {
   readonly pending: boolean;
 }
 
+/** The question at the end of a turn after its answer. */
+export interface ReviewedQuestion {
+  readonly question: Question;
+  readonly decision: Decision | null;
+}
+
 export interface LiveState {
   readonly turn: LiveTurn | null;
   readonly stopping: boolean;
@@ -124,10 +145,24 @@ export interface LiveState {
   readonly busyLabel: string | null;
   readonly stats: TurnStats | null;
   readonly notices: readonly NoticeData[];
+  /** The turn works in a sealed copy and asks at the end; null until the server says. */
+  readonly tryFirst: boolean | null;
+  /** The last question of the turn and its answer, kept until the next turn. */
+  readonly review: ReviewedQuestion | null;
+  /** What a yes at the end kept. */
+  readonly kept: KeptData | null;
+  /** The plans that this turn has asked about. */
+  readonly shownPlans: readonly ShownPlan[];
   readonly outcome: TurnOutcome | null;
   /** WEB-32b: generated fallback summary from turn_ended (null when none). */
   readonly fallbackSummary: string | null;
   readonly optimisticUser: string | null;
+  /** The pictures sent with it, until the stored message is there. */
+  readonly optimisticPictures?: readonly Picture[];
+  /** The turn has no message of its own: it goes on with the work of the turn before. */
+  readonly broughtBack?: boolean;
+  /** It starts the app of the turn before, so what that turn kept still counts. */
+  readonly startsApp?: boolean;
   /**
    * Set while a reattached replay is running: the only question frame the ring
    * may contain is the pending one from the active-turn snapshot. A frame with
@@ -143,12 +178,10 @@ export interface LiveState {
   readonly reattachLastEventId: number | null;
   /** Wall clock of the last applied frame, used for running durations. */
   readonly nowMs: number;
-  /** Live counters while the turn runs: messages (prompt + answer endings). */
-  readonly liveMessages: number;
-  /** Live counters while the turn runs: tool actions that started. */
-  readonly liveActions: number;
   /** v0.8 R13: wall-clock start of the followed turn (for elapsing labels). */
   readonly turnStartedAt: number | null;
+  /** How long the turn waited for the user until nowMs. It is not the turn's time. */
+  readonly waitedMs: number;
   /** The id of the question that ended last. */
   readonly endedQuestion: string | null;
   /** v0.8 R13: coalesced model-call phase, updated by model_status frames. */
@@ -194,6 +227,7 @@ export interface ReduceOptions {
 /** The frame types reduceLive knows. Anything else is ignored and logged once. */
 export const KNOWN_FRAME_TYPES: readonly StreamEventType[] = [
   "turn_started",
+  "turn_flow",
   "busy",
   "text_delta",
   "answer_ended",
@@ -255,6 +289,7 @@ export function resetUnknownFrameLog(): void {
   loggedUnknownTypes.clear();
 }
 
+
 export function createLiveState(now = Date.now()): LiveState {
   return {
     turn: null,
@@ -275,15 +310,18 @@ export function createLiveState(now = Date.now()): LiveState {
     busyLabel: null,
     stats: null,
     notices: [],
+    tryFirst: null,
+    review: null,
+    kept: null,
+    shownPlans: [],
     outcome: null,
     fallbackSummary: null,
     optimisticUser: null,
     reattachedPendingId: null,
     reattachLastEventId: null,
     nowMs: now,
-    liveMessages: 0,
-    liveActions: 0,
     turnStartedAt: null,
+    waitedMs: 0,
     endedQuestion: null,
     modelState: null,
     liveStep: 0,
@@ -378,6 +416,9 @@ const DECISIONS: ReadonlySet<string> = new Set([
   "keep_some",
   "change",
   "continue",
+  "Start it and retry",
+  "Continue without this check",
+  "Stop",
 ]);
 /** The busy id of the check that runs before the question at the end. */
 const LAST_CHECK = "last-check";
@@ -436,10 +477,21 @@ export function readQuestion(value: unknown): Question | null {
   const withDiff: Question = diff.length > 0 ? { ...base, diff } : base;
   const withOptions: Question = options.length > 0 ? { ...withDiff, options } : withDiff;
   const fallback = str(value["default"]).trim();
-  if (fallback.length > 0) {
-    return { ...withOptions, default: fallback };
-  }
-  return withOptions;
+  // The facts of the questions that a card draws. Without them it shows the text.
+  const review = kind === "keep_files" ? readReview(value["review"]) : null;
+  const matters = kind === "keep_files" ? readMatters(value["matters"]) : [];
+  const access = kind === "host_command" ? readAccess(value["access"]) : null;
+  const plan = kind === "show_plan" ? readShowPlan(value["plan"]) : null;
+  const app = kind === "start_app" ? readStartApp(value["app"]) : null;
+  return {
+    ...withOptions,
+    ...(fallback.length > 0 ? { default: fallback } : {}),
+    ...(review !== null ? { review } : {}),
+    ...(matters.length > 0 ? { matters } : {}),
+    ...(access !== null ? { access } : {}),
+    ...(plan !== null ? { plan } : {}),
+    ...(app !== null ? { app } : {}),
+  };
 }
 
 /**
@@ -484,6 +536,8 @@ export function planPreviewAddsDetail(detail: string, plan: PlanData | null): bo
   for (const file of plan.files ?? []) add(file);
   for (const command of plan.commands ?? []) add(command);
   for (const tool of plan.mcp_tools ?? []) add(tool);
+  // The preview writes each list in one line, and a command can hold a comma.
+  for (const list of [plan.files, plan.commands, plan.mcp_tools]) add((list ?? []).join(", "));
   for (const line of text.split("\n")) {
     let body = line.trim();
     if (body.length === 0) {
@@ -493,8 +547,9 @@ export function planPreviewAddsDetail(detail: string, plan: PlanData | null): bo
     const lower = body.toLowerCase();
     const labelled = lower.match(/^(steps?|files?|commands?|mcp tools?)\s*:\s*(.*)$/);
     if (labelled !== null) {
-      const rest = (labelled[2] ?? "").trim();
-      if (rest.length === 0) {
+      // The plan says beside a file that it runs code later.
+      const rest = (labelled[2] ?? "").replaceAll(" (runs code later: asks separately)", "").trim();
+      if (rest.length === 0 || known.has(rest)) {
         continue;
       }
       const items = rest.split(/\s*,\s*/).filter((item) => item.length > 0);
@@ -515,13 +570,15 @@ export function readPlan(value: unknown): PlanData | null {
   if (!isRecord(value)) {
     return null;
   }
-  const summary = str(value["summary"]).trim();
-  const preview = str(value["preview"]);
-  const steps = strArray(value["steps"]);
-  const files = strArray(value["files"]);
-  const commands = strArray(value["commands"]);
-  const mcpTools = strArray(value["mcp_tools"]);
-  const absolutePaths = strArray(value["absolute_paths"]);
+  const list = (key: string): readonly string[] => strArray(value[key]).map(reveal);
+  const summary = reveal(str(value["summary"])).trim();
+  const preview = reveal(str(value["preview"]));
+  const steps = list("steps");
+  const files = list("files");
+  const commands = list("commands");
+  const mcpTools = list("mcp_tools");
+  const absolutePaths = list("absolute_paths");
+  const later = list("later");
   if (
     summary.length === 0 &&
     preview.length === 0 &&
@@ -541,6 +598,8 @@ export function readPlan(value: unknown): PlanData | null {
     ...(commands.length > 0 ? { commands } : {}),
     ...(mcpTools.length > 0 ? { mcp_tools: mcpTools } : {}),
     ...(absolutePaths.length > 0 ? { absolute_paths: absolutePaths } : {}),
+    ...(later.length > 0 ? { later } : {}),
+    ...(value["sealed"] === true ? { sealed: true } : {}),
   };
   return plan;
 }
@@ -554,7 +613,16 @@ export function readNotice(value: unknown): NoticeData | null {
     return null;
   }
   const level = str(value["level"]).trim();
-  return { text, level: (NOTICE_LEVELS.has(level) ? level : "info") as NoticeLevel };
+  const kept = readKept(value["kept"]);
+  return { text, level: (NOTICE_LEVELS.has(level) ? level : "info") as NoticeLevel, ...(kept !== null ? { kept } : {}) };
+}
+
+function readKept(value: unknown): KeptData | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const size = strArray(value["size"]);
+  return size.length === 0 ? null : { size, commit: value["commit"] === true, undo: value["undo"] === true };
 }
 
 export function readStats(value: unknown): TurnStats | null {
@@ -651,6 +719,8 @@ export function readActiveTurn(value: unknown): ActiveTurn | null {
       ? { running_tools: readRunningTools(value["running_tools"]) }
       : {}),
     ...readActivePlan(value),
+    ...(typeof value["try_first"] === "boolean" ? { try_first: value["try_first"] } : {}),
+    ...(num(value["waited_ms"]) !== null ? { waited_ms: Math.max(0, num(value["waited_ms"]) as number) } : {}),
   };
 }
 
@@ -874,6 +944,8 @@ export interface TurnEnd {
   readonly durationMs: number | null;
   readonly promptTokens: number | null;
   readonly completionTokens: number | null;
+  readonly start: AppStart | null;
+  readonly useModel: UseModel | null;
 }
 
 export function readTurnEnd(value: unknown): TurnEnd {
@@ -904,24 +976,9 @@ export function readTurnEnd(value: unknown): TurnEnd {
     durationMs: duration === null ? null : Math.max(0, Math.trunc(duration)),
     promptTokens: promptTokens === null ? null : Math.max(0, Math.trunc(promptTokens)),
     completionTokens: completionTokens === null ? null : Math.max(0, Math.trunc(completionTokens)),
+    start: data !== null ? readAppStart(data["start"]) : null,
+    useModel: data !== null ? readUseModel(data["use_model"]) : null,
   };
-}
-
-export function turnEndedNotice(end: TurnEnd): NoticeData {
-  const reason = end.reason.length > 0 ? ` · ${end.reason}` : "";
-  if (end.exitCode === 6) {
-    return { level: "warn", text: `refused · exit 6: the action was refused and nothing was written${reason}` };
-  }
-  if (end.exitCode === 3 || end.exitCode === 130) {
-    return { level: "warn", text: `aborted · exit ${end.exitCode}${reason}` };
-  }
-  if (end.status === "done_with_warnings") {
-    return { level: "warn", text: `done with warnings · exit ${end.exitCode}${reason}` };
-  }
-  if (end.exitCode !== 0) {
-    return { level: "error", text: `failed · exit ${end.exitCode}${reason}` };
-  }
-  return { level: "muted", text: `finished · exit 0${reason}` };
 }
 
 /**
@@ -996,18 +1053,6 @@ export function shouldRestartStream(phase: string): boolean {
   return phase === "idle" || phase === "offline";
 }
 
-/** The exit-badge text plus the reason, for the footer. */
-export function turnOutcomeLabel(outcome: TurnOutcome): string {
-  const base =
-    outcome.exitCode === 6
-      ? `refused · exit 6`
-      : outcome.status === "done_with_warnings"
-        ? `done with warnings · exit ${outcome.exitCode}`
-        : `${outcome.status} · exit ${outcome.exitCode}`;
-  const reason = sanitizeReason(outcome.reason);
-  return reason.length > 0 ? `${base} · ${reason}` : base;
-}
-
 // ---------------------------------------------------------------------------
 // Trajectory helpers. Live events get deterministic ids so a replay test and
 // a render test see the same list, and so text deltas update one event.
@@ -1062,24 +1107,6 @@ function finishRunning(events: readonly TrajectoryEvent[], now: number, result: 
  * its calls in tool_calls and an empty content: it renders as compact tool
  * lines, never as an empty assistant bubble.
  */
-/**
- * toolNameByCallID maps every assistant tool-call id to its tool name, so the
- * page can render a finish call's reply as the turn summary instead of a tool
- * line or a synthetic failed reply.
- */
-export function toolNameByCallID(messages: readonly { readonly role: string; readonly tool_calls?: unknown }[]): Map<string, string> {
-  const names = new Map<string, string>();
-  for (const message of Array.isArray(messages) ? messages : []) {
-    if (!isRecord(message) || message.role !== "assistant") {
-      continue;
-    }
-    for (const line of toolCallLines(message.tool_calls)) {
-      names.set(line.id, line.name);
-    }
-  }
-  return names;
-}
-
 export function toolCallLines(value: unknown): readonly { readonly id: string; readonly name: string; readonly summary: string }[] {
   if (!Array.isArray(value)) {
     return [];
@@ -1132,20 +1159,22 @@ function withNotice(state: LiveState, notice: NoticeData): LiveState {
 /** beginTurn clears the previous live view and starts a locally sent turn. */
 export function beginTurn(sessionId: string, now = Date.now()): LiveState {
   const fresh = createLiveState(now);
-  // The user's prompt is one message as soon as the turn starts.
-  return { ...fresh, turn: { id: "pending", sessionId, pending: true }, liveMessages: 1 };
+  return { ...fresh, turn: { id: "pending", sessionId, pending: true } };
 }
 
-/** liveTurnCounts is the running turn's live message/action counts, or null. */
-export function liveTurnCounts(state: LiveState): { readonly messages: number; readonly actions: number } | null {
-  if (state.turn === null) {
-    return null;
-  }
-  return { messages: Math.max(1, state.liveMessages), actions: Math.max(0, state.liveActions) };
+/** beginBringBack starts the turn that opens the last question again. No message of the user leads it. */
+export function beginBringBack(sessionId: string, now = Date.now()): LiveState {
+  return { ...beginTurn(sessionId, now), broughtBack: true };
 }
 
-export function setOptimisticUser(state: LiveState, text: string | null): LiveState {
-  return { ...state, optimisticUser: text };
+/** beginStartApp starts the turn that starts the app of the turn before. No message of the user leads it. */
+export function beginStartApp(sessionId: string, before: LiveState, now = Date.now()): LiveState {
+  const { review, kept, contextWindow, lastPromptTokens } = before;
+  return { ...beginBringBack(sessionId, now), startsApp: true, review, kept, contextWindow, lastPromptTokens };
+}
+
+export function setOptimisticUser(state: LiveState, text: string | null, pictures: readonly Picture[] = []): LiveState {
+  return { ...state, optimisticUser: text, ...(pictures.length > 0 ? { optimisticPictures: pictures } : {}) };
 }
 
 /** markTurnId records the POST answer that names the running turn. */
@@ -1170,9 +1199,12 @@ export function attachActiveTurn(active: ActiveTurn, now = Date.now()): LiveStat
   return {
     ...fresh,
     turn: { id: active.turn_id, sessionId: active.session_id, pending: false },
-    liveMessages: 1,
     question: active.pending_question,
+    review: reviewed(active.pending_question, null),
+    shownPlans: active.pending_question === null ? [] : asksPlan([], active.pending_question),
+    tryFirst: active.try_first ?? null,
     turnStartedAt: Number.isFinite(Date.parse(active.started_at)) ? Date.parse(active.started_at) : null,
+    waitedMs: active.waited_ms ?? 0,
     ...(active.plan !== undefined && active.plan_progress !== undefined && active.plan_progress.length > 0
       ? {
           plan: { summary: active.plan.summary, ...(active.plan.steps.length > 0 ? { steps: active.plan.steps } : {}) },
@@ -1181,10 +1213,6 @@ export function attachActiveTurn(active: ActiveTurn, now = Date.now()): LiveStat
       : {}),
     reattachedPendingId: active.pending_question !== null ? active.pending_question.question_id : null,
     reattachLastEventId: parseEventId(active.last_event_id),
-    notices:
-      active.pending_question !== null
-        ? [{ level: "info", text: "reattached to the running turn; its pending question is below" }]
-        : [{ level: "info", text: "reattached to the running turn" }],
   };
 }
 
@@ -1220,7 +1248,7 @@ export function abandonTurn(state: LiveState): LiveState {
  */
 export function settleStoredTurn(state: LiveState): LiveState {
   const fresh = createLiveState(state.nowMs);
-  return { ...fresh, plan: state.plan, answered: state.answered, planProgress: state.planProgress, planEnded: state.planProgress.length > 0 || state.planEnded, contextWindow: state.contextWindow, lastPromptTokens: state.lastPromptTokens };
+  return { ...fresh, plan: state.plan, answered: state.answered, planProgress: state.planProgress, planEnded: state.planProgress.length > 0 || state.planEnded, tryFirst: state.tryFirst, review: state.review, kept: state.kept, contextWindow: state.contextWindow, lastPromptTokens: state.lastPromptTokens };
 }
 
 export function setStopping(state: LiveState, value: boolean): LiveState {
@@ -1275,22 +1303,41 @@ export function healPendingQuestion(state: LiveState, active: unknown): LiveStat
     ...state,
     turn,
     question: pending,
+    review: reviewed(pending, state.review),
+    shownPlans: asksPlan(state.shownPlans, pending),
     reattachedPendingId: pending.question_id,
     reattachLastEventId: parseEventId(snapshot.last_event_id),
     notices: state.notices,
   };
 }
 
-/** tickLive advances the running-duration clock without touching anything else. */
+/** waitsForUser says whether a question is open. The card of a running check is none. */
+export function waitsForUser(state: LiveState): boolean {
+  return state.question !== null && state.question.kind !== "check_running";
+}
+
+/** waitedUntil is how long the turn has waited for the user at that time. */
+function waitedUntil(state: LiveState, now: number): number {
+  return state.waitedMs + (waitsForUser(state) ? Math.max(0, now - state.nowMs) : 0);
+}
+
+/** tickLive advances the clock of the running turn, and the time a question waits. */
 export function tickLive(state: LiveState, now: number): LiveState {
-  return { ...state, nowMs: now };
+  return { ...state, waitedMs: waitedUntil(state, now), nowMs: now };
 }
 
 /**
  * recordAnswer marks one question answered: the card is replaced by the
  * answered line and the trajectory shows the question and its answer.
  */
-export function recordAnswer(state: LiveState, question: Question, label: string, now = Date.now()): LiveState {
+export function recordAnswer(
+  state: LiveState,
+  question: Question,
+  label: string,
+  now = Date.now(),
+  decision: Decision | null = null,
+  text = "",
+): LiveState {
   if (state.answered.some((item) => item.question.question_id === question.question_id)) {
     return state;
   }
@@ -1325,9 +1372,16 @@ export function recordAnswer(state: LiveState, question: Question, label: string
   const activity = state.activity.map((item) =>
     waitingId.includes(item.id) ? { ...item, status: "running" as const } : item,
   );
+  // The user stopped it, so the text so far is no answer when the work goes on.
+  const goesOn = question.review?.by_user === true && (decision === "continue" || decision === "change");
   return {
     ...state,
+    ...(goesOn ? narrated(state) : {}),
     question: nextQuestion,
+    waitedMs: waitedUntil(state, now),
+    nowMs: now,
+    ...(state.review?.question.question_id === question.question_id ? { review: { question, decision } } : {}),
+    shownPlans: answeredPlan(state.shownPlans, question.question_id, planAnswer(decision), text),
     activity,
     reattachedPendingId: null,
     reattachLastEventId: null,
@@ -1346,8 +1400,14 @@ function flushNarration(state: LiveState, tool: string): LiveState {
   if (text.length === 0 || !isWorkRowTool(tool)) {
     return text.length === 0 ? state : { ...state, streamText: "" };
   }
+  return { ...state, ...narrated(state) };
+}
+
+/** narrated is the text streamed so far as a line between the steps. */
+function narrated(state: LiveState): Pick<LiveState, "streamText" | "narration"> {
+  const text = state.streamText.trim();
   const beforeRow = state.activity.filter((item) => isWorkRowTool(item.tool)).length;
-  return { ...state, streamText: "", narration: [...state.narration, { text: text.slice(0, 400), beforeRow }] };
+  return { streamText: "", narration: text.length === 0 ? state.narration : [...state.narration, { text: text.slice(0, 400), beforeRow }] };
 }
 
 function markWaiting(state: LiveState): LiveState {
@@ -1368,10 +1428,26 @@ function markWaiting(state: LiveState): LiveState {
   return { ...state, activity };
 }
 
-function applyQuestion(state: LiveState, question: Question, now: number, frameId: number): LiveState {
-  if (state.answered.some((item) => item.question.question_id === question.question_id)) {
-    return state;
+/** reviewed keeps the question at the end of a turn past its answer; another question changes nothing. */
+function reviewed(question: Question | null, before: ReviewedQuestion | null): ReviewedQuestion | null {
+  return question?.kind === "keep_files" && (question.options ?? []).length === 0 ? { question, decision: null } : before;
+}
+
+/** asksPlan keeps the plan of a question past its answer. */
+function asksPlan(plans: readonly ShownPlan[], question: Question): readonly ShownPlan[] {
+  return withShownPlan(plans, question.question_id, question.plan);
+}
+
+function planAnswer(decision: Decision | null): PlanAnswer {
+  return decision === "approve" ? "approved" : decision === "change" ? "changed" : decision === "reject" ? "stopped" : "shown";
+}
+
+function applyQuestion(before: LiveState, question: Question, now: number, frameId: number): LiveState {
+  if (before.answered.some((item) => item.question.question_id === question.question_id)) {
+    return before;
   }
+  // The plan of an older question is a part of the turn, also when it is replayed.
+  const state = question.plan === undefined ? before : { ...before, shownPlans: asksPlan(before.shownPlans, question) };
   const replaying =
     state.reattachLastEventId !== null && frameId <= state.reattachLastEventId;
   if (replaying && question.question_id !== state.reattachedPendingId) {
@@ -1389,6 +1465,7 @@ function applyQuestion(state: LiveState, question: Question, now: number, frameI
   }
   const clearedReplay: LiveState = {
     ...state,
+    review: reviewed(question, state.review),
     reattachedPendingId: null,
     reattachLastEventId: replaying ? null : state.reattachLastEventId,
   };
@@ -1546,7 +1623,7 @@ export function reduceLive(state: LiveState, frame: unknown, options: ReduceOpti
     if (agents === base.agents && agentLive === base.agentLive && base === state) {
       return state;
     }
-    return { ...base, agents, agentLive, reconnecting: false, nowMs: at };
+    return { ...base, agents, agentLive, reconnecting: false, waitedMs: waitedUntil(state, at), nowMs: at };
   }
   const applied = applyFrame(base, type as StreamEventType, data, at, frameId);
   if (applied === state) {
@@ -1557,7 +1634,8 @@ export function reduceLive(state: LiveState, frame: unknown, options: ReduceOpti
     next.reattachLastEventId !== null && frameId !== null && frameId > next.reattachLastEventId
       ? null
       : next.reattachLastEventId;
-  return { ...next, reconnecting: false, reattachLastEventId: replayMarker, nowMs: at };
+  const waitedMs = next.waitedMs + waitedUntil(state, at) - state.waitedMs;
+  return { ...next, reconnecting: false, reattachLastEventId: replayMarker, waitedMs, nowMs: at };
 }
 
 function applyFrame(
@@ -1595,11 +1673,18 @@ function applyFrame(
         stopping: false,
         busyLabel: null,
         turnStartedAt: serverStart ?? now,
+        // A turn that the page attached to brought its own time.
+        waitedMs: state.turn === null ? 0 : state.waitedMs,
         modelState: null,
         toolOutputs: {},
         liveFileChanges: [],
         servedModel: null,
         narration: [],
+        tryFirst: null,
+        review: state.startsApp === true ? state.review : null,
+        kept: state.startsApp === true ? state.kept : null,
+        // A turn that the page attached to can have its open question already.
+        shownPlans: state.shownPlans.filter((shown) => shown.id === state.question?.question_id),
         reasoning: "",
         reasoningBreak: false,
         planProgress: [],
@@ -1607,6 +1692,8 @@ function applyFrame(
         trajectory: upsertTrajectory(state.trajectory, startEvent),
       };
     }
+    case "turn_flow":
+      return data !== null && typeof data["try_first"] === "boolean" ? { ...state, tryFirst: data["try_first"] } : state;
     case "busy": {
       const on = data !== null && data["on"] === true;
       const label = data !== null ? str(data["label"]).trim() : "";
@@ -1674,7 +1761,6 @@ function applyFrame(
         ...state,
         streamText: text.length > 0 ? text : state.streamText,
         trajectory: upsertTrajectory(state.trajectory, answerEvent),
-        liveMessages: text.length > 0 ? state.liveMessages + 1 : state.liveMessages,
       };
     }
     case "tool_started": {
@@ -1703,7 +1789,6 @@ function applyFrame(
         ...flushed,
         activity: upsertActivity(state.activity, started),
         trajectory: upsertTrajectory(state.trajectory, toolEvent),
-        liveActions: state.liveActions + 1,
         reasoningBreak: state.reasoning.length > 0,
       };
     }
@@ -1721,6 +1806,9 @@ function applyFrame(
       const ok = data["ok"] === true;
       const existing = state.activity.find((item) => item.id === id);
       const exitCode = num(data["exit_code"]);
+      const place = readPlace(data["place"]);
+      const added = num(data["added"]);
+      const removed = num(data["removed"]);
       const error = str(data["error"]).trim();
       const timedOut = !ok && (/^timed out\b/i.test(meta) || /^timed out\b/i.test(error));
       // A code-running or written-file run the user (or auto-approve) refused.
@@ -1739,6 +1827,11 @@ function applyFrame(
         ...(existing?.target !== undefined ? { target: existing.target } : {}),
         ...(existing?.path !== undefined ? { path: existing.path } : {}),
         ...(exitCode !== null && !timedOut ? { exitCode: Math.trunc(exitCode) } : {}),
+        // The finished row keeps what the started one said about the call.
+        ...(existing?.description !== undefined ? { description: existing.description } : {}),
+        ...(existing?.cwd !== undefined ? { cwd: existing.cwd } : {}),
+        ...(place !== null ? { place } : {}),
+        ...(added !== null && removed !== null ? { added, removed } : {}),
       };
       const existingEvent = state.trajectory.find((event) => event.id === `live-tool-${id}`);
       const start = existingEvent !== undefined ? startTimeMs(existingEvent) : null;
@@ -1758,13 +1851,13 @@ function applyFrame(
         result: ok ? "ok" : "error",
         ...(exitCode !== null ? { exit_code: Math.trunc(exitCode) } : {}),
       };
-      // 0.7.1: the call was counted at tool_started; finishing it is not a
-      // second action (the header counted 5 actions for 3 calls).
+      const result = planResult(meta);
       return {
         ...state,
+        // Answered in another tab, or before this page came to the turn.
+        ...(activity.tool === SHOW_PLAN_TOOL ? { shownPlans: answeredPlan(state.shownPlans, null, result.answer, result.text) } : {}),
         activity: upsertActivity(state.activity, activity),
         trajectory: upsertTrajectory(state.trajectory, toolEvent),
-        liveActions: existing === undefined ? state.liveActions + 1 : state.liveActions,
       };
     }
     case "tool_rejected": {
@@ -1815,7 +1908,6 @@ function applyFrame(
         ...flushed,
         activity: upsertActivity(state.activity, activity),
         trajectory: upsertTrajectory(state.trajectory, toolEvent),
-        liveActions: existing === undefined ? state.liveActions + 1 : state.liveActions,
       };
     }
     case "plan_shown": {
@@ -2022,7 +2114,11 @@ function applyFrame(
     }
     case "notice": {
       const notice = readNotice(data);
-      return notice === null ? state : withNotice(state, notice);
+      if (notice === null) {
+        return state;
+      }
+      // What was kept is a row of its own with its buttons, so no line repeats it.
+      return notice.kept !== undefined ? { ...state, kept: notice.kept } : withNotice(state, notice);
     }
     case "turn_ended": {
       const end = readTurnEnd(data);
@@ -2033,6 +2129,8 @@ function applyFrame(
         ...(end.durationMs !== null ? { durationMs: end.durationMs } : {}),
         ...(end.promptTokens !== null ? { promptTokens: end.promptTokens } : {}),
         ...(end.completionTokens !== null ? { completionTokens: end.completionTokens } : {}),
+        ...(end.start !== null ? { start: end.start } : {}),
+        ...(end.useModel !== null ? { useModel: end.useModel } : {}),
       };
       const activity = state.activity.map((item) =>
         item.status === "running"
@@ -2051,33 +2149,31 @@ function applyFrame(
           end.reason.length > 0 ? end.reason : null,
           iso(now),
         ),
-        duration_ms: start === null ? 0 : Math.max(0, now - start),
+        duration_ms: end.durationMs ?? (start === null ? 0 : Math.max(0, now - start - waitedUntil(state, now))),
         result: end.reason.length > 0 ? `${end.status}: ${end.reason}` : end.status,
       };
-      return withNotice(
-        {
-          ...state,
-          turn: null,
-          stopping: false,
-          reconnecting: false,
-          busyLabel: null,
-          question: null,
-          modelState: null,
-          // 0.7.1 A3: the finished turn's rows keep their command output until
-          // the next turn starts, like the stored rows that replace them.
-          reattachedPendingId: null,
-          reattachLastEventId: null,
-          outcome,
-          planEnded: true,
-          fallbackSummary:
-            data !== null && data["generated"] === true && str(data["fallback_summary"]).trim().length > 0
-              ? str(data["fallback_summary"]).trim().slice(0, 8000)
-              : state.fallbackSummary,
-          activity,
-          trajectory: upsertTrajectory(finishedTrajectory, endEvent),
-        },
-        turnEndedNotice(end),
-      );
+      // The turn itself says how it ended, so there is no notice for it.
+      return {
+        ...state,
+        turn: null,
+        stopping: false,
+        reconnecting: false,
+        busyLabel: null,
+        question: null,
+        modelState: null,
+        // 0.7.1 A3: the finished turn's rows keep their command output until
+        // the next turn starts, like the stored rows that replace them.
+        reattachedPendingId: null,
+        reattachLastEventId: null,
+        outcome,
+        planEnded: true,
+        fallbackSummary:
+          data !== null && data["generated"] === true && str(data["fallback_summary"]).trim().length > 0
+            ? str(data["fallback_summary"]).trim().slice(0, 8000)
+            : state.fallbackSummary,
+        activity,
+        trajectory: upsertTrajectory(finishedTrajectory, endEvent),
+      };
     }
     case "context_reset": {
       // The end of the open question may be among the lost frames. One that

@@ -1,5 +1,5 @@
 // Typed client for docs/web-api.md (v1). Every request is same-origin and
-// carries the HttpOnly session cookie set by the first token exchange.
+// carries the key of this page (key.ts).
 
 import type {
   ActiveTurn,
@@ -27,7 +27,13 @@ import type {
 import { createDeduper, decideActiveReconnect, decideReconnect, isTerminalType, reconnectDelayMs } from "./stream";
 import type { ActiveProbe, StreamEnd } from "./stream";
 import { logUnknownFrameType, readActiveTurn } from "./live";
+import { apiFetch } from "./key";
 import { mentionsURL } from "./mention";
+import type { Picture } from "./pictures";
+import { readUndoAnswer } from "./undo";
+import type { UndoAnswer, UndoRequest } from "./undo";
+import { readUsage } from "./usage";
+import type { UsageAnswer, UsageRange } from "./usage";
 import { agentMessageURL, agentRenameURL, agentResumeURL, agentStopURL } from "./agents";
 
 export class ApiError extends Error {
@@ -158,6 +164,17 @@ export interface WebClient {
   /** v0.8 R2: regenerate contract. */
   regenerateInfo?(sessionId: string): Promise<unknown>;
   regenerate?(sessionId: string, request: RegenerateRequest): Promise<TurnCreated>;
+  /** Takes the file changes of a turn back; the answer names what changed since. */
+  undoTurn?(sessionId: string, request?: UndoRequest): Promise<UndoAnswer>;
+  /** Opens the question about the work of the last "Keep nothing" again, as a turn. */
+  bringBack?(sessionId: string): Promise<TurnCreated>;
+  /** The apps that Konsolai runs for the user. */
+  apps?(): Promise<unknown>;
+  /** Stops an app, or forgets one that ended. */
+  stopApp?(id: string): Promise<void>;
+  appOutput?(id: string): Promise<unknown>;
+  /** Asks to start the app that the last turn built, as a turn; with again, the app with that id that ended. */
+  startApp?(sessionId: string, again?: string): Promise<TurnCreated>;
   /** v0.8 R3: partial session update (title and/or approval mode). */
   patchSession?(id: string, patch: SessionPatch): Promise<unknown>;
   /** v0.8 R5: workspace picker routes. */
@@ -190,6 +207,8 @@ export interface WebClient {
   deleteModel?(name: string): Promise<void>;
   probeModel?(name: string): Promise<unknown>;
   getAbout?(): Promise<unknown>;
+  /** The Consumption page: one row for each day, session and model. */
+  getUsage?(days: UsageRange, tz: string): Promise<UsageAnswer>;
   fsList?(query?: FsListQuery): Promise<unknown>;
   fsMkdir?(request: FsMkdirRequest): Promise<unknown>;
   /** Optional WEB-18 history API. */
@@ -201,7 +220,7 @@ export interface WebClient {
   /** R2: an optional older-messages page (before=next_cursor). */
   session(id: string, query?: SessionQuery): Promise<SessionDetail>;
   trajectory(id: string): Promise<TrajectoryResponse>;
-  createTurn(request: TurnRequest): Promise<TurnCreated>;
+  createTurn(request: TurnRequest, pictures?: readonly Picture[]): Promise<TurnCreated>;
   cancelTurn(turnId: string): Promise<void>;
   /** v0.8: stop one read-only scout of a running turn. */
   cancelAgent?(turnId: string, agentId: string): Promise<void>;
@@ -227,6 +246,7 @@ function isErrorCode(value: unknown): value is ApiErrorCode {
     value === "not_found" ||
     value === "bad_request" ||
     value === "conflict" ||
+    value === "no_vision" ||
     value === "internal"
   );
 }
@@ -256,6 +276,7 @@ async function errorFrom(response: Response, method = "", path = ""): Promise<Ap
 
 export const STREAM_EVENT_TYPES: readonly StreamEventType[] = [
   "turn_started",
+  "turn_flow",
   "busy",
   "text_delta",
   "answer_ended",
@@ -413,8 +434,7 @@ export class ApiClient implements WebClient {
   }
 
   async activeTurn(): Promise<ActiveTurn | null> {
-    const response = await fetch("/api/turns/active", {
-      credentials: "same-origin",
+    const response = await apiFetch("/api/turns/active", {
       headers: { Accept: "application/json" },
     });
     if (response.status === 204) {
@@ -436,7 +456,7 @@ export class ApiClient implements WebClient {
     // F5: an idle server answers 204 with an empty body; the page treats that
     // as the documented idle list instead of throwing on empty JSON.
     const path = "/api/turns/active";
-    const response = await fetch(path, { credentials: "same-origin", headers: { Accept: "application/json" } });
+    const response = await apiFetch(path, { headers: { Accept: "application/json" } });
     if (!response.ok) {
       throw await errorFrom(response, "GET", path);
     }
@@ -466,8 +486,47 @@ export class ApiClient implements WebClient {
       body: JSON.stringify({
         undo_files: request.undo_files === true,
         ...(request.model !== undefined && request.model !== "" ? { model: request.model } : {}),
+        ...(request.sub_agents !== undefined ? { sub_agents: request.sub_agents } : {}),
       }),
     });
+  }
+
+  async bringBack(sessionId: string): Promise<TurnCreated> {
+    return this.request<TurnCreated>(`/api/sessions/${encodeURIComponent(sessionId)}/bring-back`, { method: "POST" });
+  }
+
+  async apps(): Promise<unknown> {
+    return this.request<unknown>("/api/apps");
+  }
+
+  async stopApp(id: string): Promise<void> {
+    await this.requestEmpty(`/api/apps/${encodeURIComponent(id)}/stop`, { method: "POST" });
+  }
+
+  async appOutput(id: string): Promise<unknown> {
+    return this.request<unknown>(`/api/apps/${encodeURIComponent(id)}/output`);
+  }
+
+  async startApp(sessionId: string, again?: string): Promise<TurnCreated> {
+    const query = again === undefined ? "" : `?again=${encodeURIComponent(again)}`;
+    return this.request<TurnCreated>(`/api/sessions/${encodeURIComponent(sessionId)}/start-app${query}`, { method: "POST" });
+  }
+
+  async undoTurn(sessionId: string, request: UndoRequest = {}): Promise<UndoAnswer> {
+    const path = `/api/sessions/${encodeURIComponent(sessionId)}/undo`;
+    const answer = readUndoAnswer(
+      await this.request<unknown>(path, {
+        method: "POST",
+        body: JSON.stringify({
+          ...(request.seq !== undefined ? { seq: request.seq } : {}),
+          ...(request.restore_changed !== undefined ? { restore_changed: request.restore_changed } : {}),
+        }),
+      }),
+    );
+    if (answer === null) {
+      throw new ApiError("internal", "the server sent an unknown answer", 0, "POST", path);
+    }
+    return answer;
   }
 
   async patchSession(id: string, patch: SessionPatch): Promise<unknown> {
@@ -658,6 +717,11 @@ export class ApiClient implements WebClient {
     return this.request<unknown>("/api/about");
   }
 
+  async getUsage(days: UsageRange, tz: string): Promise<UsageAnswer> {
+    const params = new URLSearchParams({ days: String(days), tz });
+    return readUsage(await this.request<unknown>(`/api/usage?${params.toString()}`));
+  }
+
   async cancelActiveTurn(): Promise<void> {
     await this.requestEmpty("/api/turns/active/cancel", { method: "POST" });
   }
@@ -727,11 +791,17 @@ export class ApiClient implements WebClient {
     return this.request<TrajectoryResponse>(`/api/sessions/${encodeURIComponent(id)}/trajectory`);
   }
 
-  async createTurn(request: TurnRequest): Promise<TurnCreated> {
-    return this.request<TurnCreated>("/api/turns", {
-      method: "POST",
-      body: JSON.stringify(request),
-    });
+  async createTurn(request: TurnRequest, pictures: readonly Picture[] = []): Promise<TurnCreated> {
+    const json = JSON.stringify(request);
+    if (pictures.length === 0) {
+      return this.request<TurnCreated>("/api/turns", { method: "POST", body: json });
+    }
+    const form = new FormData();
+    form.append("request", json);
+    for (const picture of pictures) {
+      form.append("picture", picture.blob, picture.name);
+    }
+    return this.request<TurnCreated>("/api/turns", { method: "POST", body: form });
   }
 
   async cancelTurn(turnId: string): Promise<void> {
@@ -803,8 +873,7 @@ export class ApiClient implements WebClient {
           if (lastEventId.length > 0) {
             headers["Last-Event-ID"] = lastEventId;
           }
-          const response = await fetch(url.toString(), {
-            credentials: "same-origin",
+          const response = await apiFetch(url.pathname + url.search, {
             headers,
             signal: controller.signal,
           });
@@ -816,7 +885,7 @@ export class ApiClient implements WebClient {
           }
           if (!response.ok) {
             const error = await errorFrom(response, "GET", url.pathname + url.search);
-            // A missing adapter (404/501) and a refused cookie (401/403) do
+            // A missing adapter (404/501) and a refused key (401/403) do
             // not heal by reconnecting; tell the UI and stop.
             if (error.status === 401 || error.status === 403 || error.status === 404 || error.status === 501) {
               handlers.onError(error);
@@ -912,13 +981,13 @@ export class ApiClient implements WebClient {
   private async send(path: string, init?: RequestInit): Promise<Response> {
     const method = init?.method ?? "GET";
     const headers: Record<string, string> = { Accept: "application/json" };
-    if (init?.body !== undefined) {
+    // The browser writes the type of a form itself, with its boundary.
+    if (init?.body !== undefined && !(init.body instanceof FormData)) {
       headers["Content-Type"] = "application/json";
     }
     let response: Response;
     try {
-      response = await fetch(path, {
-        credentials: "same-origin",
+      response = await apiFetch(path, {
         ...init,
         headers: { ...headers, ...init?.headers },
       });

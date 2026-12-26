@@ -11,12 +11,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
+	"github.com/SniksaX/Konsolai/internal/apps"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/configsvc"
 	"github.com/SniksaX/Konsolai/internal/corestate"
 	"github.com/SniksaX/Konsolai/internal/embed"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/intent"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/rag"
@@ -54,11 +56,27 @@ func ParseThinkMode(s string) (ThinkMode, bool) {
 
 type Runner struct {
 	lastReason string
-	Profile    config.Profile
+	// lastOutcome is Result.Outcome of the running turn.
+	lastOutcome string
+	// lastStart is Result.Start of the running turn.
+	lastStart *tools.StartCommand
+	// useModel is Result.UseModel of the running turn.
+	useModel *UseModel
+	Profile  config.Profile
 	// Config is the process config service. When set, every turn starts from
 	// its immutable Snapshot(), so a file change during a turn cannot alter the
 	// profile that turn is using.
-	Config           *configsvc.Service
+	Config *configsvc.Service
+	// ProfileSet says that the entry took Profile from Config for this turn and
+	// built the clients from it, so the turn keeps it.
+	ProfileSet bool
+	// MainAnswers lets only the main model write answers. The fast one still
+	// decides how to handle a message. The page sets it: its message box names
+	// the model that answers.
+	MainAnswers bool
+	// AskRemote asks before something of a session that runs on this machine
+	// goes to a remote model. Nil uses the question about the host.
+	AskRemote        func(ctx context.Context, q interaction.Question) (interaction.Answer, error)
 	Client           *llm.Client
 	FastClient       *llm.Client
 	ThinkMode        ThinkMode
@@ -85,6 +103,11 @@ type Runner struct {
 	// confirmation prompt. privacy.allow_remote, the role rules, the token cap
 	// and an earlier explicit answer still win, and a TTY still asks.
 	AllowRemote bool
+	// AlsoAsks is an interactor beside the confirmer whose questions belong to a
+	// turn too, or nil.
+	AlsoAsks interaction.Watched
+	// asked stores the questions of the running turn.
+	asked *questionLog
 	// Runtime is the core state this runner shares with its clients and the
 	// MCP runtime. The entry creates one per process and passes it down; nil
 	// keeps the historical package-level behaviour for tests that do not wire it.
@@ -95,6 +118,8 @@ type Runner struct {
 	// scoutBoard is the current turn's non-blocking agent task board (group
 	// 4); nil while agents are disabled.
 	scoutBoard *scout.Board
+	// agentsActive says that the running turn has scouts, or can get them.
+	agentsActive bool
 	// Tools overrides the tool registry for an embedder or a test. Nil builds
 	// the default registry from the profile, so production behavior is
 	// unchanged.
@@ -102,6 +127,9 @@ type Runner struct {
 	// Sandbox runs the model's shell commands. The entry creates one per
 	// process. Nil runs them on the host, as tests of the host path need it.
 	Sandbox sandbox.Engine
+	// Apps keeps the apps of this process. The entry creates and closes it. nil
+	// offers no start_app, as in a one-shot run.
+	Apps *apps.Manager
 	// ToolBusy and ToolQuiet are the frontend's tool progress hooks. Nil
 	// draws nothing, so the core never imports the terminal adapter.
 	ToolBusy  tools.Busy
@@ -122,13 +150,23 @@ type Runner struct {
 	lastPromise   bool
 	lastEscalate  intent.Intent
 	answerCut     bool
-	escalated     bool
-	RebindNext    bool
-	remoteYes     bool
-	statMu        sync.Mutex
-	statOn        bool
-	statIntent    string
-	statSession   string
+	// lastChat is the last session that was a chat.
+	lastChat string
+	// stoppedPlan holds the arguments of the plan at which the user stopped the
+	// last turn, and stoppedRequest what he had asked for.
+	stoppedPlan    string
+	stoppedRequest string
+	escalated      bool
+	RebindNext     bool
+	remoteYes      bool
+	// session is the running turn's session as far as the remote gate knows it.
+	session remoteSession
+	// ranLocal says that a turn without a stored session ran on a local model.
+	ranLocal    bool
+	statMu      sync.Mutex
+	statOn      bool
+	statIntent  string
+	statSession string
 	// trace is the deeper-trajectory recorder of the running turn (F9). Nil
 	// records nothing; it is created after the session id is known. It is
 	// read from the store hooks and client callbacks, hence atomic.
@@ -164,6 +202,9 @@ type Request struct {
 	// Effort is this turn's effort preset (v0.9.0): low, medium or max.
 	// Empty uses the session's (/set effort), else medium.
 	Effort string
+	// SubAgents is this turn's agents.mode: auto, on or off. Empty uses the
+	// config.
+	SubAgents string
 	// RouterEffort overrides the router's reasoning effort (none, low or
 	// high) for this turn; /explain asks for high.
 	RouterEffort string
@@ -200,6 +241,30 @@ type Request struct {
 	ReuseUserMessage bool
 	KeepOpen         bool
 	Cwd              string
+	// Kind is store.KindCode or store.KindChat. Empty is what the session is,
+	// and code without one. A chat never uses Cwd.
+	Kind string
+	// AfterStop lets a try-first turn go on after a stop by the user: it still
+	// asks about the work so far. It returns a new context for the rest of the
+	// turn, or false when nobody can or should be asked, as at the end of the
+	// process. atQuestion says that the question about all changes was open. nil
+	// ends a stopped turn at once. With it, work that the user does not keep can
+	// come back, see HasHeld.
+	AfterStop func(atQuestion bool) (context.Context, bool)
+	// BringBack opens the question about such work of the session again. The
+	// request has no text, and the model is not called for it.
+	BringBack bool
+	// StartApp asks about the start command of the session's last turn and starts
+	// the app. The request has no text, and the model is not called for it.
+	StartApp bool
+	// StartAgain is with StartApp the id of an app that ended: that one is asked
+	// about instead.
+	StartAgain string
+	// Pictures belong to the message. With ReuseUserMessage they may come
+	// without their bytes.
+	Pictures []llm.Picture
+	held     *heldTurn
+	plan     planBefore
 }
 
 type Result struct {
@@ -208,7 +273,15 @@ type Result struct {
 	ExitCode  int
 	// Reason is the specific, sanitized turn-end reason (checks failed, step
 	// limit, model stopped without finishing); empty for a clean turn.
-	Reason       string
+	Reason string
+	// Outcome says what became of the changes of a try-first turn: kept,
+	// dropped, stopped or no changes.
+	Outcome string
+	// Start is how the user can start the app of this turn, or nil.
+	Start *tools.StartCommand
+	// UseModel is set when the turn failed because the saved model id is not on
+	// the server and one other is.
+	UseModel     *UseModel
 	Answer       string
 	PromptTokens int
 	Window       int
@@ -260,17 +333,20 @@ func (r *Runner) client() *llm.Client {
 		r.Client = c
 	}
 	r.Client.SetRuntime(r.Runtime)
-	// The endpoint limiter and shared transport run only while agents are
-	// enabled (decision Q5); 0 keeps the v0.7.5 request path.
+	// The endpoint limiter and shared transport run only while the turn has
+	// agents (decision Q5); 0 keeps the v0.7.5 request path.
 	r.Client.SetConcurrency(r.agentsConcurrency())
 	r.Client.SetMaxParallel(r.endpointParallel())
 	r.Client.SetStickySlots(r.Profile.StickySlotsMode())
-	applyRemotePolicyConsent(r.Client, r.Profile, "main", r.Profile.Roles.Main, r.remoteYes, r.AllowRemote, r.Runtime)
+	r.applyRemote(r.Client, "main", r.Profile.Roles.Main)
 	r.attachStats(r.Client)
 	return r.Client
 }
 
 func (r *Runner) fastClient() *llm.Client {
+	if r.declinedFast() {
+		return nil
+	}
 	if r.FastClient != nil {
 		r.attachStats(r.FastClient)
 		return r.FastClient
@@ -293,14 +369,16 @@ func (r *Runner) fastClient() *llm.Client {
 	r.setRateLimitNotice(c)
 	r.FastClient = c
 	c.SetRuntime(r.Runtime)
-	applyRemotePolicyConsent(c, r.Profile, "fast", r.Profile.Roles.Fast, r.remoteYes, r.AllowRemote, r.Runtime)
+	r.applyRemote(c, "fast", r.Profile.Roles.Fast)
 	r.attachStats(c)
 	return c
 }
 
-// setReasoningHeadroom gives a client the reasoning budget of one model.
-func setReasoningHeadroom(c *llm.Client, prof config.Profile, name string) {
+// setLiveOptions gives a client the options of one model that /set can change
+// between turns.
+func setLiveOptions(c *llm.Client, prof config.Profile, name string) {
 	c.SetReasoningHeadroom(prof.ThinkingMaxTokens(), prof.ReasoningHeadroomFor(name) > 0)
+	c.SetVision(prof.ReadsPictures(name))
 }
 
 // applyModelOptions copies one model's auth and request quirks onto a client.
@@ -308,7 +386,7 @@ func applyModelOptions(c *llm.Client, prof config.Profile, name string) {
 	if c == nil {
 		return
 	}
-	setReasoningHeadroom(c, prof, name)
+	setLiveOptions(c, prof, name)
 	m, ok := prof.Models[name]
 	if !ok {
 		return
@@ -356,7 +434,8 @@ func (r *Runner) confirm(ctx context.Context, yes bool) (agent.Confirmer, func()
 		case <-stop:
 		}
 	}()
-	return conf, func() { close(stop); closeConf() }, nil
+	unwatch := r.watchQuestions(ctx, conf)
+	return conf, func() { close(stop); unwatch(); closeConf() }, nil
 }
 
 var thinkPrefixes = []string{"think hard", "réfléchis bien"}
@@ -564,7 +643,12 @@ func (r *Runner) turnPricing(mainServed bool) agent.Pricing {
 	if !ok || !m.Remote() {
 		return agent.Pricing{}
 	}
-	return agent.Pricing{Remote: true, PriceIn: m.PriceIn, PriceOut: m.PriceOut}
+	return ModelPricing(m)
+}
+
+// ModelPricing is the location and the prices of one configured model.
+func ModelPricing(m config.Model) event.Pricing {
+	return event.Pricing{Remote: m.Remote(), PriceIn: m.PriceIn, PriceOut: m.PriceOut, PriceCached: m.PriceCached}
 }
 
 // modelFacts describes the configured models and the role answering this call.

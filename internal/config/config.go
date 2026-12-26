@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/SniksaX/Konsolai/internal/limits"
 )
 
 var (
@@ -70,9 +72,12 @@ type Model struct {
 	SendTemperature *bool   `yaml:"send_temperature"`
 	PriceIn         float64 `yaml:"price_in"`
 	PriceOut        float64 `yaml:"price_out"`
-	ThinkingKwargs  bool    `yaml:"thinking_kwargs"`
-	Context         int     `yaml:"context"`
-	Notes           string  `yaml:"notes"`
+	// PriceCached is nil when it is not set: cached input tokens then cost
+	// PriceIn. 0 means they are free.
+	PriceCached    *float64 `yaml:"price_cached"`
+	ThinkingKwargs bool     `yaml:"thinking_kwargs"`
+	Context        int      `yaml:"context"`
+	Notes          string   `yaml:"notes"`
 	// MaxConcurrent caps concurrent requests to this endpoint while agents
 	// are enabled; 0 uses the host default (3 local, 20 public).
 	MaxConcurrent int `yaml:"max_concurrent"`
@@ -85,6 +90,9 @@ type Model struct {
 	// ReasoningEffort is the OpenAI reasoning_effort value: default, none,
 	// minimal, low, medium or high. Empty/default omits the field.
 	ReasoningEffort string `yaml:"reasoning_effort"`
+	// Vision says whether the model can read pictures. nil is not set, see
+	// Config.ReadsPictures.
+	Vision *bool `yaml:"vision"`
 }
 
 // Roles selects named models and optional embed/rerank URLs.
@@ -161,15 +169,25 @@ type Agent struct {
 	ThinkAct         string        `yaml:"think_act"`
 	Approve          string        `yaml:"approve"`
 	Flow             string        `yaml:"flow"`
+	flowSet          bool          // Flow is from the user, not the default
 	Plan             PlanGate      `yaml:"plan"`
 	IdenticalRejects int           `yaml:"identical_rejects"`
 }
 
 // TryFirst reports whether an act or build turn may work in the sandbox before
-// the user agrees. Anything but try_first asks for a plan first.
+// the user agrees. Anything but auto and try_first asks for a plan first.
 func (c Config) TryFirst() bool {
-	return strings.EqualFold(strings.TrimSpace(c.Agent.Flow), "try_first")
+	return c.Auto() || strings.EqualFold(strings.TrimSpace(c.Agent.Flow), "try_first")
 }
+
+// Auto reports the flow that tries first and may show the user a plan before
+// the first change.
+func (c Config) Auto() bool {
+	return strings.EqualFold(strings.TrimSpace(c.Agent.Flow), "auto")
+}
+
+// FlowSet reports whether the user chose the flow. Otherwise it is the default.
+func (c Config) FlowSet() bool { return c.Agent.flowSet }
 
 // PlanGate says when a turn must propose a plan before it writes.
 type PlanGate struct {
@@ -282,6 +300,14 @@ type Safety struct {
 	ExtraCommandDeny    []string `yaml:"extra_command_deny"`
 	ExtraSensitivePaths []string `yaml:"extra_sensitive_paths"`
 	Sandbox             string   `yaml:"sandbox"`
+	MemoryLimit         string   `yaml:"memory_limit"`
+}
+
+// MemoryLimit is the most memory for all commands and apps together, in bytes.
+// 0 is automatic.
+func (c Config) MemoryLimit() int64 {
+	n, _ := limits.ParseSize(c.Safety.MemoryLimit)
+	return n
 }
 
 // SandboxOff reports whether the user turned the shell sandbox off. Anything
@@ -302,8 +328,10 @@ type Tools struct {
 }
 
 type ToolWeb struct {
-	Enabled bool `yaml:"enabled"`
-	Results int  `yaml:"results"`
+	Enabled    bool   `yaml:"enabled"`
+	Results    int    `yaml:"results"`
+	Search     string `yaml:"search"`
+	SearxngURL string `yaml:"searxng_url"`
 }
 
 type ToolShell struct {
@@ -328,6 +356,7 @@ type Stats struct {
 func Builtin() Config {
 	c := Config{Name: builtinProfile}
 	ApplyKeyDefaults(&c)
+	c.Agent.flowSet, c.Agents.modeSet = false, false
 	c.Models = map[string]Model{
 		"default": {
 			Endpoint: "http://localhost:8000/v1",
@@ -558,6 +587,21 @@ func (c Config) WebOn() bool {
 		return true
 	}
 	return c.Tools.Shell.DefaultTimeoutSec == 0 && c.Tools.Web.Results == 0
+}
+
+// The values of tools.web.search.
+const (
+	SearchExa     = "exa"
+	SearchSearxng = "searxng"
+	SearchOff     = "off"
+)
+
+// WebSearch is who searches the web. An unset value means exa.
+func (c Config) WebSearch() string {
+	if s := strings.ToLower(strings.TrimSpace(c.Tools.Web.Search)); s != "" {
+		return s
+	}
+	return SearchExa
 }
 
 // ActThinking is the act-intent thinking policy.

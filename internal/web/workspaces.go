@@ -6,12 +6,15 @@ import (
 	"path/filepath"
 	"sort"
 	"time"
+
+	"github.com/SniksaX/Konsolai/internal/store"
 )
 
 // The R5 workspace list: GET /api/workspaces groups the recent sessions of the
 // configured profile by their working directory, newest first, and always
 // includes the server's own cwd so the page can offer "this folder" even before
-// a session exists. It is read-only and needs no turn.
+// a session exists. The chats are in no folder, so they have a list of their
+// own. It is read-only and needs no turn.
 const workspaceSessionCap = 100
 
 // workspaceJSON is one workspace row. Sessions use the same shape as the
@@ -61,7 +64,7 @@ func (s *Server) workspacesHTTP(w http.ResponseWriter, r *http.Request) {
 	order := make([]string, 0, 8)
 
 	if s.opts.Sessions != nil {
-		rows, err := s.opts.Sessions.NumberedSessions(r.Context(), s.opts.Profile, nil, current, workspaceSessionCap, false)
+		rows, err := s.opts.Sessions.SessionsOfKind(r.Context(), s.opts.Profile, store.KindCode, current, workspaceSessionCap)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "internal", "could not list sessions")
 			return
@@ -78,7 +81,7 @@ func (s *Server) workspacesHTTP(w http.ResponseWriter, r *http.Request) {
 				group.last = row.LastActivity
 			}
 			group.sessions = append(group.sessions, sessionRow{
-				ID: row.ID, Title: row.Title, Status: row.Status,
+				ID: row.ID, Kind: row.Kind, Title: row.Title, Status: row.Status,
 				AgeMS:        time.Since(row.LastActivity).Milliseconds(),
 				UpdatedAt:    row.LastActivity.UTC().Format(time.RFC3339),
 				ApprovalMode: row.ApprovalMode,
@@ -124,7 +127,12 @@ func (s *Server) workspacesHTTP(w http.ResponseWriter, r *http.Request) {
 	for i := range out {
 		workspaces[i] = out[i].workspaceJSON
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"current": current, "workspaces": workspaces})
+	chats, err := s.chatRows(r)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "could not list sessions")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"current": current, "workspaces": workspaces, "chats": chats})
 }
 
 // workspaceCurrent is the server's own working directory, cleaned. A server

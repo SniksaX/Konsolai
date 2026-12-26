@@ -30,7 +30,7 @@ func (i *Interactor) askReview(ctx context.Context, q interaction.Question, out 
 			late++ // this Ctrl+C was meant for the check
 		}
 	}
-	if Look() && q.Review != nil {
+	if Look() && (q.Review != nil || q.Plan != nil) {
 		retry := func(err error) bool { // the same rule as in read
 			if ctx.Err() != nil || !lineCancelled(err) || !checkJustEnded() || late == maxLate {
 				return false
@@ -48,7 +48,7 @@ func (i *Interactor) askReview(ctx context.Context, q interaction.Question, out 
 	}
 	fmt.Fprint(out, "? "+q.Title+"\n")
 	var options, keys []string
-	for _, o := range []struct {
+	texts := []struct {
 		choice interaction.Choice
 		text   string
 	}{
@@ -56,7 +56,15 @@ func (i *Interactor) askReview(ctx context.Context, q interaction.Question, out 
 		{interaction.ChoiceChange, "[c] change something"},
 		{interaction.ChoiceContinue, "[g] go on"},
 		{interaction.ChoiceReject, "[n] keep nothing"},
-	} {
+	}
+	if q.Review != nil && q.Review.ByUser {
+		texts[0].text = "[y] keep anyway"
+		texts[0], texts[1], texts[2] = texts[2], texts[0], texts[1]
+	}
+	if q.Kind == interaction.ShowPlan {
+		texts[0].text, texts[3].text = "[y] build it", "[q] stop"
+	}
+	for _, o := range texts {
 		if q.ChoiceAllowed(o.choice) {
 			options, keys = append(options, o.text), append(keys, o.text[1:2])
 		}
@@ -69,18 +77,8 @@ func (i *Interactor) askReview(ctx context.Context, q interaction.Question, out 
 		if err != nil {
 			return interaction.Answer{}, err
 		}
-		choice := interaction.Choice("")
-		switch strings.ToLower(strings.TrimSpace(line)) {
-		case "y", "yes":
-			choice = interaction.ChoiceApprove
-		case "c", "change":
-			choice = interaction.ChoiceChange
-		case "g", "go", "go on", "continue":
-			choice = interaction.ChoiceContinue
-		case "n", "no":
-			choice = interaction.ChoiceReject
-		}
-		if choice == "" || !q.ChoiceAllowed(choice) {
+		choice := reviewChoice(q, line)
+		if choice == "" {
 			continue
 		}
 		if choice != interaction.ChoiceChange {
@@ -100,6 +98,25 @@ func (i *Interactor) askReview(ctx context.Context, q interaction.Question, out 
 			return interaction.Answer{Choice: choice, Text: text}, nil
 		}
 	}
+}
+
+// reviewChoice reads the answer to a question without groups, or gives "".
+func reviewChoice(q interaction.Question, text string) (c interaction.Choice) {
+	plan := q.Kind == interaction.ShowPlan
+	switch text = strings.ToLower(strings.TrimSpace(text)); {
+	case text == "y", text == "yes":
+		c = interaction.ChoiceApprove
+	case text == "c", text == "change":
+		c = interaction.ChoiceChange
+	case text == "g", text == "go", text == "go on", text == "continue":
+		c = interaction.ChoiceContinue
+	case !plan && (text == "n" || text == "no"), plan && (text == "q" || text == "stop"):
+		c = interaction.ChoiceReject
+	}
+	if !q.ChoiceAllowed(c) {
+		return ""
+	}
+	return c
 }
 
 // maxLate bounds how many late Ctrl+C one question ignores.

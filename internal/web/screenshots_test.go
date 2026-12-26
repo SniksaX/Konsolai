@@ -34,7 +34,6 @@ import (
 	"image/png"
 	"io"
 	"net/http"
-	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -1018,41 +1017,15 @@ func shotProfile(endpoint string) config.Profile {
 	return prof
 }
 
-// shotTokenExchange walks the real exchange: GET /?token=... sets the cookie
-// and redirects, and every later request carries it.
+// shotTokenExchange signs in a client beside the browser.
 func shotTokenExchange(t *testing.T, srv *web.Server, rawURL string) *http.Client {
 	t.Helper()
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatalf("cookie jar: %v", err)
-	}
-	browser := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}}
-	resp, err := browser.Get(rawURL + "/?token=" + url.QueryEscape(srv.Token()))
-	if err != nil {
-		t.Fatalf("token exchange: %v", err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusFound {
-		t.Fatalf("token exchange: status %d", resp.StatusCode)
-	}
-	cookies := resp.Cookies()
-	if len(cookies) != 1 || cookies[0].Name != "konsolai_web" {
-		t.Fatalf("token exchange: cookie %+v", cookies)
-	}
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		t.Fatalf("token exchange: %v", err)
-	}
-	jar.SetCookies(u, cookies)
-	return browser
+	return approvalExchange(t, srv, rawURL)
 }
 
-// pageURL is the URL a browser opens: the token exchange entry point, which
-// redirects to the app with the cookie set.
+// pageURL is the link that a browser opens. Each call gives an unused one.
 func (s *shotServer) pageURL() string {
-	return s.base + "/?token=" + url.QueryEscape(s.srv.Token())
+	return s.base + "/#token=" + s.srv.Token()
 }
 
 // postTurn POSTs one turn and returns its turn and session ids.

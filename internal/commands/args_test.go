@@ -116,6 +116,7 @@ func TestSetTreeEnumsMatchAllowed(t *testing.T) {
 		"agent.plan_think":     {"think", "plan_think"},
 		"agent.approve":        {"approve"},
 		"agent.flow":           {"flow"},
+		"agents.mode":          {"agents"},
 		"ui.appearance":        {"appearance"},
 		"ui.welcome":           {"welcome"},
 		"ui.clear_header":      {"clear"},
@@ -124,6 +125,7 @@ func TestSetTreeEnumsMatchAllowed(t *testing.T) {
 		"llm.reasoning_effort": {"reasoning"},
 		"llm.sticky_slots":     {"sticky_slots"},
 		"safety.sandbox":       {"sandbox"},
+		"tools.web.search":     {"web", "search"},
 	}
 	for _, k := range config.Keys() {
 		if len(k.Allowed) == 0 {

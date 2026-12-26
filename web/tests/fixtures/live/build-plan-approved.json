@@ -43,6 +43,17 @@
     },
     {
       "id": "4",
+      "event": "turn_flow",
+      "data": {
+        "data": {
+          "try_first": false
+        },
+        "type": "turn_flow",
+        "version": 1
+      }
+    },
+    {
+      "id": "5",
       "event": "busy",
       "data": {
         "data": {
@@ -55,7 +66,7 @@
       }
     },
     {
-      "id": "5",
+      "id": "6",
       "event": "model_status",
       "data": {
         "data": {
@@ -68,7 +79,7 @@
       }
     },
     {
-      "id": "6",
+      "id": "7",
       "event": "busy",
       "data": {
         "data": {
@@ -81,7 +92,7 @@
       }
     },
     {
-      "id": "7",
+      "id": "8",
       "event": "model_call",
       "data": {
         "data": {
@@ -97,7 +108,7 @@
           "started_at": "started-at",
           "tool_calls": [
             {
-              "arguments": "{\"commands\":[\"go build ./...\"],\"files\":[\"docs/guide.md\"],\"steps\":[\"step one\"],\"summary\":\"write the guide\"}",
+              "arguments": "{\"commands\":[\"go build ./...\"],\"files\":null,\"steps\":[\"step one\"],\"summary\":\"write the guide\"}",
               "id": "plan-1",
               "name": "propose_plan"
             }
@@ -108,7 +119,7 @@
       }
     },
     {
-      "id": "8",
+      "id": "9",
       "event": "busy",
       "data": {
         "data": {
@@ -120,7 +131,7 @@
       }
     },
     {
-      "id": "9",
+      "id": "10",
       "event": "plan_shown",
       "data": {
         "data": {
@@ -128,10 +139,7 @@
             "commands": [
               "go build ./..."
             ],
-            "files": [
-              "docs/guide.md"
-            ],
-            "preview": "1. step one\nfiles: docs/guide.md\ncommands: go build ./...",
+            "preview": "1. step one\ncommands: go build ./...",
             "steps": [
               "step one"
             ],
@@ -144,7 +152,7 @@
       }
     },
     {
-      "id": "10",
+      "id": "11",
       "event": "confirm_required",
       "data": {
         "data": {
@@ -156,7 +164,7 @@
               "quit"
             ],
             "Default": "",
-            "Detail": "1. step one\nfiles: docs/guide.md\ncommands: go build ./...",
+            "Detail": "1. step one\ncommands: go build ./...",
             "Kind": 0,
             "Title": "plan: write the guide"
           }
@@ -166,7 +174,7 @@
       }
     },
     {
-      "id": "11",
+      "id": "12",
       "event": "question",
       "data": {
         "data": {
@@ -189,7 +197,7 @@
             }
           ],
           "default": "reject",
-          "detail": "1. step one\nfiles: docs/guide.md\ncommands: go build ./...",
+          "detail": "1. step one\ncommands: go build ./...",
           "kind": "plan_approval",
           "question_id": "q1",
           "started_at": "started-at",
@@ -200,7 +208,7 @@
       }
     },
     {
-      "id": "12",
+      "id": "13",
       "event": "plan_progress",
       "data": {
         "data": {
@@ -213,11 +221,11 @@
       }
     },
     {
-      "id": "13",
+      "id": "14",
       "event": "tool_started",
       "data": {
         "data": {
-          "arguments": "{\"commands\":[\"go build ./...\"],\"files\":[\"docs/guide.md\"],\"steps\":[\"step one\"],\"summary\":\"write the guide\"}",
+          "arguments": "{\"commands\":[\"go build ./...\"],\"files\":null,\"steps\":[\"step one\"],\"summary\":\"write the guide\"}",
           "id": "plan-1",
           "mode": "plan",
           "notes": true,
@@ -232,7 +240,7 @@
       }
     },
     {
-      "id": "14",
+      "id": "15",
       "event": "tool_finished",
       "data": {
         "data": {
@@ -247,7 +255,7 @@
       }
     },
     {
-      "id": "15",
+      "id": "16",
       "event": "busy",
       "data": {
         "data": {
@@ -260,7 +268,7 @@
       }
     },
     {
-      "id": "16",
+      "id": "17",
       "event": "model_status",
       "data": {
         "data": {
@@ -273,7 +281,7 @@
       }
     },
     {
-      "id": "17",
+      "id": "18",
       "event": "busy",
       "data": {
         "data": {
@@ -286,7 +294,7 @@
       }
     },
     {
-      "id": "18",
+      "id": "19",
       "event": "model_call",
       "data": {
         "data": {
@@ -313,7 +321,7 @@
       }
     },
     {
-      "id": "19",
+      "id": "20",
       "event": "busy",
       "data": {
         "data": {
@@ -325,7 +333,7 @@
       }
     },
     {
-      "id": "20",
+      "id": "21",
       "event": "answer_ended",
       "data": {
         "data": {
@@ -337,7 +345,7 @@
       }
     },
     {
-      "id": "21",
+      "id": "22",
       "event": "turn_ended",
       "data": {
         "data": {
@@ -351,7 +359,7 @@
       }
     },
     {
-      "id": "22",
+      "id": "23",
       "event": "stream_closed",
       "data": {
         "exit_code": 0,

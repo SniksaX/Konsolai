@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/cookiejar"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 
@@ -40,44 +38,57 @@ func storeSession() store.NewSession {
 	return store.NewSession{Profile: "p", Title: "demo", CWD: "/tmp/project", Mode: "answer"}
 }
 
-// originTransport adds the loopback Origin header to every state-changing
-// request, like a same-origin browser fetch: the server requires it for CSRF.
-// GET/HEAD stay untouched so SSE and asset reads are unaffected.
+// originTransport sends what the page sends: its key with every request, and the
+// loopback Origin with one that changes something. An empty origin is not added.
 type originTransport struct {
 	base   http.RoundTripper
 	origin string
+	key    string
 }
 
 func (t originTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("Origin") == "" {
+	if t.key != "" && r.Header.Get(keyHeader) == "" {
+		r = r.Clone(r.Context())
+		r.Header.Set(keyHeader, t.key)
+	}
+	if t.origin != "" && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("Origin") == "" {
 		r = r.Clone(r.Context())
 		r.Header.Set("Origin", t.origin)
 	}
 	return t.base.RoundTrip(r)
 }
 
+// signedIn is a browser that used the link with token.
+func signedIn(t *testing.T, base, token string) *http.Client {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, base+keyPath, strings.NewReader(`{"token":"`+token+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Origin", base)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var body struct {
+		Key string `json:"key"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || resp.StatusCode != http.StatusOK || body.Key == "" || len(resp.Cookies()) != 0 {
+		t.Fatalf("sign in: %d, %v, cookies %v", resp.StatusCode, err, resp.Cookies())
+	}
+	return &http.Client{
+		Transport:     originTransport{base: http.DefaultTransport, origin: base, key: body.Key},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+// exchange signs in with the first link of a test server.
 func exchange(t *testing.T, h http.Handler) (*http.Client, string) {
 	t.Helper()
 	ts := httptest.NewServer(h)
 	t.Cleanup(ts.Close)
-	jar, _ := cookiejar.New(nil)
-	c := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := c.Get(ts.URL + "/?token=exchange-token")
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusFound {
-		t.Fatalf("exchange %d", resp.StatusCode)
-	}
-	cookies := resp.Cookies()
-	if len(cookies) != 1 || cookies[0].Name != cookieName || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteStrictMode {
-		t.Fatalf("cookie %+v", cookies)
-	}
-	u, _ := url.Parse(ts.URL)
-	jar.SetCookies(u, cookies)
-	c.Transport = originTransport{base: http.DefaultTransport, origin: u.Scheme + "://" + u.Host}
-	return c, ts.URL
+	return signedIn(t, ts.URL, "exchange-token"), ts.URL
 }
 
 func do(t *testing.T, base string, c *http.Client, method, target string, body io.Reader) *http.Response {
@@ -96,8 +107,8 @@ func do(t *testing.T, base string, c *http.Client, method, target string, body i
 func TestTokenExchangeAndHeaders(t *testing.T) {
 	srv, _ := testServer(t)
 	h := srv.Handler()
-	// Wrong and missing token.
-	for _, target := range []string{"/?token=wrong", "/api/bootstrap"} {
+	// No key, and a token in the address instead of one.
+	for _, target := range []string{"/api/bootstrap?token=" + srv.Token(), "/api/bootstrap"} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, target, nil)
 		req.Host = testHost

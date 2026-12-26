@@ -95,6 +95,8 @@ type Result struct {
 	Draft string
 	// Check is the command a finish call names as the turn's check, or "".
 	Check string
+	// Start is how a finish call says that the user can start the app, or nil.
+	Start *StartCommand
 	// ReadStart and ReadEnd are the 1-based inclusive lines a read_file
 	// actually returned. They are zero for other tools and for a read that
 	// showed no line, so a caller never treats an unshown range as read.
@@ -134,6 +136,10 @@ type Options struct {
 	ShellMaxTimeout     time.Duration
 	ShellWaitDelay      time.Duration
 	DisableWeb          bool
+	// Search is the web search of the turn, see NewSearch; nil offers none.
+	Search *Search
+	// Chat makes recall the one of a chat, see ChatRegistry.
+	Chat bool
 	// Busy draws a live spinner while one call runs; nil draws nothing.
 	Busy Busy
 	// Quiet draws a spinner only after the shell child stays silent; nil
@@ -153,6 +159,11 @@ type Options struct {
 	Scratch *Scratch
 	// Box is the turn's sandbox for run_shell; nil runs commands on the host.
 	Box *staging.Box
+	// StartApps offers start_app, and the start command in finish. The caller sets
+	// it only where a user can answer and the process stays.
+	StartApps bool
+	// SessionID names the session, for what is remembered during it.
+	SessionID string
 }
 
 const DocsSourceReject = "docs tasks may not create or modify source files; write Markdown and use export_doc for PDF/HTML"
@@ -190,6 +201,7 @@ func NewRegistry(g *safety.Guard, out io.Writer, files FileLister, cache WebCach
 	shell.quiet = o.Quiet
 	shell.scratch = o.Scratch
 	shell.box = o.Box
+	shell.session = o.SessionID
 	export := newExportDoc(g).withExtraSensitive(o.ExtraSensitive)
 	export.busy = o.Busy
 	list := []Tool{
@@ -207,13 +219,19 @@ func NewRegistry(g *safety.Guard, out io.Writer, files FileLister, cache WebCach
 		web := newWebFetch(cache, o.OnWebFetch)
 		web.busy = o.Busy
 		list = append(list, web)
+		if o.Search != nil && !o.Search.off.Load() {
+			list = append(list, &webSearchTool{search: o.Search, busy: o.Busy})
+		}
 	}
 	list = append(list,
-		newRecall(o.Recall),
+		newRecall(o.Recall, o.Chat),
 		export,
 		newOutline(g, files),
-		newFinish(),
+		&finishTool{startApps: o.StartApps},
 	)
+	if o.StartApps {
+		list = append(list, newStartApp(g, o.DocsTask, o.ExtraSensitive))
+	}
 	port := configPort{svc: o.Config}
 	for _, t := range list {
 		if c, ok := t.(interface{ setConfig(configPort) }); ok {

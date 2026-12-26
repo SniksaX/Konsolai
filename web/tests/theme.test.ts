@@ -89,6 +89,32 @@ const GLACIER: ThemeInfo = {
     danger: "#FF6B6B",
     link: "#6CB6FF",
   },
+  light: {
+    background: "#EEF6F9",
+    panel: "#DFEDF4",
+    border: "#B6D7E5",
+    foreground: "#020E14",
+    muted: "#55707D",
+    subtle: "#A9C2CD",
+    accent: "#0B78A8",
+    accent_dim: "#1B6A8F",
+    heading: "#0B3F5C",
+    meta: "#245E78",
+    banner_top: "#0A86B0",
+    banner_bottom: "#1B4FC4",
+    success: "#1E7B34",
+    warning: "#9A6700",
+    danger: "#C62828",
+    link: "#0B63CE",
+  },
+};
+
+// Shares no colour with amber. The real palettes have the same success,
+// warning, danger and link, so they cannot show a variable that stays amber.
+const OTHER: ThemeInfo = {
+  name: "other",
+  label: "Other",
+  colors: { ...GLACIER.colors, success: "#66E0B0", warning: "#F5E07A", danger: "#FF9A9A", link: "#A5C8FF" },
 };
 
 const THEMES = [AMBER, GLACIER];
@@ -155,8 +181,18 @@ test("deriveThemeVariables maps EVERY derived variable for every palette", () =>
         assert.ok(variables[name] !== undefined, `${theme.name} light=${light}: ${name} is not derived`);
       }
       assert.equal(variables["color-scheme"], light ? "light" : "dark");
-      const source = light && theme.light !== undefined ? theme.light : theme.colors;
-      assert.equal(variables["--bg"], source["background"]);
+      const source = (light ? theme.light : theme.colors) as Readonly<Record<string, string>>;
+      // The page is the darker exported surface, the panel stands out from it.
+      const [page, base, tone] = light
+        ? [source["panel"], source["background"], source["accent"]]
+        : [source["background"], source["panel"], source["muted"]];
+      const [row, card] = light ? [93, 86] : [91, 80];
+      assert.equal(variables["--bg"], page);
+      assert.equal(variables["--panel"], `color-mix(in srgb, ${base} 62%, ${page})`);
+      assert.equal(variables["--panel-2"], `color-mix(in srgb, ${base} ${row}%, ${tone})`);
+      assert.equal(variables["--panel-3"], `color-mix(in srgb, ${base} ${card}%, ${tone})`);
+      assert.equal(variables["--border-soft"], `color-mix(in srgb, ${source["foreground"]} 9%, transparent)`);
+      assert.equal(variables["--text-soft"], `color-mix(in srgb, ${source["foreground"]} 82%, ${page})`);
       assert.equal(variables["--text"], source["foreground"]);
       assert.equal(variables["--control-h"], "36px");
       assert.equal(variables["--radius-sm"], "8px");
@@ -177,16 +213,21 @@ test("a theme applies its OWN palette (nothing stays amber)", () => {
   const colourVars = DERIVED_THEME_VARS.filter(
     (name) => name.startsWith("--") && name !== "--control-h" && name !== "--radius" && name !== "--radius-sm" && name !== "--mono" && name !== "--sans",
   );
-  const same = colourVars.filter((name) => amber[name] === glacier[name]);
+  const other = deriveThemeVariables(OTHER, false);
+  const same = colourVars.filter((name) => amber[name] === other[name]);
   assert.deepEqual(same, [], "derived variables still equal amber under another palette");
 });
 
 test("light appearance uses the palette's light map and a light color-scheme", () => {
   const light = deriveThemeVariables(AMBER, true);
-  assert.equal(light["--bg"], "#F9F3ED");
+  // The darker light surface is behind the page, the lighter one is the panel.
+  assert.equal(light["--bg"], "#F4E9DE");
+  assert.equal(light["--panel"], "color-mix(in srgb, #F9F3ED 62%, #F4E9DE)");
   assert.equal(light["--text"], "#180D00");
   assert.equal(light["color-scheme"], "light");
-  // A palette with no light map falls back to its dark colours (old adapters).
+});
+
+test("a palette with no light map falls back to its dark colours (old adapters)", () => {
   const noLight = deriveThemeVariables({ name: "legacy", label: "Legacy", colors: AMBER.colors }, true);
   assert.equal(noLight["--bg"], "#1A1005");
   assert.equal(noLight["color-scheme"], "light");

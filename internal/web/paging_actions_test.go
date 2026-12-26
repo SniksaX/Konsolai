@@ -147,6 +147,13 @@ func TestActionJSONExposesBlockedDeniedTimeoutAndCommand(t *testing.T) {
 		t.Fatalf("timeout reason %q", got)
 	}
 
+	for _, meta := range []string{"stopped at 7.0 GB", "not started: too little free memory"} {
+		row := store.ActionRow{Seq: 3, Tool: "run_shell", Args: []byte(`{"cmd":"python3 a.py"}`), Kind: "mutating", Decision: "auto", IsError: true, Meta: meta}
+		if fields = actionFields(t, row, workspace); fields["reason"] != meta || fields["timeout"] == true {
+			t.Fatalf("%s: %v", meta, fields)
+		}
+	}
+
 	ok := store.ActionRow{
 		Seq: 4, Tool: "run_shell", Args: []byte(`{"cmd":"go test ./..."}`), Kind: "mutating",
 		Decision: "auto", ExitCode: fallbackInt(0),

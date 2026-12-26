@@ -19,7 +19,7 @@ import (
 )
 
 // The WEB-24 F2/F3 security pass: the workspace check and the turn workspace are
-// human-only routes behind the cookie/Host/Origin middleware, a GET changes no
+// human-only routes behind the key/Host/Origin middleware, a GET changes no
 // state, refusals carry the plain reason (never a path or internals), the exact
 // filesystem root is refused while its descendants are ordinary paths, and a
 // protected tree wins over the system rule when a path is both.

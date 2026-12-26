@@ -51,6 +51,8 @@ func keyQuestion(q interaction.Question, all bool) drawn {
 		return accessQuestion(q)
 	case len(q.Undo) > 0:
 		return undoQuestion(q)
+	case q.App != nil:
+		return appQuestion(q)
 	}
 	if p := shownPlan.Load(); p != nil && p.Summary == q.Title && p.Preview == q.Detail {
 		return planQuestion(p)
@@ -165,6 +167,10 @@ func accessQuestion(q interaction.Question) drawn {
 			notes = append(notes, "What it installs waits in the sealed copy. It is part of the question at the end.")
 			continue
 		}
+		if strings.HasPrefix(n, interaction.NoEnvFiles) {
+			notes = append(notes, n)
+			continue
+		}
 		warns = append(warns, n)
 	}
 	out.frame.blocks = append(out.frame.blocks, say(asWarn, warns...), say(asMuted, notes...))
@@ -173,7 +179,7 @@ func accessQuestion(q interaction.Question) drawn {
 }
 
 func fileRow(f interaction.ReviewFile) frow {
-	r := frow{name: f.Path, text: fileWords(f)}
+	r := frow{name: f.Path, text: fileWords(f), warn: f.Matters}
 	switch {
 	case f.Files > 0:
 		r.right = []seg{muted(count(f.Files, "file", "files"))}
@@ -197,6 +203,7 @@ var stillAsks = []struct {
 	{interaction.RunWrittenFile, "running a file that was just written"},
 	{interaction.RemoteConfirm, "a remote model"},
 	{interaction.MCPPrivate, "private MCP results"},
+	{interaction.StartApp, "starting an app"},
 	{interaction.KeepFiles, "what to keep at the end"},
 }
 
@@ -291,6 +298,51 @@ func planQuestion(p *event.Plan) drawn {
 	return out
 }
 
+// cardFrame draws the plan of an Auto turn.
+func cardFrame(q interaction.Question) drawn {
+	p := q.Plan
+	f := frame{tone: asAccent, title: q.Title, keys: []fkey{{"y", "build it", ""}, {"c", "change something", "change"}, {"q", "stop", ""}}}
+	if why := strings.TrimSuffix(p.Reason(), "."); why != "" {
+		f.counts = []seg{muted(why)}
+	}
+	f.blocks = []block{say(theme.Bold, p.Title), func(width int) (out []string) {
+		for i, s := range p.Steps {
+			first := []seg{muted(fmt.Sprintf("%d  ", i+1))}
+			if s.How != "" && 3+theme.DisplayWidth(reveal(s.What)+reveal(s.How))+2 <= width {
+				out = append(out, cutSegs(width, append(first, plain(reveal(s.What)+"  "), muted(reveal(s.How)))...))
+				continue
+			}
+			out = append(out, hang("   ", first, s.What, nil, width)...)
+			if s.How != "" {
+				out = append(out, hang("   ", []seg{plain("   ")}, s.How, asMuted, width)...)
+			}
+		}
+		return out
+	}, say(nil, p.Why), say(asMuted, p.NetworkNote())}
+	return drawn{frame: f}
+}
+
+// --- an app that keeps running ----------------------------------------------
+
+func appQuestion(q interaction.Question) drawn {
+	a := q.App
+	command := say(asAccent, a.Command)
+	if a.Folder != "." {
+		command = join(command, say(nil, "It runs in "+a.Folder+"."))
+	}
+	f := frame{tone: asWarn, title: q.Title, keys: []fkey{{"y", "start it", ""}, {"n", "do not start", ""}},
+		blocks: []block{command, say(nil, "It runs outside the sandbox, with your access to files and network, until you stop it or Konsolai ends.")}}
+	if a.Port > 0 {
+		f.counts = []seg{muted(fmt.Sprintf("port %d", a.Port))}
+	}
+	if a.Replaces != "" {
+		f.blocks = append(f.blocks, join(say(asWarn, "It stops the app that runs now:"), say(asAccent, a.Replaces)))
+	}
+	return drawn{frame: f, after: func(d Decision) []seg {
+		return verdict(d, "Start the app", "Not started", a.Command)
+	}}
+}
+
 // --- undo -------------------------------------------------------------------
 
 func undoQuestion(q interaction.Question) drawn {
@@ -324,6 +376,8 @@ func reviewFrame(q interaction.Question) drawn {
 		f.tone, f.title = asError, "Your project changed too, so nothing can be copied. Change something, or drop the changes?"
 	case !canKeep:
 		f.tone, f.title = asWarn, "No file is left to keep. Change something, or drop the changes?"
+	case r.ByUser:
+		f.tone, f.title = asWarn, "You stopped it. What about the work so far?"
 	case r.Stopped != "":
 		f.tone, f.title, last = asError, "Stopped: "+r.Stopped+". Keep the changes so far?", true
 	case failed:
@@ -332,7 +386,7 @@ func reviewFrame(q interaction.Question) drawn {
 		f.tone = asWarn
 	}
 	keep := fkey{"y", "keep all", ""}
-	if last {
+	if last || r.ByUser {
 		keep.label = "keep anyway"
 	}
 	list := []struct {
@@ -344,7 +398,10 @@ func reviewFrame(q interaction.Question) drawn {
 		{interaction.ChoiceChange, fkey{"c", "change something", "change"}},
 		{interaction.ChoiceReject, fkey{"n", "keep nothing", "nothing"}},
 	}
-	if last {
+	switch {
+	case r.ByUser:
+		list[0], list[1] = list[1], list[0]
+	case last:
 		list = append(list[1:], list[0])
 	}
 	for _, k := range list {
@@ -360,9 +417,12 @@ func reviewFrame(q interaction.Question) drawn {
 	if r.Stopped != "" && (len(r.Conflicts) > 0 || !canKeep) {
 		f.blocks = append(f.blocks, say(asError, "Stopped: "+r.Stopped+"."))
 	}
+	if r.ByUser && (len(r.Conflicts) > 0 || !canKeep) {
+		f.blocks = append(f.blocks, say(asWarn, "You stopped it."))
+	}
 	switch {
 	case r.Check != nil:
-		f.blocks = append(f.blocks, checkBlock(r.Check))
+		f.blocks = append(f.blocks, checkBlock(r.Check, r.ByUser))
 	case r.NotTested != "":
 		f.blocks = append(f.blocks, func(width int) []string {
 			return hang("  ", []seg{{"!", asWarn}, plain(" ")}, strings.TrimSpace(r.NotTested), nil, width)
@@ -409,13 +469,15 @@ func reviewCounts(r *interaction.Review) (out []seg) {
 	return out
 }
 
-// checkBlock says how the check ended, and on what it ran.
-func checkBlock(c *interaction.ReviewCheck) block {
+// checkBlock says how the check ended, and on what it ran. After a stop by the
+// user it did not run on the work.
+func checkBlock(c *interaction.ReviewCheck, byUser bool) block {
 	mark, style := seg{"!", asWarn}, (func(string) string)(nil)
-	switch c.Result {
-	case interaction.CheckOK:
+	switch {
+	case byUser && !c.Again:
+	case c.Result == interaction.CheckOK:
 		mark = seg{"✓", asSuccess}
-	case interaction.CheckFailed:
+	case c.Result == interaction.CheckFailed:
 		mark, style = seg{"✗", asError}, asError
 	}
 	name := c.Command
@@ -430,10 +492,15 @@ func checkBlock(c *interaction.ReviewCheck) block {
 	how, _, _ := strings.Cut(c.Text, " in the sandbox")
 	head, result := "", ""
 	switch {
+	case !c.Again && byUser:
+		head, result = name+" did not run on this work yet", c.Text
 	case !c.Again:
 		head, result = name+" was not run again: "+c.Why, c.Text
 	case c.Result == interaction.CheckOK, how == "FAILED":
 		head = name + " " + strings.ToLower(how) + " on exactly these files"
+		if c.FailedBefore {
+			head += "; " + interaction.CheckFailedBefore
+		}
 	default:
 		head = name + " ran on exactly these files: " + strings.TrimSuffix(how, ";")
 	}
@@ -463,7 +530,12 @@ func checkBlock(c *interaction.ReviewCheck) block {
 			below(c.Command, asAccent)
 		}
 		if result != "" {
-			below("Result: "+result, nil)
+			if byUser {
+				result = "Its last result, on earlier work: " + result
+			} else {
+				result = "Result: " + result
+			}
+			below(result, nil)
 		}
 		if c.Output != "" {
 			for _, l := range strings.Split(strings.TrimRight(c.Output, "\n"), "\n") {
@@ -483,6 +555,13 @@ func filesBlock(r *interaction.Review) block {
 	var list []frow
 	for _, f := range r.Files {
 		list = append(list, fileRow(f))
+	}
+	for _, b := range r.Built {
+		text := count(b.Files, "file", "files") + ", made by " + b.Command
+		if b.Ignored {
+			text += ", git ignores it"
+		}
+		list = append(list, frow{name: b.Folder, text: text})
 	}
 	for _, in := range r.Installs {
 		var folders []frow

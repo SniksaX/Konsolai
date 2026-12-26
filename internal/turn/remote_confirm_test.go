@@ -22,9 +22,15 @@ type remoteCounters struct {
 
 func countingModelServer(t *testing.T, c *remoteCounters) *httptest.Server {
 	t.Helper()
+	return countingServerOf(t, c, "m", 4096)
+}
+
+// countingServerOf is a countingModelServer that serves the model id with this context window.
+func countingServerOf(t *testing.T, c *remoteCounters, id string, window int) *httptest.Server {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/models") {
-			_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{"id": "m", "max_model_len": 4096}}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{"id": id, "max_model_len": window}}})
 			return
 		}
 		c.hits.Add(1)

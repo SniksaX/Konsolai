@@ -860,7 +860,7 @@ func liveScenarioLookup(t *testing.T) liveCapture {
 func liveScenarioBuildApproved(t *testing.T) liveCapture {
 	t.Helper()
 	server := startApprovalServerDecision(t, buildDecision,
-		approvalPlan("write the guide", []string{"docs/guide.md"}, []string{"go build ./..."}),
+		approvalPlan("write the guide", nil, []string{"go build ./..."}),
 		testsupport.FinishCall(),
 	)
 	turnID := server.postTurn("build the docs", "")
@@ -1060,7 +1060,7 @@ func liveScenarioLongSilence(t *testing.T) liveCapture {
 func liveScenarioReattach(t *testing.T) liveCapture {
 	t.Helper()
 	server := startApprovalServerDecision(t, buildDecision,
-		approvalPlan("write the guide", []string{"docs/guide.md"}, []string{"go build ./..."}),
+		approvalPlan("write the guide", nil, []string{"go build ./..."}),
 		testsupport.FinishCall(),
 	)
 	turnID := server.postTurn("build the docs", "")
@@ -1173,7 +1173,7 @@ func liveCheckFixtureTree(t *testing.T, fixturesDir string) {
 // live turn, which then closes normally.
 func TestLiveTurnStreamReplaysPendingQuestion(t *testing.T) {
 	server := startApprovalServerDecision(t, buildDecision,
-		approvalPlan("write the guide", []string{"docs/guide.md"}, []string{"go build ./..."}),
+		approvalPlan("write the guide", nil, []string{"go build ./..."}),
 		testsupport.FinishCall(),
 	)
 	turnID := server.postTurn("build the docs", "")

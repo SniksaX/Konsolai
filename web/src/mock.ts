@@ -68,9 +68,20 @@ function wireQuestion(): Question {
   return sample("confirm_required").question;
 }
 
+/** The chats of the dev page. A real server lists them in GET /api/workspaces too. */
+const seedChats: ProjectGroup = {
+  id: "other",
+  name: "Other",
+  sessions: [
+    { id: "chat_names", kind: "chat", title: "Names for a calendar app", status: "finished", age_ms: 60_000, updated_at: "2026-11-30T19:10:00Z" },
+    { id: "chat_loop", kind: "chat", title: "What is an event loop?", status: "finished", age_ms: 7_200_000, updated_at: "2026-11-30T17:10:00Z" },
+  ],
+};
+
 function emptyDetail(summary: SessionSummary): SessionDetail {
   return {
     id: summary.id,
+    ...(summary.kind !== undefined ? { kind: summary.kind } : {}),
     title: summary.title,
     status: summary.status,
     created_at: summary.updated_at ?? new Date().toISOString(),
@@ -82,7 +93,7 @@ function emptyDetail(summary: SessionSummary): SessionDetail {
 }
 
 export function createMockClient(): WebClient {
-  let projects: ProjectGroup[] = clone(seedSessions.projects) as ProjectGroup[];
+  let projects: ProjectGroup[] = [seedChats, ...clone(seedSessions.projects).map((project) => ({ ...project, workspace: `/work/${project.id}` }))];
   const details = new Map<string, SessionDetail>();
   const liveTrajectory = new Map<string, TrajectoryEvent[]>();
   details.set(seedSession.id, clone(seedSession));
@@ -350,6 +361,44 @@ export function createMockClient(): WebClient {
     }
   }
 
+  /** A turn of a chat: two searches and an answer. */
+  async function runChat(turnId: string, sessionId: string, text: string, model: string): Promise<void> {
+    const started = Date.now();
+    activeSessionId = sessionId;
+    appendMessage(sessionId, { role: "user", content: text, html: null, tool_calls: null, tool_call_id: null, cwd: null });
+    emit("turn_started", { session: sessionId, intent: "act", model, role: "main", remote: false });
+    const searches = ["calendar app names", "calendar app aurora look"];
+    for (const [index, query] of searches.entries()) {
+      emit("tool_started", { id: `mock_search_${index}`, tool: "web_search", summary: query, target: query } as StreamEventMap["tool_started"]);
+      await delay(700);
+      if (cancelledTurns.has(turnId)) {
+        return;
+      }
+      emit("tool_finished", { id: `mock_search_${index}`, ok: true, summary: query, meta: "5 results", duration_ns: 700_000_000 });
+    }
+    const answer = "Five short names that fit the look: Skyfold, Dayglow Grid, Northweek, Halo Month and Polar Plan.";
+    emit("text_delta", { text: answer });
+    appendMessage(sessionId, { role: "assistant", content: answer, html: `<p>${answer}</p>`, tool_calls: null, tool_call_id: null, cwd: null });
+    const detail = detailFor(sessionId);
+    const seq = detail.messages.length;
+    patchSummary(sessionId, { status: "finished" });
+    details.set(sessionId, {
+      ...detail,
+      status: "finished",
+      actions: [
+        ...detail.actions,
+        ...searches.map((query, index) => ({
+          seq: seq - 1 + (index + 1) / 10, tool: "web_search", target: query, command: query, decision: "auto", is_error: false, duration_ms: 700, output: "",
+        } as unknown as SessionDetail["actions"][number])),
+      ],
+      turns: [...(detail.turns ?? []), { user_seq: seq - 1, duration_ms: Date.now() - started } as unknown as NonNullable<SessionDetail["turns"]>[number]],
+    });
+    emit("answer_ended", { text: answer, kind: "final" });
+    emit("turn_ended", { status: "finished", exit_code: 0 });
+    emit("stream_closed", { reason: "turn_ended" });
+    activeTurn = null;
+  }
+
   function cancelTurnInternal(turnId: string): void {
     if (activeTurn === null) {
       return;
@@ -363,8 +412,24 @@ export function createMockClient(): WebClient {
     activeTurn = null;
   }
 
+  let app: Record<string, unknown> | null = {
+    id: "app_mock",
+    session_id: seedSession.id,
+    project: "/work/atlas",
+    command: "npm run dev",
+    url: "http://localhost:3000",
+    state: "running",
+    exit_code: null,
+    reason: "",
+  };
+
   return {
     bootstrap: async (): Promise<Bootstrap> => bootstrap,
+    apps: async (): Promise<unknown> => ({ apps: app === null ? [] : [app] }),
+    stopApp: async (): Promise<void> => {
+      app = null;
+    },
+    appOutput: async (): Promise<unknown> => ({ output: "ready in 300 ms\nlistening on http://localhost:3000\n", truncated: false }),
     status: async (): Promise<StatusResponse> => ({
       models: bootstrap.models.map((model) => ({
         name: model.name,
@@ -399,10 +464,17 @@ export function createMockClient(): WebClient {
         throw new ApiError(busyError.error.code, busyError.error.message, 409);
       }
       sequence += 1;
+      if (request.session_id !== undefined) {
+        activeSessionId = request.session_id;
+      } else if (request.kind === "chat") {
+        activeSessionId = `chat_mock_${sequence}`;
+        const row: SessionSummary = { id: activeSessionId, kind: "chat", title: request.text, status: "active", age_ms: 0, updated_at: new Date().toISOString() };
+        projects = projects.map((project) => (project.id === seedChats.id ? { ...project, sessions: [row, ...project.sessions] } : project));
+      }
       const turn: TurnCreated = { turn_id: `turn_mock_${sequence}`, session_id: activeSessionId };
       activeTurn = { id: turn.turn_id, sessionId: turn.session_id, cancelled: false };
       const model = request.model !== undefined && request.model.length > 0 ? request.model : bootstrap.models[0]?.model ?? "qwen3-coder-30b";
-      void runTurn(turn.turn_id, turn.session_id, request.text, model);
+      void (detailFor(turn.session_id).kind === "chat" ? runChat : runTurn)(turn.turn_id, turn.session_id, request.text, model);
       return turn;
     },
     activeTurn: async (): Promise<ActiveTurn | null> => {

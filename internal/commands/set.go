@@ -516,11 +516,20 @@ func setTimeout(env *Env, args []string, session bool) int {
 
 func setWeb(env *Env, args []string, session bool) int {
 	if len(args) == 0 {
-		fmt.Fprintf(env.out(), "web %s\nresults %d\n", onOff(env.Profile.Tools.Web.Enabled), env.Profile.Tools.Web.Results)
+		fmt.Fprintf(env.out(), "web %s\nresults %d\nsearch %s\n", onOff(env.Profile.Tools.Web.Enabled), env.Profile.Tools.Web.Results, env.Profile.WebSearch())
 		return 0
 	}
-	if args[0] == "results" {
-		return setOne(env, "tools.web.results", args[1:], session)
+	switch args[0] {
+	case "results", "search":
+		return setOne(env, "tools.web."+args[0], args[1:], session)
+	case "searxng_url":
+		return setURLRole(env, "tools.web.searxng_url", args[1:], session)
+	case "key":
+		if len(args) != 1 {
+			fmt.Fprintln(env.errw(), "usage: /set web key (the Exa key is read with hidden input)")
+			return 2
+		}
+		return storeKey(env, "Exa", config.SearchKeyName)
 	}
 	return setBoolKey(env, "tools.web.enabled", args, session)
 }
@@ -622,8 +631,24 @@ func setModel(ctx context.Context, env *Env, args []string, session bool) int {
 			return 2
 		}
 		return setModelConcurrency(env, args[1], args[2], session)
+	case "price_in", "price_out", "price_cached":
+		if len(args) != 3 {
+			usage := "usage: /set model " + args[0] + " <name> <usd per million tokens>"
+			if args[0] == "price_cached" {
+				usage += "|off"
+			}
+			fmt.Fprintln(env.errw(), usage)
+			return 2
+		}
+		return setModelPrice(env, args[0], args[1], args[2], session)
+	case "vision":
+		if len(args) != 3 {
+			fmt.Fprintln(env.errw(), "usage: /set model vision <name> on|off|default")
+			return 2
+		}
+		return setModelVision(env, args[1], args[2], session)
 	default:
-		fmt.Fprintln(env.errw(), "usage: /set model [main|fast|add|remove|endpoint|id|reasoning|concurrency|discover]")
+		fmt.Fprintln(env.errw(), "usage: /set model [main|fast|add|remove|endpoint|id|reasoning|concurrency|price_in|price_out|price_cached|vision|discover]")
 		return 2
 	}
 }
@@ -640,11 +665,16 @@ func setKey(env *Env, args []string) int {
 		fmt.Fprintf(env.errw(), "config: model %q is not configured; valid names: %s\n", name, strings.Join(env.Profile.ModelNames(), ", "))
 		return 2
 	}
+	return storeKey(env, name, name)
+}
+
+// storeKey reads the key of owner and stores it under name.
+func storeKey(env *Env, owner, name string) int {
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
 		fmt.Fprintln(env.errw(), "/set key needs a terminal; the key is read with hidden input")
 		return 2
 	}
-	fmt.Fprintf(env.out(), "API key for %s: ", name)
+	fmt.Fprintf(env.out(), "API key for %s: ", owner)
 	raw, err := term.ReadPassword(int(os.Stdin.Fd()))
 	fmt.Fprintln(env.out())
 	if err != nil {
@@ -812,6 +842,79 @@ func setModelConcurrency(env *Env, name, value string, session bool) int {
 	if env.Runner != nil {
 		env.Runner.Profile = c
 		env.Runner.RebindNext = true
+	}
+	if !session {
+		if err := writeModel(env, name, m, false); err != nil {
+			fmt.Fprintln(env.errw(), err)
+			return 1
+		}
+	}
+	fmt.Fprintln(env.out(), "from the next turn")
+	return 0
+}
+
+// setModelPrice stores one price of a model, in USD per million tokens.
+// "price_cached off" unsets it: cached input tokens then cost price_in.
+func setModelPrice(env *Env, key, name, value string, session bool) int {
+	c := env.Profile
+	m, ok := c.Models[name]
+	if !ok {
+		fmt.Fprintf(env.errw(), "no model %q; add it with /set model add %s <url>\n", name, name)
+		return 2
+	}
+	usd, err := strconv.ParseFloat(value, 64)
+	switch {
+	case key == "price_cached" && value == "off":
+		m.PriceCached = nil
+	case err != nil || !config.ValidPrice(usd):
+		fmt.Fprintf(env.errw(), "%s must be a number >= 0, got %q\n", key, value)
+		return 2
+	case key == "price_in":
+		m.PriceIn = usd
+	case key == "price_out":
+		m.PriceOut = usd
+	default:
+		m.PriceCached = &usd
+	}
+	c.Models[name] = m
+	env.Profile = c
+	if env.Runner != nil {
+		env.Runner.Profile = c
+	}
+	if !session {
+		if err := writeModel(env, name, m, false); err != nil {
+			fmt.Fprintln(env.errw(), err)
+			return 1
+		}
+	}
+	fmt.Fprintln(env.out(), "from the next turn")
+	return 0
+}
+
+// setModelVision says whether a model can read pictures.
+func setModelVision(env *Env, name, value string, session bool) int {
+	c := env.Profile
+	m, ok := c.Models[name]
+	if !ok {
+		fmt.Fprintf(env.errw(), "no model %q; add it with /set model add %s <url>\n", name, name)
+		return 2
+	}
+	switch on := true; strings.ToLower(value) {
+	case "on", "true":
+		m.Vision = &on
+	case "off", "false":
+		on = false
+		m.Vision = &on
+	case "default":
+		m.Vision = nil
+	default:
+		fmt.Fprintf(env.errw(), "vision must be on, off or default, got %q\n", value)
+		return 2
+	}
+	c.Models[name] = m
+	env.Profile = c
+	if env.Runner != nil {
+		env.Runner.Profile = c
 	}
 	if !session {
 		if err := writeModel(env, name, m, false); err != nil {

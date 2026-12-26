@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"github.com/SniksaX/Konsolai/internal/diff"
 	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/limits"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/tools"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -146,7 +148,7 @@ func pageMessageRows(msgs []store.Message) []messageJSON {
 			calls = json.RawMessage("[]")
 		}
 		out = append(out, messageJSON{Seq: m.Seq, Role: m.Role, Content: content,
-			HTML: renderMarkdown(content), ToolCalls: calls, ToolCallID: m.ToolCallID, CWD: m.CWD,
+			HTML: renderMarkdown(content), ToolCalls: calls, ToolCallID: m.ToolCallID, CWD: m.CWD, Attachments: m.Attachments,
 			ContentTruncated: truncated, ContentBytes: total})
 	}
 	return out
@@ -168,13 +170,17 @@ func pageActionRows(acts []store.ActionRow, workspace string) []actionJSON {
 		if a.StartedAt != nil && !a.StartedAt.IsZero() {
 			startedAt = a.StartedAt.UTC().Format(time.RFC3339)
 		}
-		out = append(out, actionJSON{Seq: a.Seq, Tool: a.Tool, Kind: a.Kind,
+		row := actionJSON{Seq: a.Seq, Tool: a.Tool, Kind: a.Kind,
 			Decision: a.Decision, IsError: a.IsError, Blocked: blocked, Denied: denied, Waiting: waiting,
 			Timeout: timeout, TimedOut: timeout, Reason: reason,
 			Output: output, ExitCode: exitCode, Command: actionCommand(a, workspace), DurationMS: a.DurationMS,
 			OutputTruncated: truncated, OutputBytes: total,
 			CallID: a.ToolCallID, Target: view.Target, Path: view.Path, StartedAt: startedAt,
-			Description: tools.DescriptionOf(string(a.Args)), Cwd: shellCwd(a.Tool, a.Args)})
+			Description: tools.DescriptionOf(string(a.Args)), Cwd: shellCwd(a.Tool, a.Args), Place: a.Place}
+		if added, removed, ok := tools.EditLines(a.Tool, a.Args, a.Meta); ok && !a.IsError {
+			row.Added, row.Removed = &added, &removed
+		}
+		out = append(out, row)
 	}
 	return out
 }
@@ -243,6 +249,9 @@ func actionOutcome(a store.ActionRow) (blocked, denied, waiting, timeout bool, r
 	if strings.HasPrefix(strings.TrimSpace(a.Meta), "timed out ") {
 		return false, false, false, true, strings.TrimSpace(a.Meta)
 	}
+	if (a.Meta == store.StoppedMeta || strings.HasPrefix(a.Meta, limits.StoppedMeta) || strings.HasPrefix(a.Meta, limits.NotStartedMeta)) && a.IsError {
+		return false, false, false, false, a.Meta
+	}
 	return false, false, false, false, ""
 }
 
@@ -275,10 +284,10 @@ func actionReason(a store.ActionRow) string {
 
 // turnStatsJSON is the footer block of one turn. duration_ms is the turn's
 // WALL time, from its user message to the last recorded event of the turn
-// (message, model call or action), and the token fields are sums over the
-// turn's provider calls (never the model+tool duration sum). user_seq keys the
-// turn to its user message (0.7.1 A24); model is the model that served the
-// turn's last provider call (A22).
+// (message, model call or action), without the time the user took to answer
+// questions, and the token fields are sums over the turn's provider calls (never
+// the model+tool duration sum). user_seq keys the turn to its user message (0.7.1
+// A24); model is the model that served the turn's last provider call (A22).
 type turnStatsJSON struct {
 	Turn             int    `json:"turn"`
 	UserSeq          int    `json:"user_seq"`
@@ -304,6 +313,70 @@ type turnStatsJSON struct {
 	// (v0.8.3). Both absent when no call recorded a generation time.
 	GenerationMS     int64 `json:"generation_ms,omitempty"`
 	GenerationTokens int   `json:"generation_tokens,omitempty"`
+	// Flow says how an act or build turn ended. Absent when no row of it was
+	// loaded.
+	Flow *turnFlowJSON `json:"flow,omitempty"`
+	// start is when the turn began.
+	start time.Time
+}
+
+// turnFlowJSON is the stored row of store.FlowTool. Kept and Check are set for
+// a try-first turn only.
+type turnFlowJSON struct {
+	Flow    string `json:"flow"`
+	Outcome string `json:"outcome"`
+	Kept    *int   `json:"kept,omitempty"`
+	Check   string `json:"check,omitempty"`
+	Steps   int    `json:"steps"`
+	// Start is how the user can start the app of the turn.
+	Start *tools.StartCommand `json:"start,omitempty"`
+	// Undone says that files were kept and none of the changes is left.
+	Undone bool `json:"undone,omitempty"`
+}
+
+// addTurnFlows gives each turn the flow row recorded before the next user
+// message, and takes the time of the user's answers out of the turn's time. A
+// row of an older version does not say when the turn ended, so the time of that
+// turn stays as it is. before is the bound of an older page: a later row may
+// belong to a turn that is not on it. cut says that rows are missing in changes,
+// so that nothing can be called undone.
+func addTurnFlows(turns []turnStatsJSON, before int, acts []store.ActionRow, changes []store.FileChangeRow, cut bool) {
+	for i := range turns {
+		from, to := turns[i].UserSeq, before
+		if i+1 < len(turns) {
+			to = turns[i+1].UserSeq
+		}
+		answers := int64(0)
+		for _, a := range acts {
+			if a.Tool != store.FlowTool || a.Seq <= from || to > 0 && a.Seq >= to {
+				continue
+			}
+			var row struct {
+				turnFlowJSON
+				AnswerMS int64 `json:"answer_ms"`
+				// BroughtBack is a second row: the time between them is no work.
+				BroughtBack bool `json:"brought_back"`
+			}
+			if json.Unmarshal(a.Args, &row) != nil {
+				continue
+			}
+			if row.BroughtBack {
+				// Its answer decides, and the turn keeps its time.
+			} else if answers += max(0, row.AnswerMS); a.StartedAt != nil && !turns[i].start.IsZero() {
+				turns[i].DurationMS = max(0, a.StartedAt.Sub(turns[i].start).Milliseconds()-answers)
+			}
+			flow := row.turnFlowJSON
+			if flow.Flow == "" {
+				continue
+			}
+			left := slices.ContainsFunc(changes, func(c store.FileChangeRow) bool { return c.Seq > from && c.Seq < a.Seq })
+			flow.Undone = flow.Outcome == "kept" && flow.Kept != nil && *flow.Kept > 0 && !left && !cut
+			if flow.Undone {
+				flow.Start = nil
+			}
+			turns[i].Flow = &flow
+		}
+	}
 }
 
 // turnStatsForSession builds the per-turn footer blocks of the loaded message
@@ -333,10 +406,10 @@ func (s *Server) turnStatsForSession(ctx context.Context, id string, msgs []stor
 	return turnStatsList(msgs, firstOrdinal, calls, acts, changes)
 }
 
-// shellCwd is the working folder a run_shell call named, or "" for the
+// shellCwd is the working folder a run_shell or start_app call named, or "" for the
 // workspace root and every other tool.
 func shellCwd(tool string, args []byte) string {
-	if tool != "run_shell" {
+	if tool != "run_shell" && tool != "start_app" {
 		return ""
 	}
 	var a struct {
@@ -390,6 +463,9 @@ func turnStatsList(msgs []store.Message, firstOrdinal int, calls []store.LLMCall
 		for _, message := range msgs[b.index+1:] {
 			if b.to != 0 && message.Seq >= b.to {
 				break
+			}
+			if isUndoNote(message) {
+				continue // written later, when the turn was over
 			}
 			span(message.CreatedAt, 0)
 		}
@@ -448,7 +524,7 @@ func turnStatsList(msgs []store.Message, firstOrdinal int, calls []store.LLMCall
 			start = user.CreatedAt
 		}
 		if !start.IsZero() {
-			stats.StartedAt = start.UTC().Format(time.RFC3339)
+			stats.start, stats.StartedAt = start, start.UTC().Format(time.RFC3339)
 		}
 		if !start.IsZero() && latest.After(start) {
 			stats.DurationMS = latest.Sub(start).Milliseconds()

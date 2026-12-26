@@ -531,24 +531,6 @@ func eventModelLabel(m event.Model) string {
 	return out
 }
 
-func eventUSD(v float64) string {
-	s := strconv.FormatFloat(v, 'f', 6, 64)
-	if dot := strings.IndexByte(s, '.'); dot >= 0 {
-		for len(s)-dot > 3 && strings.HasSuffix(s, "0") {
-			s = s[:len(s)-1]
-		}
-	}
-	return "$" + s
-}
-
-func eventTurnCost(st event.Stats) (float64, bool) {
-	p := st.Pricing
-	if !p.Remote || (p.PriceIn <= 0 && p.PriceOut <= 0) {
-		return 0, false
-	}
-	return float64(st.PromptTokens)*p.PriceIn/1e6 + float64(st.CompletionTokens)*p.PriceOut/1e6, true
-}
-
 // formatEventStatsLine is the historical --trace stats line.
 func formatEventStatsLine(st event.Stats) string {
 	line := fmt.Sprintf("stats: steps=%d rejects=%d outside_plan=%d", st.Steps, st.Rejects, st.OutsidePlan)
@@ -560,8 +542,8 @@ func formatEventStatsLine(st event.Stats) string {
 	if eventModelValid(st.Serving) {
 		line += " model=" + eventModelLabel(st.Serving)
 	}
-	if cost, ok := eventTurnCost(st); ok {
-		line += fmt.Sprintf(" cost=%s in=%s out=%s", eventUSD(cost), formatEventTok(st.PromptTokens), formatEventTok(st.CompletionTokens))
+	if cost, ok := st.Cost(); ok {
+		line += fmt.Sprintf(" cost=%s in=%s out=%s", event.FormatUSD(cost), formatEventTok(st.PromptTokens), formatEventTok(st.CompletionTokens))
 	}
 	return line
 }
@@ -612,8 +594,8 @@ func formatEventSummary(st event.Stats) string {
 			parts = append(parts, fmt.Sprintf("%d tok/s", rate))
 		}
 	}
-	if cost, ok := eventTurnCost(st); ok {
-		parts = append(parts, eventUSD(cost))
+	if cost, ok := st.Cost(); ok {
+		parts = append(parts, event.FormatUSD(cost))
 	}
 	return strings.Join(parts, " · ")
 }

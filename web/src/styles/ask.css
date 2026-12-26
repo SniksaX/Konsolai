@@ -1,0 +1,552 @@
+/* The card of a question: what matters for the answer, and the answers. */
+
+.card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--panel-3);
+  border-radius: 16px;
+  box-shadow: 0 0 0 1px var(--accent), 0 16px 40px -20px var(--shadow-strong);
+}
+
+.card--bad {
+  box-shadow: 0 0 0 1px var(--bad), 0 16px 40px -20px var(--shadow-strong);
+}
+
+.card--warn {
+  box-shadow: 0 0 0 1px var(--warn), 0 16px 40px -20px var(--shadow-strong);
+}
+
+.card__facts {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 16px 18px 10px;
+  overflow-y: auto;
+  border-radius: 16px;
+  outline-offset: -3px;
+  font-size: 14px;
+  line-height: 21px;
+}
+
+.card__facts > * {
+  flex: none;
+  min-width: 0;
+}
+
+.card__facts p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.card__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+}
+
+.card__header h2 {
+  flex: 1 1 260px;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 24px;
+  overflow-wrap: anywhere;
+}
+
+.card__tag,
+.card__side {
+  color: var(--text-soft);
+  font-size: 13.5px;
+}
+
+.card__tag {
+  flex-basis: 100%;
+  font-size: 12.5px;
+}
+
+.card__quiet {
+  color: var(--text-soft);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.card__quiet svg,
+.card__note svg {
+  flex: none;
+  vertical-align: -2px;
+}
+
+.card__alert {
+  padding: 9px 12px;
+  background: var(--bad-soft);
+  border-radius: 10px;
+}
+
+.card__note {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.card__command,
+.card__detail,
+.check__command {
+  margin: 0;
+  padding: 10px 14px;
+  color: var(--heading);
+  background: var(--well);
+  border-radius: 10px;
+  font-family: var(--mono);
+  font-size: 13.5px;
+  line-height: 21px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.card__detail {
+  color: var(--text-soft);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+/* The answers keep their place: only the facts above them scroll. */
+.card__answers {
+  flex: none;
+}
+
+.question-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 0 12px 12px;
+}
+
+.question-actions .button {
+  min-height: 40px;
+}
+
+.card__none {
+  padding: 0 18px 16px;
+}
+
+.change-field {
+  display: block;
+  box-sizing: border-box;
+  width: calc(100% - 36px);
+  height: 64px;
+  margin: 0 18px 12px;
+  padding: 10px 12px;
+  color: var(--text);
+  background: var(--panel);
+  border: 0;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 14px;
+  line-height: 21px;
+  resize: none;
+}
+
+.change-field::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+/* What the last check said. */
+.check {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 12px;
+  background: var(--panel-2);
+  border-radius: 10px;
+  line-height: 20px;
+}
+
+.check--ok {
+  background: var(--ok-soft);
+}
+
+.check--bad {
+  background: var(--bad-soft);
+}
+
+.check--warn {
+  background: var(--warn-soft);
+}
+
+.check__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.check__text {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.check__text code,
+.fact__name code,
+.fact-list code {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.check__side {
+  color: var(--text-soft);
+  font-size: 13px;
+}
+
+/* Under the words, not under the mark. */
+.check__output,
+.check__note {
+  margin: 0;
+  padding: 0 0 0 23px;
+  color: var(--text-soft);
+}
+
+.check__output {
+  max-height: 160px;
+  overflow: auto;
+  font: 12.5px/20px var(--mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.check__note {
+  font-size: 13px;
+}
+
+/* Files, packages and lock files, one row for each. */
+.facts,
+.fact-list ul,
+.plan-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fact__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 34px;
+}
+
+.fact__row--opens,
+summary.fact__row {
+  box-sizing: border-box;
+  width: calc(100% + 20px);
+  margin: 0 -10px;
+  padding: 0 10px;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  text-align: left;
+  list-style: none;
+  cursor: pointer;
+}
+
+summary.fact__row::-webkit-details-marker {
+  display: none;
+}
+
+.fact__row--opens:hover,
+summary.fact__row:hover {
+  background: var(--panel-2);
+}
+
+.fact__name {
+  min-width: 0;
+  padding: 5px 0;
+  overflow-wrap: anywhere;
+}
+
+.fact__text {
+  padding-left: 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Why to look at this file first. */
+.fact__matters {
+  padding-left: 12px;
+  color: var(--warn);
+  font-size: 13px;
+}
+
+.fact__file[open] {
+  padding-bottom: 8px;
+}
+
+/* The files of an open folder stand a little to the right. */
+.fact__group > .facts {
+  padding-left: 16px;
+}
+
+.lines__files {
+  color: var(--muted);
+}
+
+.lines > span + span {
+  margin-left: 8px;
+}
+
+.fact-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fact-list li {
+  overflow-wrap: anywhere;
+}
+
+.fact-list--bad,
+.fact-list--warn {
+  padding: 9px 12px;
+  background: var(--warn-soft);
+  border-radius: 10px;
+}
+
+.fact-list--bad {
+  background: var(--bad-soft);
+}
+
+.fact-list__title {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+/* ---- the plan ----------------------------------------------------------- */
+
+.plan {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.plan h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.plan__summary {
+  overflow-wrap: anywhere;
+}
+
+.plan-steps {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.plan-steps li {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 8px;
+  padding: 5px 0;
+  font-size: 14.5px;
+  line-height: 22px;
+  counter-increment: step;
+  overflow-wrap: anywhere;
+}
+
+.plan-steps li::before {
+  color: var(--accent);
+  content: counter(step);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.plan-steps__how {
+  margin-left: 4px;
+  color: var(--text-soft);
+  font-size: 13.5px;
+}
+
+.plan__note {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 14px;
+  line-height: 21px;
+  overflow-wrap: anywhere;
+}
+
+/* A plan that the user stopped at. */
+.plan--stopped {
+  padding: 14px 18px;
+  background: var(--panel-2);
+  border-radius: 12px;
+}
+
+.plan--stopped p {
+  margin: 0;
+}
+
+.plan-column h3 {
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 400;
+}
+
+.plan-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  padding: 3px 0;
+}
+
+.plan-steps code,
+.plan__summary code {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.plan-list code {
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.plan-column--commands code {
+  color: var(--heading);
+}
+
+.plan-list__note {
+  color: var(--warn);
+  font-size: 13px;
+}
+
+.card--plan-approved {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.plan-approved__summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 14.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.plan-approved__summary > .glyph {
+  width: 14px;
+}
+
+.plan-approved__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.plan-approved__more {
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+}
+
+.plan-approved__toggle {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* ---- the clarifying question --------------------------------------------- */
+
+.clarify-options {
+  margin: 0 -10px;
+  padding: 0;
+  list-style: none;
+}
+
+.clarify-option,
+.clarify-other {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 10px;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-radius: 9px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.clarify-option span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.clarify-option:hover {
+  background: var(--panel-2);
+}
+
+.clarify-key {
+  flex: none;
+  min-width: 14px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.clarify-other__input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  color: var(--text);
+  background: var(--panel);
+  border: 0;
+  border-radius: 9px;
+  font: inherit;
+}
+
+@media (max-width: 600px) {
+  .card__facts {
+    padding: 14px 14px 10px;
+  }
+
+  .question-actions .button {
+    padding: 0 10px;
+  }
+
+  .change-field {
+    width: calc(100% - 28px);
+    margin: 0 14px 12px;
+  }
+}

@@ -33,6 +33,7 @@
         "file_changes": [],
         "has_more": false,
         "id": "session-2",
+        "kind": "code",
         "messages": [],
         "next_cursor": null,
         "status": "active",

@@ -66,7 +66,7 @@ type Recent struct {
 	Title  string
 	Intent string
 	Age    string // 5m, 2h, 1d, 3w
-	Dir    string // another project's directory; painted Muted
+	Dir    string // another project's directory, or "chat"; painted Muted
 	Long   string // the whole title, for a screen with more room
 }
 
@@ -840,6 +840,9 @@ func recentFrom(rows []store.WelcomeRow, now time.Time) []Recent {
 		dir := ""
 		if !row.Here {
 			dir = row.CWD
+		}
+		if row.Kind == store.KindChat {
+			dir = store.KindChat
 		}
 		out = append(out, Recent{
 			N:      i + 1,

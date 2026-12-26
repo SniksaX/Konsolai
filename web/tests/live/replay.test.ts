@@ -420,7 +420,7 @@ test("the command list fixture is the documented class split and only data runs"
       assert.equal(className, "data", `runnable command ${name} has class ${className}`);
     }
   }
-  assert.equal(counts["data"], 19);
+  assert.equal(counts["data"], 20);
   assert.equal(counts["interactive"], 9);
   assert.equal(counts["terminal_only"], 11);
   assert.equal(byName.get("set")?.["runnable"], false);

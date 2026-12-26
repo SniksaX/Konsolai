@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { agentChatRow, agentChatText, agentMessageURL, agentResumeURL, agentRowView, agentTurnViewProps, readAgentRuns } from "../src/agents.ts";
+import { agentMessageURL, agentResumeURL, agentRowView, agentTaskText, agentTurnViewProps, readAgentRuns } from "../src/agents.ts";
 import { answerHtmlFromMarkdown, previewText } from "../src/markdown.ts";
 import type { LiveAgent } from "../src/agents.ts";
 import { agentAnswerView, storedAgentAnswerView } from "../src/conversation.ts";
@@ -14,7 +14,7 @@ import type { LiveState } from "../src/live.ts";
 import { agentFilterOptions, filterEvents, DEFAULT_TRAJECTORY_FILTERS, readTrajectoryEvent } from "../src/trajectory.ts";
 import type { TrajectoryEvent, TrajectoryResponse, SessionDetail } from "../src/types.ts";
 import { selectScopeData } from "../src/scope.ts";
-import { agentTaskRows, filterAgentTaskRows, readAgentTasks, spawnTaskFields, taskForAgent } from "../src/tasks.ts";
+import { readAgentTasks, spawnTaskFields, taskForAgent } from "../src/tasks.ts";
 import { scoutSpawnView } from "../src/trajectory_agents.ts";
 import { todoView } from "../src/todo.ts";
 import type { ScopeInputs } from "../src/scope.ts";
@@ -60,10 +60,8 @@ test("v0.9.0 agent frames reach the agent row and its own view, never the lead's
   const view = agentAnswerView(sub, T0 + 10_000);
   assert.ok(view.header.running);
   assert.equal(view.rows.length, 1);
-  const row = agentRowView(agent, T0 + 10_000, true);
-  assert.equal(row.step, "List the files");
-  assert.equal(row.effort, "max");
-  assert.equal(row.tokens, 150);
+  const row = agentRowView(agent, true);
+  assert.equal(row.does, "List the files");
 });
 
 test("v0.9.0 agent_ended closes the agent's view with its status and totals", () => {
@@ -104,17 +102,6 @@ test("v0.9.0 Trajectory: live agent events carry the agent and the filter splits
   assert.equal(filterEvents(events, { ...DEFAULT_TRAJECTORY_FILTERS, agent: "all" }).length, events.length);
   assert.equal(filterEvents(events, DEFAULT_TRAJECTORY_FILTERS).length, events.length);
   assert.deepEqual(agentFilterOptions([lead]), [], "no agent, no filter");
-});
-
-test("v0.9.0 the lead's compact row names each spawned agent with its status", () => {
-  const state = feed(agentRun(), [
-    { type: "agent_started", data: { agent: "a2", name: "deps-check", task: "check deps" } },
-    { type: "agent_ended", data: { agent: "a2", status: "done" } },
-  ]);
-  const row = agentChatRow(state.agents);
-  assert.ok(row !== null);
-  assert.equal(agentChatText(row), "2 agents: repo-scan running, deps-check done");
-  assert.equal(agentChatRow([]), null);
 });
 
 test("v0.9.0 a reloaded run keeps its name, effort and turn", () => {
@@ -305,9 +292,7 @@ test("v0.9.0 3d the agent adapter produces one lead TurnView", () => {
   assert.equal(props.turn.running, false);
   assert.equal(props.turn.last, true);
   assert.ok(props.turn.work.rows.length > 0, "the transcript becomes lead Work rows");
-  assert.equal(props.turn.footer?.promptTokens, 120);
-  assert.equal(props.turn.footer?.completionTokens, 30);
-  assert.equal(props.turn.footer?.durationLabel, "2.0s");
+  assert.equal(props.turn.work.header.durationMs, 2000);
   assert.equal(props.index, 0);
   assert.equal(props.approvalMode, "ask");
 });
@@ -571,9 +556,8 @@ test("WEB-33 3f narrations and row previews never carry raw markdown", () => {
   for (const line of narration) {
     assert.doesNotMatch(line, /\*\*|`/);
   }
-  const row = agentRowView(agent, T0, false);
-  assert.doesNotMatch(row.title, /\*\*/);
-  assert.doesNotMatch(row.step, /\*\*|`/);
+  const row = agentRowView(agent, false);
+  assert.doesNotMatch(row.does, /\*\*|`/);
 });
 
 // ---- WEB-33 group 4: the agent task board ----------------------------------
@@ -594,28 +578,6 @@ test("WEB-33 4 readAgentTasks tolerates missing, partial and old session data", 
   assert.equal(partial[0]?.key, "1", "a row without a key gets its id");
   assert.equal(partial[0]?.status, "pending", "an unknown status never invents a new one");
   assert.equal(partial[1]?.status, "pending");
-});
-
-test("WEB-33 4 the task board rows name the owner, status, deps and tokens", () => {
-  const tasks = readAgentTasks(TASK_BOARD);
-  const agents = readAgentRuns([
-    { agent: "a1", name: "repo-scan", turn: 1, task: "scan", status: "done", summary: "", steps: [] },
-    { agent: "a2", name: "fixer", turn: 1, task: "fix", status: "running", summary: "", steps: [] },
-  ]);
-  const rows = agentTaskRows(tasks, agents);
-  assert.equal(rows.length, 4);
-  assert.equal(rows[0]?.title, "Inspect the repo", "markdown markers are stripped");
-  assert.equal(rows[0]?.ownerName, "repo-scan");
-  assert.equal(rows[0]?.statusLabel, "done");
-  assert.equal(rows[0]?.tokens, 120);
-  assert.equal(rows[1]?.dependsLabel, "after t1");
-  assert.equal(rows[2]?.dependsLabel, "after t1, t2");
-  assert.equal(rows[0]?.ownerAgentId, "a1", "clicking opens that agent");
-  assert.equal(rows[1]?.ownerAgentId, "a2");
-  assert.equal(filterAgentTaskRows(rows, "all").length, 4);
-  assert.deepEqual(filterAgentTaskRows(rows, "running").map((row) => row.key), ["t2"]);
-  assert.deepEqual(filterAgentTaskRows(rows, "pending").map((row) => row.key), ["t3"]);
-  assert.deepEqual(filterAgentTaskRows(rows, "done").map((row) => row.key), ["t1", "t4"]);
 });
 
 test("WEB-33 4 a spawn row carries its task id and dependencies", () => {
@@ -650,14 +612,19 @@ test("WEB-33 4 a plan step shows the agent and task id from plan_progress", () =
   state = reduceLive(state, { type: "plan_progress", data: { step: 1, status: "in_progress", agent: "a1", task: "t2" } }, { now: T0 + 1000 });
   assert.equal(state.planProgress[0]?.agent, "a1");
   assert.equal(state.planProgress[0]?.task, "t2");
-  const view = todoView(["do it"], state.planProgress, false, T0 + 2000);
+  const view = todoView(["do it"], state.planProgress, false);
   assert.ok(view !== null);
   assert.equal(view.items[0]?.agent, "a1");
   assert.equal(view.items[0]?.task, "t2");
   // Old frames without the additive fields still render exactly as before.
   const old = reduceLive(createLiveState(T0), { type: "plan_progress", data: { step: 1, status: "done" } }, { now: T0 + 1000 });
-  const oldView = todoView(["do it"], old.planProgress, false, T0 + 2000);
+  const oldView = todoView(["do it"], old.planProgress, false);
   assert.ok(oldView !== null);
   assert.equal(oldView.items[0]?.agent, undefined);
   assert.equal(oldView.items[0]?.task, undefined);
+});
+
+test("the task of a scout is shown without the notes that the program adds for the model", () => {
+  assert.equal(agentTaskText("Task: Find the code\nTargets: src\nLead findings so far: OS: Linux\nShell: bash"), "Find the code\nTargets: src");
+  assert.equal(agentTaskText("Find the code"), "Find the code");
 });

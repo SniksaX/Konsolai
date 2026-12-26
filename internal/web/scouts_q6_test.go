@@ -92,7 +92,7 @@ func TestScoutNeverAsksAndIgnoresAModeSwitch(t *testing.T) {
 			t.Fatal(err)
 		}
 		profile.SetMain(endpoint, "test", false)
-		profile.Agents.Enabled = true
+		profile.Agents.Mode = config.AgentsOn
 		client := llm.New(endpoint, "test")
 		client.PinContext(32768)
 		client.SetRetry(0, 0)

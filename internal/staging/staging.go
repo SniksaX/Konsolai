@@ -74,6 +74,9 @@ type Box struct {
 	saved sandbox.Saved
 	old   bool
 	lost  string
+	// stopped says that a stop took the layer with it. Recover brings back what
+	// is saved.
+	stopped bool
 }
 
 // New opens the first layer at once, so a project that cannot be sandboxed is
@@ -237,17 +240,17 @@ func (b *Box) after(err error) error {
 	case errors.Is(err, context.Canceled), errors.Is(err, sandbox.ErrKilled), errors.Is(err, sandbox.ErrLayerGone), errors.Is(err, sandbox.ErrDiskLimit):
 		// The layer says itself whether it survived.
 		if _, _, gone := b.layer.Leftovers(context.Background()); errors.Is(gone, sandbox.ErrLayerGone) {
-			why := "the command was stopped"
-			if !errors.Is(err, context.Canceled) {
-				why = strings.TrimPrefix(err.Error(), "sandbox: ")
+			if errors.Is(err, context.Canceled) {
+				b.drop(commandStopped)
+				b.stopped = true
+				return err
 			}
+			why := strings.TrimPrefix(err.Error(), "sandbox: ")
 			b.drop(why)
-			if b.TryFirst && !errors.Is(err, context.Canceled) {
+			if b.TryFirst {
 				return b.restore(why)
 			}
-			if !errors.Is(err, context.Canceled) {
-				return fmt.Errorf("%w; the files that earlier commands left in the sandbox are gone too", err)
-			}
+			return fmt.Errorf("%w; the files that earlier commands left in the sandbox are gone too", err)
 		}
 	}
 	return err
@@ -326,6 +329,8 @@ var ErrNobody = errors.New("staging: nobody can answer")
 const nobody = "nobody could be asked"
 
 const stopped = "the turn was stopped"
+
+const commandStopped = "the command was stopped"
 
 // silent is why a held file was not asked about, after keeping ended with err.
 func (a Asker) silent(err error) string {
@@ -628,6 +633,7 @@ func (b *Box) Settle(ctx context.Context, a Asker, end End) ([]sandbox.Change, e
 	}
 	var chosen []int
 	var asked error
+	var late []sandbox.Held
 	why := "outside the plan"
 	switch {
 	case end == Stopped:
@@ -641,7 +647,8 @@ func (b *Box) Settle(ctx context.Context, a Asker, end End) ([]sandbox.Change, e
 	case a.Ask == nil:
 		why += ", and " + a.silent(nil)
 	default:
-		q := question(offered, b.planned, b.caches, b.stays)
+		late = b.late(ctx, offered)
+		q := question(offered, b.planned, b.caches, b.stays, packages.Built, late)
 		b.caches = ""
 		var answer interaction.Answer
 		answer, asked = a.Ask(q)
@@ -660,10 +667,16 @@ func (b *Box) Settle(ctx context.Context, a Asker, end End) ([]sandbox.Change, e
 	// The files are named one by one: a folder's name would also stand for the
 	// groups below it, such as web/ for web/node_modules/.
 	var names, without []string
+	shown := map[string]string{}
 	for _, i := range chosen {
 		keep[i] = true
 		for _, e := range offered[i].Entries {
 			names = append(names, e.Path)
+		}
+		for _, h := range late {
+			if inGroup(offered[i], h.Path) {
+				shown[h.Path] = h.Approval
+			}
 		}
 	}
 	if len(offered) > 1 && offered[0].Label != "" && offered[1].Label != "" && keep[0] != keep[1] {
@@ -683,7 +696,7 @@ func (b *Box) Settle(ctx context.Context, a Asker, end End) ([]sandbox.Change, e
 		return kept, asked
 	}
 	rep, err := b.withHeld(a, func(yes map[string]string) (sandbox.Report, error) {
-		return b.layer.KeepLeftovers(ctx, names, sandbox.KeepRequest{Record: a.Record, Approved: yes, Without: without, Packages: answered})
+		return b.layer.KeepLeftovers(ctx, names, sandbox.KeepRequest{Record: a.Record, Approved: yes, Shown: shown, Without: without, Packages: answered})
 	})
 	b.note(rep, a.silent(err))
 	b.locks = map[string]bool{}
@@ -693,8 +706,9 @@ func (b *Box) Settle(ctx context.Context, a Asker, end End) ([]sandbox.Change, e
 	return append(kept, rep.Kept...), err
 }
 
-// question builds the one question of the turn.
-func question(groups []sandbox.Group, planned bool, caches string, stays []sandbox.Stay) interaction.Question {
+// question builds the one question of the turn. The files of a folder of build
+// output are one line, and no changed files.
+func question(groups []sandbox.Group, planned bool, caches string, stays []sandbox.Stay, built []sandbox.Built, late []sandbox.Held) interaction.Question {
 	title := "Commands changed files outside the plan. Keep them?"
 	if !planned {
 		title = "Commands changed these files. Keep them?"
@@ -702,6 +716,12 @@ func question(groups []sandbox.Group, planned bool, caches string, stays []sandb
 	var labels []string
 	var detail strings.Builder
 	links := 0
+	builtBy := map[string]sandbox.Built{}
+	for _, f := range built {
+		for _, rel := range f.Files {
+			builtBy[rel] = f
+		}
+	}
 	for i, g := range groups {
 		if g.Label != "" {
 			labels = append(labels, g.Label)
@@ -709,29 +729,84 @@ func question(groups []sandbox.Group, planned bool, caches string, stays []sandb
 			fmt.Fprintf(&detail, "%d. %s\n", i+1, strings.Join(g.Lines, "\n   "))
 			continue
 		}
-		label := groupPath(g) + " · " + count(g.Files)
+		// A changed file can hurt more than a new one, so it comes first.
+		entries := append([]sandbox.Entry(nil), g.Entries...)
+		sort.SliceStable(entries, func(i, j int) bool { return entries[i].Kind != sandbox.Added && entries[j].Kind == sandbox.Added })
+		files, asks := g.Files, 0
+		var lines, made, first []string
+		// line is one file of the group. Those that matter come first.
+		line := func(kind sandbox.Kind, rel string) {
+			text := fmt.Sprintf("%-8s %s", kind, sandbox.VisibleName(rel))
+			if i := slices.IndexFunc(late, func(h sandbox.Held) bool { return h.Path == rel }); i >= 0 {
+				first = append(first, text+"  ("+late[i].Matters()+")")
+				return
+			}
+			lines = append(lines, text)
+		}
+		if len(entries) == 1 && entries[0].Built != nil {
+			// git ignores the folder, so it is an entry of its own.
+			f := entries[0].Built
+			files, entries = len(f.Odd), nil
+			for _, h := range f.Odd {
+				kind := sandbox.Added
+				if h.Link != "" {
+					kind = sandbox.Linked
+				}
+				line(kind, h.Path)
+				if h.Reason != "" {
+					asks++
+				}
+			}
+			if len(f.Files) > 0 {
+				made = append(made, f.Line())
+			}
+		}
+		for _, e := range entries {
+			f, ok := builtBy[e.Path]
+			if !ok {
+				line(e.Kind, e.Path)
+				continue
+			}
+			files--
+			if e.Path == f.Files[0] {
+				made = append(made, f.Line())
+			}
+		}
+		label := groupPath(g)
+		if files > 0 {
+			label += " · " + count(files)
+		}
+		runs := g.RunsCode - len(first)
+		if g.Whole {
+			asks -= len(first)
+		}
+		if n := len(first); n > 0 {
+			label += fmt.Sprintf(", %d can run code later", n)
+		}
 		switch {
+		case asks == 1:
+			label += ", 1 asks again"
+		case asks > 1:
+			label += fmt.Sprintf(", %d ask again", asks)
+		case len(made) > 0 && g.Whole:
 		case g.Whole:
 			label += ", new and ignored by git"
-		case g.RunsCode == 1:
+		case runs == 1:
 			label += ", 1 runs code and asks again"
-		case g.RunsCode > 1:
-			label += fmt.Sprintf(", %d run code and ask again", g.RunsCode)
+		case runs > 1:
+			label += fmt.Sprintf(", %d run code and ask again", runs)
 		}
 		if g.Links > 0 {
 			label += ", " + sandbox.LinksTo(g.Links)
 			links += g.Links
 		}
-		labels = append(labels, label)
-		if g.Whole {
+		labels = append(labels, strings.Join(append([]string{label}, made...), " · "))
+		if g.Whole && len(first)+len(lines)+len(made) == 0 {
 			continue
 		}
 		fmt.Fprintf(&detail, "%d. %s\n", i+1, groupPath(g))
-		// A changed file can hurt more than a new one, so it comes first.
-		entries := append([]sandbox.Entry(nil), g.Entries...)
-		sort.SliceStable(entries, func(i, j int) bool { return entries[i].Kind != sandbox.Added && entries[j].Kind == sandbox.Added })
-		for _, e := range entries {
-			fmt.Fprintf(&detail, "   %-8s %s\n", e.Kind, sandbox.VisibleName(e.Path))
+		for _, line := range slices.Concat(first, lines, made) {
+			detail.WriteString("   " + line + "\n")
 		}
 	}
 	if links > 0 {
@@ -752,7 +827,9 @@ func question(groups []sandbox.Group, planned bool, caches string, stays []sandb
 	if caches != "" {
 		detail.WriteString(caches + "\n")
 	}
-	return interaction.KeepFilesQuestion(title, strings.TrimSuffix(detail.String(), "\n"), labels)
+	q := interaction.KeepFilesQuestion(title, strings.TrimSuffix(detail.String(), "\n"), labels)
+	q.Matters, q.Diff = matters(late)
+	return q
 }
 
 func groupPath(g sandbox.Group) string {

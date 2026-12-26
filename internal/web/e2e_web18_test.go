@@ -7,7 +7,7 @@ package web_test
 // paging merge lands) bounded session detail pages.
 //
 // Every scenario runs through the real chain: web.New with the production
-// middleware, the real token exchange and cookie, a loopback Origin on every
+// middleware, the real link and key, a loopback Origin on every
 // non-GET request, and the real command registry over the in-memory session
 // service. KONSOLAI_UPDATE_LIVE_FIXTURES=1 rewrites the files under
 // web/tests/fixtures/live/api/; without it a fresh run must match byte for byte.
@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -233,21 +232,7 @@ func startLiveAPIRecorder(t *testing.T) *liveAPIRecorder {
 	httpSrv := httptest.NewServer(srv.Handler())
 	t.Cleanup(httpSrv.Close)
 	t.Cleanup(srv.Shutdown)
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatalf("cookie jar: %v", err)
-	}
-	browser := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}}
-	resp, err := browser.Get(httpSrv.URL + "/?token=" + liveAPIToken)
-	if err != nil {
-		t.Fatalf("token exchange: %v", err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusFound {
-		t.Fatalf("token exchange: status %d", resp.StatusCode)
-	}
+	browser := approvalExchange(t, srv, httpSrv.URL)
 	parsed, err := url.Parse(httpSrv.URL)
 	if err != nil {
 		t.Fatalf("parse base: %v", err)

@@ -51,30 +51,57 @@ func (l *layer) top(rel string) string {
 	return ""
 }
 
-// toolCache is safety.ToolCache for the folders of top.
+// toolCache is safety.ToolCache for the folders of top. Everywhere else it is
+// safety.PythonCache, or a folder with a report about test coverage. One of these
+// in which git tracks a file is like any other folder of the project.
 func (l *layer) toolCache(rel string) string {
-	if l.top(rel) == "" {
-		return ""
+	if l.top(rel) != "" {
+		return safety.ToolCache(rel)
 	}
-	return safety.ToolCache(rel)
+	for _, dir := range safety.BuildFolders(rel) {
+		if l.reports[dir] && !l.tracked[dir] {
+			return dir
+		}
+	}
+	if cache := safety.PythonCache(rel); !l.tracked[cache] {
+		return cache
+	}
+	return ""
 }
 
-// askTracked asks git about the folders of packages in c that are not known yet.
-func (l *layer) askTracked(ctx context.Context, c Changes) {
+// askTracked asks git about the folders of packages, the caches of Python and the
+// folders of build output that hold one of paths and are not known yet. One of
+// the last kind counts as tracked when a file tool wrote in it.
+func (l *layer) askTracked(ctx context.Context, paths []string) {
 	var ask []string
-	seen := map[string]bool{}
-	for _, w := range c.List {
-		top := safety.DependencyFolder(w.Path + "/x") // the folder itself can be gone
-		if _, known := l.tracked[top]; top != "" && !known && !seen[top] {
-			seen[top] = true
-			ask = append(ask, top)
+	seen := map[string]bool{"": true}
+	for _, p := range paths {
+		p += "/x" // the folder itself can be gone
+		for _, dir := range append(safety.BuildFolders(p), safety.DependencyFolder(p), safety.PythonCache(p)) {
+			if _, known := l.tracked[dir]; !known && !seen[dir] {
+				seen[dir] = true
+				ask = append(ask, dir)
+			}
 		}
 	}
 	if l.tracked == nil {
-		l.tracked = map[string]bool{}
+		l.tracked, l.reports = map[string]bool{}, map[string]bool{}
 	}
-	for top, yes := range repo.Tracked(ctx, l.turn.Project, ask) {
-		l.tracked[top] = yes
+	tracked := repo.Tracked(ctx, l.turn.Project, ask)
+	for _, dir := range ask {
+		l.tracked[dir] = tracked[dir] // without a repository there is no answer
+	}
+	for rel := range l.named {
+		for _, dir := range safety.BuildFolders(rel) {
+			l.tracked[dir] = true
+		}
+	}
+	for _, p := range paths {
+		for _, dir := range safety.BuildFolders(p) {
+			if path.Base(dir) == "coverage" && safety.CoverageReport(p) {
+				l.reports[dir] = true
+			}
+		}
 	}
 }
 
@@ -117,7 +144,11 @@ func (in *PlainInstall) owns(dir, rel string) bool {
 
 // sortPackages looks at every staged path once.
 func (l *layer) sortPackages(ctx context.Context, c Changes) *sorting {
-	l.askTracked(ctx, c)
+	paths := make([]string, len(c.List))
+	for i, w := range c.List {
+		paths[i] = w.Path
+	}
+	l.askTracked(ctx, paths)
 	s := &sorting{l: l, waits: map[string]Waiting{}, units: map[string]*unit{}, online: map[string]bool{}, caches: map[string]bool{}, part: map[string]int{}}
 	for _, w := range c.List {
 		inside := w.Path + "/x" // a cache or a package that is gone is one path
@@ -125,7 +156,8 @@ func (l *layer) sortPackages(ctx context.Context, c Changes) *sorting {
 			inside = w.Path
 		}
 		if cache := l.toolCache(inside); cache != "" {
-			if !w.Online {
+			// What a download put into the packages is a part of them.
+			if !w.Online || l.top(inside) == "" {
 				s.caches[cache] = true
 				continue
 			}
@@ -193,14 +225,25 @@ func (s *sorting) unit(rel string) *unit {
 	return u
 }
 
-// keep takes the tool caches out of a scan.
-func (s *sorting) keep(all []Entry) []Entry {
+// keep takes the tool caches out of a scan. It lists each file of a deleted
+// folder, so there can be caches in it that no staged path names.
+func (s *sorting) keep(ctx context.Context, all []Entry) []Entry {
+	paths := make([]string, len(all))
+	for i, e := range all {
+		paths[i] = e.Path
+	}
+	s.l.askTracked(ctx, paths)
 	return slices.DeleteFunc(all, func(e Entry) bool {
 		inside := e.Path
 		if e.Kind == Deleted {
 			inside += "/x"
 		}
-		return s.l.toolCache(inside) != "" && !s.online[e.Path]
+		cache := s.l.toolCache(inside)
+		if cache == "" || s.online[e.Path] {
+			return false
+		}
+		s.caches[cache] = true
+		return true
 	})
 }
 

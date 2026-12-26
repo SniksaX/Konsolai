@@ -86,15 +86,16 @@ The `name` column is accepted by `/set` in place of a full key path. The `values
 | reasoning | default \| none \| minimal \| low \| medium \| high | llm.reasoning_effort |
 | sticky_slots | auto \| on \| off | llm.sticky_slots |
 | sandbox | auto \| off | safety.sandbox |
+| memory_limit | \<size\> \| auto | safety.memory_limit |
 | approve | ask \| in_plan \| all_safe | agent.approve |
-| flow | plan_first \| try_first | agent.flow |
+| flow | auto \| try_first \| plan_first | agent.flow |
 | plan | act_low\|act_high\|build on\|off | agent.plan.act_low, agent.plan.act_high, agent.plan.build |
 | trace | on \| off | ui.trace |
 | stats | on \| off | ui.stats |
 | badge | on \| off | ui.badge |
 | language | auto \| en \| fr | language.mode |
 | languages | \<list\> | language.languages |
-| web | on\|off \| results \<n\> | tools.web.enabled, tools.web.results |
+| web | on\|off \| results \<n\> \| search exa\|searxng\|off \| searxng_url \<url\>\|off \| key | tools.web.enabled, tools.web.results, tools.web.search, tools.web.searxng_url |
 | memory | on \| off | memory.enabled |
 | rag | on \| off | rag.enabled |
 | idle | \<minutes\> | memory.session_idle_minutes |
@@ -103,7 +104,7 @@ The `name` column is accepted by `/set` in place of a full key path. The `values
 | ctx | warn\|hot \<pct\> | ui.ctx_warn_pct, ui.ctx_hot_pct |
 | timeout | shell \<sec\> \| model \<sec\> | tools.shell.default_timeout_sec, llm.idle_timeout_seconds |
 | mcp | add stdio \<name\> \<command\> [args...] \| add http \<name\> \<url\> \| remove \| enable \| disable \| trust \<name\> ask\|read_only\|auto \| allow \| deny \<name\> \<glob\> \| header \| env \<name\> \<KEY\> \<value\> | mcp.servers.*, mcp.max_inline_tools |
-| agents | on \| off \| max_per_turn \<n\> \| token_budget \<n\> \| model \<name\> \| depth \<n\> | agents.enabled, agents.max_per_turn, agents.token_budget, agents.model, agents.depth |
+| agents | auto \| on \| off \| max_per_turn \<n\> \| token_budget \<n\> \| model \<name\> \| depth \<n\> | agents.mode, agents.max_per_turn, agents.token_budget, agents.model, agents.depth |
 
 ## Models
 
@@ -121,6 +122,8 @@ konsolai /set model discover
 konsolai /set embed off
 konsolai /set rerank off
 ```
+
+`vision: true` or `false` says whether a model can read pictures. While it is not set, only `deepseek-flash` can. `/set model vision <name> on|off|default` changes it. A message with pictures to a model that cannot read them is refused before anything is sent. Configured models that read pictures are also in the model menu of the page, without a role.
 
 `/set model id <name> <id>` changes one model's server id; like the endpoint command it writes through the YAML node writer, so comments survive. `/set model` prints name, roles, host, id, context, and status. The current main and fast rows are marked. `/set model discover` lists ids on each endpoint that are not configured yet, each with the `/set model add` line. Embed and rerank URLs are optional. The client appends `/embed` and `/rerank`. With `rag.enabled` false there is no ingestion, no recall tool, and no warning. `/status` prints `not configured` for a role that is off.
 
@@ -168,6 +171,8 @@ A non-interactive run (cron, CI, a script) cannot answer that question, so it re
 konsolai --allow-remote "review this diff"
 ```
 
+A session that ran on a model on this machine has a question of its own before something of it goes to a remote model, also when the host was agreed to for another session. The same holds for a remote `roles.fast` and a remote `agents.model` while the main model runs on this machine. It is asked once for a session and host. With a no to the fast model the main one does its work, and with a no to the sub-agents the session works without them. A run that cannot ask keeps the rules above.
+
 The flag is the user's explicit consent for that process only, remembered like a yes. It answers no other question (plans and the never-auto write questions keep their own rules), a run that can read an answer (a terminal on stdin) still asks the explicit question even with the flag, `privacy.allow_remote: false` still refuses before anything is sent, and an explicit decline already given in the same process is not overridden. `konsolai web` always asks in the page, so the flag is not needed there.
 
 A refused remote model stops the run before any provider request with the documented refusal exit code **6** (the same code a refused code-running write uses). In a pipeline the shell reports the exit code of the last command; ask for Konsolai's own code with `${PIPESTATUS[0]}` in bash:
@@ -187,7 +192,9 @@ A model entry can name the environment variable that holds its bearer key: `api_
 
 A model also accepts `max_tokens_field` (`max_tokens` or `max_completion_tokens`), `send_temperature` (default true; some providers reject the field), `context` (the window; `0` means the server reports it), and optional `price_in` / `price_out` in USD per million tokens.
 
-An empty model id resolves only when the endpoint advertises exactly one model. A configured id must appear in the served list. Otherwise Konsolai stops before the chat call with an error that lists the served ids, and `/status` shows `(server serves: ...)` or `(not served; server serves: ...)` instead of making up an id.
+`price_cached` is the price of the input tokens that the provider served from its cache, also in USD per million. While it is not set (absent or `null`), these tokens cost `price_in`; `0` means they are free. `/set model price_in|price_out|price_cached <name> <usd>` stores a price, and `/set model price_cached <name> off` unsets it.
+
+An empty model id resolves only when the endpoint advertises exactly one model. A configured id must appear in the served list. Otherwise Konsolai stops before the chat call with an error that lists the served ids, and `/status` shows `(server serves: ...)` or `(not served; server serves: ...)` instead of making up an id. When the server offers exactly one model, the error names the command that saves its full id, `/set model id <name> <id>`, and the web page has the button "Use this model".
 
 The `deepseek` preset sends no temperature (`send_temperature` false) because the reasoner may reject it, and prints that note. DeepSeek's `reasoning_content` (or `reasoning`) is trace-only: it never enters the answer, and its length counts in the `think` tokens of the trace and stats lines when the server does not report `reasoning_tokens`.
 
@@ -197,7 +204,9 @@ konsolai /set key gpt
 konsolai /set model main gpt
 ```
 
-With `price_in` or `price_out` set on a remote model, the end-of-turn stats line (`ui.stats`, on by default) ends with the turn cost, such as `$0.015`, and the `--trace` stats line adds the model tag and `cost=$0.015 in=2.0k out=1.0k`. A local model, or a remote model with both prices at `0`, shows no cost.
+With `price_in` or `price_out` set on a remote model, the end-of-turn stats line (`ui.stats`, on by default) ends with the turn cost, such as `$0.015`, and the `--trace` stats line adds the model tag and `cost=$0.015 in=2.0k out=1.0k`. A local model, or a remote model without a price above `0`, shows no cost.
+
+One formula gives the cost everywhere, in the terminal, in `/stats` and on the Consumption page: (input - cached) × `price_in` + cached × `price_cached` + output × `price_out`. A call whose provider does not report its cached tokens counts as not cached.
 
 ### Facts, identity and attribution
 
@@ -207,7 +216,7 @@ The trace line, the end-of-turn stats line (`ui.stats`) and the footer name the 
 
 ### Fast answers
 
-The fast role answers only short greetings (such as `hi`, `hello`, `bonjour`, `merci`) and answer turns at effort `none` whose estimated full answer prompt is under `router.answer_main_above_tokens` (default `200`; `0` disables the token gate). The estimate counts the system context, the history and the question, not only the question, so a long history sends even a short question to main. Every other answer streams on main. The fast client is still the first router when it is reachable, and `fast.context_guard_ratio` still skips it when the answer prompt fills its window.
+The fast role answers only short greetings (such as `hi`, `hello`, `bonjour`, `merci`) and answer turns at effort `none` whose estimated full answer prompt is under `router.answer_main_above_tokens` (default `200`; `0` disables the token gate). The estimate counts the system context, the history and the question, not only the question, so a long history sends even a short question to main. Every other answer streams on main. The fast client is still the first router when it is reachable, and `fast.context_guard_ratio` still skips it when the answer prompt fills its window. On the web page every answer comes from the model in the message box, also a short greeting; the fast role only helps to read the request.
 
 Embedding endpoints must be loopback or private; a remote embed service is rejected, so RAG stays local.
 
@@ -224,43 +233,55 @@ A value other than these two is refused, also in the file, so a typo cannot chan
 
 `/doctor` and `/status` show the state, and `/doctor` prints the fix. A project folder that is, or contains, your home folder cannot be sandboxed: start Konsolai in a folder of its own. While there is no sandbox, the welcome, the footer and a line on stderr before a one-shot run say so. In a container the text is `container, no inner sandbox`: the container is then the only wall. What the sandbox does and does not protect is in [safety.md](safety.md).
 
-## Plan first or work first
+`safety.memory_limit` is the most memory that all commands of the model and the started apps may use together, such as `4GB` or `1500MB`, at least `512MB`. Empty or `auto`, the default, is half of the RAM. In both cases 2 GB of what is free when a command starts stay for your other programs, so the limit can be lower at that moment. When the PC is low on memory, commands run one at a time with 256 MB each, and no app starts. It cannot be turned off. `/set memory_limit 4GB` is the short form, and it applies from the next turn. `/doctor` and `/status` show the limit and how it is kept, see [safety.md](safety.md#memory-limit).
 
-`agent.flow` decides when you are asked. `/set flow try_first` is the short form.
+## Work first or plan first
+
+`agent.flow` decides when you are asked. The default is `auto`; `/set flow try_first` never stops for a plan, and `/set flow plan_first` goes back to a plan before every change.
 
 | Value | Meaning |
 |---|---|
-| `plan_first` (default) | The model proposes a plan where one is required, and you approve it before anything changes. |
 | `try_first` | The model works in the sandbox at once and you decide at the end, with the diffs and a fresh run of its check. |
+| `auto` (default) | Like `try_first`, but for a new project, bigger work or a real choice the model first shows a short plan: build it, change something, or stop. |
+| `plan_first` | The model proposes a plan where one is required, and you approve it before anything changes. |
 
-`try_first` needs the shell sandbox and somebody to answer. With `--yes`, for documents, with `approve: in_plan` or without a sandbox the turn plans first and one line says why. In an act turn the step limit is doubled, because trying, reading the error and trying again takes more steps. The key applies from the next turn. What each answer does is in [safety.md](safety.md#work-first-ask-at-the-end).
+`try_first` needs the shell sandbox and somebody to answer. With `--yes`, for documents, with `approve: in_plan` or without a sandbox the turn plans first. One line says why; with the default flow it is left out without a sandbox, with `--yes` and when nobody can answer. In an act turn the step limit is doubled, because trying, reading the error and trying again takes more steps. The key applies from the next turn. What each answer does is in [safety.md](safety.md#work-first-ask-at-the-end).
 
-Every act and build turn stores one row named `turn_flow` in the `actions` table with the flow, the steps, the questions, the working time, your answering time, the last check and what became of the changes. `args` holds them as JSON, so the two flows can be compared:
+The plan of `auto` is about the direction only. A yes allows no file, no command and no network. There are at most 3 plans in a turn, and none after the first change. In a folder without source files an act or build turn starts with a plan. After Stop nothing has changed, and `continue` shows the same plan again; a terminal without a database forgets that plan when it is closed. `auto` needs the same things as `try_first`; without them the turn plans first.
+
+Every act and build turn, and a lookup that asked you something, stores one row named `turn_flow` in the `actions` table with the flow, the steps, the questions, the working time, your answering time, the last check and what became of the changes. `args` holds them as JSON, so the two flows can be compared. The row of an `auto` turn also has `plans`, how many were shown, and `plan`, the last answer: `approved`, `changed` or `stopped`. The row of a lookup has no flow:
 
 ```sql
 SELECT args->>'flow' AS flow, count(*), avg((args->>'questions')::int) AS questions, avg((args->>'work_ms')::bigint) AS work_ms
-FROM actions WHERE tool = 'turn_flow' GROUP BY 1;
+FROM actions WHERE tool = 'turn_flow' AND args ? 'flow' GROUP BY 1;
 ```
 
-## Scouts
+Each question that you saw in a turn is a row named `question`. `args` has its `kind`, its `text` (title and sentences, masked, at most 4 KB, without diffs and file contents), your `answer` and, when you typed something, `answer_text`. `started_at` and `duration_ms` are the time of the question and how long you took. In the terminal, the question about a local service that does not answer is not stored.
 
-Scouts are read-only child agents the main agent may start with the `scout` tool during a turn, including the read-only steps before a plan (v0.8.0). They are off by default. With `agents.enabled` false the `scout` tool is not offered, the endpoint limiter is off and a turn runs exactly as in v0.7.5.
+```sql
+SELECT started_at, args->>'kind' AS kind, args->>'answer' AS answer, args->>'text' AS text
+FROM actions WHERE tool = 'question' ORDER BY started_at DESC LIMIT 20;
+```
+
+## Sub-agents
+
+Sub-agents are read-only child agents the main agent may start with the tools `agent_spawn` and `agent_wait` during a turn. When a plan has to come first (`agent.flow: plan_first`, or no sandbox), it can start them only after you approved the plan. By default only a turn in a big project gets them; `/set agents auto|on|off` changes that. A turn with low effort, or a model with a context window below 16384 tokens, gets none. In a turn without sub-agents the tools are not offered, the endpoint limiter is off and a turn runs exactly as in v0.7.5.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `agents.enabled` | `false` | Offer the `scout` tool to the main agent. `/set agents on` is the short form. |
-| `agents.max_per_turn` | `3` | Scouts one turn may start. |
-| `agents.depth` | `1` | Fixed at 1: a scout cannot start scouts. Any other value is refused. |
-| `agents.model` | empty (the main model) | Configured model name the scouts use. |
-| `agents.token_budget` | `20000` | Tokens (prompt plus completion) one scout may spend. The budget is checked before each model call; a scout over it stops and returns a summary marked partial, and it can end one call over the budget. |
-| `agents.max_parallel` | `0` | Concurrent model requests per endpoint while scouts are enabled. When 0, the limit is the smallest `models.<name>.max_concurrent` among the models on that endpoint, then the server's slot count when `/slots` answers, then 3 for a loopback or private host and 15 for a public one. Two models on one endpoint share one limit. |
+| `agents.mode` | `auto` | `auto`: sub-agents only in a project with more code than half of the main model's window, or more than 100,000 tokens. `on`: always. `off`: never. The size is measured once per session, from the source files that git tracks. The old `agents.enabled` still works: true is on, false is off. `agents.mode` wins when both are set. |
+| `agents.max_per_turn` | `4` | Sub-agents one turn may start. |
+| `agents.depth` | `1` | Fixed at 1: a sub-agent cannot start sub-agents. Any other value is refused. |
+| `agents.model` | empty (the main model) | Configured model name the sub-agents use. |
+| `agents.token_budget` | `100000` | Tokens (prompt plus completion, added up over all its calls) one sub-agent may spend. It is checked before each step. A sub-agent over it writes its report in one last call without tools, marked partial, so it can end two calls over the budget. |
+| `agents.max_parallel` | `0` | Concurrent model requests per endpoint while sub-agents are enabled. When 0, the limit is the smallest `models.<name>.max_concurrent` among the models on that endpoint, then the server's slot count when `/slots` answers, then 3 for a loopback or private host and 15 for a public one. Two models on one endpoint share one limit. |
 | `llm.sticky_slots` | `auto` | Give each agent its own llama.cpp slot (`id_slot`), the main agent slot 0. `auto` reads `/slots` once per endpoint and sends nothing when it does not answer; `on` always sends a slot within the endpoint limit; `off` never does. |
 
-Since v0.9.0 a scout has a readable, session-unique name from its task (rename it with `/agents rename <id> <name>` or on the web page; the id stays the key), and an effort preset that changes its model usage and available budget: `low` sets thinking off and a smaller step/scout-token budget, `medium` keeps the behaviour above, and `max` turns thinking on and doubles the step and scout-token budgets. The web page shows the agents in a Lead / N agents switcher with one popover row each (status, current step, tokens, elapsed, Stop, inline rename) and one Spawn row per agent in the Trajectory; selecting an agent opens the same chat page as the lead, with that agent's conversation, trajectory, changes and composer. A finished or reloaded agent can be sent a follow-up: it resumes from its stored transcript with the same model, effort, read-only tools and remaining budget, and the lead conversation is not changed. Everything here is off while `agents.enabled` is false.
+Since v0.9.0 a sub-agent has a readable, session-unique name from its task (rename it with `/agents rename <id> <name>` or on the web page; the id stays the key), and an effort preset that changes its model usage and available budget: `low` sets thinking off and a smaller step/sub-agent token budget, `medium` keeps the behaviour above, and `max` turns thinking on and doubles the step and sub-agent token budgets. The web page shows the agents in a Lead / N agents switcher with one popover row each (status, current step, tokens, elapsed, Stop, inline rename) and one Spawn row per agent in the Trajectory; selecting an agent opens the same chat page as the lead, with that agent's conversation, trajectory, changes and composer. A finished or reloaded agent can be sent a follow-up: it resumes from its stored transcript with the same model, effort, read-only tools and remaining budget, and the lead conversation is not changed. Nothing of this is there in a turn without sub-agents.
 
-Every key applies from the next turn. Since v0.9.0 the limit is per endpoint. `models.<name>.max_concurrent` is deprecated: it still counts when `agents.max_parallel` is unset (the smallest value among the endpoint's models), and the trace log (`KONSOLAI_TRACE`) notes it once per process. `/set model add` still stores it. The limit is adaptive: it is halved (minimum 1) on a 429 or a timeout and grows back by one after a run of successes, never above the configured value. The values 3 and 20000 were checked on one local server (v0.8); the public host default is not measured. The results are in [performance.md](performance.md).
+Every key applies from the next turn. Since v0.9.0 the limit is per endpoint. `models.<name>.max_concurrent` is deprecated: it still counts when `agents.max_parallel` is unset (the smallest value among the endpoint's models), and the trace log (`KONSOLAI_TRACE`) notes it once per process. `/set model add` still stores it. The limit is adaptive: it is halved (minimum 1) on a 429 or a timeout and grows back by one after a run of successes, never above the configured value. A budget of 20000 tokens, the old default, was gone after about three steps in a larger project; the public host default is not measured. The results are in [performance.md](performance.md).
 
-The scout model must be a configured model on the main model's host, or on a loopback or private host. `/set` refuses another public host, and the check runs again when a turn starts scouts, so a hand-edited file cannot route scouts to a host the remote consent did not cover. A scout never asks the remote question: on a remote model it runs only when this process already agreed, under the same `privacy.*` rules and the same `privacy.session_token_cap` as the main agent.
+The sub-agent model must be a configured model on the main model's host, or on a loopback or private host. `/set` refuses another public host, and the check runs again when a turn starts sub-agents, so a hand-edited file cannot route sub-agents to a host the remote consent did not cover. A sub-agent never asks the remote question: on a remote model it runs only when this process already agreed, under the same `privacy.*` rules and the same `privacy.session_token_cap` as the main agent.
 
 ```sh
 konsolai /set agents on
@@ -268,6 +289,14 @@ konsolai /set agents.max_per_turn 2
 konsolai /set agents.model local
 konsolai /set model concurrency local 4
 ```
+
+Sub-agents read the project as it is on disk. In a turn that works in the sandbox first they do not see the changes that wait; the tool result says so.
+
+## Web search
+
+`tools.web.search` says who searches the web: `exa` (the default), `searxng` or `off`. Exa works without a key up to a free limit, and then only over IPv4. `/set web key` stores a key of your own in the secrets file under the name `exa_search`. For your own server use `/set web searxng_url http://localhost:8888` and `/set web search searxng`; the server must allow json (`search.formats` in its `settings.yml`). `tools.web.results` caps the number of results. `tools.web.enabled: false` turns off searching and opening pages.
+
+What a search sends, and when Konsolai asks, is in [safety.md](safety.md#what-can-run-without-a-question).
 
 ## MCP servers
 

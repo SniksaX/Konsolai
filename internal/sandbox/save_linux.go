@@ -146,6 +146,9 @@ func (l *layer) Restore(ctx context.Context, from Saved) error {
 		if err != nil {
 			return fmt.Errorf("sandbox: %s: %w", VisibleName(rel), err)
 		}
+		if fi, err := os.Lstat(dst); err == nil {
+			l.foreign[fingerprintFrom(fi).node()] = true
+		}
 		l.base[rel] = f.base
 		if f.named {
 			l.named[rel] = true

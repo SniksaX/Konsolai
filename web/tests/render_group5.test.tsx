@@ -1,5 +1,5 @@
-// v0.8.3 group 5 web fixes: the answered Clarify row, the activity line and
-// the repeated notices.
+// v0.8.3 group 5 web fixes: the answered Clarify row and the repeated
+// notices.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -13,7 +13,6 @@ import { beginTurn, readQuestionLoose, recordAnswer, reduceLive } from "../src/l
 import type { LiveState } from "../src/live";
 import { noticesOncePerSession, onceKey } from "../src/notices";
 import type { NoticeMemory } from "../src/notices";
-import { activityLine, todoView } from "../src/todo";
 import type { NoticeData, SessionDetail } from "../src/types";
 
 const NOW = Date.parse("2026-12-08T12:00:00Z");
@@ -100,7 +99,9 @@ test("v0.8.3 group 5: after a reload the Asked row stays gone and the answered C
   assert.ok(turn);
   assert.equal(turn.work.rows.filter((row) => row.verb === "Asked").length, 0);
   assert.deepEqual(turn.clarify, { question: CLARIFY.title, answer: "SQLite" });
-  const html = renderToString(React.createElement(ChatView, chatProps(stored, undefined, false)));
+  // The line stands with the steps, so this turn has none that fold it away.
+  const alone = session([(stored.actions as unknown as Record<string, unknown>[])[0] as Record<string, unknown>]);
+  const html = renderToString(React.createElement(ChatView, chatProps(alone, undefined, false)));
   assert.match(html, /class="answered-line" aria-label="Answered: Clarify"/);
   assert.match(html, /answered-line__title">Which database should the service use\?</);
   assert.match(html, /You answered: <!-- -->SQLite/);
@@ -129,43 +130,7 @@ test("v0.8.3 group 5: a cancelled Clarify keeps its error row", () => {
   assert.equal(turn?.clarify, null);
 });
 
-// --- fix 2: the activity line -------------------------------------------------
-
-const STEPS = ["write loader.go", "write loader_test.go", "run the tests"];
-
-test("v0.8.3 group 5: the activity line names the running call and its elapsed time", () => {
-  const view = todoView(STEPS, [{ step: 1, status: "in_progress", startedAtMs: NOW }], false, NOW + 5000);
-  assert.ok(view);
-  const described = activityLine(view, [
-    { tool: "read_file", summary: "read_file go.mod", status: "ok", startedAtMs: NOW },
-    { tool: "run_shell", summary: "run_shell go build ./...", status: "running", description: "Build the module", startedAtMs: NOW + 2000 },
-  ]);
-  assert.deepEqual(described, { text: "Build the module", startedAtMs: NOW + 2000 });
-  const summary = activityLine(view, [{ tool: "run_shell", summary: "go vet ./...", status: "running", startedAtMs: NOW + 1000 }]);
-  assert.deepEqual(summary, { text: "go vet ./...", startedAtMs: NOW + 1000 });
-});
-
-test("v0.8.3 group 5: the activity line is hidden when it would only repeat the step in progress", () => {
-  const view = todoView(STEPS, [{ step: 1, status: "in_progress", note: "Create the loader", startedAtMs: NOW }], false, NOW + 5000);
-  assert.ok(view);
-  assert.equal(activityLine(view, []), null, "no running call");
-  assert.equal(activityLine(view, [{ tool: "run_shell", summary: "x", status: "ok" }]), null, "nothing running");
-  assert.equal(activityLine(view, [{ tool: "write_file", summary: "write_file loader.go", status: "running", description: "write  Loader.go" }]), null, "same as the step text");
-  assert.equal(activityLine(view, [{ tool: "write_file", summary: "write_file loader.go", status: "running", description: "create the loader" }]), null, "same as the step note");
-  assert.equal(activityLine(view, [{ tool: "plan_progress", summary: "step 1", status: "running" }]), null, "plan_progress is not an action");
-
-  let live = beginTurn("s1", NOW);
-  live = reduceLive(live, { id: "1", type: "turn_started", data: { session: "s1", intent: "build", model: "m" } }, { now: NOW });
-  live = reduceLive(live, { id: "2", type: "plan_shown", data: { plan: { summary: "add the loader", steps: STEPS } } }, { now: NOW });
-  live = reduceLive(live, { id: "3", type: "plan_progress", data: { step: 1, status: "in_progress", started_at: NOW_ISO } }, { now: NOW });
-  live = reduceLive(live, { id: "4", type: "tool_started", data: { id: "c1", tool: "write_file", summary: "write_file loader.go", target: "loader.go", description: "Write loader.go" } }, { now: NOW + 1000 });
-  const detail = { ...session([]), messages: [], turns: [] } as unknown as SessionDetail;
-  const html = renderToString(React.createElement(ChatView, chatProps(detail, live, true)));
-  assert.match(html, /class="todo"/);
-  assert.doesNotMatch(html, /todo__activity/, "the running call repeats step 1, so the line is hidden");
-});
-
-// --- fix 3: repeated notices -------------------------------------------------
+// --- fix 2: repeated notices -------------------------------------------------
 
 test("v0.8.3 group 5: a notice repeated every turn is shown once per session", () => {
   const memory: NoticeMemory = new Map();

@@ -119,6 +119,8 @@ type Turn struct {
 // Command is one bash command line.
 type Command struct {
 	Line string
+	// Shown is Line as the user knows it, or "" when it is the same.
+	Shown string
 	// Dir is an absolute folder in the project, or below /tmp in the box. ""
 	// is the project root.
 	Dir string
@@ -130,6 +132,9 @@ type Command struct {
 	Lend map[string]string
 	// Install is set for a command with network that is one plain install.
 	Install *PlainInstall
+	// NoEnvFiles puts an empty file that cannot be changed over every
+	// safety.EnvFiles of the project.
+	NoEnvFiles bool
 	// ReadOnly mounts the project read-only.
 	ReadOnly bool
 	// Out receives stdout and stderr. When a Write blocks for seconds after
@@ -373,6 +378,10 @@ type KeepRequest struct {
 	// Approved lists held files the user approved, by path, with the
 	// Change.Approval the user saw. Anything else is held again.
 	Approved map[string]string
+	// Shown are held files that the question about all changes showed, in the
+	// same form. A yes to it is enough for them. Approved stays nil then, until
+	// the user was asked about the others.
+	Shown map[string]string
 	// Without are parts of the chosen folders that are left out.
 	Without []string
 	// Packages says that the user answered the question about the installed
@@ -416,6 +425,13 @@ type Held struct {
 	// Install says that a plain install left the file like this, and Other that
 	// it is in Packages.Others. Only Preview sets them.
 	Install, Other bool
+	// Late says that Reason is only that the file can run code later. Such a
+	// file needs no question of its own when the question about all changes
+	// names it with that reason. A git hook, a link and a file with something
+	// hidden are never Late.
+	Late bool
+	// Within is the new folder that this file is kept with, see Built.Odd.
+	Within string
 }
 
 // Refusal is a file that was not copied, with the reason.
@@ -477,6 +493,9 @@ type Entry struct {
 	Installed, Others int
 	// Install and Other are those of Held, for a single file.
 	Install, Other bool
+	// Built is set for a Folder of build output that needs no question of its
+	// own: offline commands of this turn made every file in it.
+	Built *Built
 	// Group names the folder whose files are counted together with this one, when
 	// it is not the top folder.
 	Group string

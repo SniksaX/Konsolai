@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -74,6 +75,24 @@ func HostCheck(cmd string) (programs []string, ok bool) {
 		}
 	}
 	return programs, checks > 0
+}
+
+// processPrograms list or stop processes, or list ports.
+var processPrograms = map[string]bool{"ps": true, "pgrep": true, "pkill": true, "kill": true, "killall": true, "ss": true, "lsof": true, "fuser": true}
+
+// AsksForProcesses returns the first program of cmd that lists or stops processes,
+// or "". A command that starts a program in the background can mean that one.
+func AsksForProcesses(cmd string) string {
+	cmd = withoutDocText(cmd)
+	if reBackground.MatchString(cmd) {
+		return ""
+	}
+	for _, seg := range SplitSegments(cmd) {
+		if name := SegmentBinary(seg); processPrograms[name] {
+			return name
+		}
+	}
+	return ""
 }
 
 // expands reports a word that the shell changes or takes as a redirect.
@@ -202,12 +221,48 @@ var folderFlags = map[string]string{
 // NeedsNetwork reports whether a program of cmd downloads. It only saves a
 // failed try: the sandbox decides nothing on it.
 func NeedsNetwork(cmd string) bool {
+	cmd = withoutDocText(cmd)
+	own := CallsOwnServer(cmd)
 	for _, seg := range SplitSegments(cmd) {
-		if networkPrograms[SegmentBinary(seg)] || downloads(strings.Fields(seg)) {
+		// The sandbox has a localhost of its own.
+		if networkPrograms[SegmentBinary(seg)] && !(own && callsLocalhost(seg)) || downloads(strings.Fields(seg)) {
 			return true
 		}
 	}
 	return false
+}
+
+var (
+	// reBackground finds the & that leaves a program running, not && or 2>&1.
+	reBackground = regexp.MustCompile(`[^&<>]&(?:[\s)]|$)`)
+	reLocalhost  = regexp.MustCompile(`^(?:https?://)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?:[:/?]|$)`)
+)
+
+// CallsOwnServer reports a command that starts a program in the background and
+// calls localhost: it checks a server that it started itself.
+func CallsOwnServer(cmd string) bool {
+	cmd = withoutDocText(cmd)
+	return reBackground.MatchString(cmd) && slices.ContainsFunc(SplitSegments(cmd), callsLocalhost)
+}
+
+// callsLocalhost reports curl or wget with an address on localhost and no other
+// one, also after a word such as do or !.
+func callsLocalhost(seg string) bool {
+	words := strings.Fields(seg)
+	at := slices.IndexFunc(words, func(w string) bool { return w == "curl" || w == "wget" })
+	if at < 0 {
+		return false
+	}
+	local := false
+	for _, w := range words[at:] {
+		w = strings.Trim(w, `"'`)
+		if reLocalhost.MatchString(w) {
+			local = true
+		} else if strings.Contains(w, "://") {
+			return false
+		}
+	}
+	return local
 }
 
 // downloads reports a package manager with a subcommand that downloads. words
@@ -248,7 +303,7 @@ var hostPrograms = map[string]bool{
 // NeedsHost returns the program of cmd that needs the user's services or keys,
 // or "".
 func NeedsHost(cmd string) string {
-	for _, seg := range SplitSegments(cmd) {
+	for _, seg := range SplitSegments(withoutDocText(cmd)) {
 		if name := SegmentBinary(seg); hostPrograms[name] {
 			return name
 		}
@@ -262,12 +317,13 @@ var boxFolders = []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/opt", "/n
 
 // OutsidePath returns the first path in cmd that lies outside the project and
 // that the sandbox does not show, or "". A word that only looks like a path,
-// such as a pattern, does not count.
+// such as a pattern, does not count, and neither does the text of a
+// here-document that is plain data.
 func (g *Guard) OutsidePath(cmd, dir string) string {
 	if g == nil {
 		return ""
 	}
-	for _, seg := range SplitSegments(cmd) {
+	for _, seg := range SplitSegments(withoutDocText(cmd)) {
 		words, ok := quotedWords(seg)
 		if !ok {
 			continue

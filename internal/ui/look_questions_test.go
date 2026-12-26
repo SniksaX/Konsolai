@@ -169,6 +169,23 @@ func TestLookKeepAt60(t *testing.T) {
 	})
 }
 
+// The proof stands on the line of the check, and only when it is one.
+func TestLookProofLine(t *testing.T) {
+	for _, before := range []bool{true, false} {
+		scr := lookAt(t, 96, 60)
+		q := vitestQuestion()
+		q.Review.Check.FailedBefore = before
+		open, _, _ := asks(t, scr, q, "y")
+		want := "✓ npm run test passed on exactly these files"
+		if before {
+			want += "; it failed earlier in this turn"
+		}
+		if !strings.Contains(open, want+"  ") || strings.Contains(open, "failed earlier") != before {
+			t.Errorf("no %q in\n%s", want, open)
+		}
+	}
+}
+
 func TestLookStoppedQuestion(t *testing.T) {
 	scr := lookAt(t, 96, 60)
 	q := vitestQuestion()
@@ -191,6 +208,30 @@ func TestLookStoppedQuestion(t *testing.T) {
 			bar("  npm install --save-dev vitest, which you approved; package-lock.json +612 -1"),
 			bar("package-lock.json   lists 62 packages, all at registry.npmjs.org, 1 with an install script")},
 	})
+}
+
+// The question after a stop by the user: going on comes first, and a check that
+// ran on earlier work is no proof.
+func TestLookStoppedByUser(t *testing.T) {
+	scr := lookAt(t, 96, 60)
+	q := vitestQuestion()
+	q.Choices = []interaction.Choice{interaction.ChoiceContinue, interaction.ChoiceApprove, interaction.ChoiceChange, interaction.ChoiceReject}
+	q.Review.ByUser = true
+	q.Review.Check = &interaction.ReviewCheck{Command: "npm run test", Why: "you stopped the turn", Result: interaction.CheckOK, Text: "passed in the sandbox, 0.7 s"}
+	open, answer, _ := asks(t, scr, q, "g")
+	for _, want := range []string{
+		"You stopped it. What about the work so far?",
+		"! npm run test did not run on this work yet",
+		"Its last result, on earlier work: passed in the sandbox, 0.7 s",
+		"g go on · y keep anyway · c change something · n keep nothing",
+	} {
+		if !strings.Contains(open, want) {
+			t.Errorf("no %q in\n%s", want, open)
+		}
+	}
+	if strings.Contains(open, "✓") {
+		t.Errorf("a check that did not run looks passed:\n%s\n%v", open, answer)
+	}
 }
 
 func TestLookPlanQuestion(t *testing.T) {
@@ -225,7 +266,7 @@ func TestLookPlanQuestion(t *testing.T) {
 		14: {bar(""),
 			bar("With a, Konsolai still asks about the network, commands outside the sandbox, files that"),
 			bar("run code later, files outside the plan or the project, running a file that was just"),
-			bar("written, a remote model, private MCP results and what to keep at the end."), bar("")},
+			bar("written, a remote model, private MCP results, starting an app and what to keep at the end."), bar("")},
 		15: {"╰─ y run it · a run it and ask less · n reject · q stop ───────────────────────────────────────╯"},
 	})
 	sameLines(t, scr.All(), []string{" ✓ Read 6 files", "", " " + p.Summary, "", " ✓ Plan approved"}, nil)

@@ -14,7 +14,7 @@ import (
 // F4 sidebar project layout: the page's per-profile project preferences. The
 // routes are registered through the package-level extraRoutes seam from this
 // feature file, so Server.routes stays untouched, and they sit behind the same
-// token/cookie, Host/Origin and CSP middleware as every other route. They are
+// key, Host/Origin and CSP middleware as every other route. They are
 // human-only: no model tool reads or writes them, and no handler renames, moves
 // or deletes a folder on disk — path is a display key only.
 //

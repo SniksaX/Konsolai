@@ -116,8 +116,9 @@ type pending struct {
 type verdict struct {
 	write        *pending
 	held, refuse string
-	// show is Held.Show.
+	// show is Held.Show, and late Held.Late.
 	show string
+	late bool
 }
 
 // prepare reads both versions of a path and decides. It writes nothing.
@@ -188,19 +189,32 @@ func (l *layer) prepare(root *os.Root, rel string, r KeepRequest) verdict {
 	if never {
 		return verdict{refuse: reason}
 	}
-	show := ""
-	if reason == "" {
-		reason = hidden
-		if kind == upFile && safety.DependencyFolder(rel) == "" && l.leftOnline(rel) {
-			_, reason, show = l.readLock(rel, old.data, p.After)
+	show, late := "", false
+	if kind == upFile && safety.IsPackageLock(path.Base(rel)) && safety.DependencyFolder(rel) == "" && l.leftOnline(rel) {
+		// What it lists says more than its diff, which is mostly too long.
+		if _, hidden, show = l.readLock(rel, old.data, p.After); reason != "" && show != "" {
+			show = p.Diff + "\n" + show
 		}
 	}
+	switch {
+	case reason == "":
+		reason = hidden
+	case hidden != "":
+		reason += "; " + hidden // so nobody takes it for a normal diff
+	default:
+		late = !safety.GitHook(rel)
+	}
 	if reason != "" && !r.known[rel] {
-		if r.Approved[rel] != p.Approval {
-			return verdict{write: p, held: reason, show: show}
+		if !r.agreed(rel, p.Approval) {
+			return verdict{write: p, held: reason, show: show, late: late}
 		}
 	}
 	return verdict{write: p}
+}
+
+// agreed reports whether the user said yes to this version of a held file.
+func (r KeepRequest) agreed(rel, approval string) bool {
+	return r.Approved[rel] == approval || r.Shown[rel] == approval
 }
 
 // umask reads the mask of this process. Asking the kernel with umask(2) would
@@ -308,7 +322,7 @@ func (l *layer) copyOut(ctx context.Context, rels []string, r KeepRequest, rep *
 				settled = append(settled, rel)
 			}
 		case v.held != "":
-			rep.Held = append(rep.Held, Held{Change: v.write.Change, Reason: v.held, Show: v.show})
+			rep.Held = append(rep.Held, Held{Change: v.write.Change, Reason: v.held, Show: v.show, Late: v.late})
 		case v.write != nil:
 			if err := commit(root, v.write, r.Record); err != nil {
 				rep.Refused = append(rep.Refused, Refusal{rel, err.Error()})
@@ -456,6 +470,13 @@ func (l *layer) Leftovers(ctx context.Context) ([]Entry, Packages, error) {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	var plain []string
+	for _, e := range out {
+		if e.Kind == Added && !e.Never && !e.RunsCode && !e.Install && !e.Other {
+			plain = append(plain, e.Path)
+		}
+	}
+	sorted.Built = l.builtFrom(plain)
 	return out, sorted.Packages, nil
 }
 
@@ -471,13 +492,16 @@ func (l *layer) sortedScan(ctx context.Context) (*sorting, []Entry, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	files = slices.DeleteFunc(sorted.keep(files), func(e Entry) bool { return hasString(l.plan, e.Path) })
+	files = slices.DeleteFunc(sorted.keep(ctx, files), func(e Entry) bool { return hasString(l.plan, e.Path) })
 	all, err := l.wholeFolders(ctx, files)
 	if err != nil {
 		return nil, nil, err
 	}
 	files, all, count := sorted.stay(files, all, nil)
-	return sorted, all, sorted.place(ctx, files, all, count)
+	if err := sorted.place(ctx, files, all, count); err != nil {
+		return nil, nil, err
+	}
+	return sorted, all, l.builtFolders(ctx, all, sorted.without(nil))
 }
 
 // leftOnline reports a staged file that is as a command with network left it.
@@ -531,9 +555,11 @@ func (l *layer) KeepLeftovers(ctx context.Context, names []string, r KeepRequest
 			continue
 		}
 		if e.Kind == Folder {
-			if e.Links > 0 {
+			switch {
+			case e.Links > 0:
 				linked = append(linked, e.Path)
-			} else {
+			case e.Built != nil && !e.Built.approve(r, leave, &rep):
+			default:
 				folders = append(folders, e.Path)
 			}
 			continue
@@ -589,7 +615,7 @@ func (l *layer) KeepLeftovers(ctx context.Context, names []string, r KeepRequest
 			return rep, err
 		}
 		if len(rep.Held) > 0 {
-			rep.Waiting = linked
+			rep.Waiting = append(rep.Waiting, linked...)
 			for _, e := range last {
 				if !e.RunsCode || r.known[e.Path] {
 					rep.Waiting = append(rep.Waiting, e.Path)

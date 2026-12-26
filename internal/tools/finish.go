@@ -12,29 +12,47 @@ import (
 )
 
 type finishTool struct {
-	// tryFirst offers the check argument.
-	tryFirst bool
+	// tryFirst offers the check argument, and startApps the start command.
+	tryFirst, startApps bool
 }
 
 func (t *finishTool) setView(v fileView) { t.tryFirst = !v.box.Off() && v.box.TryFirst }
 
-func newFinish() *finishTool { return &finishTool{} }
+// AnswerShape says how long the final answer is. The files, the commands and
+// their results are on the screen already, so the answer does not repeat them.
+const AnswerShape = "When something changed, write at most six short lines: what works now, how to start it, and what was not checked. " +
+	"No list of files, no list of the commands that ran, no headings: the user sees those anyway. " +
+	"An answer to a question is as long as it needs to be. Plain Markdown, no emojis, no em dashes."
+
+// WithStartCommand changes AnswerShape in a text for a turn whose finish has
+// start_command: the page has a button for it, and the terminal a line.
+func WithStartCommand(text string) string {
+	return strings.ReplaceAll(text, " how to start it,", " how to start it only when start_command cannot say it,")
+}
 
 // tryFirstFinish names the command that Konsolai runs again before it asks the
 // user.
 const tryFirstFinish = `,"check":{"type":"string","description":"The one command that shows best that the result works, exactly as you ran it with run_shell in this turn. One plain command or a chain with && only, so that its exit code shows whether it passed; 2>&1 | tail -20 at the end is fine. It runs once more on the final files, without network, before the user decides. Leave it out when nothing can be checked."}`
+
+// startFinish names the command behind the button "Start it".
+const startFinish = `,"start_command":{"type":"string","description":"Only when the project is an app or a server that the user can start: the command that keeps it running, from the current directory, such as npm start or cd web && npm start. The user can start it with one click, so the summary does not repeat it."},"start_port":{"type":"integer","description":"The port that start_command answers on, when you know it."}`
 
 func (t *finishTool) Spec() llm.ToolSpec {
 	check := ""
 	if t.tryFirst {
 		check = tryFirstFinish
 	}
+	shape := AnswerShape
+	if t.startApps {
+		check += startFinish
+		shape = WithStartCommand(shape)
+	}
 	return llm.ToolSpec{
 		Type: "function",
 		Function: llm.FunctionSpec{
 			Name:        "finish",
-			Description: "End the task. Call exactly once, after all work is done, with the final answer the user reads: a short report with a one-line result, Changes bullets, Verification bullets and Notes (plain Markdown, no emojis, no em dashes). Do not start servers; put the command to run in the summary.",
-			Parameters:  WithDescription(`{"type":"object","properties":{"summary":{"type":"string","description":"Final answer for the user: a short Markdown report with a one-line result, Changes, Verification and Notes."}` + check + `},"required":["summary"]}`),
+			Description: "End the task. Call exactly once, after all work is done, with the final answer the user reads. " + shape,
+			Parameters:  WithDescription(`{"type":"object","properties":{"summary":{"type":"string","description":"Final answer for the user."}` + check + `},"required":["summary"]}`),
 		},
 	}
 }
@@ -43,10 +61,13 @@ type finishArgs struct {
 	Described
 	Summary string `json:"summary"`
 	Check   string `json:"check"`
+	Start   string `json:"start_command"`
+	Port    int    `json:"start_port"`
 }
 
 type finishAction struct {
 	summary, check string
+	start          *StartCommand
 }
 
 func (t *finishTool) Prepare(rawArgs string) (Action, error) {
@@ -59,7 +80,14 @@ func (t *finishTool) Prepare(rawArgs string) (Action, error) {
 	if strings.TrimSpace(args.Summary) == "" {
 		return nil, errors.New("tools: finish: summary is required")
 	}
-	return &finishAction{summary: args.Summary, check: args.Check}, nil
+	a := &finishAction{summary: args.Summary, check: args.Check}
+	if cmd := strings.TrimSpace(args.Start); cmd != "" && t.startApps {
+		a.start = &StartCommand{Command: cmd, Port: args.Port}
+		if args.Port < 0 || args.Port > 65535 {
+			a.start.Port = 0
+		}
+	}
+	return a, nil
 }
 
 func (a *finishAction) Summary() string  { return "finish" }
@@ -91,5 +119,5 @@ func (a *finishAction) Run(ctx context.Context) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	return Result{Output: a.summary, Final: true, Check: a.check}, nil
+	return Result{Output: a.summary, Final: true, Check: a.check, Start: a.start}, nil
 }

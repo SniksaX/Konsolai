@@ -3,7 +3,9 @@ package session
 import (
 	"unicode/utf8"
 
+	"github.com/SniksaX/Konsolai/internal/pictures"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/trace"
 )
 
 // Limits of the in-memory backend. Row counts alone do not bound memory: one
@@ -246,4 +248,7 @@ func (m *Memory) forget(id string) {
 	delete(m.agentRuns, id)
 	delete(m.agentTasks, id)
 	m.order = keep(m.order, func(other string) bool { return other != id })
+	if err := pictures.Delete(id); err != nil {
+		trace.Error("store", "delete pictures", "session", id, "error", err)
+	}
 }

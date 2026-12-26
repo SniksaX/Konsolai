@@ -243,6 +243,9 @@ func (i *Interactor) askYesNo(ctx context.Context, q interaction.Question, most 
 		return interaction.Answer{}, err
 	}
 	d := drawn{frame: frame{tone: asWarn, title: sentence(q.Title), keys: []fkey{{"y", "yes", ""}, {"n", "no", ""}}}}
+	if detail := newDetail(q); detail != "" {
+		d.frame.blocks = []block{say(nil, detail)}
+	}
 	open := draw(w, d, false)
 	err = open.ask(ctx, editor, read, most, func(text string) (string, bool) {
 		switch strings.ToLower(strings.TrimSpace(text)) {
@@ -326,6 +329,14 @@ func (i *Interactor) lookClarify(ctx context.Context, q interaction.Question) (a
 // only the first most of them.
 func groupsQuestion(q interaction.Question, most int) (d drawn, cut bool) {
 	d.frame = frame{tone: asWarn, title: sentence(q.Title), keys: []fkey{{"y", "keep all", ""}, {"n", "keep none", ""}, {"1,3", "keep those", ""}}}
+	if len(q.Matters) > 0 {
+		var first []frow
+		for _, f := range q.Matters {
+			first = append(first, fileRow(f))
+		}
+		d.above = diffBlocks(q.Diff, q.Matters)
+		d.frame.blocks = append(d.frame.blocks, rows(first...))
+	}
 	d.frame.blocks = append(d.frame.blocks, func(width int) (out []string) {
 		for n, g := range q.Options {
 			first := []seg{{fmt.Sprint(n + 1), asAccent}, plain("  ")}
@@ -367,6 +378,9 @@ func (i *Interactor) lookGroups(ctx context.Context, q interaction.Question, w i
 	most := keepGroupLines
 	for {
 		d, cut := groupsQuestion(q, most)
+		if most != keepGroupLines {
+			d.above = nil // the diffs are there already
+		}
 		list, tries := false, 0
 		open := draw(w, d, false)
 		err = open.ask(ctx, editor, read, 0, func(text string) (string, bool) {
@@ -402,10 +416,14 @@ func (i *Interactor) lookGroups(ctx context.Context, q interaction.Question, w i
 	}
 }
 
-// lookReview asks the last question of a try-first turn, with the answers of
-// askReview.
+// lookReview asks the last question of a try-first turn, or the one about the
+// plan of an Auto turn, with the answers of askReview.
 func (i *Interactor) lookReview(ctx context.Context, q interaction.Question, w io.Writer, read func(string) (string, error), retry func(error) bool, rest func() string) (ans interaction.Answer, err error) {
-	d := reviewFrame(q)
+	frameOf := reviewFrame
+	if q.Plan != nil {
+		frameOf = cardFrame
+	}
+	d := frameOf(q)
 	open := draw(w, d, false)
 	editor := i.lineReader() != nil
 	open.retry = retry
@@ -427,18 +445,8 @@ func (i *Interactor) lookReview(ctx context.Context, q interaction.Question, w i
 			lines := hang("  ", []seg{{"›", asAccent}, plain(" ")}, valid, nil, LookWidth())
 			return strings.Join(lines, "\n"), true
 		}
-		choice := interaction.Choice("")
-		switch strings.ToLower(strings.TrimSpace(text)) {
-		case "y", "yes":
-			choice = interaction.ChoiceApprove
-		case "c", "change":
-			choice = interaction.ChoiceChange
-		case "g", "go", "go on", "continue":
-			choice = interaction.ChoiceContinue
-		case "n", "no":
-			choice = interaction.ChoiceReject
-		}
-		if choice == "" || !q.ChoiceAllowed(choice) {
+		choice := reviewChoice(q, text)
+		if choice == "" {
 			open.hint(d.frame.keyNames()...)
 			return "", false
 		}
@@ -450,6 +458,11 @@ func (i *Interactor) lookReview(ctx context.Context, q interaction.Question, w i
 			return "", false
 		case interaction.ChoiceContinue:
 			return line(verdict(Approve, "Go on", "", "")), true
+		}
+		if q.Plan != nil && choice == interaction.ChoiceApprove {
+			return line(verdict(Approve, "Build it", "", q.Plan.Title)), true
+		} else if q.Plan != nil {
+			return line(verdict(Quit, "", "", `"continue" shows the plan again`)), true
 		}
 		return "", true // what follows says it
 	})

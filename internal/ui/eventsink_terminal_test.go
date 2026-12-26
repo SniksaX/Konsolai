@@ -29,7 +29,7 @@ func agentStats(st event.Stats) agent.Stats {
 		PromptTokens: st.PromptTokens, CompletionTokens: st.CompletionTokens,
 		ReasoningTokens: st.ReasoningTokens, Rejects: st.Rejects,
 		OutsidePlan: st.OutsidePlan, MCPCalls: st.MCPCalls, MaxStep: st.MaxStep,
-		Pricing: agent.Pricing{Remote: st.Pricing.Remote, PriceIn: st.Pricing.PriceIn, PriceOut: st.Pricing.PriceOut},
+		Pricing: st.Pricing, CachedTokens: st.CachedTokens,
 		Serving: agent.Model{Name: st.Serving.Name, ID: st.Serving.ID, Role: st.Serving.Role, Remote: st.Serving.Remote},
 	}
 }
@@ -99,6 +99,15 @@ func TestEventSinkStats(t *testing.T) {
 	}
 	if out.Len() != 0 {
 		t.Fatalf("stats wrote stdout: %q", out.String())
+	}
+
+	// Cached tokens have their own price.
+	errw.Reset()
+	st.CachedTokens, st.Pricing.PriceCached = 1000, new(float64)
+	sink.Emit(event.StatsReady{Stats: st})
+	as = agentStats(st)
+	if got := errw.String(); strings.Count(got, "$0.000151") != 2 || !strings.Contains(got, agent.FormatStatsLine(as)) {
+		t.Fatalf("cached tokens in the cost: %q", got)
 	}
 
 	// The summary can be hidden while the trace line stays.

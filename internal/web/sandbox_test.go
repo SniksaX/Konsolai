@@ -22,9 +22,12 @@ import (
 // TestQuestionFrameAndReloadAgree: a page that reloads sees the same question
 // as the one that got the frame.
 func TestQuestionFrameAndReloadAgree(t *testing.T) {
+	groups := interaction.KeepFilesQuestion("keep?", "Makefile", []string{"(project root) (1 file)"})
+	groups.Matters, groups.Diff = []interaction.ReviewFile{{Path: "Makefile", Kind: "new", Matters: "can run code later"}}, "diff --git a/Makefile b/Makefile\n"
 	for _, q := range []interaction.Question{
 		interaction.HostCommandQuestion("this command gets the network", "curl example.test"),
 		interaction.KeepFilesQuestion("keep?", "dist/a.js", []string{"dist (1 file)", "docs (2 files)"}),
+		groups,
 		interaction.ReviewQuestion("keep?", "check", "diff --git a/a b/a\n", []interaction.Choice{interaction.ChoiceApprove, interaction.ChoiceChange, interaction.ChoiceReject}),
 	} {
 		lt := &liveTurn{id: "t", cancelC: make(chan struct{}), subs: map[chan struct{}]struct{}{}}
@@ -60,6 +63,9 @@ func TestQuestionFrameAndReloadAgree(t *testing.T) {
 		}
 		if got, _ := reloaded["diff"].(string); got != q.Diff {
 			t.Errorf("%s: diff %q", q.Kind, got)
+		}
+		if got := fmt.Sprint(reloaded["matters"]); strings.Contains(got, "can run code later") != (len(q.Matters) > 0) {
+			t.Errorf("%s: matters %v", q.Kind, got)
 		}
 		close(lt.cancelC)
 		<-done
@@ -155,16 +161,21 @@ func TestFolderChangeCountsItsFiles(t *testing.T) {
 	}
 }
 
-// TestSandboxBadge: bootstrap and status carry the label, and leave it out when
-// commands run in the sandbox.
+// TestSandboxBadge: bootstrap and status carry the label, or say that commands
+// run in the sandbox. Without both the check is not done yet.
 func TestSandboxBadge(t *testing.T) {
-	label := "no sandbox"
-	srv, err := New(Options{CWD: t.TempDir(), Version: "test", History: "not-saved", Approval: "ask", Sandbox: func() string { return label }})
+	label, on := "no sandbox", false
+	srv, err := New(Options{CWD: t.TempDir(), Version: "test", History: "not-saved", Approval: "ask",
+		Sandbox: func() string { return label }, SandboxOn: func() bool { return on }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"no sandbox", ""} {
-		label = want
+	for _, c := range []struct {
+		label string
+		on    bool
+	}{{"no sandbox", false}, {"", false}, {"", true}} {
+		want := c.label
+		label, on = c.label, c.on
 		for name, h := range map[string]http.HandlerFunc{"bootstrap": srv.bootstrap, "status": srv.status} {
 			w := httptest.NewRecorder()
 			h(w, httptest.NewRequest(http.MethodGet, "/api/"+name, nil))
@@ -176,6 +187,25 @@ func TestSandboxBadge(t *testing.T) {
 			if there != (want != "") || there && got != want {
 				t.Errorf("%s with %q: %v", name, want, got)
 			}
+			if got, there := body["sandbox_on"]; there != c.on || there && got != true {
+				t.Errorf("%s: sandbox_on %v, want %v", name, got, c.on)
+			}
 		}
+	}
+}
+
+// A file of build output has no diff in the text of the question, and the page
+// can open it all the same.
+func TestQuestionHasTheDiffsOfBuildOutput(t *testing.T) {
+	q := interaction.ReviewQuestion("Keep these changes?", "Build output:", "diff --git a/x.js b/x.js\n+x\n", []interaction.Choice{interaction.ChoiceApprove})
+	q.Review = &interaction.Review{BuiltDiff: "diff --git a/dist/a.js b/dist/a.js\n+a\n",
+		Built: []interaction.ReviewBuilt{{Folder: "dist", Files: 1, Command: "npm run build", Names: []string{"dist/a.js"}}}}
+	fields := questionFields(&pendingQuestion{id: "q", q: q})
+	if fields["diff"] != q.Diff+q.Review.BuiltDiff {
+		t.Errorf("diff %q", fields["diff"])
+	}
+	raw, err := json.Marshal(fields["review"])
+	if err != nil || !strings.Contains(string(raw), `"built":[{"folder":"dist","files":1,"command":"npm run build","names":["dist/a.js"]}]`) || strings.Contains(string(raw), "+a") {
+		t.Errorf("%s %v", raw, err)
 	}
 }

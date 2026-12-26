@@ -21,9 +21,9 @@ import (
 )
 
 const (
-	matrixBase = "edit_file export_doc find_files finish list_dir outline propose_plan read_file remember run_shell search web_fetch write_file"
-	matrixPlan = "find_files list_dir outline propose_plan read_file web_fetch"
-	matrixLook = "find_files finish list_dir outline read_file run_shell search web_fetch"
+	matrixBase = "edit_file export_doc find_files finish list_dir outline propose_plan read_file remember run_shell search web_fetch web_search write_file"
+	matrixPlan = "find_files list_dir outline propose_plan read_file web_fetch web_search"
+	matrixLook = "find_files finish list_dir outline read_file run_shell search web_fetch web_search"
 )
 
 type matrixRecorder struct {

@@ -112,6 +112,7 @@
         "data": {
           "duration_ms": 0,
           "exit_code": 6,
+          "reason": "the remote model was declined",
           "started_at": "started-at",
           "status": "refused"
         },
@@ -131,7 +132,8 @@
   "expect": {
     "final": {
       "status": "refused",
-      "exit_code": 6
+      "exit_code": 6,
+      "reason": "the remote model was declined"
     },
     "cards": [
       "question:remote_confirm"

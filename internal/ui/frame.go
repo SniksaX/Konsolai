@@ -235,6 +235,7 @@ type frow struct {
 	name, text string
 	right      []seg
 	below      string // muted, below the row
+	warn       string // in the warn color, before text
 }
 
 // rows draws files below each other. What does not fit next to a name goes below
@@ -255,7 +256,17 @@ func rows(list ...frow) block {
 }
 
 func (r frow) lines(col, width int) (out []string) {
-	name, text := reveal(r.name), reveal(r.text)
+	name, text, warn := reveal(r.name), reveal(r.text), reveal(r.warn)
+	var said []seg // next to the name
+	if warn != "" {
+		said = append(said, seg{warn, asWarn})
+	}
+	if text != "" {
+		if warn != "" {
+			text = ", " + text
+		}
+		said = append(said, muted(text))
+	}
 	right := segsWidth(r.right)
 	if right > 0 {
 		right += 2
@@ -267,29 +278,30 @@ func (r frow) lines(col, width int) (out []string) {
 		}
 		out = append(out, apart(width, left, r.right))
 	}
-	below := func(s string) {
+	below := func(s string, style func(string) string) {
 		if s != "" {
-			out = append(out, hang("  ", []seg{plain("  ")}, s, asMuted, width)...)
+			out = append(out, hang("  ", []seg{plain("  ")}, s, style, width)...)
 		}
 	}
 	switch w := theme.DisplayWidth(name); {
-	case w+2 <= col && col+theme.DisplayWidth(text)+right <= width:
-		if text == "" {
+	case w+2 <= col && col+segsWidth(said)+right <= width:
+		if len(said) == 0 {
 			line([]seg{plain(name)})
 			break
 		}
-		line([]seg{plain(name + strings.Repeat(" ", col-w)), muted(text)})
-	case w+2+theme.DisplayWidth(text)+right <= width && text != "" && w+2 > col:
-		line([]seg{plain(name + "  "), muted(text)})
+		line(append([]seg{plain(name + strings.Repeat(" ", col-w))}, said...))
+	case w+2+segsWidth(said)+right <= width && len(said) > 0 && w+2 > col:
+		line(append([]seg{plain(name + "  ")}, said...))
 	default:
 		names := wrapCells(name, width-right)
 		for _, n := range names[:len(names)-1] {
 			out = append(out, n)
 		}
 		line([]seg{plain(names[len(names)-1])})
-		below(text)
+		below(warn, asWarn)
+		below(strings.TrimPrefix(text, ", "), asMuted)
 	}
-	below(r.below)
+	below(r.below, asMuted)
 	return out
 }
 

@@ -13,9 +13,8 @@ import {
   formatVersion,
   humanKind,
   modelDisplayName,
-  modelStatusLabel,
+  reveal,
   sessionCountLabel,
-  statsSummary,
 } from "../src/format.ts";
 
 test("formatVersion never throws on a missing or non-string app version", () => {
@@ -53,10 +52,10 @@ test("modelDisplayName falls back to the name and then a placeholder", () => {
   assert.equal(modelDisplayName({ name: "main", model: "qwen3" }), "qwen3");
   assert.equal(modelDisplayName({ name: "main", model: "" }), "main");
   assert.equal(modelDisplayName({ name: "main" }), "main");
+  assert.equal(modelDisplayName({ name: "main", entry: "local-qwen", model: "", served: "/models/Qwen3-27B.gguf" }), "Qwen3-27B.gguf");
+  assert.equal(modelDisplayName({ name: "main", entry: "local-qwen", model: "" }), "local-qwen");
   assert.equal(modelDisplayName({ name: "", model: "" }), "model");
   assert.equal(modelDisplayName(null), "model");
-  assert.equal(modelStatusLabel("up"), "online");
-  assert.equal(modelStatusLabel("unknown"), "unknown");
 });
 
 test("sessionCountLabel keeps the singular", () => {
@@ -66,15 +65,15 @@ test("sessionCountLabel keeps the singular", () => {
   assert.equal(sessionCountLabel(Number.NaN as never), "0 sessions");
 });
 
-test("statsSummary guards a malformed step count", () => {
-  const summary = statsSummary({ steps: "many", serving: {}, pricing: {} } as never);
-  assert.match(summary, /0 steps/);
-  const one = statsSummary({ steps: 1, serving: {}, pricing: {}, prompt_tokens: 10 } as never);
-  assert.match(one, /1 step/);
-});
-
 test("humanKind returns a generic label for an empty or missing kind", () => {
   assert.equal(humanKind(""), "Unknown");
   assert.equal(humanKind(undefined as never), "Unknown");
   assert.equal(humanKind("sensitive_write"), "Sensitive Write");
+});
+
+test("reveal names what a page would not draw, and keeps the rest", () => {
+  assert.equal(reveal("a\u202eb\u200bc\u001b[31md\u0000"), "a<U+202E>b<U+200B>c<U+001B>[31md<U+0000>");
+  assert.equal(reveal("x\r\ny\rz"), "x\ny<U+000D>z");
+  assert.equal(reveal("a\tb\n\u{1f469}\u200d\u{1f4bb} \u00e9"), "a\tb\n\u{1f469}\u200d\u{1f4bb} \u00e9");
+  assert.equal(reveal("\u{e0041}"), "<U+E0041>");
 });

@@ -69,7 +69,7 @@ func TestSetAgentsKeysValidate(t *testing.T) {
 	if code := runSet(context.Background(), env, []string{"agents.enabled", "true", "--session"}); code != 0 {
 		t.Fatalf("enable: code %d, err %q", code, errs())
 	}
-	if !env.Profile.AgentsOn() {
+	if env.Profile.AgentsMode() != config.AgentsOn {
 		t.Fatal("agents.enabled not applied")
 	}
 	if code := runSet(context.Background(), env, []string{"agents.depth", "2", "--session"}); code == 0 {
@@ -89,5 +89,67 @@ func TestSetAgentsKeysValidate(t *testing.T) {
 	}
 	if env.Profile.AgentsModel() != "lan" {
 		t.Fatalf("agents.model = %q", env.Profile.AgentsModel())
+	}
+}
+
+// TestSetModelPrices: "off" unsets the price of cached tokens, 0 makes them free.
+func TestSetModelPrices(t *testing.T) {
+	env, path, errs := agentsEnv(t)
+	saved := func() config.Model {
+		t.Helper()
+		f, err := config.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := f.Resolve("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Models["main"]
+	}
+	set := func(want int, args ...string) {
+		t.Helper()
+		if code := runSet(context.Background(), env, append([]string{"model"}, args...)); code != want {
+			t.Fatalf("%v: code %d, err %q", args, code, errs())
+		}
+	}
+	set(0, "price_in", "main", "1.5")
+	set(0, "price_out", "main", "6")
+	set(0, "price_cached", "main", "0.15")
+	if m := saved(); m.PriceIn != 1.5 || m.PriceOut != 6 || m.PriceCached == nil || *m.PriceCached != 0.15 {
+		t.Fatalf("saved %+v", m)
+	}
+	set(0, "price_cached", "main", "0")
+	if m := saved(); m.PriceCached == nil || *m.PriceCached != 0 {
+		t.Fatalf("free %+v", m)
+	}
+	set(0, "price_cached", "main", "off")
+	if m := saved(); m.PriceCached != nil || env.Profile.Models["main"].PriceCached != nil {
+		t.Fatalf("unset %+v", m)
+	}
+	set(2, "price_cached", "main", "-1")
+	set(2, "price_cached", "main", "NaN")
+	set(2, "price_in", "main", "off")
+	set(2, "price_in", "nope", "1")
+	set(2, "price_in", "main")
+}
+
+func TestSetModelVision(t *testing.T) {
+	env, path, errs := agentsEnv(t)
+	for _, step := range []struct {
+		value string
+		code  int
+		want  string
+	}{{"on", 0, `vision: "true"`}, {"off", 0, `vision: "false"`}, {"maybe", 2, `vision: "false"`}, {"default", 0, ""}} {
+		if code := runSet(context.Background(), env, []string{"model", "vision", "main", step.value}); code != step.code {
+			t.Fatalf("%s: code %d, err %q", step.value, code, errs())
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(raw), step.want) || step.want == "" && strings.Contains(string(raw), "vision") {
+			t.Fatalf("%s: %v\n%s", step.value, err, raw)
+		}
+	}
+	if code := runSet(context.Background(), env, []string{"model", "vision", "nope", "on"}); code != 2 {
+		t.Fatalf("unknown model: code %d", code)
 	}
 }

@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/pictures"
 	"github.com/SniksaX/Konsolai/internal/redact"
+	"github.com/SniksaX/Konsolai/internal/statedir"
 )
 
 const (
@@ -25,16 +27,7 @@ type LastSession struct {
 	CompactedUpto  int           `json:"compacted_upto,omitempty"`
 }
 
-func StateDir() string {
-	if d := os.Getenv("XDG_STATE_HOME"); d != "" {
-		return filepath.Join(d, "konsolai")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return filepath.Join(os.TempDir(), "konsolai")
-	}
-	return filepath.Join(home, ".local", "state", "konsolai")
-}
+func StateDir() string { return statedir.Dir() }
 
 func LastPath() string {
 	return filepath.Join(StateDir(), lastSessionFile)
@@ -89,7 +82,10 @@ func LoadLast(profile, cwd string, idle time.Duration) (LastSession, bool) {
 	return s, true
 }
 
+// ClearLast forgets the local copy of the last session, with the pictures of a
+// terminal without a database.
 func ClearLast() error {
+	_ = pictures.Delete("")
 	err := os.Remove(LastPath())
 	if err != nil && !os.IsNotExist(err) {
 		return err

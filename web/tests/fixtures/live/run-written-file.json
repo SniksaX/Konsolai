@@ -43,6 +43,17 @@
     },
     {
       "id": "4",
+      "event": "turn_flow",
+      "data": {
+        "data": {
+          "try_first": false
+        },
+        "type": "turn_flow",
+        "version": 1
+      }
+    },
+    {
+      "id": "5",
       "event": "busy",
       "data": {
         "data": {
@@ -55,7 +66,7 @@
       }
     },
     {
-      "id": "5",
+      "id": "6",
       "event": "model_status",
       "data": {
         "data": {
@@ -68,7 +79,7 @@
       }
     },
     {
-      "id": "6",
+      "id": "7",
       "event": "busy",
       "data": {
         "data": {
@@ -81,7 +92,7 @@
       }
     },
     {
-      "id": "7",
+      "id": "8",
       "event": "model_call",
       "data": {
         "data": {
@@ -108,7 +119,7 @@
       }
     },
     {
-      "id": "8",
+      "id": "9",
       "event": "busy",
       "data": {
         "data": {
@@ -120,7 +131,7 @@
       }
     },
     {
-      "id": "9",
+      "id": "10",
       "event": "plan_shown",
       "data": {
         "data": {
@@ -144,7 +155,7 @@
       }
     },
     {
-      "id": "10",
+      "id": "11",
       "event": "confirm_required",
       "data": {
         "data": {
@@ -166,7 +177,7 @@
       }
     },
     {
-      "id": "11",
+      "id": "12",
       "event": "question",
       "data": {
         "data": {
@@ -200,7 +211,7 @@
       }
     },
     {
-      "id": "12",
+      "id": "13",
       "event": "plan_progress",
       "data": {
         "data": {
@@ -213,7 +224,7 @@
       }
     },
     {
-      "id": "13",
+      "id": "14",
       "event": "tool_started",
       "data": {
         "data": {
@@ -232,7 +243,7 @@
       }
     },
     {
-      "id": "14",
+      "id": "15",
       "event": "tool_finished",
       "data": {
         "data": {
@@ -247,7 +258,7 @@
       }
     },
     {
-      "id": "15",
+      "id": "16",
       "event": "busy",
       "data": {
         "data": {
@@ -260,7 +271,7 @@
       }
     },
     {
-      "id": "16",
+      "id": "17",
       "event": "model_status",
       "data": {
         "data": {
@@ -273,7 +284,7 @@
       }
     },
     {
-      "id": "17",
+      "id": "18",
       "event": "busy",
       "data": {
         "data": {
@@ -286,7 +297,7 @@
       }
     },
     {
-      "id": "18",
+      "id": "19",
       "event": "model_call",
       "data": {
         "data": {
@@ -313,7 +324,7 @@
       }
     },
     {
-      "id": "19",
+      "id": "20",
       "event": "busy",
       "data": {
         "data": {
@@ -325,7 +336,7 @@
       }
     },
     {
-      "id": "20",
+      "id": "21",
       "event": "tool_started",
       "data": {
         "data": {
@@ -345,22 +356,24 @@
       }
     },
     {
-      "id": "21",
+      "id": "22",
       "event": "tool_finished",
       "data": {
         "data": {
+          "added": 2,
           "duration_ns": 0,
           "id": "w1",
           "meta": "27 B",
           "name": "write_file",
-          "ok": true
+          "ok": true,
+          "removed": 0
         },
         "type": "tool_finished",
         "version": 1
       }
     },
     {
-      "id": "22",
+      "id": "23",
       "event": "file_changed",
       "data": {
         "data": {
@@ -378,7 +391,7 @@
       }
     },
     {
-      "id": "23",
+      "id": "24",
       "event": "busy",
       "data": {
         "data": {
@@ -391,7 +404,7 @@
       }
     },
     {
-      "id": "24",
+      "id": "25",
       "event": "model_status",
       "data": {
         "data": {
@@ -404,7 +417,7 @@
       }
     },
     {
-      "id": "25",
+      "id": "26",
       "event": "busy",
       "data": {
         "data": {
@@ -417,7 +430,7 @@
       }
     },
     {
-      "id": "26",
+      "id": "27",
       "event": "model_call",
       "data": {
         "data": {
@@ -444,7 +457,7 @@
       }
     },
     {
-      "id": "27",
+      "id": "28",
       "event": "busy",
       "data": {
         "data": {
@@ -456,7 +469,7 @@
       }
     },
     {
-      "id": "28",
+      "id": "29",
       "event": "tool_started",
       "data": {
         "data": {
@@ -477,7 +490,7 @@
       }
     },
     {
-      "id": "29",
+      "id": "30",
       "event": "question",
       "data": {
         "data": {
@@ -511,7 +524,7 @@
       }
     },
     {
-      "id": "30",
+      "id": "31",
       "event": "tool_finished",
       "data": {
         "data": {
@@ -528,28 +541,20 @@
       }
     },
     {
-      "id": "31",
-      "event": "busy",
-      "data": {
-        "data": {
-          "id": "agent-step",
-          "label": "working",
-          "on": true
-        },
-        "type": "busy",
-        "version": 1
-      }
-    },
-    {
       "id": "32",
-      "event": "model_status",
+      "event": "file_changed",
       "data": {
         "data": {
-          "elapsed_ms": 0,
-          "phase": "waiting_first_token",
-          "tokens": 0
+          "diff": "new empty file\n",
+          "is_deleted": false,
+          "is_new": true,
+          "lines_added": 0,
+          "lines_removed": 0,
+          "original_bytes": 15,
+          "path": "marker.txt",
+          "truncated": false
         },
-        "type": "model_status",
+        "type": "file_changed",
         "version": 1
       }
     },
@@ -568,6 +573,32 @@
     },
     {
       "id": "34",
+      "event": "model_status",
+      "data": {
+        "data": {
+          "elapsed_ms": 0,
+          "phase": "waiting_first_token",
+          "tokens": 0
+        },
+        "type": "model_status",
+        "version": 1
+      }
+    },
+    {
+      "id": "35",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "working",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "36",
       "event": "model_call",
       "data": {
         "data": {
@@ -594,7 +625,7 @@
       }
     },
     {
-      "id": "35",
+      "id": "37",
       "event": "busy",
       "data": {
         "data": {
@@ -606,7 +637,7 @@
       }
     },
     {
-      "id": "36",
+      "id": "38",
       "event": "answer_ended",
       "data": {
         "data": {
@@ -618,7 +649,7 @@
       }
     },
     {
-      "id": "37",
+      "id": "39",
       "event": "turn_ended",
       "data": {
         "data": {
@@ -632,7 +663,7 @@
       }
     },
     {
-      "id": "38",
+      "id": "40",
       "event": "stream_closed",
       "data": {
         "exit_code": 0,

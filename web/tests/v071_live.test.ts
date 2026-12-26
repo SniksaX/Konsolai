@@ -41,9 +41,9 @@ test("v071 live: a plan-gate refusal is waiting, not an error", () => {
   assert.equal(refused?.target, "notes.md");
 });
 
-test("v071 live: the action counter counts each call once", () => {
+test("v071 live: each call is one step", () => {
   const state = replayFrames(frames("build-frames.json"), { now: NOW });
-  assert.equal(state.liveActions, 8);
+  assert.equal(state.activity.length, 8);
 });
 
 test("v071 live: the turn clock starts at the server start time", () => {

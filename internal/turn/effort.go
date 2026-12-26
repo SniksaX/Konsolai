@@ -31,7 +31,7 @@ type effortPlan struct {
 	think ThinkMode
 	// mainOnly keeps every answer on the main model (no fast model).
 	mainOnly bool
-	// agents tells whether the scout tool may be offered (agents.enabled
+	// agents tells whether the scout tool may be offered (agents.mode
 	// still decides).
 	agents      bool
 	agentBudget int
@@ -40,7 +40,7 @@ type effortPlan struct {
 }
 
 // effortPlanFor maps a preset exactly. The agent token budget follows
-// agents.token_budget (20000 by default):
+// agents.token_budget (100000 by default):
 //
 //	low:    main model, thinking off, steps = the lookup limit, agent budget half, no agents
 //	medium: today's behaviour, agent budget as set

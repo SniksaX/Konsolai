@@ -67,19 +67,15 @@ func TestCostUsesTheOnePriceThatIsSet(t *testing.T) {
 	}
 }
 
-func TestFormatUSD(t *testing.T) {
-	cases := []struct {
-		in   float64
-		want string
-	}{
-		{0.015, "$0.015"},
-		{0.000001, "$0.000001"},
-		{1.2345, "$1.2345"},
-		{0, "$0.00"},
+// TestCostOfCachedTokens: the turn line and the trace line use the cheaper price.
+func TestCostOfCachedTokens(t *testing.T) {
+	s, cheap := pricedStats(true, 2.5, 10), 0.25
+	s.CachedTokens = 1000
+	s.Pricing.PriceCached = &cheap
+	if got := FormatSummary("build", s); !strings.HasSuffix(got, "$0.01275") {
+		t.Fatalf("summary %q", got)
 	}
-	for _, c := range cases {
-		if got := formatUSD(c.in); got != c.want {
-			t.Fatalf("formatUSD(%v) = %q want %q", c.in, got, c.want)
-		}
+	if got := FormatStatsLine(s); !strings.Contains(got, "cost=$0.01275 ") {
+		t.Fatalf("stats %q", got)
 	}
 }

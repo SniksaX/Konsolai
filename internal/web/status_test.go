@@ -43,7 +43,7 @@ func statusTestServer(t *testing.T, opts Options) *Server {
 // statusClient wraps the exchanged browser with a deadline, so a handler that
 // blocks on a probe fails the test instead of hanging the package.
 func statusClient(c *http.Client) *http.Client {
-	return &http.Client{Jar: c.Jar, Timeout: 5 * time.Second}
+	return &http.Client{Transport: c.Transport, Timeout: 5 * time.Second}
 }
 
 // statusFetch reads GET /api/status; it is safe to call outside the test
@@ -131,7 +131,7 @@ func TestStatusSecurityAndMethod(t *testing.T) {
 		t.Fatalf("nosniff %q", got)
 	}
 
-	// A non-GET method with a valid cookie is a 405, not a 404 or a probe.
+	// A non-GET method with a valid key is a 405, not a 404 or a probe.
 	resp = do(t, base, c, http.MethodPost, "/api/status", nil)
 	body, _ = io.ReadAll(resp.Body)
 	resp.Body.Close()
@@ -147,13 +147,13 @@ func TestStatusSecurityAndMethod(t *testing.T) {
 		t.Fatalf("POST error %s", body)
 	}
 
-	// The cookie is required like every other API path.
+	// The key is required like every other API path.
 	req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
 	req.Host = testHost
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("no cookie: %d %s", rec.Code, rec.Body)
+		t.Fatalf("no key: %d %s", rec.Code, rec.Body)
 	}
 	var unauthorized struct {
 		Error struct {
@@ -161,7 +161,7 @@ func TestStatusSecurityAndMethod(t *testing.T) {
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &unauthorized); err != nil || unauthorized.Error.Code != "unauthorized" {
-		t.Fatalf("no cookie body %s", rec.Body)
+		t.Fatalf("no key body %s", rec.Body)
 	}
 
 	// Host and Origin checks run before the handler.
@@ -175,7 +175,7 @@ func TestStatusSecurityAndMethod(t *testing.T) {
 	req = httptest.NewRequest(http.MethodGet, "/api/status", nil)
 	req.Host = testHost
 	req.Header.Set("Origin", "http://evil.example")
-	req.AddCookie(&http.Cookie{Name: cookieName, Value: strings.Repeat("a", 64)})
+	req.Header.Set(keyHeader, strings.Repeat("a", 64))
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
@@ -412,7 +412,7 @@ func TestStatusRowsShapeAndNoSecrets(t *testing.T) {
 	if err := json.Unmarshal(top["models"], &rawRows); err != nil {
 		t.Fatalf("models json %s: %v", raw, err)
 	}
-	wantKeys := []string{"checked_at", "model", "name", "remote", "status"}
+	wantKeys := []string{"checked_at", "model", "name", "remote", "status", "vision"}
 	for i, row := range rawRows {
 		keys := make([]string, 0, len(row))
 		for k := range row {
@@ -490,5 +490,54 @@ func TestStatusLabelMapping(t *testing.T) {
 	// welcome adds its latency-based "slow" label on its own.
 	if got := statusLabel(llm.ProbeResult{Kind: llm.ProbeOK, Latency: time.Hour}); got != "online" {
 		t.Fatalf("slow ok = %q, want online", got)
+	}
+}
+
+// The label "main" can mean another model after a change in Settings. What is
+// known about the old one never shows for the new one, also not when its check
+// answers late.
+func TestStatusOfAnotherModelBehindALabel(t *testing.T) {
+	late := make(chan struct{})
+	src := newStatusSource(func(_ context.Context, _, model string) llm.ProbeResult {
+		if model == "old" {
+			<-late
+			return llm.ProbeResult{Kind: llm.ProbeOK, IDs: []string{"old"}}
+		}
+		return llm.ProbeResult{Kind: llm.ProbeOK, IDs: []string{"qwen-file"}}
+	}, 0)
+	src.view(Model{Name: "main", Entry: "a", Model: "old", Remote: true})
+	now := Model{Name: "main", Entry: "b"}
+	if row := src.view(now); row.Status != "checking" || row.Entry != "b" || row.Remote {
+		t.Fatalf("after the change: %+v", row)
+	}
+	close(late)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		row := src.view(now)
+		if row.Served == "old" {
+			t.Fatalf("the late answer of the old model shows: %+v", row)
+		}
+		if row.Status == "online" {
+			if row.Served != "qwen-file" {
+				t.Fatalf("row %+v", row)
+			}
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("the new model was never checked")
+}
+
+// A no to a remote model is not an error of the session store.
+func TestReasonOfASessionThatStaysHere(t *testing.T) {
+	line := "konsolai: config: nothing was sent to api.example.test; this session ran on this machine. Choose a model on this machine to go on"
+	if got := classifyTurnError(line); got != "nothing was sent to the remote model, as you chose" {
+		t.Errorf("reason %q", got)
+	}
+	if got := turnReason(6, false, line); got != reasonStayedHere {
+		t.Errorf("the refused turn says %q", got)
+	}
+	if got := turnReason(6, false, "konsolai: refused: this file can run code later"); got != "" {
+		t.Errorf("a refused action has its own step, and says %q", got)
 	}
 }

@@ -101,6 +101,8 @@ type shellCommand struct {
 	// toFile: output goes to a file. here: the input is part of the line. piped:
 	// a command of the line ends with "| tail", so pipefail must stay on.
 	toFile, here, piped bool
+	// pipes: its output goes to the next command.
+	pipes bool
 }
 
 // shellReader splits a line into commands. plain turns false at anything that
@@ -113,6 +115,10 @@ type shellReader struct {
 	cmds  []shellCommand
 	// docs are the ends of here-documents whose text starts on the next line.
 	docs []hereDoc
+	// texts are the here-documents that were read.
+	texts []docText
+	// grouped: there is a subshell, a group or a keyword such as if.
+	grouped bool
 	// pipefail says that bash runs the line with it. tail is the smallest line
 	// count of a "| tail".
 	pipefail bool
@@ -137,6 +143,9 @@ func cutTail(s string) (lines, size int) {
 type hereDoc struct {
 	end  string
 	tabs bool
+	// quoted: the shell takes the text as it is. cmd is the command that reads it.
+	quoted bool
+	cmd    int
 }
 
 // opening are keywords in front of a command, and heads those in front of
@@ -187,16 +196,16 @@ func (p *shellReader) read(closing byte) {
 		case input:
 			return
 		case here, hereTabs:
-			p.docs = append(p.docs, hereDoc{w.text, kind == hereTabs})
+			p.docs = append(p.docs, hereDoc{w.text, kind == hereTabs, quotedEnd(w), len(p.cmds)})
 			return
 		}
 		if len(cur.words) == 0 && !slices.Contains(w.quote, quoteLiteral) && !slices.Contains(w.quote, quoteDouble) {
 			if opening[w.text] {
-				p.plain = false
+				p.plain, p.grouped = false, true
 				return
 			}
 			if heads[w.text] {
-				p.plain = false
+				p.plain, p.grouped = false, true
 			}
 		}
 		if w.text == "{" && len(cur.words) > 0 && cur.words[0].text == "function" {
@@ -381,6 +390,9 @@ func (p *shellReader) read(closing byte) {
 				}
 			}
 			p.plain = false
+			p.grouped = p.grouped || c == '(' || c == ')'
+			word()
+			cur.pipes = c == '|' && !strings.HasPrefix(s[p.i+1:], "|")
 			end()
 			p.i++
 		default:
@@ -437,6 +449,7 @@ func (p *shellReader) arithmetic() {
 // skipDocs leaves the texts of here-documents.
 func (p *shellReader) skipDocs() {
 	for _, d := range p.docs {
+		t := docText{hereDoc: d, from: p.i}
 		for p.i < len(p.s) {
 			line, _, _ := strings.Cut(p.s[p.i:], "\n")
 			p.i = min(len(p.s), p.i+len(line)+1)
@@ -444,9 +457,12 @@ func (p *shellReader) skipDocs() {
 				line = strings.TrimLeft(line, "\t")
 			}
 			if line == d.end {
+				t.closed = true
 				break
 			}
 		}
+		t.to = p.i
+		p.texts = append(p.texts, t)
 	}
 	p.docs = nil
 }

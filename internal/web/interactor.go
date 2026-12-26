@@ -34,7 +34,12 @@ type pendingQuestion struct {
 	frame uint64
 	q     interaction.Question
 	ch    chan interaction.Answer
+	since time.Time
 }
+
+// waits reports a question that the turn cannot go on without. The card of the
+// last check only lets the user skip it: the turn works meanwhile.
+func (p *pendingQuestion) waits() bool { return p.q.Kind != interaction.CheckRunning }
 
 // webTransport publishes a question as an SSE frame and blocks for the answer.
 type webTransport struct {
@@ -60,7 +65,7 @@ func NewInteractor[T bool | func() bool](initial T, transport interaction.Transp
 func (t *webTransport) Ask(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
 	id := fmt.Sprintf("q%d-%d", time.Now().UnixNano(), len(q.Choices))
 	ch := make(chan interaction.Answer, 1)
-	p := &pendingQuestion{id: id, q: q, ch: ch}
+	p := &pendingQuestion{id: id, q: q, ch: ch, since: time.Now()}
 	fields := questionFields(p)
 	fields["started_at"] = frameTime()
 	payload, _ := json.Marshal(fields)
@@ -76,6 +81,7 @@ func (t *webTransport) Ask(ctx context.Context, q interaction.Question) (interac
 
 	select {
 	case ans := <-ch:
+		t.turn.dropQuestion(id) // before the turn goes on, and can end
 		return ans, nil
 	case <-ctx.Done():
 		t.turn.dropQuestion(id)
@@ -104,8 +110,8 @@ func (lt *liveTurn) answer(questionID string, ans interaction.Answer) (int, stri
 	if !ok {
 		return 400, "choice is not offered"
 	}
-	// Text is accepted only for a clarifying question's option_4 (typed) and a
-	// keep_files question's keep_some (group numbers).
+	// Text is accepted only for a clarifying question's option_4 (typed), a
+	// keep_files question's keep_some (group numbers) and change.
 	text, err := p.q.ValidateText(ans.Choice, ans.Text)
 	if err != nil {
 		return 400, err.Error()
@@ -123,7 +129,7 @@ func (lt *liveTurn) answer(questionID string, ans interaction.Answer) (int, stri
 // goesOn reports a question after which the same turn can work for a long time.
 // Every open page then hears that it ended.
 func goesOn(q interaction.Question) bool {
-	return q.Kind == interaction.CheckRunning || q.Kind == interaction.KeepFiles && len(q.Options) == 0
+	return q.Kind == interaction.CheckRunning || q.Kind == interaction.ShowPlan || q.Kind == interaction.KeepFiles && len(q.Options) == 0
 }
 
 // dropQuestion ends a question. It shows the real text of files and commands,
@@ -135,6 +141,9 @@ func (lt *liveTurn) dropQuestion(id string) {
 	if p == nil {
 		lt.mu.Unlock()
 		return
+	}
+	if p.waits() {
+		lt.waited += time.Since(p.since)
 	}
 	defer func() {
 		var subs []chan struct{}
@@ -149,7 +158,7 @@ func (lt *liveTurn) dropQuestion(id string) {
 		if lt.frames[i].id == p.frame {
 			gone := *p
 			gone.q.Title, gone.q.Detail, gone.q.Diff, gone.q.Options = redact.String(p.q.Title), "", "", nil
-			gone.q.Review, gone.q.Access = nil, nil
+			gone.q.Review, gone.q.Access, gone.q.Plan, gone.q.App = nil, nil, nil, nil
 			payload, _ := json.Marshal(questionFields(&gone))
 			lt.frames[i].data = questionFrame(payload)
 		}

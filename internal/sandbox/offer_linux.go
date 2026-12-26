@@ -37,7 +37,7 @@ func (l *layer) Preview(ctx context.Context) (Preview, error) {
 	if err != nil {
 		return p, err
 	}
-	files = sorted.keep(files)
+	files = sorted.keep(ctx, files)
 	all, err := l.wholeFolders(ctx, files)
 	if err != nil {
 		return p, err
@@ -57,6 +57,9 @@ func (l *layer) Preview(ctx context.Context) (Preview, error) {
 		}
 	}
 	if err := sorted.place(ctx, files, all, count); err != nil {
+		return p, err
+	}
+	if err := l.builtFolders(ctx, all, sorted.without(nil)); err != nil {
 		return p, err
 	}
 	p.Packages = sorted.Packages
@@ -101,14 +104,21 @@ func (l *layer) Preview(ctx context.Context) (Preview, error) {
 		case v.refuse != "":
 			refuse(e.Path, v.refuse)
 		case v.write != nil:
-			h := Held{Change: v.write.Change, Reason: v.held, Show: v.show, Install: e.Install, Other: e.Other}
+			h := Held{Change: v.write.Change, Reason: v.held, Show: v.show, Late: v.late, Install: e.Install, Other: e.Other}
 			if safety.DependencyFolder(e.Path) != "" && (e.Install || e.Other) {
-				h.Reason = "" // Packages says it all
+				h.Reason, h.Late = "", false // Packages says it all
 			}
 			p.Offers = append(p.Offers, h)
 		}
 	}
 	sort.Slice(p.Offers, func(i, j int) bool { return p.Offers[i].Path < p.Offers[j].Path })
+	var plain []string
+	for _, h := range p.Offers {
+		if h.Reason == "" && !h.Existed && h.Link == "" && !h.Install && !h.Other {
+			plain = append(plain, h.Path)
+		}
+	}
+	p.Built = l.builtFrom(plain)
 	sort.Slice(p.Refused, func(i, j int) bool { return p.Refused[i].Path < p.Refused[j].Path })
 	sort.Strings(p.Conflicts)
 	return p, nil

@@ -7,8 +7,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/result"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/ui"
 	"github.com/SniksaX/Konsolai/internal/ui/theme"
 )
@@ -43,11 +46,30 @@ func statsData(ctx context.Context, env *Env, args []string) (result.Result, err
 		env.Mem.Fail(err)
 		return result.Result{Items: []result.Item{result.Notice{Level: result.LevelInfo, Text: "stats need the database (memory is not configured)"}}, ExitCode: 1}, nil
 	}
-	return result.Result{Items: statsItems(label, rep)}, nil
+	return result.Result{Items: statsItems(label, rep, modelCosts(env.Profile, rep.Models))}, nil
+}
+
+// modelCosts is the cost of each row, "-" for a local model or one without a
+// price, or nil when no row has a cost.
+func modelCosts(c config.Config, rows []store.ModelStat) []string {
+	out := make([]string, len(rows))
+	priced := false
+	for i, r := range rows {
+		out[i] = "-"
+		m, _ := c.ModelFor(r.Model, r.Endpoint)
+		if cost, ok := turn.ModelPricing(m).Cost(r.PromptTokens, r.CachedTokens, r.CompletionTokens); ok {
+			out[i], priced = event.FormatUSD(cost), true
+		}
+	}
+	if !priced {
+		return nil
+	}
+	return out
 }
 
 // statsItems builds the heading/table sequence of the historical /stats page.
-func statsItems(window string, rep store.UsageReport) []result.Item {
+// The cost column is there only when a model has a cost.
+func statsItems(window string, rep store.UsageReport, costs []string) []result.Item {
 	think := modelsHaveThink(rep.Models)
 	modelHeaders := []string{"model", "calls", "prompt", "completion", "tok/s", "p50 ms", "p95 ms"}
 	modelRight := []bool{false, true, true, true, true, true, true}
@@ -55,11 +77,18 @@ func statsItems(window string, rep store.UsageReport) []result.Item {
 		modelHeaders = []string{"model", "calls", "prompt", "completion", "think", "tok/s", "p50 ms", "p95 ms"}
 		modelRight = []bool{false, true, true, true, true, true, true, true}
 	}
+	modelTable := modelRows(rep.Models, think)
+	if costs != nil {
+		modelHeaders, modelRight = append(modelHeaders, "cost"), append(modelRight, true)
+		for i := range modelTable {
+			modelTable[i] = append(modelTable[i], costs[i])
+		}
+	}
 	items := []result.Item{
 		result.Heading{Text: "stats  " + window},
 		result.Text{Text: "\n"},
 	}
-	items = append(items, statsTable("models", modelHeaders, modelRows(rep.Models, think), modelRight)...)
+	items = append(items, statsTable("models", modelHeaders, modelTable, modelRight)...)
 	items = append(items, result.Text{Text: "\n"})
 	items = append(items, statsTable("intents",
 		[]string{"intent", "turns", "avg steps", "avg wall ms"},
@@ -120,10 +149,10 @@ func statsSince(window string, now time.Time) (*time.Time, string, bool) {
 	}
 }
 
-func renderStats(window string, rep store.UsageReport) string {
+func renderStats(window string, rep store.UsageReport, costs []string) string {
 	var b strings.Builder
 	renderer := ui.NewResultRenderer(ui.ResultOptions{Out: &b, Plain: true})
-	_ = renderer.Render(result.Result{Items: statsItems(window, rep)})
+	_ = renderer.Render(result.Result{Items: statsItems(window, rep, costs)})
 	return b.String()
 }
 

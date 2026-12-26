@@ -37,18 +37,14 @@ test("A3 FileView loading shell shows the path and the actions", () => {
       sessionId: "s-1",
       path: "src/main.go",
       onClose: () => {},
-      onBack: () => {},
     }),
   );
   assert.match(html, /file-view/);
   assert.match(html, /src\/main\.go/);
-  assert.match(html, /aria-label="Back to details"/);
   assert.match(html, /aria-label="Refresh file"/);
   assert.match(html, /aria-label="Copy path"/);
-  assert.match(html, /aria-label="Close details"/);
+  assert.match(html, /aria-label="Close the file"/);
   assert.match(html, /Loading file/);
-  // The Changes action exists only when the session changed this file.
-  assert.doesNotMatch(html, /aria-label="Open changes"/);
   assert.doesNotMatch(html, / style="/);
 });
 
@@ -58,8 +54,6 @@ test("v071 the file view header names the path beside its icon; the language sho
       sessionId: "s-1",
       path: "src/main.go",
       onClose: () => {},
-      onBack: () => {},
-      onOpenChanges: () => {},
     }),
   );
   const header = html.slice(html.indexOf('class="file-view__header"'), html.indexOf("</header>"));
@@ -69,18 +63,13 @@ test("v071 the file view header names the path beside its icon; the language sho
   assert.equal(header.includes("file-view__kind"), false, "no language badge in the header");
 });
 
-test("A3 FileView shows the Changes action when the session changed the file", () => {
+test("the head of the file has no button for Changes: the tab stands right above it", () => {
   const html = renderToString(
-    React.createElement(FileView, {
-      sessionId: "s-1",
-      path: "src/main.go",
-      onClose: () => {},
-      onBack: () => {},
-      onOpenChanges: () => {},
-    }),
+    React.createElement(RightPanel, { sessionId: "s-1", path: "src/main.go", onClose: () => {}, onOpenChanges: () => {} } as never),
   );
-  assert.match(html, /aria-label="Open changes"/);
-  assert.match(html, /Changes/);
+  const header = html.slice(html.indexOf('class="file-view__header"'), html.indexOf("</header>"));
+  assert.doesNotMatch(header, /Changes/i);
+  assert.deepEqual([...header.matchAll(/<button[^>]*aria-label="([^"]*)"/g)].map((match) => match[1]), ["Refresh file", "Copy path", "Close the file"]);
 });
 
 test("A3 the text body numbers every line and highlights the linked range", () => {
@@ -205,54 +194,17 @@ test("A3 formatFileSize and highlightLine stay small pure helpers", () => {
   assert.equal(spans.length > 0, true);
 });
 
-test("A3 RightPanel renders the file view instead of the details content", () => {
+test("A3 RightPanel is the opened file, with one way to close it", () => {
   const html = renderToString(
     React.createElement(RightPanel, {
-      open: true,
-      plan: null,
-      live: undefined,
-      views: [],
-      onFocus: () => {},
-      onStop: () => {},
+      sessionId: "s-1",
+      path: "src/main.go",
+      fetchFile: () => Promise.resolve(TEXT_FILE),
       onClose: () => {},
-      file: {
-        sessionId: "s-1",
-        path: "src/main.go",
-        onBack: () => {},
-        fetchFile: () => Promise.resolve(TEXT_FILE),
-      },
     }),
   );
-  assert.match(html, /right-panel/);
   assert.match(html, /right-panel--file/);
   assert.match(html, /file-view/);
   assert.match(html, /src\/main\.go/);
-  assert.doesNotMatch(html, /Nothing is running/);
-  // The details mode is unchanged when no file is open.
-  const details = renderToString(
-    React.createElement(RightPanel, {
-      open: true,
-      plan: null,
-      live: undefined,
-      views: [],
-      onFocus: () => {},
-      onStop: () => {},
-      onClose: () => {},
-    }),
-  );
-  assert.match(details, /Details/);
-  assert.match(details, /Nothing is running/);
-  const closed = renderToString(
-    React.createElement(RightPanel, {
-      open: false,
-      plan: null,
-      live: undefined,
-      views: [],
-      onFocus: () => {},
-      onStop: () => {},
-      onClose: () => {},
-      file: { sessionId: "s-1", path: "src/main.go", onBack: () => {} },
-    }),
-  );
-  assert.equal(closed, "");
+  assert.equal(html.split('aria-label="Close the file"').length, 2);
 });

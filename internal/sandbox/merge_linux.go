@@ -204,6 +204,7 @@ func (l *layer) noteBrought(sub *layer, before Changes, in *PlainInstall, dir st
 				l.installs[id-1].tops[safety.DependencyFolder(w.Path)] = true
 			}
 			l.brought[w.Path] = o
+			l.foreign[w.stamp.node()] = true
 		}
 		if sub.wasLent(w.Path) {
 			// It was made from the version that the turn's layer started with.

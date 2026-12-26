@@ -10,8 +10,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
+	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
@@ -66,7 +68,11 @@ type boxUser struct {
 	answer func(q interaction.Question) interaction.Answer
 	// watch answers the card of the last check, or is nil.
 	watch func(ctx context.Context, command string) bool
+	// note gets each question, as from a real interactor.
+	note func(interaction.Asked)
 }
+
+func (u *boxUser) OnAsked(fn func(interaction.Asked)) { u.note = fn }
 
 func (u *boxUser) WatchCheck(ctx context.Context, command string) bool {
 	if u.watch == nil {
@@ -83,10 +89,14 @@ func (u *boxUser) ask(q interaction.Question) (interaction.Answer, error) {
 			u.t.Errorf("the facts of the question do not say %q\n%s\n%s", missing, q.Title, q.Detail)
 		}
 	}
-	if u.answer == nil {
-		return interaction.Answer{Choice: interaction.ChoiceApprove}, nil
+	start, a := time.Now(), interaction.Answer{Choice: interaction.ChoiceApprove}
+	if u.answer != nil {
+		a = u.answer(q)
 	}
-	return u.answer(q), nil
+	if u.note != nil {
+		u.note(interaction.Asked{Question: q, Answer: a, Start: start, Took: time.Since(start)})
+	}
+	return a, nil
 }
 
 func (u *boxUser) decide(q interaction.Question) (interaction.Decision, string, error) {
@@ -138,8 +148,20 @@ type boxTurn struct {
 	mem    *session.Memory
 	sink   *traceSink
 	events event.Sink // in place of sink, or nil
-	bodies []string
-	res    Result
+	// request changes the request, or is nil.
+	request func(*Request)
+	bodies  []string
+	res     Result
+}
+
+// setFlow sets the flow as the config file does.
+func setFlow(t *testing.T, c *config.Config, flow string) {
+	t.Helper()
+	k, ok := config.KeyByPath("agent.flow")
+	if !ok {
+		t.Fatal("no key agent.flow")
+	}
+	k.SetStr(c, flow)
 }
 
 func newBoxTurn(t *testing.T, e sandbox.Engine) *boxTurn {
@@ -204,7 +226,9 @@ func (b *boxTurn) run(calls ...llm.Message) {
 	}
 	r.Mem = memory.NewGuardService(svc, nil)
 	r.Sandbox, r.Sink = b.engine, b.sink
-	r.Profile.Agent.Flow = b.flow
+	if b.flow != "" {
+		setFlow(b.t, &r.Profile, b.flow)
+	}
 	if b.setup != nil {
 		b.setup(r)
 	}
@@ -215,7 +239,11 @@ func (b *boxTurn) run(calls ...llm.Message) {
 	if cwd == "" {
 		cwd = b.dir
 	}
-	b.res = r.RunTurn(b.ctx, Request{Text: b.text, Intent: b.intent, Cwd: cwd, New: fresh, Yes: b.yes, Attended: b.repl})
+	req := Request{Text: b.text, Intent: b.intent, Cwd: cwd, New: fresh, Yes: b.yes, Attended: b.repl}
+	if b.request != nil {
+		b.request(&req)
+	}
+	b.res = r.RunTurn(b.ctx, req)
 }
 
 // model is everything the model was sent.
@@ -676,7 +704,7 @@ func TestScoutCommandsStayInTheBox(t *testing.T) {
 		return b.model()
 	}
 	m := run(b.engine)
-	has(t, "the model's messages", m, `one\n`, "scouts run inside a sandbox and cannot see", "scouts have no network")
+	has(t, "the model's messages", m, `one\n`, "sub-agents run inside a sandbox and cannot see", "sub-agents have no network")
 	if m = run(noEngine{}); !strings.Contains(m, "unknown tool run_shell") || strings.Contains(m, `one\n`) {
 		t.Error("a scout without a sandbox still has a shell")
 	}

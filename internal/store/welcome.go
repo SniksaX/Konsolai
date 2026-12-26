@@ -14,6 +14,7 @@ type WelcomeRow struct {
 	Title     string
 	FirstUser string
 	Intent    string
+	Kind      string
 	CWD       string
 	LastAt    time.Time
 	Here      bool
@@ -33,6 +34,7 @@ const welcomeSessionCols = `
 		ORDER BY t.created_at DESC, t.id DESC
 		LIMIT 1
 	), s.mode),
+	s.kind,
 	s.cwd,
 	s.last_activity_at`
 
@@ -75,7 +77,7 @@ func (s *Store) WelcomeRecent(ctx context.Context, profile string, projectID *in
 		FROM sessions s
 		WHERE s.profile = $1
 		ORDER BY s.last_activity_at DESC
-		LIMIT 1`, profile).Scan(&latest.Title, &latest.FirstUser, &latest.Intent, &latest.CWD, &latest.LastAt)
+		LIMIT 1`, profile).Scan(&latest.Title, &latest.FirstUser, &latest.Intent, &latest.Kind, &latest.CWD, &latest.LastAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, WelcomeRow{}, false, nil
 	}
@@ -91,7 +93,7 @@ func (s *Store) WelcomeRecent(ctx context.Context, profile string, projectID *in
 	for _, row := range listed {
 		display = append(display, WelcomeRow{
 			Title: row.Title, FirstUser: row.FirstUser, Intent: row.Intent,
-			CWD: row.CWD, LastAt: row.LastActivity, Here: Here(projectID, cwd, row.Session),
+			Kind: row.Kind, CWD: row.CWD, LastAt: row.LastActivity, Here: Here(projectID, cwd, row.Session),
 		})
 	}
 	return display, latest, true, nil

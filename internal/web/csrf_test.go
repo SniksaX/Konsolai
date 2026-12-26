@@ -10,11 +10,11 @@ import (
 	"time"
 )
 
-// browserWithoutOrigin reuses the authenticated cookie jar but sends no Origin
+// browserWithoutOrigin has the key of the page but sends no Origin
 // header, which is exactly what a malicious cross-site form POST can do.
 func browserWithoutOrigin(server *approvalServer) *http.Client {
 	return &http.Client{
-		Jar: server.browser.Jar,
+		Transport: sameOriginTransport{base: http.DefaultTransport, key: keyOf(server.browser)},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -63,20 +63,20 @@ func assertForbiddenOrigin(t *testing.T, status int, raw []byte) {
 }
 
 // TestCSRFRequiresOriginOnMutations covers the CSRF rule: every state-changing
-// route requires the cookie AND a matching loopback Origin; a missing Origin is
-// a 403 before any handler, while the cookie is checked first (no cookie → 401)
-// and GETs (including SSE) still need only the cookie.
+// route requires the key AND a matching loopback Origin; a missing Origin is
+// a 403 before any handler, while the key is checked first (no key → 401)
+// and GETs (including SSE) still need only the key.
 func TestCSRFRequiresOriginOnMutations(t *testing.T) {
 	server, ctrl := startControlledServer(t)
 	anonymous := &http.Client{}
 	authenticated := browserWithoutOrigin(server)
 
-	// Cookie first: a request with neither cookie nor Origin is 401, not 403.
+	// Key first: a request with neither key nor Origin is 401, not 403.
 	if status, raw := doNoOrigin(t, anonymous, http.MethodPost, server.base+"/api/turns", []byte(`{"text":"x"}`)); status != http.StatusUnauthorized {
-		t.Fatalf("no cookie and no origin: status %d body %s, want 401", status, raw)
+		t.Fatalf("no key and no origin: status %d body %s, want 401", status, raw)
 	}
 
-	// A state-changing request with a cookie but no Origin is refused.
+	// A state-changing request with a key but no Origin is refused.
 	turnID, _ := server.postTurnIDs("hello", "")
 	select {
 	case <-ctrl.started:
@@ -127,7 +127,7 @@ func TestCSRFRequiresOriginOnMutations(t *testing.T) {
 		t.Fatalf("foreign origin: status %d body %s", resp.StatusCode, raw)
 	}
 
-	// GETs stay cookie-gated and Origin-free, including the SSE stream.
+	// GETs stay key-gated and Origin-free, including the SSE stream.
 	bootstrap := browserWithoutOrigin(server)
 	if status, raw := doNoOrigin(t, bootstrap, http.MethodGet, server.base+"/api/bootstrap", nil); status != http.StatusOK {
 		t.Fatalf("GET bootstrap without origin: status %d body %s, want 200", status, raw)

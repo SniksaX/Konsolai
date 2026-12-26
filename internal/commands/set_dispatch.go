@@ -26,7 +26,20 @@ func splitSetArgs(args []string) (session bool, rest []string) {
 
 // agentsSubKey turns the /set agents level form, `agents <name> <value>`, into
 // the key path form `agents.<name> <value>` both dispatch paths already route.
+// The key agents.enabled from before agents.mode still works.
 func agentsSubKey(rest []string) []string {
+	if len(rest) > 0 && rest[0] == "agents.enabled" {
+		rest = append([]string{"agents.mode"}, rest[1:]...)
+		if len(rest) > 1 {
+			switch strings.ToLower(rest[1]) {
+			case "true", "yes":
+				rest[1] = config.AgentsOn
+			case "false", "no":
+				rest[1] = config.AgentsOff
+			}
+		}
+		return rest
+	}
 	if len(rest) < 2 || rest[0] != "agents" {
 		return rest
 	}
@@ -138,7 +151,7 @@ func setGroupUsesData(name string, a []string) bool {
 			return true
 		}
 	case "web":
-		return len(a) >= 1
+		return len(a) >= 1 && a[0] != "key"
 	case "embed", "rerank", "database", "emoji":
 		return true
 	}
@@ -229,8 +242,11 @@ func runSetData(_ context.Context, env *Env, args []string) (result.Result, erro
 		path := map[string]string{"shell": "tools.shell.default_timeout_sec", "model": "llm.idle_timeout_seconds"}[a[0]]
 		return setOneResult(env, path, a[1:], session)
 	case "web":
-		if a[0] == "results" {
-			return setOneResult(env, "tools.web.results", a[1:], session)
+		switch a[0] {
+		case "results", "search":
+			return setOneResult(env, "tools.web."+a[0], a[1:], session)
+		case "searxng_url":
+			return setURLRoleData(env, "tools.web.searxng_url", a[1:], session)
 		}
 		return setOneResult(env, "tools.web.enabled", a, session)
 	case "embed":

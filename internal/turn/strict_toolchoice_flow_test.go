@@ -142,6 +142,7 @@ func strictActRunner(t *testing.T, endpoint string) *Runner {
 	}
 	prof.Roles.Main = "deepseek-flash"
 	prof.LLM.ToolChoiceMode = "named"
+	prof.Agents.Mode = config.AgentsOff // not about scouts, and the server counts requests
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	return &Runner{
 		Profile: prof, Mem: memory.NewGuard(nil, nil), Out: io.Discard, Err: io.Discard,
@@ -157,7 +158,8 @@ func strictActScript() []llm.Message {
 	return []llm.Message{
 		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{toolCall("1", "write_file", `{"path":"a.txt","content":"a"}`)}},
 		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{toolCall("2", "propose_plan", `{"summary":"a","steps":["a"],"files":["a.txt"],"commands":[]}`)}},
-		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{toolCall("3", "finish", `{"summary":"done"}`)}},
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{toolCall("3", "write_file", `{"path":"a.txt","content":"a"}`)}},
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{toolCall("4", "finish", `{"summary":"done"}`)}},
 	}
 }
 

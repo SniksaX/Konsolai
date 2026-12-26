@@ -11,7 +11,7 @@ type mount struct{ src, dst string }
 // etcFiles is what programs need from /etc. The rest stays invisible.
 var etcFiles = []string{
 	"alternatives", "ca-certificates", "ca-certificates.conf", "crypto-policies", "debian_version", "fonts",
-	"host.conf", "hosts", "java*", "ld.so.cache", "ld.so.conf", "ld.so.conf.d", "localtime", "lsb-release",
+	"host.conf", "java*", "ld.so.cache", "ld.so.conf", "ld.so.conf.d", "localtime", "lsb-release",
 	"mime.types", "nsswitch.conf", "os-release", "pki", "protocols", "python3*", "resolv.conf", "services", "ssl", "timezone",
 }
 
@@ -33,6 +33,8 @@ const (
 	boxGoMod = "/box/gomod"
 	// boxIgnore shows the user's global ignore file to git.
 	boxIgnore = "/box/gitignore"
+	// boxHost always has an address, and it is not the name of the computer.
+	boxHost = "localhost"
 )
 
 // homeTool maps a PATH folder below the home folder to the program folders it
@@ -181,14 +183,54 @@ func physical(p string) string {
 	return p
 }
 
-// boxEnv is the whole environment of a command.
-func boxEnv(environ, path, extra []string, t Turn, network bool) []string {
+// boxHosts is the user's /etc/hosts without the name of the computer.
+func boxHosts() string {
+	text, err := os.ReadFile("/etc/hosts")
+	if err != nil {
+		return "127.0.0.1 localhost\n::1 localhost\n"
+	}
+	name, _ := os.Hostname()
+	return withoutHost(string(text), name)
+}
+
+func withoutHost(hosts, name string) string {
+	name = strings.ToLower(name)
+	short, _, _ := strings.Cut(name, ".")
+	if short == "" || short == boxHost {
+		return hosts
+	}
+	var out []string
+	for _, line := range strings.Split(hosts, "\n") {
+		words := strings.Fields(strings.ToLower(line))
+		if hasString(words, name) || hasString(words, short) {
+			var keep []string
+			for _, w := range words {
+				if first, _, _ := strings.Cut(w, "."); first != short {
+					keep = append(keep, w)
+				}
+			}
+			if line = strings.Join(keep, " "); len(keep) < 2 {
+				continue // only the address is left
+			}
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
+}
+
+// boxEnv is the whole environment of a command. t is set for a layer that runs
+// only git: any other command gets an author that names nobody, so that a commit
+// in a test repository still works.
+func boxEnv(environ, path, extra []string, t *Turn, network bool) []string {
 	env := []string{
 		"PATH=" + strings.Join(dedupe(path), ":"), "HOME=" + boxHome, "USER=user", "LOGNAME=user", "SHELL=/bin/bash", "TMPDIR=/tmp",
 		"XDG_CACHE_HOME=" + boxCache, "GOCACHE=" + boxCache + "/go-build", "GOPATH=" + boxCache + "/go", "GOMODCACHE=" + boxGoMod, "GOENV=off",
 		"npm_config_cache=" + boxCache + "/npm", "npm_config_update_notifier=false", "YARN_CACHE_FOLDER=" + boxCache + "/yarn",
 		"PIP_CACHE_DIR=" + boxCache + "/pip", "UV_CACHE_DIR=" + boxCache + "/uv", "CARGO_HOME=" + boxCache + "/cargo", "GRADLE_USER_HOME=" + boxCache + "/gradle",
 		"CI=1", "npm_config_yes=true", "GIT_TERMINAL_PROMPT=0", "DEBIAN_FRONTEND=noninteractive", "PAGER=cat", "GIT_PAGER=cat",
+	}
+	if t == nil {
+		t = &Turn{GitName: "user", GitEmail: "user@localhost"}
 	}
 	if t.GitName != "" {
 		env = append(env, "GIT_AUTHOR_NAME="+t.GitName, "GIT_COMMITTER_NAME="+t.GitName)

@@ -11,7 +11,7 @@ line or the schema 9 -> 11 pin:
   internal/store/report_test.go
 No other testdata or recording file may be modified except the re-recorded
 files listed below with their reason. The base has 9 migrations: 0001-0009
-must be untouched, and the 13 later ones (0010-0022, 22 in all) may only be
+must be untouched, and the 15 later ones (0010-0024, 24 in all) may only be
 added, each pinned in allowed_added with what it changes. v0.8.0 also pins the
 agents.* setting lines in the same files.
 """
@@ -25,11 +25,11 @@ BASE = sys.argv[1] if len(sys.argv) > 1 else "c5bc041"
 # here exactly, next to the safety key, so no other expected byte can change.
 AGENTS_LINES = [
     "agents:",
-    "  enabled: false   # offer read-only scout agents to the main agent",
-    "  max_per_turn: 3   # scouts one turn may start",
-    "  depth: 1   # scout depth; fixed at 1 (a scout cannot start scouts)",
-    '  model: ""   # model name scouts use; empty uses the main model',
-    "  token_budget: 20000   # tokens one scout may spend before it must summarize",
+    "  mode: auto   # read-only sub-agents search at the same time: auto (only in a big project) | on | off",
+    "  max_per_turn: 4   # sub-agents one turn may start",
+    "  depth: 1   # fixed at 1: a sub-agent cannot start sub-agents",
+    '  model: ""   # model name sub-agents use; empty uses the main model',
+    "  token_budget: 100000   # tokens one sub-agent may spend before it must summarize",
     # v0.9.0: the per-endpoint request limit.
     "  max_parallel: 0   # concurrent model requests per endpoint; 0 uses the server slots or the host default",
 ]
@@ -37,33 +37,52 @@ AGENTS_LINES = [
 STICKY_LINE = "  sticky_slots: auto   # give each agent its own server slot: auto (when /slots answers), on or off"
 # The shell sandbox adds one safety key, safety.sandbox, pinned the same way.
 SANDBOX_LINE = "  sandbox: auto   # run the model's shell commands in a sandbox: auto | off"
+# The memory limit adds safety.memory_limit, pinned the same way.
+MEMORY_LINE = '  memory_limit: ""   # most memory for all commands and apps together, such as 4GB; empty is half of the RAM'
 # The try-first flow adds one agent key, agent.flow, pinned the same way.
-FLOW_LINE = "  flow: plan_first   # ask for a plan first, or work in the sandbox and ask at the end: plan_first | try_first"
+FLOW_LINE = "  flow: auto   # show a plan for bigger work and ask at the end: auto | try_first | plan_first"
+# The price of cached tokens adds one optional model key. Only a written config
+# lists it while it is not set, so /config show stays the same.
+PRICE_CACHED_LINE = "      price_cached: null   # USD per million cached input tokens; null: they cost price_in"
+# So does the model key that says whether a model reads pictures.
+VISION_LINE = "      vision: null   # true when the model can read pictures; null: only deepseek-flash can"
+# Web search adds two web keys, tools.web.search and tools.web.searxng_url.
+SEARCH_LINES = [
+    "    search: exa   # who searches the web: exa | searxng | off",
+    '    searxng_url: ""   # address of a SearXNG server for searxng',
+]
 ADDED_ONLY = {
     "config.example.yaml": [
+        PRICE_CACHED_LINE,
+        VISION_LINE,
         "    extra_sensitive_paths: []   # extra write globs that need confirmation",
         "  " + STICKY_LINE,
         "  " + SANDBOX_LINE,
+        "  " + MEMORY_LINE,
         "  " + FLOW_LINE,
-    ] + ["  " + line for line in AGENTS_LINES],
+    ] + ["  " + line for line in SEARCH_LINES] + ["  " + line for line in AGENTS_LINES],
     "internal/commands/testdata/config_show.golden": [
         "  extra_sensitive_paths: []   # extra write globs that need confirmation",
         STICKY_LINE,
         SANDBOX_LINE,
+        MEMORY_LINE,
         FLOW_LINE,
-    ] + AGENTS_LINES,
+    ] + SEARCH_LINES + AGENTS_LINES,
     "internal/commands/testdata/set_menu.golden": [
         "  safety.extra_sensitive_paths []",
         "agents",
-        "  agents.enabled               false",
-        "  agents.max_per_turn          3",
+        "  agents.mode                  auto",
+        "  agents.max_per_turn          4",
         "  agents.depth                 1",
         '  agents.model                 ""',
-        "  agents.token_budget          20000",
+        "  agents.token_budget          100000",
         "  agents.max_parallel          0",
         "  llm.sticky_slots             auto",
         "  safety.sandbox               auto",
-        "  agent.flow                   plan_first",
+        '  safety.memory_limit          ""',
+        "  agent.flow                   auto",
+        "  tools.web.search             exa",
+        '  tools.web.searxng_url        ""',
     ],
 }
 PAIR_ONLY = {
@@ -78,19 +97,28 @@ CONST_INSERT = re.compile(
 # The same agents block inside an escaped Go string constant, at any indent.
 AGENTS_INSERT = re.compile(
     r"( *)agents:\\n"
-    r"\1  enabled: false   # offer read-only scout agents to the main agent\\n"
-    r"\1  max_per_turn: 3   # scouts one turn may start\\n"
-    r"\1  depth: 1   # scout depth; fixed at 1 \(a scout cannot start scouts\)\\n"
-    r'\1  model: \\"\\"   # model name scouts use; empty uses the main model\\n'
-    r"\1  token_budget: 20000   # tokens one scout may spend before it must summarize\\n"
+    r"\1  mode: auto   # read-only sub-agents search at the same time: auto \(only in a big project\) \| on \| off\\n"
+    r"\1  max_per_turn: 4   # sub-agents one turn may start\\n"
+    r"\1  depth: 1   # fixed at 1: a sub-agent cannot start sub-agents\\n"
+    r'\1  model: \\"\\"   # model name sub-agents use; empty uses the main model\\n'
+    r"\1  token_budget: 100000   # tokens one sub-agent may spend before it must summarize\\n"
     r"\1  max_parallel: 0   # concurrent model requests per endpoint; 0 uses the server slots or the host default\\n"
+)
+MEMORY_INSERT = re.compile(
+    r' *memory_limit: \\"\\"   # most memory for all commands and apps together, such as 4GB; empty is half of the RAM\\n'
 )
 SANDBOX_INSERT = re.compile(r" *sandbox: auto   # run the model's shell commands in a sandbox: auto \| off\\n")
 FLOW_INSERT = re.compile(
-    r" *flow: plan_first   # ask for a plan first, or work in the sandbox and ask at the end: plan_first \| try_first\\n"
+    r" *flow: auto   # show a plan for bigger work and ask at the end: auto \| try_first \| plan_first\\n"
 )
 STICKY_INSERT = re.compile(
     r" *sticky_slots: auto   # give each agent its own server slot: auto \(when /slots answers\), on or off\\n"
+)
+PRICE_CACHED_INSERT = re.compile(re.escape(PRICE_CACHED_LINE + "\\n"))
+VISION_INSERT = re.compile(re.escape(VISION_LINE + "\\n"))
+SEARCH_INSERT = re.compile(
+    r" *search: exa   # who searches the web: exa \| searxng \| off\\n"
+    r' *searxng_url: \\"\\"   # address of a SearXNG server for searxng\\n'
 )
 CONST_FILES = {
     "internal/commands/step0_recordings_test.go": 1,
@@ -137,11 +165,11 @@ GROUP5_RERECORDED = {
 # file gains exactly the one /effort row; nothing else in them changes.
 V090_RERECORDED = {
     "internal/commands/recording_b2_replindexhelptheme_test.go":
-        "/help lists /effort [preset] (help-plain and help-repl)",
+        "/help lists /effort [preset] and /apps [action] [id] (help-plain and help-repl)",
     "internal/commands/step0_result_path_test.go":
-        "/help lists /effort [preset] (one shot and REPL data path)",
+        "/help lists /effort [preset] and /apps [action] [id] (one shot and REPL data path)",
     "web/tests/fixtures/live/api/commands-list.json":
-        "the page command list has the /effort entry (terminal_only)",
+        "the page command list has the /effort (terminal_only) and /apps entries",
 }
 
 
@@ -215,6 +243,10 @@ def main() -> int:
             stripped = AGENTS_INSERT.sub("", stripped, count=1)
             stripped = SANDBOX_INSERT.sub("", STICKY_INSERT.sub("", stripped, count=1), count=1)
             stripped = FLOW_INSERT.sub("", stripped, count=1)
+            stripped = PRICE_CACHED_INSERT.sub("", stripped, count=1)
+            stripped = VISION_INSERT.sub("", stripped, count=1)
+            stripped = SEARCH_INSERT.sub("", stripped, count=1)
+            stripped = MEMORY_INSERT.sub("", stripped, count=1)
             if stripped != old:
                 errors.append(f"{path}: change is not only the inserted safety and agents lines")
 
@@ -267,6 +299,14 @@ def main() -> int:
             # deletes memory_files rows whose chunks another project owns. No
             # chunk is changed or deleted.
             "internal/store/migrations/0022_chunk_project_key.sql",
+            # Pictures in a message: one additive, nullable migration is
+            # explicitly pinned here. It only adds messages.attachments;
+            # nothing else changes.
+            "internal/store/migrations/0023_message_attachments.sql",
+            # Chats without a folder: one additive migration is explicitly
+            # pinned here. It only adds sessions.kind, 'code' for every session
+            # from before.
+            "internal/store/migrations/0024_session_kind.sql",
         }
         if path not in allowed_added:
             errors.append(f"unexpected migration change: {status} {path}")

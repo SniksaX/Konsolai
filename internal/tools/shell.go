@@ -15,6 +15,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/limits"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/safety"
@@ -39,6 +40,10 @@ type shellTool struct {
 	scratch        *Scratch
 	// box is the turn's sandbox. nil runs commands on the host.
 	box *staging.Box
+	// session is where stops at the memory limit are counted. limits is nil for
+	// the limit of the process.
+	session string
+	limits  *limits.Group
 }
 
 func (t *shellTool) setConfig(p configPort) {
@@ -89,6 +94,7 @@ func (t *shellTool) Spec() llm.ToolSpec {
 			boxed = tryFirstDescription
 		}
 		if !t.box.BoxOnly {
+			boxed += processRules
 			needs = boxNeeds
 		}
 	}
@@ -99,6 +105,7 @@ func (t *shellTool) Spec() llm.ToolSpec {
 			Description: "Run a bash command in a fresh process. Non-interactive only. " +
 				"Each call is a new process; do not use cd; set the cwd argument instead (relative to the current directory). " +
 				"Never start servers or watchers. " +
+				"When a command may hang, such as an endless loop that you want to reproduce, set timeout_sec to 20. " +
 				"For throwaway files (smoke tests, temporary venvs, downloads) use cwd \"scratch\": a per-turn temporary directory outside the project, for run_shell only, removed when the turn ends. " +
 				"Avoid recursive listings (ls -R, find without -maxdepth, tree) over dependency dirs like node_modules, .git, dist, vendor." + boxed,
 			Parameters: WithDescription(fmt.Sprintf(`{"type":"object","properties":{"cmd":{"type":"string","description":"Bash command to execute."},"cwd":{"type":"string","description":"Working directory relative to the current directory, or \"scratch\" for the per-turn temporary directory. Defaults to the current directory."},%s"timeout_sec":{"type":"integer","description":"Timeout in seconds. Default %d, maximum %d."}},"required":["cmd"]}`, needs, int(t.defaultTimeout/time.Second), int(t.maxTimeout/time.Second))),
@@ -146,11 +153,15 @@ type shellAction struct {
 	lent    map[string]string
 	// install is set when the command is one plain install.
 	install *sandbox.PlainInstall
+	// noEnv says that the command does not see the files with keys.
+	noEnv bool
 	// unseen counts the waiting files that the command does not see.
 	unseen int
 	// replaced are files in the sandbox that this command did not see and
 	// wrote again.
 	replaced []string
+	session  string
+	limits   *limits.Group
 }
 
 var reCD = regexp.MustCompile(`(^|[;&|(]\s*)cd(\s|$)`)
@@ -400,7 +411,11 @@ func (t *shellTool) Prepare(rawArgs string) (Action, error) {
 	if sec < 1 || sec > maxSec {
 		return nil, fmt.Errorf("tools: run_shell: timeout_sec must be between 1 and %d", maxSec)
 	}
-	a := &shellAction{guard: t.guard, cmd: cmd, cwd: resolved, createCwd: createCwd, timeout: time.Duration(sec) * time.Second, waitDelay: t.waitDelay, out: t.out, kind: kind, displayLines: t.displayLines, quiet: t.quiet, sensitive: sensitive, scratchHint: t.scratchHint()}
+	a := &shellAction{guard: t.guard, cmd: cmd, cwd: resolved, createCwd: createCwd, timeout: time.Duration(sec) * time.Second, waitDelay: t.waitDelay, out: t.out, kind: kind, displayLines: t.displayLines, quiet: t.quiet, sensitive: sensitive, scratchHint: t.scratchHint(), session: t.session, limits: t.memory()}
+	a.box = t.box
+	if err := a.refuseThird(); err != nil {
+		return nil, err
+	}
 	if t.box != nil && t.guard != nil {
 		if err := t.place(a, args.Needs, args.Files); err != nil {
 			return nil, err
@@ -487,6 +502,20 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 		}
 	}
 
+	live := func(ctx context.Context) io.Writer {
+		return io.MultiWriter(liveOutputWriters(ctx, []io.Writer{a.out})...)
+	}
+	if a.limits != nil {
+		wait, stop := context.WithTimeout(ctx, a.timeout)
+		err := a.limits.Turn(wait, func() { fmt.Fprintln(live(ctx), limits.Waiting) })
+		stop()
+		if r, ok := a.limited(err, live(ctx), "", 0); ok {
+			return r, nil
+		}
+		if err != nil {
+			return Result{}, err
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, a.timeout)
 	defer cancel()
 
@@ -507,6 +536,13 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 	code, runErr := a.start(ctx, mw)
 	lim.Flush()
 	hidden := lim.Hidden()
+	var none *limits.NoRoom
+	if ctx.Err() == nil || errors.As(runErr, &none) {
+		if r, ok := a.limited(runErr, live(ctx), cap.String(), hidden); ok {
+			return r, nil
+		}
+	}
+	a.noteWrite()
 	if ctx.Err() != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			sec := int(a.timeout.Seconds())
@@ -554,6 +590,9 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 	note := ""
 	if code != 0 && a.Offline() {
 		note = a.offlineNote(cap.String())
+	}
+	if a.Boxed() {
+		note += a.processNote()
 	}
 	if len(a.replaced) > 0 {
 		note += "\nnote: this command replaced files in the sandbox that it did not see: " + draftNames(a.replaced)

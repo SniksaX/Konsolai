@@ -92,7 +92,7 @@ func clarifyTurnRunner(t *testing.T, model *clarifyModel, conf *countConfirm) (*
 	prof := r.Profile
 	prof.Roles.Main = "main"
 	prof.Models = map[string]config.Model{"main": {Endpoint: url, Model: "test"}}
-	prof.Agents.Enabled = true
+	prof.Agents.Mode = config.AgentsOn
 	r.Profile = prof
 	sink := &event.Recorder{}
 	r.Sink = sink

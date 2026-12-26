@@ -43,7 +43,13 @@ func (r *Runner) openBox(ctx context.Context, guard *safety.Guard, throwaway, tr
 		gitHost = readGitSettings(ctx, root, &t)
 	}
 	return staging.New(staging.Options{
-		Open:     func() (sandbox.Layer, error) { return r.Sandbox.Open(ctx, t) },
+		Open: func() (sandbox.Layer, error) {
+			if ctx.Err() != nil {
+				// The user stopped the turn, and it can still go on in a new layer.
+				return r.Sandbox.Open(context.WithoutCancel(ctx), t)
+			}
+			return r.Sandbox.Open(ctx, t)
+		},
 		Desktop:  st.Desktop,
 		GitHost:  gitHost,
 		TryFirst: tryFirst,

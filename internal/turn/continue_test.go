@@ -102,3 +102,24 @@ func TestModelErrorLineNamesStatusAndProviderMessage(t *testing.T) {
 		t.Fatalf("raw json leaked: %q", s)
 	}
 }
+
+func TestIsContinue(t *testing.T) {
+	for _, s := range []string{
+		"continue", "Continue!", "continue sorry", "continue, please", "go on", "Go on then.", "keep going", "go ahead", "resume",
+		"finish it", "ok do it", "continue from where you stopped", "continue the work", "resume where you left off", "go on with it",
+		"vas-y", "Vas y continue", "reprends", "Reprends là où tu étais", "poursuis stp", "continue s'il te plaît", "fais-le", "continue désolé",
+	} {
+		if !IsContinue(s) {
+			t.Errorf("%q does not go on", s)
+		}
+	}
+	for _, s := range []string{
+		"", "Continue the report about cats", "continue the report", "resume the report about cats", "resume.pdf", "résume ce fichier", "Résume",
+		"go ahead and delete the tests", "finish it with a table", "continued", "should I continue", "reprends le fichier a.txt",
+		"continue please please please please please please", "going on", "do it", "why did you stop",
+	} {
+		if IsContinue(s) {
+			t.Errorf("%q goes on", s)
+		}
+	}
+}

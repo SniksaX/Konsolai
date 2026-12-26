@@ -11,6 +11,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/session"
+	"github.com/SniksaX/Konsolai/internal/turn"
 )
 
 // The page history contract. The confirm phrases are returned by
@@ -29,7 +30,7 @@ const (
 // historyRoutes registers the history management routes. They are method
 // specific so the existing GET /api/sessions/{id} detail route keeps answering
 // GET; DELETE and PATCH only ever reach the handlers below. The phase-2 glue
-// calls this from Server.routes, so every route stays behind the token/cookie,
+// calls this from Server.routes, so every route stays behind the key,
 // Host/Origin and CSP middleware.
 func (s *Server) historyRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/sessions/{id}", s.deleteSession)
@@ -74,6 +75,7 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "could not delete session")
 		return
 	}
+	turn.DropHeld(id)
 	// A deleted session must not survive in the local last-session file either.
 	_ = memory.ClearLast()
 	w.WriteHeader(http.StatusNoContent)
@@ -97,14 +99,21 @@ func (s *Server) renameSession(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Title        *string `json:"title"`
 		ApprovalMode *string `json:"approval_mode"`
+		Model        *string `json:"model"`
+		SubAgents    *string `json:"sub_agents"`
 	}
 	dec := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes+1))
-	if err := dec.Decode(&body); err != nil || (body.Title == nil && body.ApprovalMode == nil) {
+	if err := dec.Decode(&body); err != nil || (body.Title == nil && body.ApprovalMode == nil && body.Model == nil && body.SubAgents == nil) {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid title request")
 		return
 	}
 	if body.ApprovalMode != nil && !session.ValidApprovalMode(*body.ApprovalMode) {
 		writeError(w, http.StatusBadRequest, "bad_request", `approval_mode must be "ask" or "all_safe"`)
+		return
+	}
+	model, refused := s.checkChoice(body.Model, body.SubAgents)
+	if refused != "" {
+		writeError(w, http.StatusBadRequest, "bad_request", refused)
 		return
 	}
 	if body.Title != nil {
@@ -142,7 +151,15 @@ func (s *Server) renameSession(w http.ResponseWriter, r *http.Request) {
 		s.writeSessionPatchError(w, "read session after patch", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"id": id, "title": stored.Title, "approval_mode": stored.ApprovalMode})
+	if body.Model != nil || body.SubAgents != nil {
+		if err := s.patchChoice(r.Context(), id, model, body.SubAgents); err != nil {
+			s.writeSessionPatchError(w, "save the choice of a session", err)
+			return
+		}
+	}
+	answer := map[string]any{"id": id, "title": stored.Title, "approval_mode": stored.ApprovalMode}
+	s.addChoice(r.Context(), id, answer)
+	writeJSON(w, http.StatusOK, answer)
 }
 
 // writeSessionPatchError maps one PATCH session failure: a missing row is 404,
@@ -234,6 +251,11 @@ func (s *Server) clearHistory(w http.ResponseWriter, r *http.Request) {
 		s.logHistoryError("clear history", err)
 		writeError(w, http.StatusInternalServerError, "internal", "could not clear history")
 		return
+	}
+	for _, id := range turn.HeldSessions() {
+		if _, err := hm.SessionByID(r.Context(), id); err != nil {
+			turn.DropHeld(id)
+		}
 	}
 	// Clearing history also clears the on-disk carry-over source; the web turn
 	// itself never reads it (FullHistory), but nothing may bring the content back.

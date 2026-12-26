@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/SniksaX/Konsolai/internal/limits"
 )
 
 // Caches outlive a turn, so they could carry something from an offline command
@@ -273,11 +275,12 @@ func (l *layer) runNetwork(ctx context.Context, c Command) (Outcome, error) {
 		return Outcome{}, err
 	}
 	out, err := sub.Run(ctx, c)
+	var stop *limits.Stop // like a timeout: what it wrote stays
 	switch {
 	case errors.Is(err, context.Canceled):
 		l.gone = true
 		return out, err
-	case err != nil && !errors.Is(err, context.DeadlineExceeded):
+	case err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.As(err, &stop):
 		return out, err
 	case c.ReadOnly:
 		return out, err

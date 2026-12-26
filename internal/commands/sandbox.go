@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/SniksaX/Konsolai/internal/limits"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 )
 
@@ -68,6 +69,17 @@ func (s *SandboxInfo) Label() string {
 	return ""
 }
 
+// On says that commands run in the sandbox. Like Label it never waits: until the
+// first probe has answered it is false.
+func (s *SandboxInfo) On() bool {
+	if s == nil || s.off() {
+		return false
+	}
+	s.probe()
+	st := s.known.Load()
+	return st != nil && st.State == sandbox.Active && s.project() == nil
+}
+
 const sandboxOffLabel = "no sandbox"
 
 // Wait returns the label once the probe has answered or ctx ends.
@@ -113,6 +125,17 @@ func (s *SandboxInfo) check(ctx context.Context) doctorCheck {
 		c.detail = st.Label()
 	default:
 		c.detail, c.fix = st.Label()+": "+st.Reason, st.Fix
+	}
+	return c
+}
+
+// memoryLimitCheck is the /doctor row of the limit for all commands and apps.
+func memoryLimitCheck(env *Env) doctorCheck {
+	g := limits.Shared()
+	g.SetMax(env.Profile.MemoryLimit())
+	c := doctorCheck{mark: "!", name: "memory limit", detail: g.Describe()}
+	if g.Systemd() {
+		c.mark = "✓"
 	}
 	return c
 }

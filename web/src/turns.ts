@@ -182,6 +182,18 @@ export function needsAnswer(question: Question | null | undefined): boolean {
   return question !== null && question !== undefined && question.kind !== "check_running";
 }
 
+/**
+ * stopIsOver: the last question came after Stop, or the one that was open then
+ * has its answer. The turn goes on after "Go on", so Stop must work again.
+ * before is the id of the question that was open at the stop, or "".
+ */
+export function stopIsOver(live: LiveState | undefined, before: string): boolean {
+  if (live?.question?.kind === "keep_files" && live.question.question_id !== before) {
+    return true;
+  }
+  return before.length > 0 && live?.review?.question.question_id === before && live.review.decision !== null;
+}
+
 export function runningToolViews(turn: ActiveTurn, live: LiveState | undefined, now: number): readonly RunningToolView[] {
   const tools: RunningToolView[] = [];
   const seen = new Set<string>();
@@ -290,21 +302,6 @@ export function sessionActivityLabel(
     return "running";
   }
   return null;
-}
-
-/** formatElapsed is the compact elapsed label used by the running rows. */
-export function formatElapsed(ms: number | null | undefined): string {
-  const value = typeof ms === "number" && Number.isFinite(ms) ? Math.max(0, Math.trunc(ms)) : 0;
-  if (value < 1000) {
-    return `${value}ms`;
-  }
-  const seconds = Math.floor(value / 1000);
-  if (seconds < 60) {
-    return `${seconds}s`;
-  }
-  const minutes = Math.floor(seconds / 60);
-  const rest = seconds % 60;
-  return `${minutes}m ${rest}s`;
 }
 
 /** runningCount union: server turns plus a local pending turn not yet listed. */

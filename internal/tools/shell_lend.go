@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -38,6 +39,9 @@ type Lending struct {
 	// Unseen are the waiting files that the command does not get. Downloads are
 	// those among them that only commands with network wrote: it can replace them.
 	Unseen, Downloads []string
+	// NewLocks are the named lock files that do not exist yet: the command writes
+	// them.
+	NewLocks []string
 }
 
 // LentFile is one waiting file that the command gets.
@@ -70,6 +74,13 @@ func (t *shellTool) lend(a *shellAction, names []string) error {
 	chosen, err := t.chosenDrafts(a, names, c.List)
 	if err != nil {
 		return err
+	}
+	if a.noEnv {
+		// A package manager does not need them, and the question lists them among
+		// what the command does not see.
+		chosen = slices.DeleteFunc(chosen, func(p string) bool {
+			return safety.IsEnvFile(path.Base(p)) && safety.DependencyFolder(p) == ""
+		})
 	}
 	chosen, shown := wholeFolders(chosen, c.List)
 	given := make(map[string]bool, len(chosen))
@@ -211,7 +222,7 @@ func (t *shellTool) chosenDrafts(a *shellAction, names []string, list []sandbox.
 		if name == "" {
 			continue
 		}
-		found, inside, known := false, false, false
+		found, inside, known, lock := false, false, false, ""
 		for _, dir := range []string{t.guard.Base(), a.cwd} {
 			abs := name
 			if !filepath.IsAbs(abs) {
@@ -236,17 +247,41 @@ func (t *shellTool) chosenDrafts(a *shellAction, names []string, list []sandbox.
 			}
 			if _, err := os.Lstat(filepath.Join(t.guard.Root(), rel)); err == nil {
 				known = true
+			} else if t.newLock(a, rel) {
+				lock = rel
 			}
 		}
 		switch {
 		case !inside:
 			return nil, fmt.Errorf("run_shell: \"files\" can only name files of the project, not %s", sandbox.VisibleName(name))
+		case !found && !known && lock != "":
+			if !slices.Contains(a.lending.NewLocks, lock) {
+				a.lending.NewLocks = append(a.lending.NewLocks, lock)
+			}
 		case !found && !known:
 			return nil, fmt.Errorf("run_shell: \"files\": %s does not exist, neither in the sandbox nor in the project", sandbox.VisibleName(name))
 		}
 		// A file without a waiting change needs nothing: the command sees it.
 	}
 	return slices.Sorted(maps.Keys(picked)), nil
+}
+
+// newLock reports the lock file of the command's own package manager, in the
+// command's folder or above it, where the first install writes it.
+func (t *shellTool) newLock(a *shellAction, rel string) bool {
+	dir, folder := t.projectDir(a), path.Dir(rel)
+	return safety.WritesLock(a.cmd, path.Base(rel)) && dir != "" && (folder == "." || folder == dir || strings.HasPrefix(dir, folder+"/"))
+}
+
+// newLocks tells the user about NewLocks, or is "".
+func (l Lending) newLocks() string {
+	switch len(l.NewLocks) {
+	case 0:
+		return ""
+	case 1:
+		return "It will write " + draftNames(l.NewLocks) + ", which does not exist yet."
+	}
+	return "It will write " + draftNames(l.NewLocks) + ", which do not exist yet."
 }
 
 func draftNames(paths []string) string {

@@ -87,7 +87,7 @@ agent:
   think_lookup: auto   # auto | on | off | plan_step | until_plan
   think_act: plan_step   # on | off | plan_step | until_plan
   approve: ask   # ask | in_plan | all_safe
-  flow: plan_first   # ask for a plan first, or work in the sandbox and ask at the end: plan_first | try_first
+  flow: auto   # show a plan for bigger work and ask at the end: auto | try_first | plan_first
   plan:
     act_low: false   # require a plan for a low-effort act turn
     act_high: true   # require a plan for a high-effort act turn
@@ -162,6 +162,8 @@ tools:
   web:
     enabled: true   # offer the web_fetch tool
     results: 0   # web result cap; 0 means no cap
+    search: exa   # who searches the web: exa | searxng | off
+    searxng_url: ""   # address of a SearXNG server for searxng
 store:
   query_timeout_ms: 2000   # database query limit
   migrate_timeout_ms: 15000   # schema migration limit
@@ -178,6 +180,7 @@ safety:
   extra_command_deny: []   # extra command substrings to refuse
   extra_sensitive_paths: []   # extra write globs that need confirmation
   sandbox: auto   # run the model's shell commands in a sandbox: auto | off
+  memory_limit: ""   # most memory for all commands and apps together, such as 4GB; empty is half of the RAM
 router:
   action_verbs: ["create", "write", "make", "add", "generate", "fix", "update", "edit", "change", "refactor", "rename", "delete", "remove", "install", "run", "build", "deploy", "commit", "move", "copy", "kill", "stop", "start", "restart", "test", "free", "close", "open", "launch", "crée", "créer", "écris", "écrire", "ajoute", "ajouter", "génère", "générer", "corrige", "corriger", "modifie", "modifier", "supprime", "supprimer", "installe", "installer", "lance", "lancer", "déplace", "renomme", "tue", "tuer", "arrête", "arrete", "arrêter", "arreter", "démarre", "demarre", "relance", "teste", "libère", "libere", "ferme"]   # verbs that suggest an act or build turn
   targets: ["file", "folder", "directory", "project", "repo", "branch", "readme", "test", "function", "endpoint", "fichier", "dossier", "projet", "branche", "process", "pid", "port", "server", "container", "service", "processus", "serveur", "conteneur"]   # nouns that suggest a project target
@@ -187,11 +190,11 @@ privacy:
   remote_roles: ["main", "fast"]   # roles that may point at a remote model
   session_token_cap: 0   # stop remote calls after this many tokens; 0 = off
 agents:
-  enabled: false   # offer read-only scout agents to the main agent
-  max_per_turn: 3   # scouts one turn may start
-  depth: 1   # scout depth; fixed at 1 (a scout cannot start scouts)
-  model: ""   # model name scouts use; empty uses the main model
-  token_budget: 20000   # tokens one scout may spend before it must summarize
+  mode: auto   # read-only sub-agents search at the same time: auto (only in a big project) | on | off
+  max_per_turn: 4   # sub-agents one turn may start
+  depth: 1   # fixed at 1: a sub-agent cannot start sub-agents
+  model: ""   # model name sub-agents use; empty uses the main model
+  token_budget: 100000   # tokens one sub-agent may spend before it must summarize
   max_parallel: 0   # concurrent model requests per endpoint; 0 uses the server slots or the host default
 mcp:
   max_inline_tools: 15   # inline MCP tool cap; larger catalogs are listed on demand

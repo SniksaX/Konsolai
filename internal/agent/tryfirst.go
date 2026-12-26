@@ -174,6 +174,20 @@ type carry struct {
 	// yes and no remember the answers about single files, by path, with the
 	// version the user saw.
 	yes, no map[string]string
+	// byUser says that the user stopped the round.
+	byUser bool
+	// whole says that everything that waited is in the project.
+	whole bool
+	// held says that the work can come back, see Config.Hold.
+	held bool
+}
+
+// Held is a try-first turn whose work the user did not keep. With its Box it is
+// all that is needed to ask again, or to go on.
+type Held struct {
+	c *carry
+	// stop is why the last round ended early, or nil.
+	stop error
 }
 
 // nextRound clears what counts against one round only.
@@ -181,7 +195,7 @@ func (s *runState) nextRound() {
 	s.stall, s.explore, s.consecFail, s.prepRejects, s.userRejects = 0, 0, 0, 0, 0
 	s.prepRejectKey, s.userRejectKey, s.check = "", "", ""
 	s.noteSent, s.toolsGone, s.goneNoteAdded, s.refused, s.shellFail, s.markupNudged = false, false, false, false, false, false
-	s.checkNoted = false
+	s.checkNoted, s.appRefused, s.start = false, false, nil
 	s.readonlyAfterNote, s.work = 0, 0
 	s.fails = nil
 	clear(s.seenFail)
@@ -193,12 +207,30 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 	c := &carry{task: task}
 	cfg.asked = &asked{}
 	defer func() { cfg.endStats(c) }()
-	err := cfg.steps(ctx, systemContext, c)
-	for cfg.TryFirst && c.state != nil {
-		again, reviewed := cfg.review(ctx, c, err)
-		if !again {
-			return reviewed
+	var err error
+	if cfg.Held != nil {
+		c, err = cfg.Held.c, cfg.Held.stop
+		// The tools of the turn before belong to its frontend.
+		c.held = false
+		c.state.planClosed = true // its changes wait
+		c.tools, c.st = nil, Stats{Pricing: cfg.Pricing, Serving: cfg.Serving, RouterTime: cfg.RouterTime, LastPromptTokens: c.st.LastPromptTokens}
+		if !cfg.Reopen {
+			cfg.resume(ctx, c, task)
 		}
+	}
+	if !cfg.Reopen {
+		err = cfg.steps(ctx, systemContext, c)
+	}
+	if errors.Is(err, errPlanStopped) {
+		return err // nothing waits, so there is nothing to ask about
+	}
+	for cfg.TryFirst && c.state != nil {
+		live, again, reviewed := cfg.review(ctx, c, err)
+		if !again {
+			return cfg.startKept(live, c, reviewed)
+		}
+		// A stop ended the old context, and the turn goes on in a new one.
+		ctx = live
 		err = cfg.steps(ctx, systemContext, c)
 	}
 	return err

@@ -13,7 +13,7 @@ import (
 )
 
 // TestConfigRoutesStayBehindTheSecurityMiddleware is Q2-style per-route coverage
-// for R9/R11: no cookie is 401, a foreign Host or Origin is 403, a state change
+// for R9/R11: no key is 401, a foreign Host or Origin is 403, a state change
 // needs the loopback Origin, and every mutating route is behind the 1 MiB cap.
 func TestConfigRoutesStayBehindTheSecurityMiddleware(t *testing.T) {
 	dir := t.TempDir()
@@ -48,14 +48,14 @@ func TestConfigRoutesStayBehindTheSecurityMiddleware(t *testing.T) {
 	}
 	for _, route := range routes {
 		label := route.method + " " + route.target
-		// 1. No cookie: 401 before any handler.
+		// 1. No key: 401 before any handler.
 		resp := fixture.do(route.method, route.target, body(), nil)
-		assertSecurityHeaders(t, resp, label+" no cookie")
+		assertSecurityHeaders(t, resp, label+" no key")
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("%s without cookie: status %d, want 401", label, resp.StatusCode)
+			t.Fatalf("%s without key: status %d, want 401", label, resp.StatusCode)
 		}
-		// 2. Foreign Host is refused before the cookie check.
+		// 2. Foreign Host is refused before the key check.
 		resp = fixture.do(route.method, route.target, body(), func(req *http.Request) {
 			req.Host = "evil.example:8080"
 		})
@@ -63,9 +63,9 @@ func TestConfigRoutesStayBehindTheSecurityMiddleware(t *testing.T) {
 		if resp.StatusCode != http.StatusForbidden {
 			t.Fatalf("%s foreign host: status %d, want 403", label, resp.StatusCode)
 		}
-		// 3. Issued cookie with a foreign Origin is refused.
+		// 3. Issued key with a foreign Origin is refused.
 		resp = fixture.do(route.method, route.target, body(), func(req *http.Request) {
-			fixture.withCookie(req)
+			fixture.withKey(req)
 			req.Header.Set("Origin", "http://evil.example")
 		})
 		resp.Body.Close()
@@ -75,21 +75,21 @@ func TestConfigRoutesStayBehindTheSecurityMiddleware(t *testing.T) {
 		// 4. State-changing requests need a loopback Origin; GET/HEAD do not.
 		if route.method != http.MethodGet {
 			resp = fixture.doWithoutOrigin(route.method, route.target, body(), func(req *http.Request) {
-				fixture.withCookie(req)
+				fixture.withKey(req)
 			})
 			resp.Body.Close()
 			if resp.StatusCode != http.StatusForbidden {
 				t.Fatalf("%s without Origin: status %d, want 403", label, resp.StatusCode)
 			}
 		}
-		// 5. Cookie + loopback Origin reaches the handler (never 401/403).
+		// 5. Key + loopback Origin reaches the handler (never 401/403).
 		resp = fixture.do(route.method, route.target, body(), func(req *http.Request) {
-			fixture.withCookie(req)
+			fixture.withKey(req)
 		})
 		assertSecurityHeaders(t, resp, label+" accepted")
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			t.Fatalf("%s with cookie: status %d, want a handler answer", label, resp.StatusCode)
+			t.Fatalf("%s with key: status %d, want a handler answer", label, resp.StatusCode)
 		}
 	}
 }
@@ -120,7 +120,7 @@ func TestConfigRoutesRejectOversizedBodies(t *testing.T) {
 		{http.MethodPost, "/api/config/profiles"},
 	} {
 		resp := fixture.do(route.method, route.target, oversized(), func(r *http.Request) {
-			fixture.withCookie(r)
+			fixture.withKey(r)
 		})
 		raw, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()

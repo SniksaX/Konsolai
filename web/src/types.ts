@@ -17,6 +17,12 @@ export interface ModelInfo {
   readonly model: string;
   readonly remote: boolean;
   readonly status: ModelStatus;
+  /** Its name in the settings; name is only a label, such as "main". */
+  readonly entry?: string;
+  /** What its server offers, when the settings have no model id. */
+  readonly served?: string;
+  /** It can read pictures. */
+  readonly vision?: boolean;
 }
 
 export interface StatusModel {
@@ -24,12 +30,17 @@ export interface StatusModel {
   readonly model: string;
   readonly remote: boolean;
   readonly status: ModelStatus;
+  readonly entry?: string;
+  readonly served?: string;
+  readonly vision?: boolean;
   readonly checked_at: string;
 }
 
 export interface StatusResponse {
   /** The badge text when shell commands run without the sandbox; absent otherwise. */
   readonly sandbox?: string;
+  /** The check has answered and commands run in the sandbox. */
+  readonly sandbox_on?: boolean;
   readonly models: readonly StatusModel[];
 }
 
@@ -64,18 +75,29 @@ export interface Bootstrap {
   readonly store_warning?: string;
   /** The badge text when shell commands run without the sandbox; absent otherwise. */
   readonly sandbox?: string;
+  /** The check has answered and commands run in the sandbox. */
+  readonly sandbox_on?: boolean;
   /** True while no config file exists: the page offers the first-run setup. */
   readonly setup_needed?: boolean;
 }
 
+/** A code session works in a folder; a chat has none. */
+export type SessionKind = "code" | "chat";
+
 export interface SessionSummary {
   readonly id: string;
+  /** Absent on an older server: a code session. */
+  readonly kind?: SessionKind;
   readonly title: string;
   readonly status: SessionStatus;
   readonly age_ms: number | null;
   readonly updated_at: string | null;
   /** v0.8 R3: the session's approval mode; absent on older adapters. */
   readonly approval_mode?: ApprovalPolicy;
+  /** The model of this session, by its name in the settings; absent before the first turn. */
+  readonly model?: string;
+  /** When its turns may use sub-agents, when the user chose it here. */
+  readonly sub_agents?: string;
   /** v0.8 R5: the session workspace (cwd). */
   readonly cwd?: string;
   /** WEB-30 T2: sanitized reason of the session's last failed turn. */
@@ -96,6 +118,8 @@ export interface ProjectGroup {
   readonly hidden?: boolean;
   /** WEB-24 F4: 1 when nested under another project (one level only). */
   readonly depth?: number;
+  /** The group of the chats. It is no project. */
+  readonly chats?: boolean;
 }
 
 export interface SessionsResponse {
@@ -115,6 +139,15 @@ export interface ToolCall {
   readonly function: ToolCallFunction;
 }
 
+/** One stored picture of a message. */
+export interface Attachment {
+  readonly hash: string;
+  readonly type: string;
+  readonly name: string;
+  readonly width: number;
+  readonly height: number;
+}
+
 export interface Message {
   readonly seq: number;
   readonly role: Role;
@@ -127,6 +160,8 @@ export interface Message {
   readonly content_truncated?: boolean;
   /** Original byte size, present with content_truncated. */
   readonly content_bytes?: number;
+  /** The pictures of a user message; absent without any. */
+  readonly attachments?: readonly Attachment[];
 }
 
 export interface TurnStatsDetail {
@@ -151,6 +186,29 @@ export interface TurnStatsDetail {
   readonly cache_prompt_tokens?: number;
   readonly generation_ms?: number;
   readonly generation_tokens?: number;
+  /** How an act or build turn ended; absent when the server does not know it. */
+  readonly flow?: TurnFlow;
+}
+
+/** The stored end of a turn: which flow it used and what became of its files. */
+export interface TurnFlow {
+  readonly flow: "auto" | "try_first" | "plan_first";
+  /** kept, dropped, stopped, no changes, finished, not finished. */
+  readonly outcome: string;
+  /** The files that were kept; only a try-first turn has it. */
+  readonly kept?: number;
+  readonly check?: string;
+  readonly steps?: number;
+  /** Files were kept and all of them were taken back since. */
+  readonly undone?: boolean;
+  /** How the app that the turn built can be started. */
+  readonly start?: AppStart;
+}
+
+/** The command that keeps an app running, and its port, 0 when it is not known. */
+export interface AppStart {
+  readonly command: string;
+  readonly port: number;
 }
 
 export interface SessionAction {
@@ -188,6 +246,11 @@ export interface SessionAction {
   readonly description?: string;
   /** v0.8.3: the folder a shell call named; absent for the workspace root. */
   readonly cwd?: string;
+  /** Where a shell command ran; absent when it was not recorded. */
+  readonly place?: CommandPlace;
+  /** The lines of exactly this edit; absent when they are not known. */
+  readonly added?: number;
+  readonly removed?: number;
 }
 
 export interface FileChange {
@@ -212,6 +275,7 @@ export interface FileChange {
 
 export interface SessionDetail {
   readonly id: string;
+  readonly kind?: SessionKind;
   readonly title: string;
   readonly status: SessionStatus;
   readonly created_at: string;
@@ -223,6 +287,8 @@ export interface SessionDetail {
   readonly file_changes_more?: boolean;
   /** The session's folder below the project root, when it is not the root. */
   readonly folder?: string;
+  /** The branch or short commit there; null without git, absent when unknown. */
+  readonly branch?: string | null;
   /** R2: more (older) messages exist before this page. */
   readonly has_more?: boolean;
   /** R2: opaque cursor for the next older page (null on the oldest page). */
@@ -244,10 +310,26 @@ export interface SessionDetail {
   readonly answer_fallback?: { readonly text: string; readonly generated: boolean } | null;
   /** v0.8 R3: the session's approval mode, used by the composer selector. */
   readonly approval_mode?: ApprovalPolicy;
+  /** The model of this session, by its name in the settings; absent before the first turn. */
+  readonly model?: string;
+  /** When its turns may use sub-agents, when the user chose it here. */
+  readonly sub_agents?: string;
   /** v0.8 R5: the session workspace (cwd). */
   readonly cwd?: string;
   /** WEB-30 T2: sanitized reason of the session's last failed turn. */
   readonly last_reason?: string;
+  /** The work of the last "Keep nothing" is still there and can come back. */
+  readonly bring_back?: boolean;
+  /** The last turn failed, and this model would have served it. */
+  readonly use_model?: UseModel;
+}
+
+/** The one model that a server offers when it does not have the saved one. */
+export interface UseModel {
+  /** Its name in the settings. */
+  readonly entry: string;
+  /** The full id that the server names. */
+  readonly model: string;
 }
 
 /** WEB-25 G3: request timing for one model call / tool call. */
@@ -333,8 +415,12 @@ export interface TurnRequest {
   readonly approval?: ApprovalPolicy;
   /** v0.9.0: the turn's effort preset (low, medium or max). */
   readonly effort?: "low" | "medium" | "max";
+  /** When this turn may use sub-agents; omitted keeps the setting. */
+  readonly sub_agents?: "auto" | "on" | "off";
   /** v0.8 R5/R8: absolute workspace directory for a NEW session. */
   readonly workspace?: string;
+  /** Only for a new session. A chat has no workspace. */
+  readonly kind?: SessionKind;
 }
 
 export interface TurnCreated {
@@ -356,6 +442,8 @@ export type QuestionKind =
   | "clarify"
   | "host_command"
   | "keep_files"
+  | "show_plan"
+  | "start_app"
   // The last check of a turn runs. The question goes away when it ends.
   | "check_running";
 
@@ -379,7 +467,11 @@ export type Decision =
   // The keep_files question of a turn that worked first: go on with what the
   // user typed, or as before.
   | "change"
-  | "continue";
+  | "continue"
+  // A check that failed because a service on this machine does not answer.
+  | "Start it and retry"
+  | "Continue without this check"
+  | "Stop";
 
 export interface QuestionChoice {
   readonly label: string;
@@ -400,6 +492,8 @@ export interface ReviewFile {
   readonly test?: boolean;
   readonly approved?: boolean;
   readonly runs_later?: boolean;
+  /** Why to look at it first, such as "can run code later, 808 lines". */
+  readonly matters?: string;
   readonly why?: string;
   readonly scripts?: string;
   readonly hidden?: string;
@@ -421,6 +515,8 @@ export interface ReviewCheck {
   readonly result: "passed" | "failed" | "unclear";
   readonly text: string;
   readonly exit: number;
+  /** The same command failed earlier in this turn; only on a check that passed. */
+  readonly failed_before?: boolean;
   readonly millis?: number;
   readonly output?: string;
   readonly notes?: readonly string[];
@@ -469,13 +565,26 @@ export interface ReviewCommand {
   readonly partly?: boolean;
 }
 
+/** One folder of build output, such as "client/dist". Its files are not in the files of the review. */
+export interface ReviewBuilt {
+  readonly folder: string;
+  readonly files: number;
+  readonly command: string;
+  readonly names: readonly string[];
+  /** Git ignores the folder, so its files are in no diff of git. */
+  readonly ignored?: boolean;
+}
+
 /** The facts of the question at the end of a try-first turn. `detail` says the same as text. */
 export interface Review {
   readonly stopped?: string;
+  /** The user stopped the turn, and this asks about the work so far. */
+  readonly by_user?: boolean;
   readonly problem?: string;
   readonly check?: ReviewCheck;
   readonly not_tested?: string;
   readonly files?: readonly ReviewFile[];
+  readonly built?: readonly ReviewBuilt[];
   readonly installs?: readonly ReviewInstall[];
   readonly parts?: readonly ReviewParts[];
   readonly locks?: readonly ReviewItem[];
@@ -507,6 +616,28 @@ export interface Access {
   readonly downloads?: readonly string[];
 }
 
+/** The plan of a show_plan question. */
+export interface ShowPlan {
+  readonly title: string;
+  readonly steps: readonly { readonly what: string; readonly how: string }[];
+  /** One sentence why it is done like this. */
+  readonly why: string;
+  readonly needs_network: boolean;
+  /** Why it is asked, "" when the model chose to. */
+  readonly because: string;
+}
+
+/** What a start_app question asks about. */
+export interface StartApp {
+  readonly command: string;
+  /** Relative to the project, "." for its root. */
+  readonly folder: string;
+  /** 0 when it is not known. */
+  readonly port: number;
+  /** The command of the app that is stopped first, or "". */
+  readonly replaces: string;
+}
+
 export interface Question {
   readonly question_id: string;
   readonly kind: QuestionKind;
@@ -522,7 +653,11 @@ export interface Question {
   readonly plain?: boolean;
   /** A keep_files question of a try-first turn has review, a host_command question access. */
   readonly review?: Review;
+  /** The files of a keep_files question with groups to look at first. */
+  readonly matters?: readonly ReviewFile[];
   readonly access?: Access;
+  readonly plan?: ShowPlan;
+  readonly app?: StartApp;
 }
 
 export interface AnswerRequest {
@@ -580,6 +715,9 @@ export interface ToolFinishedData {
   readonly duration_ns: number;
   /** Where a shell command ran. */
   readonly place?: CommandPlace;
+  /** The lines of exactly this edit; absent when they are not known. */
+  readonly added?: number;
+  readonly removed?: number;
 }
 
 export interface ToolRejectedData {
@@ -597,6 +735,10 @@ export interface PlanData {
   readonly commands?: readonly string[];
   readonly mcp_tools?: readonly string[];
   readonly absolute_paths?: readonly string[];
+  /** The files that run code later: each of them asks again. */
+  readonly later?: readonly string[];
+  /** The commands run in the sandbox. */
+  readonly sealed?: boolean;
 }
 
 export interface PlanShownData {
@@ -663,9 +805,25 @@ export interface StatsReadyData {
 
 export type NoticeLevel = "info" | "warn" | "error" | "muted";
 
+/** What a yes at the end of a turn kept. */
+export interface KeptData {
+  /** Names it, such as "3 files" and "35 packages". */
+  readonly size: readonly string[];
+  /** The project is a git repository. */
+  readonly commit: boolean;
+  /** An undo can take it back. */
+  readonly undo: boolean;
+}
+
 export interface NoticeData {
   readonly level: NoticeLevel;
   readonly text: string;
+  readonly kept?: KeptData;
+}
+
+/** Says whether the turn works in a sealed copy and asks at the end. */
+export interface TurnFlowData {
+  readonly try_first: boolean;
 }
 
 export interface TurnEndedData {
@@ -684,6 +842,8 @@ export interface TurnEndedData {
   readonly duration_ms?: number;
   readonly prompt_tokens?: number;
   readonly completion_tokens?: number;
+  /** How the app that the turn built can be started. */
+  readonly start?: AppStart;
 }
 
 /** The final frame of a turn, kept for the footer after the stream ends. */
@@ -696,6 +856,8 @@ export interface TurnOutcome {
   readonly durationMs?: number;
   readonly promptTokens?: number;
   readonly completionTokens?: number;
+  readonly start?: AppStart;
+  readonly useModel?: UseModel;
 }
 
 /**
@@ -726,6 +888,10 @@ export interface ActiveTurn {
   /** v0.8.3: the approved plan and its reported steps, for the to-do panel. */
   readonly plan?: { readonly summary: string; readonly steps: readonly string[] };
   readonly plan_progress?: readonly ActivePlanStep[];
+  /** The turn works in a sealed copy and asks at the end. Absent until known. */
+  readonly try_first?: boolean;
+  /** How long the user's questions waited so far, the open one too. */
+  readonly waited_ms?: number;
 }
 
 /** v0.8 R13: the model call phase of one running turn. */
@@ -761,6 +927,8 @@ export interface QuestionData {
   readonly options?: readonly string[];
   readonly review?: Review;
   readonly access?: Access;
+  readonly plan?: ShowPlan;
+  readonly app?: StartApp;
 }
 
 export interface ContextResetData {
@@ -796,10 +964,11 @@ export type WireEventType =
   | "reasoning_delta"
   | "plan_progress";
 
-export type StreamEventType = WireEventType | "question" | "question_ended" | "context_reset" | "stream_closed";
+export type StreamEventType = WireEventType | "turn_flow" | "question" | "question_ended" | "context_reset" | "stream_closed";
 
 export interface StreamEventMap {
   readonly turn_started: TurnStartedData;
+  readonly turn_flow: TurnFlowData;
   readonly busy: BusyData;
   readonly text_delta: TextDeltaData;
   readonly answer_ended: AnswerEndedData;
@@ -947,7 +1116,7 @@ export interface StreamEnvelope {
 }
 
 /** "network": the request never reached the server (0.7.1 A11). */
-export type ApiErrorCode = "unauthorized" | "forbidden" | "busy" | "not_found" | "bad_request" | "conflict" | "internal" | "network";
+export type ApiErrorCode = "unauthorized" | "forbidden" | "busy" | "not_found" | "bad_request" | "conflict" | "internal" | "network" | "no_vision" | "model_gone";
 
 export interface ApiErrorBody {
   readonly error: {
@@ -1042,12 +1211,17 @@ export interface RegenerateRequest {
   readonly undo_files: boolean;
   /** The composer's model for the replayed turn; omitted keeps the main model. */
   readonly model?: string;
+  /** When this turn may use sub-agents; omitted keeps the setting. */
+  readonly sub_agents?: "auto" | "on" | "off";
 }
 
-/** v0.8 R3: PATCH /api/sessions/{id} accepts either or both fields. */
+/** v0.8 R3: PATCH /api/sessions/{id} accepts one or more of the fields. */
 export interface SessionPatch {
   readonly title?: string;
   readonly approval_mode?: ApprovalPolicy;
+  /** A model of the menu, as modelKey names it. */
+  readonly model?: string;
+  readonly sub_agents?: "auto" | "on" | "off";
 }
 
 /** v0.8 R5: GET /api/workspaces. */
@@ -1064,6 +1238,8 @@ export interface WorkspaceInfo {
 export interface WorkspacesResponse {
   readonly current: string;
   readonly workspaces: readonly WorkspaceInfo[];
+  /** The chats, newest first. */
+  readonly chats?: readonly SessionSummary[];
 }
 
 /** v0.8 R5: GET /api/fs/list and POST /api/fs/mkdir. */
@@ -1206,6 +1382,10 @@ export interface ConfigModel {
   readonly roles: readonly string[];
   readonly price_in?: number;
   readonly price_out?: number;
+  /** Missing when it is not set: cached tokens then cost price_in. 0 is a price. */
+  readonly price_cached?: number;
+  /** It reads pictures. Missing when it is not set: the server decides by the model. */
+  readonly vision?: boolean;
   readonly thinking_kwargs?: boolean;
   readonly context?: number;
 }

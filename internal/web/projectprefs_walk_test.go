@@ -11,12 +11,12 @@ import (
 // the shared walk test and other tracks' files stay untouched). It proves the
 // whole chain for GET /api/project-prefs and both PUT routes:
 //
-//	no token/cookie -> 401, never a handler answer;
-//	forged cookie -> 401;
-//	foreign Host -> 403 before the cookie check;
+//	no key -> 401, never a handler answer;
+//	forged key -> 401;
+//	foreign Host -> 403 before the key check;
 //	foreign Origin -> 403 for reads and writes;
 //	state-changing method without Origin -> 403 (CSRF);
-//	cookie + matching loopback Origin -> reaches the handler (no auth block);
+//	key + matching loopback Origin -> reaches the handler (no auth block);
 //	CSP/nosniff/referrer headers on every answer.
 func TestProjectPrefsMiddlewareWalk(t *testing.T) {
 	fixture := newSecurityFixture(t)
@@ -48,23 +48,23 @@ func TestProjectPrefsMiddlewareWalk(t *testing.T) {
 
 		// 1. No credential at all.
 		resp := fixture.do(route.method, route.target, body(), nil)
-		assertSecurityHeaders(t, resp, label+" no cookie")
+		assertSecurityHeaders(t, resp, label+" no key")
 		if resp.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("%s without cookie: %d, want 401", label, resp.StatusCode)
+			t.Fatalf("%s without key: %d, want 401", label, resp.StatusCode)
 		}
-		if got := decodeSecurityError(t, resp, label+" no cookie"); got.Error.Code != "unauthorized" {
-			t.Fatalf("%s without cookie: error code %q", label, got.Error.Code)
+		if got := decodeSecurityError(t, resp, label+" no key"); got.Error.Code != "unauthorized" {
+			t.Fatalf("%s without key: error code %q", label, got.Error.Code)
 		}
 		resp.Body.Close()
 
-		// 2. A syntactically valid but never-issued cookie.
-		resp = fixture.do(route.method, route.target, body(), securityCookieValue(strings.Repeat("ab", 32)))
+		// 2. A syntactically valid but never-issued key.
+		resp = fixture.do(route.method, route.target, body(), securityKeyValue(strings.Repeat("ab", 32)))
 		if resp.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("%s forged cookie: %d, want 401", label, resp.StatusCode)
+			t.Fatalf("%s forged key: %d, want 401", label, resp.StatusCode)
 		}
 		resp.Body.Close()
 
-		// 3. Foreign Host: 403 before the cookie check.
+		// 3. Foreign Host: 403 before the key check.
 		resp = fixture.do(route.method, route.target, body(), func(req *http.Request) {
 			req.Host = "evil.example:8080"
 		})
@@ -73,9 +73,9 @@ func TestProjectPrefsMiddlewareWalk(t *testing.T) {
 		}
 		resp.Body.Close()
 
-		// 4. Issued cookie + foreign Origin: 403 for every method.
+		// 4. Issued key + foreign Origin: 403 for every method.
 		resp = fixture.do(route.method, route.target, body(), func(req *http.Request) {
-			fixture.withCookie(req)
+			fixture.withKey(req)
 			req.Header.Set("Origin", foreignOrigin)
 		})
 		if resp.StatusCode != http.StatusForbidden {
@@ -84,8 +84,8 @@ func TestProjectPrefsMiddlewareWalk(t *testing.T) {
 		resp.Body.Close()
 
 		if route.method != http.MethodGet {
-			// 5. Cookie, no Origin: the strict CSRF rule refuses the mutation.
-			resp = fixture.doWithoutOrigin(route.method, route.target, body(), fixture.withCookie)
+			// 5. Key, no Origin: the strict CSRF rule refuses the mutation.
+			resp = fixture.doWithoutOrigin(route.method, route.target, body(), fixture.withKey)
 			assertSecurityHeaders(t, resp, label+" no origin")
 			if resp.StatusCode != http.StatusForbidden {
 				t.Fatalf("%s without Origin: %d, want 403", label, resp.StatusCode)
@@ -96,21 +96,21 @@ func TestProjectPrefsMiddlewareWalk(t *testing.T) {
 			resp.Body.Close()
 		}
 
-		// 6. Cookie + loopback Origin reaches the handler: never an auth refusal.
-		resp = fixture.do(route.method, route.target, body(), fixture.withCookie)
+		// 6. Key + loopback Origin reaches the handler: never an auth refusal.
+		resp = fixture.do(route.method, route.target, body(), fixture.withKey)
 		assertSecurityHeaders(t, resp, label+" same origin")
 		switch {
 		case route.method == http.MethodGet:
 			if resp.StatusCode != http.StatusOK {
-				t.Fatalf("%s with cookie: %d, want 200", label, resp.StatusCode)
+				t.Fatalf("%s with key: %d, want 200", label, resp.StatusCode)
 			}
 		case route.target == "/api/project-prefs/order":
 			if resp.StatusCode != http.StatusBadRequest {
-				t.Fatalf("%s with cookie: %d, want the handler's 400", label, resp.StatusCode)
+				t.Fatalf("%s with key: %d, want the handler's 400", label, resp.StatusCode)
 			}
 		default:
 			if resp.StatusCode != http.StatusBadRequest {
-				t.Fatalf("%s with cookie: %d, want the handler's 400", label, resp.StatusCode)
+				t.Fatalf("%s with key: %d, want the handler's 400", label, resp.StatusCode)
 			}
 		}
 		resp.Body.Close()

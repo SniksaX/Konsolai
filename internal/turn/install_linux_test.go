@@ -186,7 +186,7 @@ func (b *boxTurn) undoAll() {
 
 // The task that needed 36 answers: a fix, a test, and the first install of a
 // test runner with 34 other packages. It takes three.
-func TestTurnInstallAsksThreeTimes(t *testing.T) {
+func TestTurnInstallAsksTwice(t *testing.T) {
 	for name, before := range map[string]string{"no node_modules": "", "one package before": "old@1.0.0"} {
 		t.Run(name, func(t *testing.T) {
 			b := newSlugTurn(t, "try_first", before)
@@ -199,11 +199,10 @@ func TestTurnInstallAsksThreeTimes(t *testing.T) {
 			const install, check = npmQ + "--save-dev vitest 2>&1 | tail -20", "npm run test 2>&1 | tail -20"
 			b.run(append(slugSteps(b)[:3], shLent("i", install, "package.json"), sh("c", check), finishWith("f", check))...)
 			t.Log(b.question(len(b.last()) - 1))
-			if got := b.user.kinds(); got != "host_command sensitive_write keep_files" {
-				t.Fatalf("%d questions, want 3: the network, package.json and the last one\n%s", len(b.user.asked), b.titles())
+			if got := b.user.kinds(); got != "host_command keep_files" {
+				t.Fatalf("%d questions, want 2: the network and the last one\n%s", len(b.user.asked), b.titles())
 			}
 			has(t, "the question about the network", b.user.asked[0].Title, "The last question of this turn covers what it installs, in one line.")
-			has(t, "the second question", b.user.asked[1].Title, "keep package.json")
 			listed := 35
 			if before != "" {
 				listed = 36
@@ -215,7 +214,7 @@ func TestTurnInstallAsksThreeTimes(t *testing.T) {
 			q := b.question(0)
 			has(t, "the last question", q, "Keep these changes? 3 files (+", ") and 35 packages\n",
 				"Check, run again on exactly these files:\n  "+check+": passed in the sandbox, ", "  | ✓ slug.test.mjs (1 test)\n  |  Tests  1 passed\n",
-				"Files:\n  changed  slug.js  +1 -1\n  new      slug.test.mjs  +7 -0  (test file)\n  changed  package.json  +", "  (you approved it)\n",
+				"Files:\n  changed  package.json  +", "  (can run code later)\n  changed  slug.js  +1 -1\n  new      slug.test.mjs  +7 -0  (test file)\n",
 				"Installed by \""+install+"\", which you approved:\n  35 packages, ", " files, 5 programs in node_modules\n  package-lock.json  +", lock, ", 1 with an install script\n",
 				"Left out: 2 tool caches in node_modules (.vite, .vitest-cache)\n", "Commands of this turn", "+module.exports = s => s.toLowerCase().replaceAll")
 			lacks(t, "the last question", q, "36 packages in", "\x1b", "U+001B", "Among them", "left out:", ".package-lock.json")
@@ -239,7 +238,7 @@ func TestTurnInstallNoAtTheEnd(t *testing.T) {
 	was := tree(t, b.dir)
 	b.at(pick(interaction.ChoiceReject, ""))
 	b.run(append(slugSteps(b), sh("c", "npm run test"), finishWith("f", "npm run test"))...)
-	if len(b.user.asked) != 3 {
+	if len(b.user.asked) != 2 {
 		t.Fatalf("%d questions\n%s", len(b.user.asked), b.titles())
 	}
 	sameTree(t, was, tree(t, b.dir))
@@ -264,10 +263,10 @@ func TestTurnInstallChangedAfterwards(t *testing.T) {
 					return interaction.Answer{Choice: interaction.ChoiceApprove}
 				}
 				b.run(append(slugSteps(b), sh("x", change), sh("c", "npm run test"), finishWith("f", "npm run test"))...)
-				if got := b.user.kinds(); got != "host_command sensitive_write sensitive_write keep_files" {
+				if got := b.user.kinds(); got != "host_command sensitive_write keep_files" {
 					t.Fatalf("asked %s\n%s", got, b.titles())
 				}
-				q := b.user.asked[2]
+				q := b.user.asked[1]
 				has(t, "the question about the package", q.Title+"\n"+q.Detail, "keep this part of the installed packages?", "node_modules/dep7  ")
 				lacks(t, "the question about the package", q.Detail, "dep8", "dep6")
 				last := b.question(0)
@@ -294,14 +293,13 @@ func TestTurnMoreThanOneInstall(t *testing.T) {
 		b := newSlugTurn(t, "try_first", "old@1.0.0")
 		b.write("y.js", "require('fs').appendFileSync('node_modules/dep7/i.js', '// y')\n", b.dir)
 		b.run(append(slugSteps(b)[:3], shLent("i", npmQ+"--save-dev vitest && node y.js", "package.json"), sh("c", "npm run test"), finishWith("f", "npm run test"))...)
-		if got := b.user.kinds(); got != "host_command sensitive_write sensitive_write keep_files" {
-			t.Fatalf("%d questions, want 4: the network, package.json, the packages and the last one\n%s", len(b.user.asked), b.titles())
+		if got := b.user.kinds(); got != "host_command sensitive_write keep_files" {
+			t.Fatalf("%d questions, want 3: the network, the packages and the last one\n%s", len(b.user.asked), b.titles())
 		}
 		lacks(t, "the question about the network", b.user.asked[0].Title, "covers what it installs")
-		has(t, "the second question", b.user.asked[1].Title, "keep package.json")
 		const why = "a command with network that is more than one plain install left it"
 		const lock = "35 packages added or changed of 36 listed, all at 127.0.0.1:"
-		q, last := b.user.asked[2], b.question(0)
+		q, last := b.user.asked[1], b.question(0)
 		t.Log(q.Title + "\n" + q.Detail)
 		has(t, "the question about the packages", q.Title, " parts of the installed packages and package-lock.json? ")
 		has(t, "the question about the packages", q.Detail, "35 packages, ", " files, 5 programs in node_modules. Each of them: "+why+"\n  ", " dep1, ", " dep34, ", "\npackage-lock.json  "+lock)
@@ -341,7 +339,7 @@ func TestTurnMoreThanOneInstall(t *testing.T) {
 		b := newSlugTurn(t, "try_first", "")
 		b.write("y.js", "", b.dir)
 		b.run(append(slugSteps(b)[:3], shLent("i", npmQ+"--save-dev --package-lock-only vitest && node y.js", "package.json"), finishWith("f", ""))...)
-		if got := b.user.kinds(); got != "host_command sensitive_write keep_files" {
+		if got := b.user.kinds(); got != "host_command keep_files" {
 			t.Fatalf("asked %s\n%s", got, b.titles())
 		}
 		has(t, "the last question", b.question(0), ") and 1 lock file\n", "Left by another command with network, without the diff:\n  package-lock.json  +", "35 packages listed, all at 127.0.0.1:")
@@ -353,11 +351,11 @@ func TestTurnMoreThanOneInstall(t *testing.T) {
 	t.Run("then a write into another package", func(t *testing.T) {
 		b := newSlugTurn(t, "try_first", "old@1.0.0")
 		b.run(append(slugSteps(b), sh("x", "echo '// mine' >> node_modules/old/i.js; mkdir node_modules/mine && echo 1 > node_modules/mine/i.js"), sh("c", "npm run test"), finishWith("f", "npm run test"))...)
-		if got := b.user.kinds(); got != "host_command sensitive_write sensitive_write keep_files" {
+		if got := b.user.kinds(); got != "host_command sensitive_write keep_files" {
 			t.Fatalf("asked %s\n%s", got, b.titles())
 		}
-		has(t, "the question about the packages", b.user.asked[2].Detail, "node_modules/mine  1 file  (a command without network made or changed it)")
-		lacks(t, "the question about the packages", b.user.asked[2].Detail, "old")
+		has(t, "the question about the packages", b.user.asked[1].Detail, "node_modules/mine  1 file  (a command without network made or changed it)")
+		lacks(t, "the question about the packages", b.user.asked[1].Detail, "old")
 		// A package of before the turn keeps its diff.
 		has(t, "the last question", b.question(0), "Keep these changes? 4 files (+", ") and 36 packages\n", "  changed  node_modules/old/i.js  +1 -0\n", "+// mine", "  35 packages, ")
 	})
@@ -386,7 +384,7 @@ func TestTurnInstallFromElsewhere(t *testing.T) {
 	b.write(".npmrc", b.read(".npmrc")+"allow-remote=all\n", b.dir)
 	other := serveRegistry(t, map[string]map[string]string{"odd@1.0.0": {"i.js": "1\n"}}, httptest.NewServer)
 	b.run(append(slugSteps(b)[:3], shLent("i", npmQ+"--save-dev vitest "+other+"/odd/odd@1.0.0.tgz", "package.json"), sh("c", "npm run test"), finishWith("f", "npm run test"))...)
-	if got := b.user.kinds(); got != "host_command sensitive_write sensitive_write keep_files" {
+	if got := b.user.kinds(); got != "host_command sensitive_write keep_files" {
 		t.Fatalf("asked %s\n%s\n%s", got, b.titles(), b.model())
 	}
 	t.Log(b.question(0))

@@ -39,6 +39,15 @@ func (p *Postgres) RegenerateFileChanges(ctx context.Context, profile, id string
 	return st.RegenerateFileChanges(ctx, profile, id)
 }
 
+// MarkReverted records that one file change was undone.
+func (p *Postgres) MarkReverted(ctx context.Context, id int64) error {
+	st, err := p.store()
+	if err != nil {
+		return err
+	}
+	return st.MarkReverted(ctx, id)
+}
+
 // DeleteRegenerateTail removes every stored message, action, file change and
 // turn_stats row after the session's last user message, keeping that user row
 // and everything before it. See store.DeleteRegenerateTail for the transaction
@@ -67,6 +76,7 @@ func (m *Memory) RegeneratePoint(_ context.Context, profile, id string) (Regener
 		if msg.Role == "user" && msg.Seq > point.LastUserSeq {
 			point.LastUserSeq = msg.Seq
 			point.LastUserText = msg.Content
+			point.LastUserAttachments = msg.Attachments
 		}
 	}
 	if point.LastUserSeq == 0 {
@@ -106,6 +116,24 @@ func (m *Memory) RegenerateFileChanges(_ context.Context, profile, id string) ([
 		out[i], out[j] = out[j], out[i]
 	}
 	return out, nil
+}
+
+// MarkReverted is the in-memory counterpart. It drops the row: nothing reads a
+// change that was undone.
+func (m *Memory) MarkReverted(_ context.Context, id int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.check(); err != nil {
+		return err
+	}
+	for sessionID, rows := range m.files {
+		if left := keep(rows, func(r store.FileChangeRow) bool { return r.ID != id }); len(left) < len(rows) {
+			m.files[sessionID] = left
+			m.sessions[sessionID].bytes = m.sessionBytes(sessionID)
+			break
+		}
+	}
+	return nil
 }
 
 // DeleteRegenerateTail is the in-memory counterpart: it drops the messages,

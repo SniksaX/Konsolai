@@ -32,6 +32,7 @@ type histItem struct {
 	Mode      string
 	Status    string
 	CWD       string
+	Chat      bool
 	Other     bool
 	Age       time.Duration
 	Msgs      []llm.Message
@@ -158,7 +159,7 @@ func loadHistory(ctx context.Context, env *Env, limit int, hereOnly bool) []hist
 					}
 					out = append(out, histItem{
 						ID: sess.ID, Title: sess.Title, Mode: sess.Mode, Status: sess.Status,
-						CWD: sess.CWD, Other: !store.Here(pid, cwd, sess.Session),
+						CWD: sess.CWD, Chat: sess.Kind == store.KindChat, Other: !store.Here(pid, cwd, sess.Session),
 						Age: time.Since(sess.LastActivity), Msgs: memory.ToLLM(msgs),
 						ShellCmds: shellCmdsOf(ctx, s, sess.ID), Changes: changesOf(ctx, s, sess.ID),
 					})

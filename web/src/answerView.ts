@@ -8,11 +8,13 @@
 import { previewText } from "./markdown.ts";
 import { isMCPTool } from "./transcript.ts";
 import type { RateLimitSpanLike } from "./transcript.ts";
-import type { SessionAction, TurnOutcome, TurnStats } from "./types.ts";
+import type { CommandPlace, SessionAction, TurnOutcome } from "./types.ts";
 import { isRecord } from "./read.ts";
+import { START_APP_TOOL } from "./apps.ts";
+import { SHOW_PLAN_TOOL } from "./shownPlan.ts";
 
 /** ActionKind is the colour/verb family of one work row. */
-export type ActionKind = "read" | "list" | "search" | "edit" | "create" | "run" | "ask" | "other";
+export type ActionKind = "read" | "list" | "search" | "web" | "edit" | "create" | "run" | "ask" | "other";
 
 const TOOL_KINDS: Readonly<Record<string, ActionKind>> = {
   read_file: "read",
@@ -28,6 +30,7 @@ const TOOL_KINDS: Readonly<Record<string, ActionKind>> = {
   grep: "search",
   ripgrep: "search",
   find: "search",
+  web_search: "web",
   edit_file: "edit",
   edit: "edit",
   apply_patch: "edit",
@@ -40,6 +43,7 @@ const TOOL_KINDS: Readonly<Record<string, ActionKind>> = {
   run_command: "run",
   command: "run",
   terminal: "run",
+  [START_APP_TOOL]: "run",
   ask_user: "ask",
   question: "ask",
   ask: "ask",
@@ -67,6 +71,7 @@ const VERBS: Readonly<Record<ActionKind, string>> = {
   read: "Read",
   list: "Listed",
   search: "Searched",
+  web: "Searched the web",
   edit: "Edited",
   create: "Created",
   run: "Ran",
@@ -74,9 +79,32 @@ const VERBS: Readonly<Record<ActionKind, string>> = {
   other: "Used",
 };
 
+const RUNNING_VERBS: Readonly<Record<ActionKind, string>> = {
+  read: "Reading",
+  list: "Listing",
+  search: "Searching",
+  web: "Searching the web",
+  edit: "Editing",
+  create: "Creating",
+  run: "Running",
+  ask: "Asking",
+  other: "Using",
+};
+
+/** doneVerb is the verb of a row that ended. A search that failed or that the user refused is not called a search. */
+function doneVerb(kind: ActionKind, status: WorkRowStatus, wrote: boolean): string {
+  if (status === "not_run") {
+    return "Tried";
+  }
+  if (kind === "web" && status !== "ok" && status !== "running") {
+    return "Tried to search the web";
+  }
+  return wrote ? "Wrote" : actionVerb(kind);
+}
+
 /** actionVerb is the one-line verb shown before the row target. */
-export function actionVerb(kind: ActionKind): string {
-  return VERBS[kind];
+export function actionVerb(kind: ActionKind, running = false): string {
+  return (running ? RUNNING_VERBS : VERBS)[kind];
 }
 
 function scalarText(value: unknown): string {
@@ -160,8 +188,12 @@ export function displayCommandText(raw: unknown): string {
   return stripMachineSyntax(payload).slice(0, 160);
 }
 
-/** WorkRowStatus is the traffic-light of one work row. */
-export type WorkRowStatus = "ok" | "running" | "error" | "rejected" | "waiting" | "blocked" | "denied" | "timeout";
+/**
+ * WorkRowStatus is the traffic-light of one work row. "not_run" is a call that
+ * the core refused before it ran and that the model then made better itself:
+ * wrong arguments, or a tool that is not there.
+ */
+export type WorkRowStatus = "ok" | "running" | "error" | "rejected" | "waiting" | "blocked" | "denied" | "timeout" | "not_run";
 
 export interface WorkRow {
   readonly id: string;
@@ -174,9 +206,9 @@ export interface WorkRow {
   readonly running: boolean;
   /** Model narration rows are faint italic text inside Work, never the answer. */
   readonly narration?: boolean;
-  /** One meta fragment: exit chip, matches count or duration. */
+  /** What a search found: "12 matches". */
   readonly meta?: string;
-  /** File-change counts matched from the turn's recorded file changes. */
+  /** The lines of exactly this edit; absent when only a total is known. */
   readonly added?: number;
   readonly removed?: number;
   /** blocked / denied / timeout / exit-not-recorded chip, when the row has one. */
@@ -190,19 +222,19 @@ export interface WorkRow {
   readonly lineEnd?: number;
   /** 0.7.1: the tool call id (the same for the live frame and the stored row). */
   readonly callId?: string;
-  /** 0.7.1: the call duration in milliseconds, when recorded. */
-  readonly durationMs?: number;
   /** v0.8.3: the model's short description, shown instead of verb + target. */
   readonly description?: string;
   /** v0.8.3: the working folder a command named ("" or absent: the workspace root). */
   readonly cwd?: string;
-  /** v0.8.3: the file diff of an edit or create row, shown collapsed inline. */
+  /** The diff of exactly this edit, when it is known. */
   readonly diff?: string;
   readonly diffTruncated?: boolean;
   /** v0.8.3: an MCP tool call; its result shows as text or a table. */
   readonly mcp?: boolean;
-  /** v0.8.3: wall-clock start of a running row, for its live timer. */
-  readonly startedAtMs?: number;
+  /** Where the command ran. An old stored row does not know it. */
+  readonly place?: CommandPlace;
+  /** It starts an app that goes on running. */
+  readonly app?: boolean;
 }
 
 function outcomeOf(action: SessionAction): {
@@ -219,7 +251,7 @@ function outcomeOf(action: SessionAction): {
   return { blocked, denied, timeout, waiting };
 }
 
-function rowStatus(action: SessionAction): WorkRowStatus {
+function rowStatus(action: SessionAction, broke: boolean): WorkRowStatus {
   const { blocked, denied, timeout, waiting } = outcomeOf(action);
   if (timeout) {
     return "timeout";
@@ -233,6 +265,9 @@ function rowStatus(action: SessionAction): WorkRowStatus {
   if (denied) {
     return "denied";
   }
+  if (action.decision === "invalid" && !broke) {
+    return "not_run";
+  }
   if (action.is_error === true) {
     return "error";
   }
@@ -243,6 +278,8 @@ function rowStatus(action: SessionAction): WorkRowStatus {
 export const WAITING_CHIP = "waiting for plan approval";
 /** A running call paused on a question the user has not answered yet. */
 export const ASKING_CHIP = "waiting for your answer";
+/** A refused try that the model solved by itself. */
+export const NOT_RUN_CHIP = "not run";
 
 /**
  * outcomeChip is the one status mapping for live and stored rows (0.7.1 A15):
@@ -257,6 +294,8 @@ function outcomeChip(kind: ActionKind, status: WorkRowStatus, exitCode: number |
       return status;
     case "waiting":
       return WAITING_CHIP;
+    case "not_run":
+      return NOT_RUN_CHIP;
     default:
       break;
   }
@@ -269,7 +308,7 @@ function outcomeChip(kind: ActionKind, status: WorkRowStatus, exitCode: number |
   return legacy ? "exit not recorded" : "";
 }
 
-const SKIP_ROWS: ReadonlySet<string> = new Set(["finish", "final", "propose_plan", "plan_progress", "summary"]);
+const SKIP_ROWS: ReadonlySet<string> = new Set(["finish", "final", "propose_plan", SHOW_PLAN_TOOL, "plan_progress", "summary"]);
 
 /** CLARIFY_TOOL is the clarifying question's tool name (v0.8.2). */
 export const CLARIFY_TOOL = "ask_clarification";
@@ -284,7 +323,7 @@ export function clarifyRowHidden(tool: string, status: string): boolean {
   if (tool.trim().toLowerCase() !== CLARIFY_TOOL) {
     return false;
   }
-  return status !== "waiting" && status !== "error" && status !== "blocked" && status !== "denied" && status !== "timeout";
+  return status !== "waiting" && status !== "error" && status !== "blocked" && status !== "denied" && status !== "timeout" && status !== "not_run";
 }
 
 /** isWorkRowTool says whether a call is a Work row (the plan and the finish are not). */
@@ -305,12 +344,11 @@ function rowMeta(action: SessionAction, kind: ActionKind, status: WorkRowStatus)
   const rawExit = typeof action.exit_code === "number" && Number.isFinite(action.exit_code) ? Math.trunc(action.exit_code) : null;
   // A refused or timed-out call has no meaningful exit (a timeout's 124 is
   // synthetic); its chip says what happened instead.
-  const exitCode = status === "blocked" || status === "denied" || status === "timeout" || status === "waiting" ? null : rawExit;
+  const exitCode = status === "blocked" || status === "denied" || status === "timeout" || status === "waiting" || status === "not_run" ? null : rawExit;
   const legacy = typeof action.started_at !== "string" && typeof action.call_id !== "string";
   const chip = outcomeChip(kind, status, exitCode, legacy);
   if (kind === "run") {
-    const meta = typeof action.duration_ms === "number" && status !== "blocked" && status !== "waiting" && status !== "denied" ? formatDurationShort(action.duration_ms) : "";
-    return { meta, chip, exitCode, reason };
+    return { meta: "", chip, exitCode, reason };
   }
   if (kind === "search" && status === "ok") {
     const matches = searchMatches(action.output);
@@ -378,21 +416,31 @@ export function commandOutput(text: unknown): string {
   if (typeof text !== "string") {
     return "";
   }
-  return text
+  return withoutColors(text)
     .split("\n")
     .filter((line) => !/^exit_code: -?\d+$/.test(line.trim()) && !/^timed out after \S+$/.test(line.trim()))
     .join("\n")
     .trimEnd();
 }
 
+/** withoutColors takes out the color codes a program writes for a terminal. */
+export function withoutColors(text: string): string {
+  return text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "");
+}
+
 /**
  * rowDetail is the expandable text of a row, built the same way for a live and
- * a stored row: a command's output, or the error of a failed non-command call.
- * A refused call has none (its reason is the chip's title).
+ * a stored row: the output, or the error of a failed non-command call. The page
+ * gets the output of a live read or search only with the stored row.
+ * A refused call has none (its reason is the chip's title), but a try that did
+ * not run opens the text that the model got.
  */
 function rowDetail(kind: ActionKind, status: WorkRowStatus, output: string, error: string, mcp = false): string {
   if (status === "blocked" || status === "waiting" || status === "denied") {
     return "";
+  }
+  if (status === "not_run") {
+    return error.trim().replace(/^error:\s*/, "");
   }
   if (kind === "run") {
     return commandOutput(output);
@@ -401,10 +449,10 @@ function rowDetail(kind: ActionKind, status: WorkRowStatus, output: string, erro
     // v0.8.3: an MCP result is the row's detail, shown as text or a table.
     return output.trimEnd();
   }
-  return status === "error" ? error.trim() : "";
+  return status === "error" ? error.trim() : output.trimEnd();
 }
 
-function rowFromAction(action: SessionAction, index: number): WorkRow | null {
+function rowFromAction(action: SessionAction, index: number, broke: boolean): WorkRow | null {
   const tool = typeof action.tool === "string" ? action.tool.trim() : "";
   if (SKIP_ROWS.has(tool.toLowerCase())) {
     // propose_plan renders as the plan card; finish/final are the Answer.
@@ -412,33 +460,71 @@ function rowFromAction(action: SessionAction, index: number): WorkRow | null {
   }
   const kind = actionKind(tool);
   const target = rowTarget(kind, tool, action.target, displayCommandText(action.command));
-  const status = rowStatus(action);
+  const status = rowStatus(action, broke);
   if (clarifyRowHidden(tool, status)) {
     return null;
   }
   const meta = rowMeta(action, kind, status);
+  const output = typeof action.output === "string" ? action.output : "";
+  const text = status === "not_run" && output.trim().length === 0 ? meta.reason : output;
   const path = rowLink(kind, action.target, action.path, target);
   const callId = typeof action.call_id === "string" ? action.call_id : "";
   return {
     id: `action-${typeof action.seq === "number" ? action.seq : index}`,
     kind,
-    verb: actionVerb(kind),
+    verb: doneVerb(kind, status, wroteOver(kind, action)),
     target,
     command: target,
     status,
-    detail: rowDetail(kind, status, typeof action.output === "string" ? action.output : "", typeof action.output === "string" ? action.output : "", isMCPTool(tool)),
+    detail: rowDetail(kind, status, typeof action.output === "string" ? action.output : "", text, isMCPTool(tool)),
     running: false,
     ...(meta.meta.length > 0 ? { meta: meta.meta } : {}),
     ...(meta.chip.length > 0 ? { chip: meta.chip } : {}),
-    ...(meta.reason.length > 0 ? { reason: meta.reason } : {}),
+    ...(status !== "not_run" && meta.reason.length > 0 ? { reason: meta.reason } : {}),
     ...(meta.exitCode !== null ? { exitCode: meta.exitCode } : {}),
     ...(path.path.length > 0 ? { filePath: path.path, ...(path.lineStart !== undefined ? { lineStart: path.lineStart } : {}), ...(path.lineEnd !== undefined ? { lineEnd: path.lineEnd } : {}) } : {}),
     ...(callId.length > 0 ? { callId } : {}),
-    ...(typeof action.duration_ms === "number" && Number.isFinite(action.duration_ms) ? { durationMs: action.duration_ms } : {}),
-    ...descriptionOf(action.description),
+    ...(kind === "web" ? {} : descriptionOf(action.description)),
+    ...startsApp(tool, false),
+    ...agentWords(tool, target, status),
     ...(typeof action.cwd === "string" && action.cwd.trim().length > 0 ? { cwd: action.cwd.trim() } : {}),
     ...(isMCPTool(tool) ? { mcp: true } : {}),
+    ...(kind === "run" && action.place !== undefined ? { place: action.place } : {}),
+    ...ownLines(kind, action),
   };
+}
+
+/** wroteOver: a written file that lost lines was there before, so it was not created. */
+function wroteOver(kind: ActionKind, from: { readonly removed?: number }): boolean {
+  return kind === "create" && typeof from.removed === "number" && from.removed > 0;
+}
+
+/** ownLines is what one edit added and removed, when the server says it. */
+function ownLines(kind: ActionKind, from: { readonly added?: number; readonly removed?: number }): { readonly added?: number; readonly removed?: number } {
+  if (kind !== "edit" && kind !== "create") {
+    return {};
+  }
+  return {
+    ...(typeof from.added === "number" ? { added: from.added } : {}),
+    ...(typeof from.removed === "number" ? { removed: from.removed } : {}),
+  };
+}
+
+/** startsApp gives the step of start_app its words. */
+function startsApp(tool: string, running: boolean): Pick<WorkRow, "description" | "app"> {
+  return tool === START_APP_TOOL ? { description: running ? "Starting the app" : "Start the app", app: true } : {};
+}
+
+/** agentWords gives the steps that start sub-agents and wait for them their words. */
+function agentWords(tool: string, target: string, status: WorkRowStatus): Partial<Pick<WorkRow, "description" | "target">> {
+  if (status !== "ok" && status !== "running") {
+    return {};
+  }
+  const running = status === "running";
+  if (tool === "agent_spawn") {
+    return { description: running ? "Starting a sub-agent" : "Started a sub-agent", target: target.replace(/^agent_spawn\s*/, "") };
+  }
+  return tool === "agent_wait" ? { description: running ? "Waiting for the sub-agents" : "Waited for the sub-agents", target: "" } : {};
 }
 
 /** descriptionOf keeps a non-empty description string, else nothing. */
@@ -453,7 +539,6 @@ export interface LiveActivityLike {
   readonly tool: string;
   readonly summary: string;
   readonly status: string;
-  readonly durationNs: number | null;
   readonly reason: string | null;
   /** 0.7.1: the server display target and link path of the call. */
   readonly target?: string;
@@ -463,25 +548,27 @@ export interface LiveActivityLike {
   readonly output?: string;
   /** v0.8.3: the model's short description of the call. */
   readonly description?: string;
-  /** v0.8.3: the folder a command named and the call's start time. */
+  /** v0.8.3: the folder a command named. */
   readonly cwd?: string;
-  readonly startedAtMs?: number | null;
+  readonly place?: CommandPlace;
+  /** The lines of exactly this edit. */
+  readonly added?: number;
+  readonly removed?: number;
 }
 
 const LIVE_STATUSES: ReadonlySet<string> = new Set(["ok", "running", "error", "waiting", "blocked", "denied", "timeout"]);
 
-function rowFromActivity(item: LiveActivityLike, index: number): WorkRow | null {
+function rowFromActivity(item: LiveActivityLike, index: number, broke: boolean): WorkRow | null {
   const tool = typeof item.tool === "string" ? item.tool.trim() : "";
   if (SKIP_ROWS.has(tool.toLowerCase())) {
     return null;
   }
   const kind = actionKind(tool);
   const target = rowTarget(kind, tool, item.target, displayCommandText(item.summary));
-  // A legacy "rejected" frame without an outcome is a refused call: it reads
-  // as an error row, never as a running one.
-  const status: WorkRowStatus = LIVE_STATUSES.has(item.status) ? (item.status as WorkRowStatus) : "error";
-  // A refused call that fits no class (an argument error) still shows why.
+  // A refused call that fits no class (an argument error) did not run. The one
+  // that ended the turn is an error and shows why.
   const rejected = item.status === "rejected";
+  const status: WorkRowStatus = LIVE_STATUSES.has(item.status) ? (item.status as WorkRowStatus) : rejected && !broke ? "not_run" : "error";
   if (clarifyRowHidden(tool, status)) {
     return null;
   }
@@ -493,30 +580,30 @@ function rowFromActivity(item: LiveActivityLike, index: number): WorkRow | null 
   // A plan-gate refusal carries the gate's reason; a call paused on a pending
   // question has none.
   const chip = status === "waiting" && reasonText.length === 0 ? ASKING_CHIP : outcomeChip(kind, status, exitCode, legacy);
-  // Whole milliseconds, truncated like the stored duration_ms.
-  const durationMs = typeof item.durationNs === "number" && item.durationNs > 0 ? Math.trunc(item.durationNs / 1_000_000) : null;
   const reason = typeof item.reason === "string" ? item.reason.trim() : "";
   const refused = status === "blocked" || status === "waiting" || status === "denied";
   return {
     id: `activity-${typeof item.id === "string" && item.id.length > 0 ? item.id : index}`,
     kind,
-    verb: actionVerb(kind),
+    verb: doneVerb(kind, status, wroteOver(kind, item)),
     target,
     command: target,
     status,
     detail: rowDetail(kind, status, typeof item.output === "string" ? item.output : "", reason, isMCPTool(tool)),
     running: status === "running",
-    ...(kind === "run" && durationMs !== null && !refused ? { meta: formatDurationShort(durationMs) } : {}),
     ...(chip.length > 0 ? { chip } : {}),
-    ...((refused || rejected || status === "timeout") && reason.length > 0 ? { reason } : {}),
+    ...((refused || (rejected && broke) || status === "timeout") && reason.length > 0 ? { reason } : {}),
     ...(exitCode !== null ? { exitCode } : {}),
     ...(path.path.length > 0 ? { filePath: path.path, ...(path.lineStart !== undefined ? { lineStart: path.lineStart } : {}), ...(path.lineEnd !== undefined ? { lineEnd: path.lineEnd } : {}) } : {}),
     ...(typeof item.id === "string" && item.id.length > 0 ? { callId: item.id } : {}),
-    ...(durationMs !== null ? { durationMs } : {}),
-    ...descriptionOf(item.description),
+    // The verb of a web search says that its words left the machine.
+    ...(kind === "web" ? {} : descriptionOf(item.description)),
+    ...startsApp(tool, status === "running"),
+    ...agentWords(tool, target, status),
     ...(typeof item.cwd === "string" && item.cwd.trim().length > 0 ? { cwd: item.cwd.trim() } : {}),
     ...(isMCPTool(tool) ? { mcp: true } : {}),
-    ...(status === "running" && typeof item.startedAtMs === "number" && Number.isFinite(item.startedAtMs) ? { startedAtMs: item.startedAtMs } : {}),
+    ...(kind === "run" && item.place !== undefined ? { place: item.place } : {}),
+    ...ownLines(kind, item),
   };
 }
 
@@ -539,155 +626,40 @@ export function narrationRow(text: unknown, index: number): WorkRow | null {
   };
 }
 
+/** WorkHeader is the state of a turn's work: how it goes or how it ended. */
 export interface WorkHeader {
-  readonly title: string;
   readonly chip: "ok" | "failed" | "cancelled" | "running" | "warnings";
-  readonly currentAction: string;
-  readonly actionCount: number;
-  readonly fileCount: number;
-  readonly commandCount: number;
   readonly running: boolean;
-}
-
-/** formatDurationShort renders a duration for the work header/footer. */
-export function formatDurationShort(ms: number | null): string {
-  if (ms === null || !Number.isFinite(ms) || ms < 0) {
-    return "0ms";
-  }
-  if (ms < 1000) {
-    return `${Math.round(ms)}ms`;
-  }
-  if (ms < 60_000) {
-    return `${(ms / 1000).toFixed(1)}s`;
-  }
-  const minutes = Math.floor(ms / 60_000);
-  const seconds = Math.round((ms % 60_000) / 1000);
-  return `${minutes}m ${seconds}s`;
-}
-
-function plural(count: number, singular: string, pluralWord = `${singular}s`): string {
-  return `${count} ${count === 1 ? singular : pluralWord}`;
+  /** What the turn does while no step runs. */
+  readonly currentAction: string;
+  /** null when no time was measured. */
+  readonly durationMs: number | null;
 }
 
 export interface WorkHeaderInput {
-  readonly rows: readonly WorkRow[];
-  readonly actionCount: number;
-  readonly fileCount: number;
-  /** Shell commands of the turn (defaults to the run rows). */
-  readonly commandCount?: number;
   readonly running: boolean;
   readonly durationMs: number | null;
-  readonly outcome: Pick<TurnOutcome, "status" | "exitCode"> | null;
+  readonly outcome: Pick<TurnOutcome, "status"> | null;
   readonly currentAction: string;
 }
 
-/** buildWorkHeader composes the one header line and its status chip. */
-/**
- * buildWorkHeader composes the one header line (0.7.1 A7/A8):
- * "Working for 12s · 3 actions" while the turn runs, then
- * "Worked for 32.9s · 9 actions · 2 files · 4 commands" with a status chip.
- * Files and commands appear only when the turn had some.
- */
+/** buildWorkHeader says how the work of a turn goes or how it ended. */
 export function buildWorkHeader(input: WorkHeaderInput): WorkHeader {
-  const duration = formatDurationShort(input.durationMs);
-  const commandCount =
-    typeof input.commandCount === "number" ? input.commandCount : input.rows.filter((row) => row.kind === "run" && row.narration !== true).length;
-  const facts = [
-    plural(input.actionCount, "action"),
-    ...(input.fileCount > 0 ? [plural(input.fileCount, "file")] : []),
-    ...(commandCount > 0 ? [plural(commandCount, "command")] : []),
-  ].join(" · ");
-  const failed = input.outcome !== null && (input.outcome.status === "failed" || input.outcome.status === "refused");
-  const cancelled = input.outcome !== null && input.outcome.status === "aborted";
-  const warnings = input.outcome !== null && input.outcome.status === "done_with_warnings";
+  const status = input.outcome?.status;
   const chip: WorkHeader["chip"] = input.running
     ? "running"
-    : failed
+    : status === "failed" || status === "refused"
       ? "failed"
-      : cancelled
+      : status === "aborted"
         ? "cancelled"
-        : warnings
+        : status === "done_with_warnings"
           ? "warnings"
           : "ok";
-  const title = input.running
-    ? `Working for ${duration} · ${plural(input.actionCount, "action")}`
-    : input.durationMs === null
-      ? facts
-      : `Worked for ${duration} · ${facts}`;
   return {
-    title,
     chip,
-    currentAction: input.running ? displayCommandText(input.currentAction) : "",
-    actionCount: input.actionCount,
-    fileCount: input.fileCount,
-    commandCount,
     running: input.running,
-  };
-}
-
-/** visibleWorkRows keeps the running card compact: only the last four rows. */
-export function visibleWorkRows(rows: readonly WorkRow[], running: boolean): readonly WorkRow[] {
-  if (!running || rows.length <= 4) {
-    return rows;
-  }
-  return rows.slice(rows.length - 4);
-}
-
-/** defaultWorkOpen: running and failed work starts expanded, the rest collapsed. */
-export function defaultWorkOpen(running: boolean, outcome: Pick<TurnOutcome, "status"> | null): boolean {
-  if (running) {
-    return true;
-  }
-  return outcome !== null && (outcome.status === "failed" || outcome.status === "refused");
-}
-
-export interface AnswerFooterFacts {
-  readonly model: string;
-  readonly promptTokens: number | null;
-  readonly completionTokens: number | null;
-  readonly durationLabel: string;
-  readonly time: string;
-  readonly markdownSource: string;
-}
-
-export interface AnswerFooterInput {
-  readonly model: string;
-  /** Provider calls of the turn; tokens are their sum. */
-  readonly stats: Pick<TurnStats, "prompt_tokens" | "completion_tokens"> | null;
-  /** Turn wall time; may be a summary duration or the elapsed turn clock. */
-  readonly durationMs: number | null;
-  readonly finishedAt: Date | number | null;
-  readonly answerMarkdown: string;
-}
-
-function isoTime(value: Date | number | null): string {
-  if (value === null) {
-    return "";
-  }
-  const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return "";
-  }
-  return date.toISOString().replace("T", " ").slice(0, 16);
-}
-
-/** answerFooterFacts collects the one footer line under the answer. */
-export function answerFooterFacts(input: AnswerFooterInput): AnswerFooterFacts {
-  const prompt = typeof input.stats?.prompt_tokens === "number" && Number.isFinite(input.stats.prompt_tokens) ? input.stats.prompt_tokens : null;
-  const completion =
-    typeof input.stats?.completion_tokens === "number" && Number.isFinite(input.stats.completion_tokens) ? input.stats.completion_tokens : null;
-  const statsDurationMs =
-    input.stats !== null && typeof (input.stats as { max_step_ns?: unknown }).max_step_ns === "number"
-      ? Math.max(0, Number((input.stats as { max_step_ns: number }).max_step_ns / 1_000_000))
-      : null;
-  const wallMs = typeof input.durationMs === "number" && input.durationMs > 0 ? input.durationMs : statsDurationMs;
-  return {
-    model: typeof input.model === "string" ? input.model.trim() : "",
-    promptTokens: prompt,
-    completionTokens: completion,
-    durationLabel: formatDurationShort(wallMs),
-    time: isoTime(input.finishedAt),
-    markdownSource: typeof input.answerMarkdown === "string" ? input.answerMarkdown : "",
+    currentAction: input.running ? displayCommandText(input.currentAction) : "",
+    durationMs: input.durationMs,
   };
 }
 
@@ -697,7 +669,6 @@ export interface FileChangeLike {
   readonly removed?: number;
   readonly isNew?: boolean;
   readonly isDeleted?: boolean;
-  /** v0.8.3: the unified diff, shown collapsed under its write row. */
   readonly diff?: string;
   readonly diffTruncated?: boolean;
   /** Above 0 when path is a new folder kept as one change. */
@@ -708,92 +679,67 @@ function normaliseChangePath(path: unknown): string {
   return typeof path === "string" ? path.trim().replace(/^\.\//, "").replace(/^\/+/, "") : "";
 }
 
-interface MergedChange {
-  added: number;
-  removed: number;
-  isNew: boolean;
-  isDeleted: boolean;
-  diff: string;
-  diffTruncated: boolean;
-}
-
-function mergedFileChanges(changes: readonly FileChangeLike[] | undefined): ReadonlyMap<string, MergedChange> {
-  const merged = new Map<string, MergedChange>();
-  for (const change of changes ?? []) {
+/**
+ * withOwnDiffs gives each edit its own diff. A recorded change can be the total
+ * of a file, so it belongs to an edit only when the file has as many changes as
+ * edits and the lines are the same.
+ */
+function withOwnDiffs(rows: readonly WorkRow[], changes: readonly FileChangeLike[]): readonly WorkRow[] {
+  const byPath = new Map<string, FileChangeLike[]>();
+  for (const change of changes) {
     const path = normaliseChangePath(change.path);
-    if (path.length === 0) {
-      continue;
+    byPath.set(path, [...(byPath.get(path) ?? []), change]);
+  }
+  // A row's path starts at the session's folder, the path of a change at the
+  // project root.
+  const changedPath = (row: WorkRow): string | null => {
+    const target = normaliseChangePath(row.filePath ?? row.target);
+    if (target.length === 0 || (row.kind !== "edit" && row.kind !== "create") || row.status !== "ok") {
+      return null;
     }
-    const added = typeof change.added === "number" && Number.isFinite(change.added) ? change.added : 0;
-    const removed = typeof change.removed === "number" && Number.isFinite(change.removed) ? change.removed : 0;
-    const existing = merged.get(path);
-    merged.set(path, {
-      added: (existing?.added ?? 0) + added,
-      removed: (existing?.removed ?? 0) + removed,
-      isNew: (existing?.isNew ?? true) && change.isNew === true,
-      isDeleted: change.isDeleted === true,
-      // Several writes to one file keep every diff, in order.
-      diff: [existing?.diff ?? "", typeof change.diff === "string" ? change.diff : ""].filter((part) => part.length > 0).join("\n"),
-      diffTruncated: (existing?.diffTruncated ?? false) || change.diffTruncated === true,
-    });
-  }
-  return merged;
-}
-
-function matchedCounts(
-  row: WorkRow,
-  changes: ReadonlyMap<string, MergedChange>,
-): { readonly added?: number; readonly removed?: number; readonly diff?: string; readonly diffTruncated?: boolean } {
-  if (row.kind !== "create" && row.kind !== "edit") {
-    return {};
-  }
-  const target = normaliseChangePath(row.filePath ?? row.target);
-  if (target.length === 0) {
-    return {};
-  }
-  const direct = changes.get(target);
-  const entry =
-    direct ??
-    [...changes.entries()].find(([path]) => target.endsWith(`/${path}`) || path.endsWith(`/${target}`))?.[1];
-  if (entry === undefined) {
-    // Old/unrecorded turn: omit counts rather than inventing them.
-    return {};
-  }
-  // 0.7.1 A5: the file change attaches +N -M to its write row; v0.8.3 adds
-  // the diff, shown collapsed inline.
-  return {
-    added: entry.added,
-    ...(entry.removed > 0 || row.kind === "edit" ? { removed: entry.removed } : {}),
-    ...(entry.diff.length > 0 ? { diff: entry.diff, ...(entry.diffTruncated ? { diffTruncated: true } : {}) } : {}),
+    if (byPath.has(target)) {
+      return target;
+    }
+    const matches = [...byPath.keys()].filter((path) => target.endsWith(`/${path}`) || path.endsWith(`/${target}`));
+    return matches.length === 1 ? (matches[0] as string) : null;
   };
-}
-
-export interface AnswerTurnSummaryLike {
-  readonly files?: readonly { readonly path?: string }[];
-  readonly durationMs?: number | null;
+  const paths = rows.map(changedPath);
+  const seen = new Map<string, number>();
+  return rows.map((row, index) => {
+    const path = paths[index] ?? null;
+    if (path === null) {
+      return row;
+    }
+    const at = seen.get(path) ?? 0;
+    seen.set(path, at + 1);
+    const own = byPath.get(path) ?? [];
+    const change = own[at];
+    const edits = paths.filter((other) => other === path).length;
+    if (change === undefined || own.length !== edits || row.added === undefined || change.added !== row.added || (change.removed ?? 0) !== (row.removed ?? 0)) {
+      return row;
+    }
+    return typeof change.diff === "string" && change.diff.length > 0
+      ? { ...row, diff: change.diff, ...(change.diffTruncated === true ? { diffTruncated: true } : {}) }
+      : row;
+  });
 }
 
 export interface AnswerViewInput {
-  readonly sessionId: string;
   /** Stored session actions (authoritative when present). */
   readonly actions?: readonly SessionAction[];
   /** Live reducer activity while the turn runs (or after a reattach). */
   readonly liveActivity?: readonly LiveActivityLike[];
   readonly turnActive: boolean;
-  readonly outcome: Pick<TurnOutcome, "status" | "exitCode" | "reason"> | null;
-  readonly turnSummary: AnswerTurnSummaryLike | null;
-  readonly model: string;
-  readonly finishedAt: Date | number | null;
-  readonly answerMarkdown?: string;
-  /** Model narration shown faint italic inside Work, in order. A bare string
-   * lands after the last row; NarrationEntry places it before a row index. */
+  readonly outcome: Pick<TurnOutcome, "status"> | null;
+  /** The turn did not come to its normal end, also when outcome does not say it. */
+  readonly unfinished?: boolean;
+  /** Model narration between the steps, in order. A bare string lands after
+   * the last row; NarrationEntry places it before a row index. */
   readonly narration?: readonly (string | NarrationEntry)[];
-  /** The turn's recorded file changes (same-path entries are merged here). */
+  /** The turn's recorded file changes. */
   readonly fileChanges?: readonly FileChangeLike[];
   readonly currentAction?: string;
   readonly durationMs?: number | null;
-  readonly stats?: Pick<TurnStats, "prompt_tokens" | "completion_tokens"> | null;
-  readonly busyLabel?: string | null;
   /** v0.8.3: the turn's 429 waits and live reasoning. */
   readonly rateLimits?: readonly RateLimitSpanLike[];
   readonly reasoning?: string;
@@ -854,133 +800,61 @@ export function narrationEntriesFromMessages(
 
 export interface TurnAnswerView {
   readonly rows: readonly WorkRow[];
-  readonly visibleRows: readonly WorkRow[];
   readonly header: WorkHeader;
-  readonly open: boolean;
-  readonly answerMarkdown: string;
-  readonly failureReason: string | null;
-  readonly footer: AnswerFooterFacts;
-  readonly actionCount: number;
-  readonly fileCount: number;
   /** v0.8.3: the turn's 429 waits, one collapsed row in the chat. */
   readonly rateLimits: readonly RateLimitSpanLike[];
   /** v0.8.3: the live reasoning, the collapsed Thinking block ("" when none). */
   readonly reasoning: string;
 }
 
-function sanitizeReason(reason: unknown): string {
-  const text = typeof reason === "string" ? reason.trim() : "";
-  return text.replace(/[\u0000-\u001f]+/g, " ").slice(0, 400);
-}
-
-function fileCountOf(
-  rows: readonly WorkRow[],
-  summary: AnswerTurnSummaryLike | null,
-  changes?: ReadonlyMap<string, unknown>,
-): number {
-  // The session's own file changes are the "K files changed" fact when the
-  // server has them (WEB-24 F12 summary); only a bare live view falls back to
-  // the file paths seen in the work rows.
-  const summaryPaths = new Set<string>();
-  for (const file of summary?.files ?? []) {
-    const path = typeof file.path === "string" ? file.path.trim() : "";
-    if (path.length > 0) {
-      summaryPaths.add(path);
-    }
-  }
-  if (summaryPaths.size > 0) {
-    return summaryPaths.size;
-  }
-  if (changes !== undefined && changes.size > 0) {
-    return changes.size;
-  }
-  const paths = new Set<string>();
-  for (const row of rows) {
-    if (row.filePath !== undefined && row.filePath.length > 0) {
-      paths.add(row.filePath);
-    }
-  }
-  return paths.size;
-}
-
 /**
- * buildAnswerView builds the one readable model used for both live and stored
- * turns: work rows (last four while running), the header/status chip, the
- * answer markdown, the failure reason and the footer facts.
+ * buildAnswerView builds the one readable model of a turn's work, for live and
+ * stored turns: the rows with the narration between them, and their header.
  */
 export function buildAnswerView(input: AnswerViewInput): TurnAnswerView {
   const stored = Array.isArray(input.actions) && input.actions.length > 0;
+  const failed = !input.turnActive && (input.unfinished === true || input.outcome?.status === "failed" || input.outcome?.status === "refused");
+  const calls: readonly { readonly tool: string }[] = (stored ? input.actions : input.liveActivity) ?? [];
+  // The last step of a turn that failed is why it failed.
+  const lastStep = failed ? calls.map((call) => isWorkRowTool(call.tool)).lastIndexOf(true) : -1;
   const rowSource: readonly WorkRow[] = stored
     ? (input.actions ?? [])
-        .map((action, index) => rowFromAction(action, index))
+        .map((action, index) => rowFromAction(action, index, index === lastStep))
         .filter((row): row is WorkRow => row !== null)
     : (input.liveActivity ?? [])
-        .map((item, index) => rowFromActivity(item, index))
+        .map((item, index) => rowFromActivity(item, index, index === lastStep))
         .filter((row): row is WorkRow => row !== null);
-  const fileChanges = mergedFileChanges(input.fileChanges);
-  const countedRows: readonly WorkRow[] = rowSource.map((row) => ({ ...row, ...matchedCounts(row, fileChanges) }));
-  const narrationEntries: NarrationEntry[] = (input.narration ?? []).map((entry) =>
-    typeof entry === "string" ? { text: entry, beforeRow: countedRows.length } : entry,
-  );
+  const steps = withOwnDiffs(rowSource, input.fileChanges ?? []);
   const narrationByIndex = new Map<number, WorkRow[]>();
-  narrationEntries.forEach((entry, index) => {
-    const row = narrationRow(entry.text, index);
+  (input.narration ?? []).forEach((entry, index) => {
+    const { text, beforeRow } = typeof entry === "string" ? { text: entry, beforeRow: steps.length } : entry;
+    const row = narrationRow(text, index);
     if (row === null) {
       return;
     }
-    const at = Math.max(0, Math.min(countedRows.length, Math.trunc(entry.beforeRow)));
+    const at = Math.max(0, Math.min(steps.length, Math.trunc(beforeRow)));
     const bucket = narrationByIndex.get(at) ?? [];
     bucket.push(row);
     narrationByIndex.set(at, bucket);
   });
   const rows: WorkRow[] = [];
-  for (let index = 0; index <= rowSource.length; index += 1) {
+  for (let index = 0; index <= steps.length; index += 1) {
     rows.push(...(narrationByIndex.get(index) ?? []));
-    if (index < countedRows.length && countedRows[index] !== undefined) {
-      rows.push(countedRows[index] as WorkRow);
+    const step = steps[index];
+    if (step !== undefined) {
+      rows.push(step);
     }
   }
-  const actionCount = countedRows.length;
-  const fileCount = fileCountOf(countedRows, input.turnSummary, fileChanges);
   const running = input.turnActive === true;
-  const answerMarkdown = typeof input.answerMarkdown === "string" ? input.answerMarkdown : "";
-  const failed = input.outcome !== null && (input.outcome.status === "failed" || input.outcome.status === "refused");
-  const reason = failed ? sanitizeReason(input.outcome?.reason) : "";
-  const durationMs = running
-    ? typeof input.durationMs === "number"
-      ? input.durationMs
-      : null
-    : typeof input.turnSummary?.durationMs === "number"
-      ? input.turnSummary.durationMs
-      : typeof input.durationMs === "number"
-        ? input.durationMs
-        : null;
-  const header = buildWorkHeader({
-    rows,
-    actionCount,
-    fileCount,
-    running,
-    durationMs,
-    outcome: input.outcome !== null && !running ? input.outcome : null,
-    currentAction: input.currentAction ?? input.busyLabel ?? "",
-  });
   return {
     rows,
-    visibleRows: visibleWorkRows(rows, running),
-    header,
+    header: buildWorkHeader({
+      running,
+      durationMs: typeof input.durationMs === "number" ? input.durationMs : null,
+      outcome: running ? null : input.outcome,
+      currentAction: input.currentAction ?? "",
+    }),
     rateLimits: input.rateLimits ?? [],
     reasoning: typeof input.reasoning === "string" ? input.reasoning : "",
-    open: defaultWorkOpen(running, input.outcome),
-    answerMarkdown,
-    failureReason: reason.length > 0 ? reason : null,
-    footer: answerFooterFacts({
-      model: input.model,
-      stats: input.stats ?? null,
-      durationMs,
-      finishedAt: input.finishedAt,
-      answerMarkdown,
-    }),
-    actionCount,
-    fileCount,
   };
 }

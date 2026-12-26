@@ -169,7 +169,7 @@ func liveShellTurn() []llm.Message {
 	return []llm.Message{
 		// The plan names the command, so approving the plan lets it run without a
 		// second question; the output of the real shell command must stream.
-		approvalPlan("show live output", []string{"live.txt"}, []string{"printf hello-live"}),
+		approvalPlan("show live output", nil, []string{"printf hello-live"}),
 		testsupport.Assistant(testsupport.ToolCall("shell-live", "run_shell", `{"cmd":"printf hello-live"}`)),
 		testsupport.FinishCall(),
 	}

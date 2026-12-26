@@ -130,6 +130,10 @@
           {
             "name": "default",
             "set": true
+          },
+          {
+            "name": "exa_search",
+            "set": false
           }
         ]
       }

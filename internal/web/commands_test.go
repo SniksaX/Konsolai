@@ -6,9 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/cookiejar"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -55,34 +53,7 @@ func commandAPINewWithStart(t *testing.T, opts *CommandsOptions, start StartTurn
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	t.Cleanup(srv.Shutdown)
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	browser := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}}
-	resp, err := browser.Get(ts.URL + "/?token=" + commandAPIToken)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusFound {
-		t.Fatalf("token exchange: %d", resp.StatusCode)
-	}
-	cookies := resp.Cookies()
-	if len(cookies) != 1 {
-		t.Fatalf("token exchange cookies %+v", cookies)
-	}
-	u, err := url.Parse(ts.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jar.SetCookies(u, cookies)
-	// The CSRF rule requires the same-origin Origin header on state-changing
-	// requests; the real page sends it, so the test browser must too.
-	browser.Transport = originTransport{base: http.DefaultTransport, origin: u.Scheme + "://" + u.Host}
-	return &commandAPISite{t: t, srv: srv, base: ts.URL, browser: browser}
+	return &commandAPISite{t: t, srv: srv, base: ts.URL, browser: signedIn(t, ts.URL, srv.Token())}
 }
 
 // commandAPIDo sends one authenticated request.
@@ -177,8 +148,8 @@ func TestCommandAPIList(t *testing.T) {
 			t.Fatalf("runnable %s has class %q", row.Name, row.Class)
 		}
 	}
-	if counts[CommandClassData] != 19 || counts[CommandClassInteractive] != 9 || counts[CommandClassTerminalOnly] != 11 {
-		t.Fatalf("class counts %+v, want 19/9/11", counts)
+	if counts[CommandClassData] != 20 || counts[CommandClassInteractive] != 9 || counts[CommandClassTerminalOnly] != 11 {
+		t.Fatalf("class counts %+v, want 20/9/11", counts)
 	}
 	for name, wantClass := range map[string]string{
 		"history": CommandClassData,

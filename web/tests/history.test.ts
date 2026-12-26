@@ -220,6 +220,8 @@ test("F6 the optimistic session row appears immediately and is replaced, not dup
   assert.equal(optimisticSessionTitle("  Fix the retry  "), "Fix the retry");
   assert.equal(optimisticSessionTitle("   "), "New session");
   assert.equal([...optimisticSessionTitle("x".repeat(120))].length, 80);
+  // A title ends after a whole word, as on the server.
+  assert.equal(optimisticSessionTitle("Fix the retry of the event stream when the server restarts in the middle of a very long answer"), "Fix the retry of the event stream when the server restarts in the middle of a…");
 });
 
 test("Q1 renaming a session in the workspaces source keeps order and only that title", () => {
@@ -306,4 +308,16 @@ test("Q1 sidebarProjectsFor prefers the workspaces source and merges the optimis
   const merged = sidebarProjectsFor({ readyProjects: null, workspaceData, optimistic });
   assert.equal(merged[0]?.sessions[0]?.title, "Pending first message");
   assert.deepEqual(sidebarProjectsFor({ readyProjects: null, workspaceData: null, optimistic: null }), []);
+});
+
+test("a new chat stands at once with the chats, not in a folder", () => {
+  const row = { id: "c1", title: "Old chat", status: "finished" as const, age_ms: 1, updated_at: null, kind: "chat" as const };
+  const workspaceData = { current: "/work/a", workspaces: [{ path: "/work/a", name: "a", last_activity: "", current: true, sessions: [] }], chats: [row] };
+  const optimistic = { id: OPTIMISTIC_SESSION_ID, title: "Names", workspace: "", chat: true };
+  const merged = sidebarProjectsFor({ readyProjects: null, workspaceData, optimistic });
+  assert.deepEqual(merged.map((project) => [project.name, project.sessions.map((session) => session.title)]), [["Chats", ["Names", "Old chat"]], ["a", []]]);
+  assert.equal(merged[0]?.sessions[0]?.kind, "chat");
+  // The first chat of all makes the group, and the server row takes its place.
+  assert.deepEqual(mergeOptimisticSession([], optimistic).map((project) => project.chats), [true]);
+  assert.equal(sidebarProjectsFor({ readyProjects: null, workspaceData, optimistic: { ...optimistic, id: "c1" } })[0]?.sessions.length, 1);
 });

@@ -1,14 +1,17 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +19,9 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/SniksaX/Konsolai/internal/limits"
+	"github.com/SniksaX/Konsolai/internal/safety"
 )
 
 const (
@@ -47,6 +53,9 @@ type layer struct {
 	env    []string
 	// extraRO is one more read-only mount, for the attack tests.
 	extraRO []mount
+	// probe is set in the layer of the self test. It starts also when little
+	// memory is free: the answer about the sandbox must not depend on that.
+	probe bool
 
 	// network is set in a layer that holds one command with network. above is
 	// the turn's layer.
@@ -90,9 +99,16 @@ type layer struct {
 	// restored says that this layer began with a saved copy.
 	installs []installRun
 	restored bool
-	// tracked are the folders of packages that git was asked about, and whether
-	// it tracks a file in them.
-	tracked map[string]bool
+	// tracked are the folders of askTracked, and whether git tracks a file in
+	// them. reports are those that hold a report about test coverage.
+	tracked, reports map[string]bool
+	// ran are the commands that could write, for Built.Command.
+	ran []ranCommand
+	// foreign are files that a command with network left, wherever they are now,
+	// and those of a saved copy, whose origin nobody knows.
+	foreign map[node]bool
+	// built remembers what builtFolder found in a folder.
+	built map[string]builtFound
 	// settled are the staged paths and folders after the last command, see
 	// settleNew.
 	settled map[string]bool
@@ -120,7 +136,7 @@ func (e *engine) open(ctx context.Context, t Turn, method, state string, network
 	if err != nil {
 		return nil, err
 	}
-	l := &layer{e: e, turn: t, method: method, dir: dir, network: network, mu: make(ctxLock, 1), base: map[string]fingerprint{}, mirror: map[string]bool{}, brought: map[string]origin{}, named: map[string]bool{}}
+	l := &layer{e: e, turn: t, method: method, dir: dir, network: network, mu: make(ctxLock, 1), base: map[string]fingerprint{}, mirror: map[string]bool{}, brought: map[string]origin{}, foreign: map[node]bool{}, built: map[string]builtFound{}, named: map[string]bool{}}
 	if l.turn.Since.IsZero() {
 		l.turn.Since = time.Now()
 	}
@@ -150,6 +166,7 @@ func (e *engine) open(ctx context.Context, t Turn, method, state string, network
 	for name, text := range map[string]string{
 		"passwd": "root:x:0:0:root:/root:/bin/bash\nuser" + ids,
 		"group":  "root:x:0:\nuser:x:" + strconv.Itoa(e.gid) + ":\n",
+		"hosts":  boxHosts(),
 		"empty":  "",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, "etc", name), []byte(text), 0o444); err != nil {
@@ -290,6 +307,13 @@ func (l *layer) Run(ctx context.Context, c Command) (Outcome, error) {
 			return Outcome{}, fmt.Errorf("%w: %s", ErrDiskLimit, why)
 		}
 	}
+	started, err := l.clock()
+	if err != nil {
+		return Outcome{}, err
+	}
+	if !c.ReadOnly {
+		l.ran = append(l.ran, ranCommand{line: cmp.Or(c.Shown, c.Line), started: started, network: c.Network})
+	}
 	if c.Network && !l.network {
 		return l.runNetwork(ctx, c)
 	}
@@ -299,10 +323,6 @@ func (l *layer) Run(ctx context.Context, c Command) (Outcome, error) {
 			return Outcome{}, err
 		}
 		l.index = index
-	}
-	started, err := l.clock()
-	if err != nil {
-		return Outcome{}, err
 	}
 	type result struct {
 		out Outcome
@@ -324,12 +344,12 @@ func (l *layer) Run(ctx context.Context, c Command) (Outcome, error) {
 	return r.out, r.err
 }
 
-// args builds the bubblewrap command line. The descriptors are the ones start
-// passes: 3 status, 4 block, 5 seccomp.
-func (l *layer) args(c Command, overlays []overlay) []string {
+// options are what bubblewrap reads from descriptor 6. The other descriptors are
+// the ones start passes: 3 status, 4 block, 5 seccomp.
+func (l *layer) options(c Command, overlays []overlay) []string {
 	a := []string{
 		"--unshare-user", "--uid", strconv.Itoa(l.e.uid), "--gid", strconv.Itoa(l.e.gid),
-		"--unshare-pid", "--unshare-ipc", "--unshare-uts", "--new-session", "--die-with-parent", "--cap-drop", "ALL",
+		"--unshare-pid", "--unshare-ipc", "--unshare-uts", "--hostname", boxHost, "--new-session", "--die-with-parent", "--cap-drop", "ALL",
 		"--json-status-fd", "3", "--block-fd", "4", "--seccomp", "5",
 	}
 	if l.e.tools.disableUserns {
@@ -341,7 +361,7 @@ func (l *layer) args(c Command, overlays []overlay) []string {
 	a = append(a, systemArgs(l.e.home, c.Network)...)
 	in := func(name string) string { return filepath.Join(l.dir, name) }
 	a = append(a, "--ro-bind", in("etc/passwd"), "/etc/passwd", "--ro-bind", in("etc/group"), "/etc/group",
-		"--bind", in("tmp"), "/tmp", "--bind", in("tmp"), "/var/tmp", "--dir", "/run",
+		"--ro-bind", in("etc/hosts"), "/etc/hosts", "--bind", in("tmp"), "/tmp", "--bind", in("tmp"), "/var/tmp", "--dir", "/run",
 		"--bind", in("home"), boxHome)
 	mountAt := func(o overlay) {
 		if l.method != methodOverlay {
@@ -374,7 +394,11 @@ func (l *layer) args(c Command, overlays []overlay) []string {
 	for _, o := range l.folders {
 		mountAt(o)
 	}
-	for _, h := range l.hidden() {
+	hidden := l.hidden()
+	if c.NoEnvFiles {
+		hidden = append(hidden, l.envFiles(hidden)...)
+	}
+	for _, h := range hidden {
 		if h.dir {
 			a = append(a, "--tmpfs", h.path)
 		} else {
@@ -384,9 +408,9 @@ func (l *layer) args(c Command, overlays []overlay) []string {
 	if c.ReadOnly {
 		a = append(a, "--remount-ro", l.turn.Project)
 	}
-	path, extra := l.path, l.env
+	path, extra, author := l.path, l.env, (*Turn)(nil)
 	if l.git != nil {
-		path, extra = systemBin, l.git.env()
+		path, extra, author = systemBin, l.git.env(), &l.turn
 		if l.git.ignore != "" {
 			a = append(a, "--ro-bind", l.git.ignore, boxIgnore)
 		}
@@ -394,11 +418,11 @@ func (l *layer) args(c Command, overlays []overlay) []string {
 	// The variables are set inside the box. Given to bubblewrap itself they
 	// would also act on the programs that run outside it.
 	a = append(a, "--clearenv")
-	for _, kv := range boxEnv(os.Environ(), path, extra, l.turn, c.Network) {
+	for _, kv := range boxEnv(os.Environ(), path, extra, author, c.Network) {
 		k, v, _ := strings.Cut(kv, "=")
 		a = append(a, "--setenv", k, v)
 	}
-	return append(a, "--chdir", c.Dir, "--", l.e.tools.bash, "-o", "pipefail", "-c", c.Line)
+	return append(a, "--chdir", c.Dir)
 }
 
 func (l *layer) projectOverlay() overlay {
@@ -431,6 +455,32 @@ func (l *layer) hidden() []hiddenPath {
 	return out
 }
 
+// envFiles returns the files with keys that a command would see in the project,
+// also those that came with a loan, without those that hidden covers. A link is
+// covered where it leads.
+func (l *layer) envFiles(hidden []hiddenPath) (out []hiddenPath) {
+	seen := map[string]bool{}
+	add := func(p string) {
+		covered := slices.ContainsFunc(hidden, func(h hiddenPath) bool { return h.dir && contains(h.path, p) || h.path == p })
+		if !covered && !seen[p] {
+			seen[p] = true
+			out = append(out, hiddenPath{path: p})
+		}
+	}
+	for _, rel := range safety.EnvFiles(l.turn.Project) {
+		if kind, _, err := l.look(rel); err == nil && kind == upGone {
+			continue // the command does not see it
+		}
+		if p, err := filepath.EvalSymlinks(filepath.Join(l.turn.Project, rel)); err == nil {
+			add(p)
+		}
+	}
+	for _, rel := range safety.EnvFiles(filepath.Join(l.dir, "up")) {
+		add(filepath.Join(l.turn.Project, rel))
+	}
+	return out
+}
+
 // unshareScript mounts the overlays in an outer user namespace, for a
 // bubblewrap without --overlay. Every path that could hold a comma or a colon
 // is bound to a fixed name first. bubblewrap then makes its own user
@@ -438,7 +488,8 @@ func (l *layer) hidden() []hiddenPath {
 //
 // Its arguments are, for each overlay, the folder that holds its parts, the
 // number of lower folders and their paths, the top one first; then "--" and
-// the command.
+// the command. bubblewrap must not get the folder in OLDPWD, because the box can
+// read its environment.
 const unshareScript = `set -e
 mount=$1; shift
 while [ "$1" != -- ]; do
@@ -449,7 +500,7 @@ while [ "$1" != -- ]; do
 	done
 	"$mount" -t overlay overlay -o "lowerdir=$lower,upperdir=up,workdir=work,userxattr" view
 done
-shift; cd /
+shift; cd /; unset OLDPWD
 exec "$@"`
 
 func (l *layer) start(ctx context.Context, c Command) (Outcome, error) {
@@ -460,7 +511,14 @@ func (l *layer) start(ctx context.Context, c Command) (Outcome, error) {
 	if sharedLock != nil {
 		defer release(sharedLock)
 	}
-	bin, args := l.e.tools.bwrap, l.args(c, overlays)
+	// The options hold the user's name, email and folders. Every program on the
+	// computer can read a command line, so they go through a file in memory.
+	options, err := memoryFile(l.options(c, overlays))
+	if err != nil {
+		return Outcome{}, err
+	}
+	defer options.Close()
+	bin, args := l.e.tools.bwrap, []string{"--args", "6", "--", l.e.tools.bash, "-o", "pipefail", "-c", c.Line}
 	if l.method == methodUnshare {
 		outer := []string{"--user", "--map-root-user", "--mount", "--", l.e.tools.sh, "-c", unshareScript, "sh", l.e.tools.mount}
 		for _, o := range append(append(overlays, l.projectOverlay()), l.folders...) {
@@ -495,9 +553,19 @@ func (l *layer) start(ctx context.Context, c Command) (Outcome, error) {
 	cmd.Dir = "/"
 	head := &headWriter{out: c.Out}
 	cmd.Stdout, cmd.Stderr = output.w, output.w
-	cmd.ExtraFiles = []*os.File{status.w, block.r, filter.r}
+	cmd.ExtraFiles = []*os.File{status.w, block.r, filter.r, options}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
-	if err := cmd.Start(); err != nil {
+	var job *limits.Job
+	if l.probe {
+		err = cmd.Start()
+	} else {
+		job, err = l.e.limits.Start(ctx, cmd, limits.Sandboxed)
+	}
+	var noRoom *limits.NoRoom
+	switch {
+	case errors.As(err, &noRoom), errors.Is(err, context.Canceled):
+		return Outcome{}, err
+	case err != nil:
 		return Outcome{}, fmt.Errorf("%w: %v", ErrNotStarted, err)
 	}
 	out := pump(output.r, head)
@@ -553,6 +621,7 @@ func (l *layer) start(ctx context.Context, c Command) (Outcome, error) {
 			released = ok
 			mu.Unlock()
 			if ok {
+				job.Inside(first.Child)
 				_, _ = block.w.Write([]byte{1})
 			} else {
 				kill()
@@ -583,8 +652,10 @@ func (l *layer) start(ctx context.Context, c Command) (Outcome, error) {
 	cut := out.finish(outputWait)
 	if !dead {
 		l.gone = true
+		job.End()
 		return Outcome{}, fmt.Errorf("%w: a process could not be stopped", ErrLayerGone)
 	}
+	stopped := job.End()
 	why := <-tooMuch
 	if why == "" && !errors.Is(ctx.Err(), context.Canceled) {
 		why = disk.end()
@@ -599,6 +670,9 @@ func (l *layer) start(ctx context.Context, c Command) (Outcome, error) {
 		}
 		return Outcome{ExitCode: -1, OutputCut: cut}, err
 	}
+	if stopped != nil && (!ran || cmd.ProcessState.ExitCode() != 0) {
+		return Outcome{ExitCode: -1, OutputCut: cut}, stopped
+	}
 	if !ran {
 		if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); released && ok && ws.Signaled() {
 			return Outcome{ExitCode: -1, OutputCut: cut}, ErrKilled
@@ -606,6 +680,25 @@ func (l *layer) start(ctx context.Context, c Command) (Outcome, error) {
 		return Outcome{}, fmt.Errorf("%w: %s", ErrNotStarted, firstLine([]byte(head.text()), waitErr))
 	}
 	return Outcome{ExitCode: cmd.ProcessState.ExitCode(), OutputCut: cut}, nil
+}
+
+// memoryFile holds the options with a zero byte after each, as bwrap --args
+// reads them.
+func memoryFile(options []string) (*os.File, error) {
+	fd, err := unix.MemfdCreate("options", unix.MFD_CLOEXEC)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), "options")
+	_, err = f.WriteString(strings.Join(options, "\x00") + "\x00")
+	if err == nil {
+		_, err = f.Seek(0, io.SeekStart)
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 
 // waitDead waits until the first process of the box is gone. The kernel marks

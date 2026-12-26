@@ -231,7 +231,14 @@
             "class": "data",
             "name": "agents",
             "runnable": true,
-            "summary": "List the read-only scouts of the last turn"
+            "summary": "List the sub-agents of the last turn"
+          },
+          {
+            "args_usage": "apps [stop|start [id]]",
+            "class": "data",
+            "name": "apps",
+            "runnable": true,
+            "summary": "List the apps that Konsolai started, stop one, or start one again"
           },
           {
             "args_usage": "forget user|project \u003cid\u003e",

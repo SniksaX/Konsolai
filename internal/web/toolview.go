@@ -45,7 +45,7 @@ func toolCallView(tool string, rawArgs []byte, workspace string) toolView {
 	}
 	name := strings.TrimSpace(tool)
 	switch name {
-	case "run_shell":
+	case "run_shell", "start_app":
 		cmd := str("cmd")
 		if cmd == "" {
 			cmd = str("command")
@@ -93,12 +93,14 @@ func toolCallView(tool string, rawArgs []byte, workspace string) toolView {
 		return toolView{Target: glob}
 	case "web_fetch":
 		return toolView{Target: str("url")}
-	case "recall":
+	case "recall", "web_search":
 		return toolView{Target: str("query")}
 	case "remember":
 		return toolView{Target: truncateRunes(str("fact"), 120)}
 	case "propose_plan", "finish":
 		return toolView{Target: truncateRunes(firstLine(str("summary")), 120)}
+	case "show_plan":
+		return toolView{Target: truncateRunes(firstLine(str("title")), 120)}
 	case "ask_clarification":
 		// v0.8.3: the clarifying question's row and answered line show the
 		// question, never the tool name.
@@ -167,8 +169,8 @@ func firstLine(text string) string {
 // refusalOutcome classifies a refused call from its stored decision and the
 // recorded reason (0.7.1 A15/A16): "waiting" for the plan gate (the call runs
 // once a plan is approved), "blocked" for a safety rule, an outside-project
-// write, a cwd rule or a repeated command, "denied" when the user said no, ""
-// for an argument or schema error.
+// write or a cwd rule, "denied" when the user said no, "" for a try that the
+// model corrects by itself: wrong arguments, or a command that already passed.
 func refusalOutcome(decision, reason string) string {
 	lower := strings.ToLower(reason)
 	switch {
@@ -182,8 +184,7 @@ func refusalOutcome(decision, reason string) string {
 		strings.Contains(lower, "write outside the project"),
 		strings.Contains(lower, "is refused"),
 		strings.Contains(lower, "privileged"),
-		strings.Contains(lower, "cwd outside the project"),
-		strings.Contains(lower, "this command already succeeded at step"):
+		strings.Contains(lower, "cwd outside the project"):
 		return "blocked"
 	}
 	return ""

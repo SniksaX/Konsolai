@@ -18,16 +18,18 @@ Core packages decide and produce; they do not draw or read the terminal:
 | `sandbox` | the engine behind the shell sandbox: `Engine` and `Layer` (bubblewrap and overlayfs on Linux), the copy rules, the diffs. The interface is the seam for another backend, such as a microVM |
 | `staging` | one turn's use of the sandbox: `Box` keeps the layer open between commands, asks about held files and leftovers, and builds the turn's list of what was not kept. In a try-first turn it lets everything wait, saves it before each command, and copies all or nothing |
 | `intent` | four-way intent router, action floor, language detection |
-| `agent` | tool loop and plan gate; `tryfirst.go`, `review.go` and `evidence.go` are the flow that works first: rounds, the last check and the one question |
+| `agent` | tool loop and plan gate; `showplan.go` is the short plan of an `auto` turn, `startapp.go` starts an app; `tryfirst.go`, `review.go` and `evidence.go` are the flow that works first: rounds, the last check and the one question |
 | `tools` | shell, files, search, plan, recall, web fetch, remember, outline, export, MCP bridge |
 | `turn` | `Runner.RunTurn`, the answer pipeline, session resume, MCP runtime |
 | `memory` | store adapter; pauses after a transient store failure, disables itself on a permanent one |
+| `apps` | the apps that a turn started: one per project, their output and how they end |
+| `pictures` | type, size and files of the pictures in messages |
 | `rag` | chunk, index, embed, search |
 | `store` | Postgres sessions, transcript, facts, `turn_stats` |
 | `event` | typed, versioned event stream between the core and a frontend (data only) |
 | `interaction` | typed question/answer port plus headless and fake adapters |
 | `architecture` | layering tests and the shrink-only allowlists; test-only package |
-| `repo`, `sysctx`, `redact`, `diff`, `docrender`, `embed` | leaves used by the core |
+| `statedir`, `repo`, `sysctx`, `redact`, `diff`, `docrender`, `embed` | leaves used by the core |
 
 Frontends and terminal layers import the core, never the other way round:
 
@@ -221,6 +223,8 @@ Pure caches that stay process-wide (no cross-service state): config host classif
 - `memory.Guard` keeps its public API (`NewGuard`, `Store`, `Disabled`, `Fail`, `Do`, `NewRecorder`, `NewWebCache`, `NewFactStore`) and adds `NewGuardService`/`Service`. `Backend` is now the `RecorderService` contract, so `*store.Store`, the Postgres service and the in-memory service all satisfy it. A guard over a closed or disabled service disables itself, and recorder/web/fact calls stay harmless no-ops; memory failures never change an exit code or lose an answer.
 - `turn` (`session.go`, `compact.go`, `run.go`) asks `mem.Service()` for project/session/message/fact/compact/end calls. When the service is nil it keeps the local-last-session fallback exactly as recorded without a database URL.
 - The port also covers `ListActions`, `RecentShellOutputs`, `CloseSessions`, `UsageReport`, `SchemaVersion`, `WelcomeMemory`, `WelcomeRecent`, `ModelRate` and `PruneIfDue`; both backends implement them and the shared contract suite covers them. `commands` history/show/resume/diff, facts/remember/forget/prune, stats, recent output and close-session calls go through `mem.Service()`; `welcome.Gather` takes the session `MemorySource` interface instead of a concrete store. The remaining concrete-store users are `rag` (chunk index/search + `RAGAvailable`; the in-memory service reports RAG unavailable and cannot serve those calls) and the commands that still touch `rag`/schema/status internals (`index`, `recall`, `status`, `doctor`, `embeddim`); they keep the v0.5.1 disabled/closed-store fallbacks.
+
+A chat without a folder is a session with `kind` `chat` (migration 0024 adds `sessions.kind`). Its turn skips the router and runs with the registry of `tools.ChatRegistry` (`internal/turn/chat.go`).
 
 In-memory caps (`session.MemoryOptions`): rows, bytes per session and bytes in total, listed in [web.md](web.md#sessions-and-history); the oldest data is dropped on overflow, so the backend never grows without bound. Both backends mask rows with the same `store.Mask*` functions. Only `konsolai web` selects `session.NewMemory` (pinned by `TestMemoryBackendIsNotUsedByEntryPoints`), when no database is available, and gives the same service to its turns; `Guard.InMemory` then keeps the local last-session file unwritten. One-shot and REPL still degrade to that file when `database.url` is empty.
 

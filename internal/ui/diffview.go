@@ -154,14 +154,17 @@ func diffBlocks(text string, files []interaction.ReviewFile) (out []block) {
 	}
 	list, rest := readDiff(text)
 	for _, f := range list {
-		what := ""
+		what, first := "", ""
 		for _, r := range files {
 			if r.Path == f.name || strings.Trim(r.Path, `"`) == f.name {
-				what = fileWords(r)
+				what, first = fileWords(r), r.Matters
 			}
 		}
 		out = append(out, func(width int) []string {
 			left := []seg{plain(" "), {reveal(f.name), theme.Bold}}
+			if first != "" {
+				left = append(left, plain("  "), seg{first, asWarn})
+			}
 			if what != "" {
 				left = append(left, plain("  "), muted(what))
 			}
@@ -180,6 +183,9 @@ func diffBlocks(text string, files []interaction.ReviewFile) (out []block) {
 			} else {
 				for _, l := range wrapCells(reveal(f.name), width-1) {
 					head = append(head, " "+theme.Bold(l))
+				}
+				if first != "" {
+					head = append(head, hang("   ", []seg{plain("   ")}, first, asWarn, width)...)
 				}
 				text := strings.TrimPrefix(what+fmt.Sprintf(", +%d -%d", f.added, f.removed), ", ")
 				head = append(head, hang("   ", []seg{plain("   ")}, text, asMuted, width)...)
@@ -203,7 +209,7 @@ func indented(lines []string) []string {
 }
 
 // fileWords says what kind of change a file of a question is, and what the user
-// must know about it.
+// must know about it, without its Matters.
 func fileWords(f interaction.ReviewFile) string {
 	words := []string{f.Kind}
 	if f.Test {
@@ -224,7 +230,7 @@ func fileWords(f interaction.ReviewFile) string {
 	case f.Why != "" && !f.Approved:
 		words = append(words, f.Why, "it needs a yes of its own")
 	}
-	if f.RunsLater && f.Why == "" && f.Files == 0 {
+	if f.RunsLater && f.Why == "" && f.Files == 0 && !strings.HasPrefix(f.Matters, "can run code later") {
 		words = append(words, "runs or steers something later")
 	}
 	if f.Deleted > 0 {

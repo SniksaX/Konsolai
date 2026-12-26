@@ -102,6 +102,7 @@ var friendlyPaths = map[string]string{
 	"reasoning":     "llm.reasoning_effort",
 	"sticky_slots":  "llm.sticky_slots",
 	"sandbox":       "safety.sandbox",
+	"memory_limit":  "safety.memory_limit",
 	"approve":       "agent.approve",
 	"flow":          "agent.flow",
 	"plan":          "agent.plan.act_low",
@@ -119,7 +120,7 @@ var friendlyPaths = map[string]string{
 	"ctx":           "ui.ctx_warn_pct",
 	"timeout":       "tools.shell.default_timeout_sec",
 	"mcp":           "mcp.max_inline_tools",
-	"agents":        "agents.enabled",
+	"agents":        "agents.mode",
 }
 
 func friendlyNames() []string {
@@ -245,8 +246,10 @@ func friendlyNext(env *Env, name string, k config.Key) []Choice {
 		}
 	case "web":
 		out := boolChoices(env, "tools.web.enabled", false)
-		out = append(out, subScalar(env, "results", "tools.web.results", "<n>"))
-		return out
+		return append(out, subScalar(env, "results", "tools.web.results", "<n>"),
+			Choice{Value: "search", Description: "who searches the web", Next: enumChoices(env, "tools.web.search")},
+			Choice{Value: "searxng_url", Description: "address of a SearXNG server", Next: urlLevel(env, "tools.web.searxng_url")},
+			Choice{Value: "key", Description: "store an Exa key", Terminal: true})
 	case "elide":
 		return elideLevel(env)
 	case "embed":
@@ -901,10 +904,10 @@ func fileTree(*Env) []Choice {
 	}}
 }
 
-// agentsLevel is /set agents: on or off for agents.enabled, then one entry
+// agentsLevel is /set agents: auto, on or off for agents.mode, then one entry
 // per other agents.* key with its value field.
 func agentsLevel(env *Env) []Choice {
-	out := boolChoices(env, "agents.enabled", false)
+	out := enumChoices(env, "agents.mode")
 	for _, name := range config.AgentsSubNames {
 		path := "agents." + name
 		if name == "model" {

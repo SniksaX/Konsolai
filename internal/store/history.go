@@ -8,7 +8,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/SniksaX/Konsolai/internal/pictures"
 	"github.com/SniksaX/Konsolai/internal/redact"
+	"github.com/SniksaX/Konsolai/internal/trace"
 )
 
 // ErrSessionNotFound is the history not-found sentinel: the id is unknown, is
@@ -84,13 +86,15 @@ func (s *Store) DeleteSessionHistory(ctx context.Context, profile, id string) (H
 	if err := tx.Commit(ctx); err != nil {
 		return HistoryCounts{}, fmt.Errorf("store: delete session: commit: %w", err)
 	}
+	deletePictures(sessionID)
 	return counts, nil
 }
 
 // ClearSessionHistory removes every session in one history scope and returns
 // the removed row counts. The scope is the same rule the session list uses:
 // all sessions of the profile when all is true; otherwise the sessions of
-// projectID when it is set, else the sessions whose cwd equals cwd.
+// projectID when it is set, else the sessions whose cwd equals cwd. A chat is
+// only in the scope of all.
 //
 // Facts are kept unless includeFacts is true:
 //   - scope "project": the project_facts rows of projectID are deleted; the
@@ -122,7 +126,7 @@ func (s *Store) ClearSessionHistory(ctx context.Context, profile string, project
 	default:
 		rows, err = tx.Query(ctx, `
 			SELECT id::text, project_id FROM sessions
-			WHERE profile = $1 AND cwd = $2
+			WHERE profile = $1 AND cwd = $2 AND kind <> 'chat'
 			FOR UPDATE`, profile, cwd)
 	}
 	if err != nil {
@@ -200,7 +204,18 @@ func (s *Store) ClearSessionHistory(ctx context.Context, profile string, project
 	if err := tx.Commit(ctx); err != nil {
 		return HistoryCounts{}, fmt.Errorf("store: clear sessions: commit: %w", err)
 	}
+	deletePictures(ids...)
 	return counts, nil
+}
+
+// deletePictures removes the picture files of deleted sessions. The rows are
+// gone already, so a failure is only logged.
+func deletePictures(ids ...string) {
+	for _, id := range ids {
+		if err := pictures.Delete(id); err != nil {
+			trace.Error("store", "delete pictures", "session", id, "error", err)
+		}
+	}
 }
 
 // RenameSessionTitle updates only the title of one session of the profile and

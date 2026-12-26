@@ -14,7 +14,7 @@ func TestEffortPresetsMapExactly(t *testing.T) {
 	lookup, act, build := prof.MaxStepsFor("lookup"), prof.MaxStepsFor("act"), prof.MaxStepsFor("build")
 
 	low := effortPlanFor(EffortLow, prof)
-	if low.think != ThinkNever || !low.mainOnly || low.agents || low.agentBudget != 10000 {
+	if low.think != ThinkNever || !low.mainOnly || low.agents || low.agentBudget != 50000 {
 		t.Fatalf("low %+v", low)
 	}
 	for _, in := range []string{"lookup", "act", "build"} {
@@ -24,7 +24,7 @@ func TestEffortPresetsMapExactly(t *testing.T) {
 	}
 
 	med := effortPlanFor(EffortMedium, prof)
-	if med.think != ThinkAuto || med.mainOnly || !med.agents || med.agentBudget != 20000 {
+	if med.think != ThinkAuto || med.mainOnly || !med.agents || med.agentBudget != 100000 {
 		t.Fatalf("medium %+v", med)
 	}
 	if med.steps(prof, "lookup") != lookup || med.steps(prof, "act") != act || med.steps(prof, "build") != build {
@@ -32,7 +32,7 @@ func TestEffortPresetsMapExactly(t *testing.T) {
 	}
 
 	max := effortPlanFor(EffortMax, prof)
-	if max.think != ThinkAlways || max.mainOnly || !max.agents || max.agentBudget != 40000 {
+	if max.think != ThinkAlways || max.mainOnly || !max.agents || max.agentBudget != 200000 {
 		t.Fatalf("max %+v", max)
 	}
 	if max.steps(prof, "lookup") != 2*lookup || max.steps(prof, "act") != 2*act || max.steps(prof, "build") != 2*build {

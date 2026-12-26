@@ -338,6 +338,7 @@ func (r *Recorder) Message(ctx context.Context, m llm.Message) error {
 		}
 		if err := s.AppendMessage(ctx, r.sessionID, seq, store.Message{
 			Role: string(m.Role), Content: m.Content, ToolCalls: calls, ToolCallID: m.ToolCallID, CWD: r.cwd,
+			Attachments: m.PictureInfos(),
 		}); err != nil {
 			return err
 		}
@@ -356,7 +357,7 @@ func (r *Recorder) Action(ctx context.Context, a agent.ActionRecord) error {
 			SessionID: r.sessionID, Seq: seq, Tool: a.Tool, Args: a.Args,
 			Kind: a.Kind.String(), Decision: a.Decision, RejectReason: a.RejectReason,
 			IsError: a.IsError, Meta: a.Meta, Duration: a.Duration,
-			StartedAt: a.StartedAt, ToolCallID: a.ToolCallID, ExitCode: a.ExitCode, Output: a.Output,
+			StartedAt: a.StartedAt, ToolCallID: a.ToolCallID, ExitCode: a.ExitCode, Output: a.Output, Place: a.Place,
 		}); err != nil {
 			return err
 		}
@@ -464,7 +465,7 @@ func (f *FactStore) Add(ctx context.Context, fact, scope string) error {
 func ToLLM(msgs []store.Message) []llm.Message {
 	out := make([]llm.Message, 0, len(msgs))
 	for _, m := range msgs {
-		lm := llm.Message{Role: llm.Role(m.Role), Content: m.Content, ToolCallID: m.ToolCallID}
+		lm := llm.Message{Role: llm.Role(m.Role), Content: m.Content, ToolCallID: m.ToolCallID, Pictures: llm.PicturesOf(m.Attachments)}
 		if len(m.ToolCalls) > 0 {
 			_ = json.Unmarshal(m.ToolCalls, &lm.ToolCalls)
 		}

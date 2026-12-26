@@ -9,7 +9,7 @@ import (
 )
 
 // TestR24FaviconSecurity is the WEB-24 F11 security pass over the real favicon
-// route: it is behind exactly the same token/cookie, Host and Origin middleware
+// route: it is behind exactly the same Host and Origin middleware
 // as every other route, it never changes state, and the same-origin SVG it
 // serves carries no script, no external reference and no local path.
 func TestR24FaviconSecurity(t *testing.T) {
@@ -36,22 +36,18 @@ func TestR24FaviconSecurity(t *testing.T) {
 		return resp, body
 	}
 
-	// No cookie: the same 401 as every other route, and the icon bytes never
-	// reach the response.
-	noCookie := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+	// No key: the icon is public, like the page.
+	noKey := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
-	resp, err := noCookie.Get(server.base + "/favicon.ico")
+	resp, err := noKey.Get(server.base + "/favicon.ico")
 	if err != nil {
 		t.Fatal(err)
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("cookie-less favicon status %d, want 401", resp.StatusCode)
-	}
-	if bytes.Contains(body, []byte("<svg")) {
-		t.Fatal("the cookie-less favicon response carries the icon bytes")
+	if resp.StatusCode != http.StatusOK || !bytes.Contains(body, []byte("<svg")) {
+		t.Fatalf("favicon without a key: status %d", resp.StatusCode)
 	}
 
 	// The happy path: 200 SVG with the standard security headers.

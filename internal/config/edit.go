@@ -33,11 +33,19 @@ func SetFileKey(path, keyPath, value string, remove bool) error {
 	if err := putDotted(defaults, keyPath, value, remove); err != nil {
 		return err
 	}
+	// Without agents.mode the old key would decide, so it goes too.
+	both := remove && keyPath == "agents.mode"
+	if both {
+		_ = putDotted(defaults, oldAgentsEnabled.Path, "", true)
+	}
 	if profiles := mapValue(root, "profiles"); profiles != nil && profiles.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(profiles.Content); i += 2 {
 			node := profiles.Content[i+1]
 			if node == nil || node.Kind != yaml.MappingNode {
 				continue
+			}
+			if both {
+				_ = putDotted(node, oldAgentsEnabled.Path, "", true)
 			}
 			if !hasDotted(node, keyPath) {
 				continue
@@ -167,10 +175,20 @@ func UpsertModel(path, name string, m Model, remove bool) error {
 		setScalar(body, "send_temperature", boolText(m.SendsTemperature()))
 		setScalar(body, "price_in", formatPrice(m.PriceIn))
 		setScalar(body, "price_out", formatPrice(m.PriceOut))
+		if m.PriceCached != nil {
+			setScalar(body, "price_cached", formatPrice(*m.PriceCached))
+		} else {
+			deleteKey(body, "price_cached")
+		}
 		setScalar(body, "thinking_kwargs", boolText(m.ThinkingKwargs))
 		setScalar(body, "tool_choice_mode", m.ToolChoiceMode)
 		setScalar(body, "thinking_mode", m.ThinkingMode)
 		setScalar(body, "reasoning_effort", m.ReasoningEffort)
+		if m.Vision != nil {
+			setScalar(body, "vision", boolText(*m.Vision))
+		} else {
+			deleteKey(body, "vision")
+		}
 		setScalar(body, "context", fmt.Sprintf("%d", m.Context))
 		setScalar(body, "notes", m.Notes)
 		if m.MaxConcurrent > 0 {

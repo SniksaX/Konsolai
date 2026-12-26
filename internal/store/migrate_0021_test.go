@@ -28,10 +28,7 @@ func TestMigration0021AgentTasksAndColumns(t *testing.T) {
 	s := openSchema(t)
 	applySchemaUpTo(t, s, 20)
 	ctx := context.Background()
-	id, err := s.CreateSession(ctx, NewSession{Profile: "p", CWD: "/work/app", Mode: "act", Title: "agents"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := oldSession(t, s, NewSession{Profile: "p", CWD: "/work/app", Mode: "act", Title: "agents"})
 	now := time.Now().UTC()
 	if _, err := s.pool.Exec(ctx, `INSERT INTO agent_runs (session_id, turn_id, agent, started_at) VALUES ($1::uuid, 1, 'a1', $2)`, id, now); err != nil {
 		t.Fatalf("agent run at 0020: %v", err)

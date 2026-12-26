@@ -120,7 +120,7 @@ export function applyProjectPrefs(
 /** topLevelOrder returns the draggable top-level path order (prefs order). */
 export function topLevelOrder(projects: readonly ProjectGroup[], prefs: ProjectPrefsResponse | null): readonly string[] {
   const map = prefMap(prefs);
-  const visible = applyProjectPrefs(projects, prefs).filter((project) => project.depth !== 1);
+  const visible = applyProjectPrefs(projects, prefs).filter((project) => project.depth !== 1 && project.chats !== true);
   return visible
     .slice()
     .sort(

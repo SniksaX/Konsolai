@@ -11,6 +11,9 @@ import (
 
 const secretsFile = "secrets"
 
+// SearchKeyName is the name of the optional Exa key in the secrets file.
+const SearchKeyName = "exa_search"
+
 // SecretPath is ~/.config/konsolai/secrets. It is never inside the repo and
 // never part of config.yaml.
 func SecretPath() (string, error) {

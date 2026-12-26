@@ -13,7 +13,7 @@ The request is one argument. `new` closes resumable sessions so the next request
 
 `!ls` runs that line in `bash` in the working directory. `/cmd` toggles shell mode (`exit` or `/cmd` leaves it). Commands from that mode are attached as context on the next model request.
 
-`@path` attaches a file (32 KiB) or a directory outline. `\@path` stays literal. A missing path is left as text. An email address is not an attachment.
+`@path` attaches a file (32 KiB) or a directory outline. `\@path` stays literal. A missing path is left as text. An email address is not an attachment. When the file is a PNG, JPEG, GIF or WebP picture, `@shot.png` attaches the picture itself, for a model that can read pictures (see [configuration.md](configuration.md#models)): up to 6 in a message, 8 MiB each. Konsolai looks at the content, not at the name. An SVG is attached as text. Its place, camera and text data are removed before it is stored or sent.
 
 A paste of at least `ui.paste_chip_lines` lines (default 11) or `ui.paste_chip_chars` characters (default 1000) is shown as `[pasted #N · L lines]` and expanded before the turn.
 
@@ -29,24 +29,31 @@ On a terminal with colors, Konsolai draws a session and a one-shot run in the sa
 
 **The start screen** shows the project with its branch and changes, the main model, the sandbox, what is not working (a helper model, the memory, an MCP server) and the recent sessions. Their numbers are those of `/resume`. The version and the counts are in `/status`. `ui.welcome: frame` and `minimal` still draw their own screens.
 
-**The input box** has a rule with one word above the text: what the next request does (`try first`, `plan first`), or the mode you are in (`shell`, `your answer`). Below it stands where you work and which model answers. It adds the effort when that is not medium, `no sandbox`, `main down`, the role when another model than the main one answers, and how full the context is. A notice that comes while you type goes above the box, and your text stays.
+**The input box** has a rule with one word above the text: what the next request does (`auto`, `try first`, `plan first`), or the mode you are in (`shell`, `your answer`). Below it stands where you work and which model answers. It adds the effort when that is not medium, `no sandbox`, `main down`, the role when another model than the main one answers, and how full the context is. A notice that comes while you type goes above the box, and your text stays.
 
 **During a turn** each action is one line: what it does, the command or file, the result and the time. Reads in a row are one line. A command says where it ran when that was not the sandbox: `network` or `outside the sandbox`. A failed command shows the end of its output. The last line says what happens now and that Ctrl+C stops it.
+
+**Ctrl+C** stops the work. When a turn that works first has changes, you are asked what happens to them; a second Ctrl+C at that question keeps nothing. A second Ctrl+C before the question is there ends Konsolai. `continue`, `go on`, `vas-y` and similar short messages go on with a turn that was stopped, failed or not kept, and bring back changes that you did not keep. Leaving asks once while changes can still come back, for up to one hour.
 
 **A question** is a frame with its keys in the lower edge. After the answer one line takes its place. The frame stays, with the answer below it, when a part of it has scrolled away or the terminal got another size.
 
 | Question | Keys |
 | --- | --- |
 | Run this plan? | `y` run it, `a` run it and ask less, `n` reject, `q` stop |
+| Build it like this? (`agent.flow: auto`) | `y` build it, `c` change something, `q` stop |
+| Start this app on your machine? | `y` start it, `n` do not start it |
 | An edit or a command in `plan_first` | `y` yes, `a` yes and ask less, `n` no, `q` stop |
 | Network, or outside the sandbox | `y` allow once, `n` refuse, `q` stop the turn |
 | A file that runs code later | `y` yes, `n` no, `q` stop |
 | Keep these changes? | `y` keep all, `c` change something, `n` keep nothing, and `g` go on after a limit, each with Enter |
+| You stopped it. What about the work so far? | `g` go on, `y` keep anyway, `c` change something, `n` keep nothing, each with Enter |
 | Undo | `y` undo, `n` leave it |
 
-`a` answers the ordinary questions that follow, also for actions outside the plan. The frame names what it never answers: the network, commands outside the sandbox, files that run code later, files outside the plan or the project, running a file that was just written, a remote model, private MCP results and what to keep at the end.
+`a` answers the ordinary questions that follow, also for actions outside the plan. The frame names what it never answers: the network, commands outside the sandbox, files that run code later, files outside the plan or the project, running a file that was just written, a remote model, private MCP results, starting an app and what to keep at the end.
 
 A command that ended with 0 in the sandbox and has nothing to remark is only counted in "Keep these changes?": its own line stands above. Commands that failed, have a remark or ran elsewhere are listed, at most 12 of each kind.
+
+**Your app.** When a turn made something that you can start, the terminal prints the command after the question. Ask for it ("start it") and the model asks to run it on your machine. The app keeps running while you go on; `/apps` lists the apps with their addresses, `/apps stop` ends the one of this project, and `/apps start` starts one that ended again, after the usual question. All of them end when Konsolai ends. A one-shot run cannot start an app.
 
 The answer has no panel any more. The keys `ui.answer_panel` and `ui.json_max_lines` are still read, so that an old config file stays valid, but they change nothing.
 
@@ -84,10 +91,10 @@ Exit codes of a one-shot run:
 | 2 | Usage error |
 | 3 | Aborted: you quit at an approval prompt |
 | 4 | Max steps: the step budget ran out before the task finished, and the turn's last check did not pass. With `agent.flow: try_first` also: the working time ran out, whatever the last check said |
-| 5 | Stopped: the turn was stopped before the task was completed, because the model repeated the same rejected tool call, made steps with no new result (the stall rule), answered with tool-call markup, or with `try_first` a command kept failing the same way or the sandbox was lost; the reason names the last check when there is one |
+| 5 | Stopped: the turn was stopped before the task was completed, because the model repeated the same rejected tool call, made steps with no new result (the stall rule), answered with tool-call markup, or with `try_first` a command kept failing the same way or the sandbox was lost; the reason names the last check when there is one. Also: the approved plan names files to change, but nothing was changed |
 | 6 | Refused: a code-running write, a run of a file the turn wrote, or, with `--yes` or nobody to ask, a command that needed the network or the machine, was refused; the turn ended without it. With `agent.flow: try_first` also: you kept nothing, or left a file out |
 | 7 | Done with warnings: the turn stopped (stall rule or step limit) right after its most recent check passed; the reason names that check. A run without tests, or a command whose exit code hides the result (`go test ./... \|\| true`), is no such check |
-| 130 | Interrupted (Ctrl-C) |
+| 130 | Interrupted (Ctrl-C), also when you then kept the work so far. Also when you stop at the plan of an `auto` turn; then nothing was started |
 
 A session is recorded as `finished` on 0 and 7 (7 keeps its reason), `aborted` on 3 and 130, and `failed` on every other code, including the refused code 6. The separate code-running write confirmation and the "runs a file written earlier in this turn" confirmation are never auto-answered: approve-all and a plan do not cover them, and `--yes` or a non-interactive run refuses them.
 
@@ -104,31 +111,31 @@ A session is recorded as `finished` on 0 and 7 (7 keeps its reason), `aborted` o
 
 Memory is off when `database.url` is empty. A store error that no retry can fix (wrong schema, refused login) disables it for the process and prints one line. Any other error, such as a database restart, prints that the history is paused; the store is tried again after 1 to 30 seconds, and what happened during the pause is not stored.
 
-- `/history` lists sessions of the current project first, then every other project, newest first. `/history --here` stays in the current project. The same numbers are `/resume`, `/show`, `/diff`, and the welcome RECENT panel. `/resume <n> "<request>"` continues session n.
+- `/history` lists sessions of the current project first, then every other project, newest first. `/history --here` stays in the current project. The same numbers are `/resume`, `/show`, `/diff`, and the welcome RECENT panel. `/resume <n> "<request>"` continues session n. A chat from the web page shows `chat` instead of a folder, and `/resume` goes on with it as a chat. No command starts one.
 - `/history delete <n>` deletes session n of that numbered list: its messages, actions, file changes and turn stats go with it, the project row stays, and facts are never deleted. It asks one typed confirmation before deleting; saying no is a cancelled action (exit 3), not a side effect.
 - `/history clear --project|--all [--facts]` clears a whole history after the same typed confirmation. `--project` clears the sessions of the current project (or of the current directory when it is not inside a project); `--all` clears every session of this profile. Facts are kept by default; `--facts` also deletes the current project's facts (`--project`) or this profile's user facts plus the facts of the cleared projects (`--all`).
 - Delete and clear are human actions only: no model tool and no GET route can reach them, and they never touch another profile's sessions.
-- `/undo` restores the files changed in the most recent session of this project: what the file tools wrote and what was kept from sandboxed commands, also deleted files, links and execute bits. A new folder that was kept as a whole, such as `node_modules`, is removed as a whole. A file or folder that changed since is shown and asked about first; with `--yes` it is skipped. It does not restore `.git`, commits, files whose old content was not stored (over 1 MB, or with secrets), or what commands outside the sandbox did. On a terminal with colors the question shows the diffs first and then what happens to each file and folder. It says "of an earlier session" when the changes are not from the session you are in.
+- `/undo` restores the files changed in the most recent session of this project: what the file tools wrote, what was kept from sandboxed commands and what commands outside the sandbox changed in the project, also deleted files, links and execute bits. A new folder that was kept as a whole, such as `node_modules`, is removed as a whole. A file or folder that changed since is shown and asked about first; with `--yes` it is skipped. It does not restore `.git`, commits, files whose old content was not stored (over 1 MB, or with secrets), or anything else a command outside the sandbox did. On a terminal with colors the question shows the diffs first and then what happens to each file and folder. It says "of an earlier session" when the changes are not from the session you are in. In the web page, "Undo all of it" does the same for the last turn of a session.
 - `/remember "<fact>"` stores a user fact. `/remember --project "<fact>"` stores a project fact. `/facts` lists them. `/forget user|project <id>` deletes one.
 - `/recall "<query>"` searches the index and does not call the model. `/index` builds that index. `/index status` and `/index clear` report or drop it.
 
 From the shell the same commands are `konsolai /history` and so on. The bare words `history`, `undo`, `facts`, `prune`, `remember`, and `forget` dispatch the same code and print `note: use /<name>`.
 
-## Scouts
+## Sub-agents
 
-- `/agents` lists the read-only scouts (`agents.enabled`) of the current or last turn of this process: id, status (`running`, `done`, `partial`, `failed` or `stopped`), tokens, wall time and task. Without any, it lists the scouts of the latest turn of the most recent session. It only reads, so the web palette runs it too. Since v0.9.0 a NAME column shows when a scout has a name, also for stored runs, and a running scout's tokens are its tokens so far. On a color terminal the REPL also shows the turn's agents as a compact block under the transcript while the turn runs (one line per agent: name, status, current step, tokens, time), printed once in its final state at the end; a piped run, `--plain` and `NO_COLOR` show only the main agent's scout row.
-- `/agents rename <id> <name>` (v0.9.0) renames one scout of the current session, for example `/agents rename a2 route map`. The name is lowercased into a slug (`route-map`, at most 32 bytes), must be unique in the session and must not look like another scout's id. A finished scout's name is stored with its run; the id stays the key in frames, storage and the stop route.
-- Stop one running scout from the web page's Details panel; the main agent and the other scouts go on. In the terminal, Ctrl+C stops the whole turn, scouts included.
+- `/agents` lists the sub-agents (`agents.mode`) of the current or last turn of this process: id, status (`running`, `done`, `partial`, `failed` or `stopped`), tokens, wall time and task. Without any, it lists the sub-agents of the latest turn of the most recent session. Under the table it says why the turn had them. It only reads, so the web palette runs it too. Since v0.9.0 a NAME column shows when a sub-agent has a name, also for stored runs, and a running sub-agent's tokens are its tokens so far. On a color terminal the REPL also shows the turn's agents as a compact block under the transcript while the turn runs (one line per agent: name, status, current step, tokens, time), printed once in its final state at the end; a piped run, `--plain` and `NO_COLOR` show only the main agent's sub-agent row.
+- `/agents rename <id> <name>` (v0.9.0) renames one sub-agent of the current session, for example `/agents rename a2 route map`. The name is lowercased into a slug (`route-map`, at most 32 bytes), must be unique in the session and must not look like another sub-agent's id. A finished sub-agent's name is stored with its run; the id stays the key in frames, storage and the stop route.
+- Stop one running sub-agent from the view of the sub-agents on the web page; the main agent and the other sub-agents go on. In the terminal, Ctrl+C stops the whole turn, sub-agents included.
 
 ## Effort
 
 v0.9.0 effort presets: how hard a turn works.
 
-| preset | model | thinking | step limit | scout token budget | scouts |
+| preset | model | thinking | step limit | sub-agent token budget | sub-agents |
 | --- | --- | --- | --- | --- | --- |
-| `low` | main model only (no fast model) | off | the lookup limit, for every intent | half of `agents.token_budget` (10000) | not offered |
-| `medium` | as before presets | as configured | as configured | `agents.token_budget` (20000) | with `agents.enabled` |
-| `max` | as configured | on | doubled | double `agents.token_budget` (40000) | with `agents.enabled` |
+| `low` | main model only (no fast model) | off | the lookup limit, for every intent | half of `agents.token_budget` (50000) | not offered |
+| `medium` | as before presets | as configured | as configured | `agents.token_budget` (100000) | as `agents.mode` says |
+| `max` | as configured | on | doubled | double `agents.token_budget` (200000) | as `agents.mode` says |
 
 - `/set effort low|medium|max` sets the preset for this REPL session, in memory (not written to the config). `/set effort` alone shows it.
 - `/effort low|medium|max` sets the preset of the next turn only; `/effort` alone shows the session preset and the waiting one.
@@ -155,7 +162,7 @@ In the REPL on a terminal with colors `/status` also shows the counts that the s
 
 `/status` adds a count line and per-server `mcp` rows after `rerank`: the count reads `N configured` until the first server connects and `U/T up` afterwards (or `mcp not configured` with no server), and the rows carry state, transport, trust, tool count, private marker, unresolved env names and one short error, plus `server: tool` lines. `/doctor` adds one `mcp <name>` line per server after the remote-model lines: `✓` connected, disabled or not yet connected, `!` down or an unresolved env variable, with the fix. The welcome shows `mcp N configured` until a server connects and then `U/T up` over the configured servers, and a `--trace` stats line adds `mcp=N` when the turn called an MCP tool.
 
-`/status` and `/doctor` add a `sandbox` row: `active` with the method, or `no sandbox` with the reason. `/doctor` adds the fix. The footer shows `no sandbox` as long as the model's commands run without one.
+`/status` and `/doctor` add a `sandbox` row: `active` with the method, or `no sandbox` with the reason. `/doctor` adds the fix. The footer shows `no sandbox` as long as the model's commands run without one. A `memory limit` row says how much all commands and apps may use, and whether systemd keeps it or the weaker way.
 
 ## Slash commands
 
@@ -194,7 +201,8 @@ The `name` cell is `Command.DisplayNames`. The `args` cell lists `Arg.Name`; opt
 | /remember | fact | Store a fact |
 | /facts | | List remembered facts |
 | /effort | [preset] | Set the effort of the next turn |
-| /agents | | List the read-only scouts of the last turn |
+| /agents | | List the sub-agents of the last turn |
+| /apps | [action] [id] | List the apps that Konsolai started, stop one, or start one again |
 | /forget | scope id | Delete a fact |
 | /prune | | Prune old sessions now |
 | /stats | [window] | Show calls, tokens, and latency |
@@ -202,3 +210,5 @@ The `name` cell is `Command.DisplayNames`. The `args` cell lists `Arg.Name`; opt
 | /save | [file] | Write the last answer to a Markdown file |
 | /pdf | [file] | Render the last answer to a PDF |
 | /explain | | Explain the last failed shell command (set PROMPT_COMMAND="history -a") |
+
+`/stats` shows a cost for each model on another machine that has a price, with today's prices. It prices the calls it lists: all calls of your turns and of their sub-agents, in every profile. A sub-agent counts in the tokens, not as a turn. Consumption on the web page covers one profile only, so the two can differ. Cached tokens are known only for calls that Konsolai stored with an answer.

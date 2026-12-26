@@ -9,7 +9,6 @@ import { buildConversation } from "../src/conversation.ts";
 import type { TurnView } from "../src/conversation.ts";
 import { attachActiveTurn, createLiveState, healPendingQuestion, readQuestion, reduceLive } from "../src/live.ts";
 import { runningTurnViews } from "../src/turns.ts";
-import { mergeSummaryFiles, openablePath } from "../src/workSummary.ts";
 import type { ActiveTurn, Question, SessionDetail } from "../src/types.ts";
 import { loadJSON } from "./v071/fixtures.ts";
 
@@ -164,8 +163,9 @@ test("a stored turn says what became of its changes", () => {
   ];
   const view = (last: string): TurnView => buildConversation({ session: storedSession(rows(last), [[1, STARTED]]), turnActive: false, now: 0 })[0] as TurnView;
   const dropped = view("dropped. The user did not keep them.");
-  assert.deepEqual(dropped.notes, ["Changes of this turn: dropped. The user did not keep them."]);
-  assert.equal(dropped.work.header.chip, "cancelled");
+  // The line under the answer says it, so the note does not.
+  assert.deepEqual(dropped.notes, []);
+  assert.equal(dropped.flow?.outcome, "dropped");
   const kept = view("kept. These files are in the project now: a.txt.");
   assert.deepEqual(kept.notes, ["Changes of this turn: kept. These files are in the project now: a.txt."]);
   assert.equal(kept.work.header.chip, "ok");
@@ -230,18 +230,4 @@ test("a folder and a deleted file read the same live and stored", () => {
   const want = ["new folder, 4312 files", "deleted"];
   assert.deepEqual(stored.map(changeSummary), want);
   assert.deepEqual(mergeLiveFileChanges([], live.liveFileChanges).map(changeSummary), want);
-});
-
-test("the files table knows a folder", () => {
-  const [folder] = mergeSummaryFiles([{ path: "node_modules", isNew: true, fileCount: 4312 }]);
-  assert.equal(folder?.fileCount, 4312);
-});
-
-test("a changed file opens below the session's folder only", () => {
-  assert.equal(openablePath("a.go"), "a.go");
-  assert.equal(openablePath("sub/a.go", "sub"), "a.go");
-  assert.equal(openablePath("sub/sub/a.go", "sub"), "sub/a.go");
-  assert.equal(openablePath("subway/a.go", "sub"), null);
-  assert.equal(openablePath("a.go", "sub"), null);
-  assert.equal(openablePath("/etc/notes"), null);
 });

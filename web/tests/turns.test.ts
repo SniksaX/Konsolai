@@ -7,7 +7,6 @@ import assert from "node:assert/strict";
 import { createLiveState } from "../src/live.ts";
 import type { LiveState } from "../src/live.ts";
 import {
-  formatElapsed,
   moveState,
   removeActiveTurn,
   runningCount,
@@ -19,13 +18,14 @@ import {
   sameTurnIds,
   sessionActivityLabel,
   sessionKey,
+  stopIsOver,
   turnById,
   turnForSession,
   upsertActiveTurn,
   withState,
   workspaceHasRunningTurn,
 } from "../src/turns.ts";
-import type { ActiveTurn } from "../src/types.ts";
+import type { ActiveTurn, Question } from "../src/types.ts";
 
 function activeTurn(overrides: Partial<ActiveTurn> = {}): ActiveTurn {
   return {
@@ -194,15 +194,6 @@ test("sessionActivityLabel and runningCount describe the selected/all turns", ()
   assert.equal(runningCount([activeTurn()], {}), 1);
 });
 
-test("formatElapsed is compact and defensive", () => {
-  assert.equal(formatElapsed(0), "0ms");
-  assert.equal(formatElapsed(999), "999ms");
-  assert.equal(formatElapsed(1500), "1s");
-  assert.equal(formatElapsed(65_000), "1m 5s");
-  assert.equal(formatElapsed(null), "0ms");
-  assert.equal(formatElapsed(Number.NaN), "0ms");
-});
-
 test("F1 approvalForTurn carries the session mode and only falls back for drafts", () => {
   // A session's own approval_mode always wins over the process default.
   assert.equal(approvalForTurn("ask", "all_safe"), "ask");
@@ -230,4 +221,18 @@ test("F11 rememberTerminalTurn keeps finished ids bounded and queryable", () => 
   assert.equal(finished.size, 5);
   assert.equal(isTerminalTurn(finished, "turn-1"), false);
   assert.equal(isTerminalTurn(finished, "t-204"), true);
+});
+
+test("a stop is over with the last question, not with the question that was open", () => {
+  const ask = (id: string, kind: string): Question => ({ question_id: id, kind, title: "", detail: "", choices: [] }) as Question;
+  assert.equal(stopIsOver(undefined, ""), false);
+  assert.equal(stopIsOver(liveStateWith(), ""), false, "the turn still stops");
+  assert.equal(stopIsOver(liveStateWith({ question: ask("q1", "host_command") }), "q1"), false);
+  assert.equal(stopIsOver(liveStateWith({ question: ask("q2", "keep_files") }), "q1"), true);
+  assert.equal(stopIsOver(liveStateWith({ question: ask("q2", "keep_files") }), ""), true);
+  // Stop at the last question: it comes back under a new id, or its answer was faster.
+  const open = ask("q2", "keep_files");
+  assert.equal(stopIsOver(liveStateWith({ question: open, review: { question: open, decision: null } }), "q2"), false);
+  assert.equal(stopIsOver(liveStateWith({ question: ask("q3", "keep_files") }), "q2"), true);
+  assert.equal(stopIsOver(liveStateWith({ review: { question: open, decision: "continue" } }), "q2"), true);
 });

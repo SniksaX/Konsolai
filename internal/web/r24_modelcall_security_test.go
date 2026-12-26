@@ -131,7 +131,7 @@ func TestR24ModelCallFrameSecurity(t *testing.T) {
 }
 
 // TestR24TrajectorySecurity is the F9 stored half: GET
-// /api/sessions/{id}/trajectory is a cookie route, keeps the documented extended
+// /api/sessions/{id}/trajectory needs the key, keeps the documented extended
 // event keys (null only when nothing was recorded), carries no endpoint URL,
 // key, DSN or local path, and answers the plain 404 for unknown ids.
 func TestR24TrajectorySecurity(t *testing.T) {

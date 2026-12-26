@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/limits"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
@@ -46,18 +47,26 @@ const (
 // boxScratch is the scratch folder in the sandbox.
 const boxScratch = "/tmp/scratch"
 
-const boxDescription = " Commands run in a sandbox without network, not even localhost, and without the user's home. " +
+// networkRules keep the model from asking for a network that it does not need.
+const networkRules = "Never test whether the network works. " +
+	"A server needs no network when one command starts it, calls it on localhost and stops it. "
+
+const boxDescription = " Commands run in a sandbox without network and without the user's home; localhost has only what the same command started. " + networkRules +
 	"Only changes to files of the approved plan reach the project. Other changed files stay in the sandbox: later run_shell calls see them, " +
 	"read_file and the other tools do not, and the user decides about them when the turn ends. " +
 	"If a command cannot work without the network or without something outside the project, set \"needs\"; the user is asked every time. " +
 	"To commit, run git as a command of its own."
 
-const tryFirstDescription = " Commands run in a sandbox without network, not even localhost, and without the user's home. " +
+const tryFirstDescription = " Commands run in a sandbox without network and without the user's home; localhost has only what the same command started. " + networkRules +
 	"What they change, and what write_file and edit_file change, waits in the sandbox: every tool sees it, and the user decides about it when the turn ends. " +
 	"If a command cannot work without the network or without something outside the project, set \"needs\"; the user is asked every time. A command with network does not see what waits, except the files you name in \"files\": to add a dependency, name the manifest and the lock file that wait. " +
 	"Git commands that write work only before the first change, as a command of their own."
 
-const boxNeeds = `"needs":{"type":"string","enum":["network","host"],"description":"Only when the command cannot work without it. network: internet or localhost. host: files, services or keys outside the project. The user is asked."},"files":{"type":"array","items":{"type":"string"},"description":"Only with needs network: the changed files that wait in the sandbox and that this command must see or change, such as package.json and package-lock.json, or a folder for all below it. The user sees their diffs. An empty list says that it needs none."},`
+// processRules say what a command can see of the machine.
+const processRules = " A command of only ps, pgrep, ss or lsof, also with | grep, looks at the user's machine. In every other command they see only the sandbox, and pkill, kill, killall and fuser always do: " +
+	"never say that you saw or stopped a program of the user or a started app with them. The user stops a started app with Stop on the page or /apps stop."
+
+const boxNeeds = `"needs":{"type":"string","enum":["network","host"],"description":"Only when the command cannot work without it. network: internet or localhost. host: files, services or keys outside the project. The user is asked, so never use it only to try."},"files":{"type":"array","items":{"type":"string"},"description":"Only with needs network: the changed files that wait in the sandbox and that this command must see or change, such as package.json and package-lock.json, or a folder for all below it. The user sees their diffs. An empty list says that it needs none."},`
 
 // place decides where the command runs and what the user must be asked.
 func (t *shellTool) place(a *shellAction, needs string, files []string) error {
@@ -77,7 +86,7 @@ func (t *shellTool) place(a *shellAction, needs string, files []string) error {
 	why := ""
 	if programs, ok := safety.HostCheck(a.cmd); ok && needs == "" {
 		if b.BoxOnly {
-			return errors.New("run_shell: scouts run inside a sandbox and cannot see the machine's processes, ports or services; leave this to the lead")
+			return errors.New("run_shell: sub-agents run inside a sandbox and cannot see the machine's processes, ports or services; leave this to the lead")
 		}
 		if missing := notSystem(programs); missing == "" {
 			a.place = asCheck
@@ -91,7 +100,7 @@ func (t *shellTool) place(a *shellAction, needs string, files []string) error {
 	}
 	switch network := needs == "network" || safety.NeedsNetwork(a.cmd); {
 	case why != "" && b.BoxOnly:
-		return fmt.Errorf("run_shell: scouts cannot run outside the sandbox: %s", why)
+		return fmt.Errorf("run_shell: sub-agents cannot run outside the sandbox: %s", why)
 	case why != "":
 		if err := noFiles(files); err != nil {
 			return err
@@ -112,8 +121,10 @@ func (t *shellTool) place(a *shellAction, needs string, files []string) error {
 			a.cwd = dir
 		}
 	case network && b.BoxOnly:
-		return errors.New("run_shell: scouts have no network in the shell; use web_fetch or leave this to the lead")
+		return errors.New("run_shell: sub-agents have no network in the shell; use web_fetch or leave this to the lead")
 	case network:
+		// Also when something of the turn's own work could run in it.
+		_, a.noEnv = safety.PlainInstall(a.cmd)
 		if err := t.lend(a, files); err != nil {
 			return err
 		}
@@ -124,8 +135,14 @@ func (t *shellTool) place(a *shellAction, needs string, files []string) error {
 			a.ask += " " + sentence
 			a.access.Notes = append(a.access.Notes, sentence)
 		}
+		if text := a.lending.newLocks(); text != "" {
+			more(text)
+		}
 		if a.install = t.plainInstall(a); a.install != nil {
 			more(t.coversInstall(a))
+		}
+		if text := t.envFiles(a); text != "" {
+			more(text)
 		}
 		if b.Desktop {
 			more("This kernel cannot close your desktop to it, so it could also type into your other windows.")
@@ -139,6 +156,37 @@ func (t *shellTool) place(a *shellAction, needs string, files []string) error {
 		}
 	}
 	return nil
+}
+
+// envFiles says what a command with network finds where the project keeps its
+// keys, or "".
+func (t *shellTool) envFiles(a *shellAction) string {
+	const most = 4
+	names := safety.EnvFiles(t.guard.Root())
+	for p := range a.lent {
+		if safety.IsEnvFile(path.Base(p)) && !slices.Contains(names, p) {
+			names = append(names, p)
+		}
+	}
+	slices.Sort(names)
+	if len(names) == 0 {
+		return ""
+	}
+	n := len(names)
+	for i, name := range names {
+		names[i] = sandbox.ShownName(name)
+	}
+	list := strings.Join(names, ", ")
+	if n > most {
+		list = strings.Join(names[:most], ", ") + fmt.Sprintf(" and %d more", n-most)
+	}
+	switch {
+	case !a.noEnv:
+		return "It can read " + list + "."
+	case n == 1:
+		return interaction.NoEnvFiles + list + ": it finds an empty file there."
+	}
+	return interaction.NoEnvFiles + list + ": it finds empty files there."
 }
 
 // plainInstall says what the command installs when it is one plain install, or
@@ -348,7 +396,7 @@ func (a *shellAction) AccessKey() string {
 func (a *shellAction) start(ctx context.Context, out io.Writer) (int, error) {
 	switch a.place {
 	case inBox, withNetwork:
-		o, err := a.box.Run(ctx, sandbox.Command{Line: a.boxLine(), Dir: a.guard.Base(), Network: a.place == withNetwork, Lend: a.lent, Install: a.install, ReadOnly: a.kind == ReadOnly, Out: out})
+		o, err := a.box.Run(ctx, sandbox.Command{Line: a.boxLine(), Shown: a.cmd, Dir: a.guard.Base(), Network: a.place == withNetwork, Lend: a.lent, Install: a.install, NoEnvFiles: a.noEnv, ReadOnly: a.kind == ReadOnly, Out: out})
 		a.replaced = o.Replaced
 		return o.ExitCode, err
 	case asGit:
@@ -371,11 +419,21 @@ func (a *shellAction) start(ctx context.Context, out io.Writer) (int, error) {
 	cmd.WaitDelay = a.waitDelay
 	cmd.Stdout = out
 	cmd.Stderr = out
-	runErr := cmd.Run()
+	job, runErr := a.limits.Start(ctx, cmd, limits.Host)
+	var none *limits.NoRoom
+	if errors.As(runErr, &none) {
+		return -1, runErr // also when it waited for its turn until the time was over
+	}
+	if runErr == nil {
+		runErr = cmd.Wait()
+	}
 	// F14: the call owns its process group. A child started with "&" must not
 	// outlive the call, so the leftover group is terminated and reaped here,
 	// before the result (and its captured output) is produced.
 	terminateProcessGroup(cmd)
+	if stop := job.End(); stop != nil && runErr != nil && ctx.Err() == nil {
+		return -1, stop
+	}
 	var ee *exec.ExitError
 	if runErr != nil && !errors.As(runErr, &ee) && ctx.Err() == nil {
 		return -1, runErr
@@ -435,6 +493,19 @@ func (a *shellAction) boxError(err error, code int, output string) (Result, erro
 	return Result{Output: text, IsError: true, Meta: msg, ErrorLine: msg}, nil
 }
 
+// processNote says that a program for processes and ports saw only the sandbox.
+func (a *shellAction) processNote() string {
+	name := safety.AsksForProcesses(a.cmd)
+	if name == "" || a.place == withNetwork && (name == "ss" || name == "lsof" || name == "fuser") {
+		return "" // with network it sees the ports of the machine
+	}
+	note := "\nnote: " + name + " saw only this command's sandbox, not the user's machine or a started app. Do not say that it found or stopped anything there."
+	if _, looks := safety.HostCheck(name); looks && !a.box.BoxOnly {
+		note += " To look at the machine, run " + name + " as a command of its own."
+	}
+	return note
+}
+
 var offlineSigns = []string{
 	"could not resolve host", "temporary failure in name resolution", "name or service not known", "network is unreachable", "enotfound", "eai_again",
 	"getaddrinfo", "no address associated with hostname", "connection refused", "econnrefused", "could not connect to server", "failed to connect to", "server misbehaving",
@@ -449,6 +520,9 @@ func (a *shellAction) offlineNote(output string) string {
 	for _, sign := range offlineSigns {
 		if !strings.Contains(low, sign) {
 			continue
+		}
+		if safety.CallsOwnServer(a.cmd) {
+			return "\nnote: this command had no network, but it can call a server that it started itself on localhost. Read the server's output: it can have failed or need more time to start."
 		}
 		if a.box.BoxOnly {
 			return "\nnote: the sandbox has no network, not even localhost."

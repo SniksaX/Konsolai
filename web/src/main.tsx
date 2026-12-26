@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 // stylesheet's equal-specificity rules override them in the bundle.
 import "./styles/app.css";
 import { App } from "./App";
+import { SignIn } from "./components/SignIn";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 
 const root = document.getElementById("root");
@@ -14,4 +15,11 @@ if (root === null) {
 }
 // The outermost boundary: even a crash in the shell shows the error card with
 // a Reload button instead of a blank page.
-createRoot(root).render(React.createElement(ErrorBoundary, { label: "Konsolai web" }, React.createElement(App)));
+createRoot(root).render(
+  React.createElement(
+    ErrorBoundary,
+    { label: "Konsolai web" },
+    // The page of the development server has made-up data and no key.
+    import.meta.env.DEV ? React.createElement(App) : React.createElement(SignIn, null, React.createElement(App)),
+  ),
+);

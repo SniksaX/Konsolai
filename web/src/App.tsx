@@ -1,8 +1,21 @@
 import * as React from "react";
+import { readFlow } from "./home";
+import { onSide, readSide, sideOf, waitingBySide, waitingWords, writeSide } from "./side";
+import { nowRows } from "./sessionRows";
+import { readSubAgents } from "./subAgents";
+import type { SubAgentsMode } from "./subAgents";
+import type { AgentFlow } from "./home";
+import { storedFlow, turnEnd } from "./turnEnd";
+import type { PageUndo } from "./turnEnd";
+import { readFileChanges } from "./diff";
+import { lastTurnSeq, ofLastTurn } from "./undo";
 import { ApiClient, ApiError, describeApiError, isApprovalWriteUnsupported, isExpiredQuestionError, isUnsupportedEndpoint } from "./api";
 import type { WebClient } from "./api";
+import { apiFetch } from "./key";
+import { changedFileCount } from "./changeCount";
 import { ChatView } from "./components/ChatView";
-import type { DisplayMessage } from "./components/ChatView";
+import type { ComposerDraft } from "./components/Composer";
+import { AppBar, AppOutputDialog } from "./components/AppBar";
 import { ChangesView } from "./components/ChangesView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ClearHistoryDialog, DeleteSessionDialog } from "./components/HistoryDialogs";
@@ -10,21 +23,21 @@ import { RegenerateDialog } from "./components/RegenerateDialog";
 import { RightPanel } from "./components/RightPanel";
 import { DEFAULT_EFFORT } from "./effort";
 import type { EffortPreset } from "./effort";
-import { agentRowView, markAgentRenamed, markAgentStopping, mergeAgents, readAgentRuns } from "./agents";
-import { agentTaskRows, readAgentTasks } from "./tasks";
-import type { AgentRowView } from "./agents";
-import type { LiveAgent } from "./agents";
+import { markAgentRenamed, markAgentStopping, mergeAgents, readAgentRuns } from "./agents";
 import { workspaceFetchFile } from "./components/FileView";
 import { SettingsPage } from "./components/SettingsPage";
 import { SetupScreen } from "./components/SetupScreen";
 import type { SettingsSection } from "./components/SettingsPage";
 import { WorkspacePicker } from "./components/WorkspacePicker";
-import { ProjectChooser } from "./components/ProjectChooser";
 import { fileResolveInputs } from "./markdown";
 import type { ResolvedFileLink } from "./markdown";
 import { Sidebar } from "./components/Sidebar";
+import { cx } from "./format";
+import { UndoDialog, sentence } from "./components/UndoDialog";
 import { TopBar } from "./components/TopBar";
 import type { ViewTab } from "./components/TopBar";
+import type { UsageAnswer } from "./usage";
+import { UsagePage } from "./components/UsagePage";
 import { TrajectoryView } from "./components/TrajectoryView";
 import { ShortcutsOverlay } from "./components/ShortcutsOverlay";
 import { BootError, LoadingApp } from "./components/StateViews";
@@ -35,6 +48,7 @@ import {
   readCommandList,
   readCommandResult,
 } from "./commands";
+import { agentModels, boxModel, entryKey, modelKey } from "./composer";
 import type { CommandRun } from "./commands";
 import type { OptimisticSession } from "./history";
 import { selectScopeData } from "./scope";
@@ -44,7 +58,6 @@ import {
   escAction,
   initialSidebarOpen,
   isOverlayLayout,
-  nextDetailsPanelOpen,
   readPanelWidths,
   readSidebarPreference,
   shellClass,
@@ -93,6 +106,9 @@ import { canLoadOlder, prependOlderPage, truncateAfterLastUserPrompt } from "./s
 import { DEFAULT_THEME_NAME, effectiveThemeName, readAppearance, readThemePreference, readThemes, resolveTheme, isLightAppearance, themeVariables } from "./theme";
 import {
   basename,
+  chatsGroup,
+  withChats,
+  workspacesToProjects,
   mergeOpenedFolders,
   newSessionWorkspace,
   projectIdFor,
@@ -129,11 +145,12 @@ import {
   workspaceHasRunningTurn,
 } from "./turns";
 import type { SessionLiveMap } from "./turns";
+import { START_APP_TOOL, isAlive } from "./apps";
+import { useApps } from "./useApps";
 import { useLiveTurns } from "./useLiveTurns";
 import type { StreamState } from "./useLiveTurns";
 import { answerLabel, answerRequest } from "./answer";
 import { planApprovedFromLive } from "./plan";
-import { buildTurnSummary } from "./turnSummary";
 import {
   applyProjectPrefs,
   canNestProject,
@@ -152,18 +169,21 @@ import type { ProjectPrefsResponse } from "./types";
 import { isNoiseNotice } from "./stream";
 import { noticesOncePerSession } from "./notices";
 import type { NoticeMemory } from "./notices";
+import { loadPictures, storedPictures } from "./pictures";
+import type { Picture } from "./pictures";
 import { retryRoute } from "./retry";
+import { saveUseModel } from "./useModel";
 import { readSetupSkipped, writeSetupSkipped } from "./setup";
 import {
+  beginBringBack,
+  beginStartApp,
   beginTurn,
   clearQuestion,
   createLiveState,
   markTurnId,
-  liveTurnCounts,
   readActiveTurn,
   readActiveTurns,
   readRegenerateInfo,
-  toolNameByCallID,
   recordAnswer,
   setOptimisticUser,
   abandonTurn,
@@ -186,6 +206,8 @@ import type {
   ModelInfo,
   ProjectGroup,
   SessionDetail,
+  SessionPatch,
+  SessionKind,
   SessionSummary,
   StatusModel,
   AboutResponse,
@@ -193,6 +215,8 @@ import type {
   SecretsResponse,
   StatusResponse,
   TrajectoryResponse,
+  TurnCreated,
+  UseModel,
 } from "./types";
 
 type BootState =
@@ -236,10 +260,13 @@ function describeError(error: unknown): string {
   return errorMessage(error);
 }
 
+/** The id of a session that was not sent yet. */
+const DRAFT_ID = "draft";
+
 function draftSession(): SessionDetail {
   const now = new Date().toISOString();
   return {
-    id: "draft",
+    id: DRAFT_ID,
     title: "New session",
     status: "active",
     created_at: now,
@@ -248,41 +275,6 @@ function draftSession(): SessionDetail {
     actions: [],
     file_changes: [],
   };
-}
-
-export function displayMessagesFor(session: SessionDetail | null, optimisticUser: string | null): readonly DisplayMessage[] {
-  const messages: DisplayMessage[] = [];
-  const stored = session !== null && Array.isArray(session.messages) ? session.messages : [];
-  const toolNames = toolNameByCallID(stored);
-  for (const message of stored) {
-    if (message.role === "tool" && message.tool_call_id !== null && toolNames.get(message.tool_call_id) === "finish") {
-      // WEB-24 F12 / Track F: the finish tool reply is now the pairing copy of
-      // the real answer (or the interrupted-turn note); the final assistant
-      // message carries the summary in full, so rendering the tool reply would
-      // show the answer twice. It is never a chat row.
-      continue;
-    }
-    messages.push({
-      seq: typeof message.seq === "number" ? message.seq : messages.length + 1,
-      role: message.role,
-      content: typeof message.content === "string" ? message.content : "",
-      html: typeof message.html === "string" && message.html.length > 0 ? message.html : null,
-      toolCalls: Array.isArray(message.tool_calls) ? message.tool_calls : null,
-      serverTruncated: message.content_truncated === true,
-      live: false,
-    });
-  }
-  if (optimisticUser !== null) {
-    messages.push({
-      seq: Number.MAX_SAFE_INTEGER,
-      role: "user",
-      content: optimisticUser,
-      html: null,
-      toolCalls: null,
-      live: true,
-    });
-  }
-  return messages;
 }
 
 const EMPTY_LIVE: LiveState = createLiveState(0);
@@ -344,9 +336,6 @@ export function App(): React.ReactElement {
   // WEB-24 F6: the sidebar/top-bar row of a brand-new session before the server
   // has created it; replaced by the real id once POST /api/turns returns.
   const [optimisticSession, setOptimisticSession] = React.useState<OptimisticSession | null>(null);
-  // WEB-24 F10: the top-bar menu (Settings entry) and WEB-24 F1: the one
-  // right-hand Details panel shared by the top bar and the sidebar Running.
-  const [menuOpen, setMenuOpen] = React.useState(false);
   // WEB-24 F4: project display preferences (tolerant when the route is absent).
   const [projectPrefs, setProjectPrefs] = React.useState<ProjectPrefsResponse | null>(null);
   // WEB-27 P6: collapsed project set (page-local; default expanded). The
@@ -378,9 +367,8 @@ export function App(): React.ReactElement {
       readSidebarPreference(sidebarStorage()),
     ),
   );
-  const [panelOpen, setPanelOpen] = React.useState(false);
-  // WEB-32 A3: the file opened from an answer/narration/action link. It keeps
-  // the right panel in file mode until Back/Close, and is cleared per session.
+  // WEB-32 A3: the file opened from an answer/narration/action link. It stands
+  // beside the page until it is closed, and is cleared per session.
   const [openFile, setOpenFile] = React.useState<{
     readonly path: string;
     readonly lineStart: number | null;
@@ -407,6 +395,13 @@ export function App(): React.ReactElement {
   const [statusModels, setStatusModels] = React.useState<readonly StatusModel[] | null>(null);
   // The poll follows a changed setting; until it answers the bootstrap counts.
   const [statusSandbox, setStatusSandbox] = React.useState<string | null>(null);
+  // An undo asked for in this page: it belongs to the turn that was the last one then.
+  const [undoOpen, setUndoOpen] = React.useState(false);
+  const [pageUndos, setPageUndos] = React.useState<Readonly<Record<string, { readonly turns: number; readonly undo: PageUndo; readonly note: string }>>>({});
+  // The app whose output is open.
+  const [outputOf, setOutputOf] = React.useState<{ readonly id: string; readonly command: string } | null>(null);
+  // Why the work of a "Keep nothing" could not come back, or its app not start, for the turn that was the last one then.
+  const [bringErrors, setBringErrors] = React.useState<Readonly<Record<string, { readonly turns: number; readonly text: string }>>>({});
   const [statusFailed, setStatusFailed] = React.useState(false);
   const [approvalMode, setApprovalMode] = React.useState<ApprovalPolicy>("ask");
   // v0.9.0: the composer's effort preset, sent with every turn (in memory).
@@ -414,9 +409,11 @@ export function App(): React.ReactElement {
   const [answering, setAnswering] = React.useState(false);
   const [banner, setBanner] = React.useState<Banner | null>(null);
   // 0.7.1 A11: a failed send puts its text back in the composer.
-  const [composerDraft, setComposerDraft] = React.useState<{ readonly text: string; readonly nonce: number } | undefined>(undefined);
-  const lastModelRef = React.useRef<string>("main");
-  const sendTurnRef = React.useRef<(text: string, model: string) => void>(() => undefined);
+  // It belongs to the session it was sent in.
+  const [composerDraft, setComposerDraft] = React.useState<(ComposerDraft & { readonly session: string }) | undefined>(undefined);
+  // The model of the box, as modelKey names it: every way to send uses it.
+  const boxModelRef = React.useRef<string>("");
+  const sendTurnRef = React.useRef<(text: string, model: string, pictures?: readonly Picture[]) => void>(() => undefined);
   const [showShortcuts, setShowShortcuts] = React.useState(false);
   // WEB-18 P1: slash commands and their rendered result cards.
   const [commands, setCommands] = React.useState<readonly CommandInfo[]>([]);
@@ -449,11 +446,23 @@ export function App(): React.ReactElement {
     typeof window !== "undefined" ? readOpenedFolders(safeLocalStorage()) : [],
   );
   const [chosenWorkspace, setChosenWorkspace] = React.useState<string | null>(null);
-  // The folder a new (draft) session works in. A new session asks for it
-  // first: null shows the project chooser and nothing can be sent.
+  // The folder a new (draft) session works in, chosen in the message box.
+  // While it is null nothing can be sent.
   const [draftWorkspace, setDraftWorkspace] = React.useState<string | null>(null);
   const draftWorkspaceRef = React.useRef<string | null>(null);
   draftWorkspaceRef.current = draftWorkspace;
+  // The side of the sidebar while no session is open: what Home starts. An open
+  // session decides the side itself (see side below).
+  const [homeSide, setHomeSide] = React.useState<SessionKind>(() => readSide(safeSessionStorage(), safeLocalStorage()));
+  // Only a change of the side moves, and only for the time of the motion.
+  const [sideMoves, setSideMoves] = React.useState(false);
+  // The session last open on each side; null after "New session" or "New chat".
+  const lastOpenRef = React.useRef<Record<SessionKind, string | null>>({ chat: null, code: null });
+  const sideRef = React.useRef<SessionKind>(homeSide);
+  // The choice of the user for each session; without one the setting counts.
+  // It is saved with the session; here it is until the page reads it again.
+  const [subAgentChoices, setSubAgentChoices] = React.useState<Readonly<Record<string, SubAgentsMode>>>({});
+  const [modelPicks, setModelPicks] = React.useState<Readonly<Record<string, string>>>({});
   // 0.7.1 A13: the sidebar and Details panel widths (resize handles), shared
   // by both handles and remembered in localStorage.
   const [panelWidths, setPanelWidths] = React.useState<PanelWidths>(() => readPanelWidths(sidebarStorage()));
@@ -471,7 +480,9 @@ export function App(): React.ReactElement {
     });
   }, []);
   const [pickerOpen, setPickerOpen] = React.useState(false);
+  const [focusPath, setFocusPath] = React.useState<{ readonly path: string; readonly nonce: number } | null>(null);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const [usageOpen, setUsageOpen] = React.useState(false);
   const [settingsSection, setSettingsSection] = React.useState<SettingsSection>("config");
   const [configData, setConfigData] = React.useState<ConfigResponse | null>(null);
   const [configLoading, setConfigLoading] = React.useState(false);
@@ -515,6 +526,7 @@ export function App(): React.ReactElement {
   } = useLiveTurns(client, {
     onTurnSettled: (key) => {
       refreshRef.current(key);
+      refreshAppsRef.current();
     },
     onSessionsChanged: () => {
       refreshSessionsRef.current();
@@ -540,19 +552,20 @@ export function App(): React.ReactElement {
         .catch(() => undefined);
     },
     onTokenLost: () => {
-      setBanner({ message: "The page lost its session token; reload to reconnect.", actions: [] });
+      setBanner({ message: "Konsolai refused this page. Open the link from your terminal again.", actions: [] });
     },
     onStopFailed: (error) => {
       setBanner({ message: `Could not stop the turn: ${describeError(error)}`, actions: [] });
     },
   });
   const projectsRef = React.useRef<readonly ProjectGroup[]>([]);
+  const refreshAppsRef = React.useRef<() => void>(() => undefined);
   const dialogOpenRef = React.useRef(false);
-  const menuOpenRef = React.useRef(false);
   const settingsOpenRef = React.useRef(false);
   const pickerOpenRef = React.useRef(false);
   const shortcutsOpenRef = React.useRef(false);
   const turnActiveRef = React.useRef(false);
+  const askedBranchRef = React.useRef<string | null>(null);
   const commandIdRef = React.useRef(0);
   if (dingPlayerRef.current === null) {
     dingPlayerRef.current = createDingPlayer((): AudioContextLike | null => {
@@ -622,8 +635,7 @@ export function App(): React.ReactElement {
     }
   }, [selectedId]);
   projectsRef.current = boot.phase === "ready" ? boot.projects : projectsRef.current;
-  dialogOpenRef.current = deleteTarget !== null || clearOpen || regenFilesChanged !== null;
-  menuOpenRef.current = menuOpen;
+  dialogOpenRef.current = deleteTarget !== null || clearOpen || regenFilesChanged !== null || undoOpen || outputOf !== null;
   settingsOpenRef.current = settingsOpen;
   pickerOpenRef.current = pickerOpen;
   shortcutsOpenRef.current = showShortcuts;
@@ -638,6 +650,7 @@ export function App(): React.ReactElement {
   const live: LiveState = liveBySession[selectedKey] ?? EMPTY_LIVE;
   const turnActive = live.turn !== null || turnForSession(activeTurns, selectedId) !== null;
   turnActiveRef.current = turnActive;
+  const isChat = session !== null && (session.id === DRAFT_ID ? homeSide : session.kind) === "chat";
   const pendingQuestion = live.question ?? turnForSession(activeTurns, selectedId)?.pending_question ?? null;
   const waitingForAnswer = needsAnswer(pendingQuestion);
   const runningViews = runningTurnViews(activeTurns, liveBySession, clock, stoppingIds);
@@ -649,30 +662,12 @@ export function App(): React.ReactElement {
   const storedAgents = React.useMemo(() => readAgentRuns(session?.agent_runs), [session]);
   const agents = React.useMemo(() => mergeAgents(storedAgents, live.agents), [storedAgents, live.agents]);
   const agentNames = React.useMemo(() => Object.fromEntries(agents.map((agent) => [agent.id, agent.name])), [agents]);
-  // v0.10.0 group 4: the session-detail task board rows (empty on old servers).
-  const agentTaskBoard = React.useMemo(() => agentTaskRows(readAgentTasks(session?.agent_tasks), agents), [session, agents]);
-  // v0.9.0 3b part A: the top-bar chip popover groups the rows newest-first;
-  // the running turn's agents are the latest group, stored runs are "Earlier".
-  const agentGroups = React.useMemo(() => {
-    const newestFirst = (list: readonly LiveAgent[]): readonly AgentRowView[] =>
-      [...list].reverse().map((agent) => agentRowView(agent, clock, turnActive));
-    const liveRows = newestFirst(live.agents);
-    const storedRows = newestFirst(storedAgents);
-    if (liveRows.length > 0) {
-      return [
-        { key: "live", label: "This turn", rows: liveRows },
-        ...(storedRows.length > 0 ? [{ key: "earlier", label: "Earlier", rows: storedRows }] : []),
-      ];
-    }
-    return storedRows.length > 0 ? [{ key: "stored", label: "This session", rows: storedRows }] : [];
-  }, [live.agents, storedAgents, clock, turnActive]);
-  const viewedAgentId = scope.kind === "agent" ? scope.id : null;
   React.useEffect(() => {
     // Another session has other agents: its chat opens on the lead.
     setScope({ kind: "lead" });
   }, [selectedId]);
-  const openAgent = React.useCallback((agentId: string) => {
-    setScope({ kind: "agent", id: agentId });
+  const openAgent = React.useCallback((agentId: string, all = false) => {
+    setScope({ kind: "agent", id: agentId, all });
     setTab("chat");
   }, []);
   const selectedStreamState: StreamState = streamStates[selectedTurnId ?? ""] ?? "idle";
@@ -799,6 +794,30 @@ export function App(): React.ReactElement {
     workspaceData: mergedWorkspaces,
     optimistic: null,
   });
+  // A session stays on the side where it was created, so the open one decides.
+  const openSide = selectedId === null ? null : (sideOf(sidebarProjects, selectedId) ?? (session?.id === selectedId ? (session.kind ?? "code") : null));
+  const side: SessionKind = openSide ?? homeSide;
+  sideRef.current = side;
+  const projectSourcesRef = React.useRef(sidebarProjects);
+  projectSourcesRef.current = sidebarProjects;
+  React.useEffect(() => {
+    setHomeSide(side);
+    writeSide(side, safeSessionStorage(), safeLocalStorage());
+  }, [side]);
+  React.useEffect(() => {
+    if (selectedId !== null && openSide !== null) {
+      lastOpenRef.current[openSide] = selectedId;
+    }
+  }, [selectedId, openSide]);
+  React.useEffect(() => {
+    if (!sideMoves) {
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setSideMoves(false), 500);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [sideMoves, side]);
   const refreshWorkspaces = React.useCallback((): void => {
     if (client === null || client.workspaces === undefined) {
       return;
@@ -809,6 +828,7 @@ export function App(): React.ReactElement {
         const parsed = readWorkspaces(raw);
         if (parsed !== null) {
           setWorkspaceData(parsed);
+          setOptimisticSession((previous) => (previous !== null && findSession(workspacesToProjects(parsed), previous.id) !== null ? null : previous));
         }
       })
       .catch(() => undefined);
@@ -835,6 +855,7 @@ export function App(): React.ReactElement {
         }
         return {
           ...previous,
+          chats: transform([chatsGroup(previous.chats ?? [])])[0]?.sessions ?? [],
           workspaces: previous.workspaces.map((workspace) => {
             const project: ProjectGroup = {
               id: workspace.path,
@@ -958,12 +979,12 @@ export function App(): React.ReactElement {
   }, [client]);
 
   const saveConfigKey = React.useCallback(
-    (key: string, value: unknown): void => {
+    (key: string, value: unknown, failed: (message: string) => void = setConfigError): void => {
       if (client === null) {
         return;
       }
       if (client.setConfig === undefined) {
-        setConfigError("This server does not expose configuration writes.");
+        failed("This server does not expose configuration writes.");
         return;
       }
       setSavingKey(key);
@@ -982,13 +1003,22 @@ export function App(): React.ReactElement {
           }
         })
         .catch((error: unknown) => {
-          setConfigError(describeError(error));
+          failed(describeError(error));
         })
         .finally(() => {
           setSavingKey(null);
         });
     },
     [client],
+  );
+
+  const changeFlow = React.useCallback(
+    (flow: AgentFlow): void => {
+      saveConfigKey("agent.flow", flow, (message) => {
+        setBanner({ message: `Could not change the flow: ${message}`, actions: [] });
+      });
+    },
+    [saveConfigKey],
   );
 
   const applyTheme = React.useCallback(
@@ -1109,6 +1139,8 @@ export function App(): React.ReactElement {
       void saveModelAndReload(client, model)
         .then((fresh) => {
           setModelsData(fresh);
+          // The message box takes the change at once, not with the next poll.
+          return client.status?.().then((status) => setStatusModels(status.models)).catch(() => undefined);
         })
         .catch((error: unknown) => {
           setConfigError(describeError(error));
@@ -1187,7 +1219,9 @@ export function App(): React.ReactElement {
         for (const turn of bootstrapTurns) {
           attachTurn(nextClient, turn, false);
         }
-        const firstActive = bootstrapTurns.find((turn) => turn.session_id.length > 0);
+        // A turn of the other side goes on there; the switch says when it waits.
+        const groups = withChats(projectGroups);
+        const firstActive = bootstrapTurns.find((turn) => turn.session_id.length > 0 && (sideOf(groups, turn.session_id) ?? sideRef.current) === sideRef.current);
         if (firstActive !== undefined) {
           setSelectedId(firstActive.session_id);
           return;
@@ -1199,8 +1233,9 @@ export function App(): React.ReactElement {
         return;
       }
       // 0.7.1: the session this tab showed before the reload, else the most
-      // recent one of any project (the server sorts groups by name).
-      const first = initialSessionId(projectGroups, readLastSession(safeSessionStorage()));
+      // recent one of any project (the server sorts groups by name). Only the
+      // side that was shown last counts.
+      const first = initialSessionId(onSide(withChats(projectGroups), sideRef.current), readLastSession(safeSessionStorage()));
       if (first !== null) {
         setSelectedId(first);
       } else {
@@ -1359,7 +1394,12 @@ export function App(): React.ReactElement {
         const projects: readonly ProjectGroup[] = Array.isArray(sessions.projects) ? sessions.projects : [];
         setBoot((previous) => (previous.phase === "ready" ? { phase: "ready", bootstrap: previous.bootstrap, projects } : previous));
         // WEB-24 F6: the real row replaces the optimistic row (no duplicate).
-        setOptimisticSession((previous) => (previous !== null && findSession(projects, previous.id) !== null ? null : previous));
+        // The sidebar reads the folders when the server has them, so the new row
+        // may go only when it is in that list.
+        if (client.workspaces === undefined) {
+          setOptimisticSession((previous) => (previous !== null && findSession(projects, previous.id) !== null ? null : previous));
+        }
+        refreshWorkspacesRef.current();
       })
       .catch(() => undefined);
   }, [client]);
@@ -1377,7 +1417,9 @@ export function App(): React.ReactElement {
           const sessions = await client.sessions();
           const projects: readonly ProjectGroup[] = Array.isArray(sessions.projects) ? sessions.projects : [];
           setBoot((previous) => (previous.phase === "ready" ? { phase: "ready", bootstrap: previous.bootstrap, projects } : previous));
-          setOptimisticSession((previous) => (previous !== null && findSession(projects, previous.id) !== null ? null : previous));
+          if (client.workspaces === undefined) {
+            setOptimisticSession((previous) => (previous !== null && findSession(projects, previous.id) !== null ? null : previous));
+          }
           refreshWorkspacesRef.current();
           if (turnSessionKey.length === 0) {
             setLiveFor(turnSessionKey, (previous) => ({ ...previous, optimisticUser: null, busyLabel: null, stopping: false }));
@@ -1467,6 +1509,8 @@ export function App(): React.ReactElement {
       // switched sessions, the target id is captured at answer time.
       const sessionId = targetSessionId !== undefined && targetSessionId.length > 0 ? targetSessionId : selectedIdRef.current;
       if (sessionId === null) {
+        // A new session takes the choice along with its first message.
+        setSession((previous) => (previous !== null && previous.id === DRAFT_ID ? { ...previous, approval_mode: mode } : previous));
         return;
       }
       setSession((previous) => (previous !== null && previous.id === sessionId ? { ...previous, approval_mode: mode } : previous));
@@ -1499,14 +1543,17 @@ export function App(): React.ReactElement {
   // Send one turn in the selected session. Other sessions may keep running:
   // one turn per session is the server rule, not a page-wide lock.
   const sendTurn = React.useCallback(
-    (text: string, model: string): void => {
+    (text: string, model: string, pictures: readonly Picture[] = []): void => {
       if (client === null || session === null) {
         return;
       }
       const currentKey = sessionKey(selectedIdRef.current);
+      const putBack = (): void =>
+        setComposerDraft((previous) => ({ text, pictures, session: currentKey, nonce: (previous?.nonce ?? 0) + 1 }));
       const currentLive = liveBySessionRef.current[currentKey];
       const serverTurns = activeTurnsRef.current;
       if ((currentLive?.turn ?? null) !== null || turnForSession(serverTurns, selectedIdRef.current) !== null) {
+        putBack();
         setBanner({
           message: "A turn is already running in this session; stop it before starting another one.",
           actions: [],
@@ -1514,10 +1561,12 @@ export function App(): React.ReactElement {
         return;
       }
       const continueSession = selectedIdRef.current;
+      const chatting = (continueSession === null ? homeSide : session.kind) === "chat";
       // A new session goes only to the folder the user chose; a stored one
-      // keeps its own folder.
-      const chosen = newSessionWorkspace(continueSession, draftWorkspaceRef.current, session.cwd);
+      // keeps its own folder, and a chat has none.
+      const chosen = chatting ? "" : newSessionWorkspace(continueSession, draftWorkspaceRef.current, session.cwd);
       if (continueSession === null && chosen === null) {
+        putBack();
         setBanner({ message: "Choose where this session works before sending.", actions: [] });
         return;
       }
@@ -1533,7 +1582,7 @@ export function App(): React.ReactElement {
       // before POST /api/turns returns the real session id.
       const newTitle = optimisticSessionTitle(text);
       if (continueSession === null) {
-        setOptimisticSession({ id: OPTIMISTIC_SESSION_ID, title: newTitle, workspace });
+        setOptimisticSession({ id: OPTIMISTIC_SESSION_ID, title: newTitle, workspace, chat: chatting });
         setSession((previous) => ({
           ...(previous ?? draftSession()),
           title: newTitle,
@@ -1544,7 +1593,7 @@ export function App(): React.ReactElement {
         withState(
           previous,
           currentKey,
-          () => setOptimisticUser(beginTurn(continueSession ?? "", Date.now()), text),
+          () => setOptimisticUser(beginTurn(continueSession ?? "", Date.now()), text, pictures),
           () => createLiveState(),
         ),
       );
@@ -1554,9 +1603,11 @@ export function App(): React.ReactElement {
           model,
           approval: approvalForTurn(session?.approval_mode, approvalMode),
           effort,
-          ...(continueSession !== null ? { session_id: continueSession } : workspace.length > 0 ? { workspace } : {}),
-        })
+          ...(!chatting && subAgentChoices[currentKey] !== undefined ? { sub_agents: subAgentChoices[currentKey] } : {}),
+          ...(continueSession !== null ? { session_id: continueSession } : chatting ? { kind: "chat" as const } : workspace.length > 0 ? { workspace } : {}),
+        }, pictures)
         .then((created) => {
+          setComposerDraft((previous) => (previous?.session === currentKey ? undefined : previous));
           const createdKey = sessionKey(created.session_id.length > 0 ? created.session_id : continueSession);
           if (created.session_id.length > 0) {
             pendingSessionRef.current = created.session_id;
@@ -1578,6 +1629,11 @@ export function App(): React.ReactElement {
               () => createLiveState(),
             );
           });
+          if (createdKey !== currentKey) {
+            setSubAgentChoices(({ [currentKey]: chosen, ...others }) => (chosen === undefined ? others : { ...others, [createdKey]: chosen }));
+            // The session keeps the model that it started with.
+            setModelPicks(({ [currentKey]: _chosen, ...others }) => (model.length === 0 ? others : { ...others, [createdKey]: model }));
+          }
           if (created.session_id.length > 0 && selectedIdRef.current === continueSession) {
             const known = selectedIdRef.current;
             if (known !== created.session_id) {
@@ -1585,8 +1641,10 @@ export function App(): React.ReactElement {
               setSelectedId(created.session_id);
               setSession({
                 ...draftSession(),
+                ...(session.approval_mode !== undefined ? { approval_mode: session.approval_mode } : {}),
+                kind: chatting ? "chat" : "code",
                 id: created.session_id,
-                title: Array.from(text).slice(0, 80).join(""),
+                title: optimisticSessionTitle(text),
                 status: "active",
               });
               setTab("chat");
@@ -1605,7 +1663,7 @@ export function App(): React.ReactElement {
           );
           // 0.7.1 A11: the request is named, the draft comes back and Retry
           // sends the same text again.
-          setComposerDraft((previous) => ({ text, nonce: (previous?.nonce ?? 0) + 1 }));
+          putBack();
           setBanner({
             message: describeError(error),
             actions: [
@@ -1613,20 +1671,118 @@ export function App(): React.ReactElement {
                 label: "Retry",
                 onClick: () => {
                   setBanner(null);
-                  setComposerDraft((previous) => ({ text: "", nonce: (previous?.nonce ?? 0) + 1 }));
-                  sendTurnRef.current(text, model);
+                  setComposerDraft((previous) => ({ text: "", session: currentKey, nonce: (previous?.nonce ?? 0) + 1 }));
+                  sendTurnRef.current(text, boxModelRef.current, pictures);
                 },
               },
             ],
           });
         });
     },
-    [client, session, approvalMode, effort, boot],
+    [client, session, approvalMode, effort, boot, homeSide, subAgentChoices],
   );
-  sendTurnRef.current = (text: string, model: string): void => {
-    lastModelRef.current = model;
-    sendTurn(text, model);
+  sendTurnRef.current = (text: string, model: string, pictures?: readonly Picture[]): void => {
+    sendTurn(text, model, pictures);
   };
+  // Retry of a message as a new turn: its pictures go along, from this page or
+  // from the stored message.
+  const sendAgain = (text: string): void => {
+    const id = selectedIdRef.current;
+    const sent = liveBySessionRef.current[sessionKey(id)]?.optimisticPictures ?? [];
+    const last = session !== null && session.id === id ? session.messages.filter((message) => message.role === "user").at(-1) : undefined;
+    const stored = sent.length === 0 && id !== null && last?.content.trim() === text.trim() ? storedPictures(id, last.attachments) : [];
+    if (stored.length === 0) {
+      sendTurnRef.current(text, boxModelRef.current, sent);
+      return;
+    }
+    void loadPictures(stored)
+      .then((pictures) => {
+        if (selectedIdRef.current === id) {
+          sendTurnRef.current(text, boxModelRef.current, pictures);
+        }
+      })
+      .catch((error: unknown) => setBanner({ message: describeError(error), actions: [] }));
+  };
+
+  // A failed turn whose user message is already stored is replayed through
+  // regenerate: no second user message.
+  const retryTurn = (text: string): void => {
+    const stored = session !== null && session.id === selectedIdRef.current ? session.messages : null;
+    if (client?.regenerate !== undefined && retryRoute(stored, text) === "regenerate") {
+      regenerate();
+      return;
+    }
+    sendAgain(text);
+  };
+
+  // useOfferedModel saves the id that the server offers and sends the message again.
+  const savingModelRef = React.useRef(false);
+  const useOfferedModel = (use: UseModel, text: string): void => {
+    if (client === null || savingModelRef.current) {
+      return;
+    }
+    const id = selectedIdRef.current;
+    savingModelRef.current = true;
+    void saveUseModel(client, use)
+      .then((fresh) => {
+        setModelsData(fresh);
+        void client.status?.().then((status) => setStatusModels(status.models)).catch(() => undefined);
+        // The user can have opened another session meanwhile.
+        if (selectedIdRef.current === id) {
+          retryTurn(text);
+        }
+      })
+      .catch((error: unknown) => setBanner({ message: describeError(error), actions: [] }))
+      .finally(() => {
+        savingModelRef.current = false;
+      });
+  };
+
+  // followOwnTurn starts a turn without a message. The turn it belongs to stays
+  // above its question.
+  const followOwnTurn = React.useCallback((call: (id: string) => Promise<TurnCreated>, begin: (id: string, before: LiveState) => LiveState, brings: boolean): void => {
+    const id = selectedIdRef.current;
+    if (id === null || turnActiveRef.current) {
+      return;
+    }
+    const before = liveBySessionRef.current[id];
+    const turns = Array.isArray(session?.turns) ? session.turns.length : 0;
+    // The line that an undo or an error left is about the old end.
+    setPageUndos(({ [id]: _old, ...rest }) => rest);
+    setBringErrors(({ [id]: _old, ...rest }) => rest);
+    setLiveBySession((previous) => withState(previous, id, (state) => begin(id, state), () => createLiveState()));
+    void call(id)
+      .then((created) => {
+        setLiveBySession((previous) => withState(previous, id, (state) => markTurnId(state, created.turn_id, id), () => createLiveState()));
+        setSession((previous) => (previous !== null && previous.id === id ? { ...previous, status: "active", bring_back: false } : previous));
+        refreshSessionsRef.current();
+      })
+      .catch((error: unknown) => {
+        setLiveBySession((previous) =>
+          withState(previous, id, (state) => (state.turn?.pending === true ? (before ?? createLiveState()) : state), () => createLiveState()),
+        );
+        setBringErrors((previous) => ({ ...previous, [id]: { turns, text: sentence(error instanceof ApiError ? error.message : describeError(error)) } }));
+        // The work is gone, or another turn has it. After any other error a second try can help.
+        if (brings && error instanceof ApiError && (error.status === 404 || error.status === 409)) {
+          setSession((previous) => (previous !== null && previous.id === id ? { ...previous, bring_back: false } : previous));
+        }
+      });
+  }, [session]);
+
+  // "Bring it back" opens the last question of the session again.
+  const bringBack = React.useCallback((): void => {
+    if (client?.bringBack !== undefined) {
+      followOwnTurn((id) => client.bringBack!(id), (id) => beginBringBack(id), true);
+    }
+  }, [client, followOwnTurn]);
+
+  // "Start it" asks to start the app that the last turn built.
+  const startApp = React.useCallback((again?: string): void => {
+    if (client?.startApp !== undefined) {
+      setTab("chat");
+      followOwnTurn((id) => client.startApp!(id, again), (id, before) => beginStartApp(id, before), false);
+    }
+  }, [client, followOwnTurn]);
 
   // v0.8: stop one read-only scout of the selected session's running turn;
   // the main agent and the other scouts go on.
@@ -1645,7 +1801,7 @@ export function App(): React.ReactElement {
         if (error instanceof ApiError && (error.status === 404 || error.code === "not_found")) {
           return;
         }
-        setBanner({ message: `Could not stop the scout: ${describeError(error)}`, actions: [] });
+        setBanner({ message: `Could not stop the sub-agent: ${describeError(error)}`, actions: [] });
       });
     },
     [client, setLiveFor],
@@ -1668,7 +1824,7 @@ export function App(): React.ReactElement {
           setLiveFor(key, (state) => ({ ...state, agents: markAgentRenamed(state.agents, agentId, stored) }));
         })
         .catch((error: unknown) => {
-          setBanner({ message: `Could not rename the scout: ${describeError(error)}`, actions: [] });
+          setBanner({ message: `Could not rename the sub-agent: ${describeError(error)}`, actions: [] });
         });
     },
     [client, setLiveFor],
@@ -1707,8 +1863,12 @@ export function App(): React.ReactElement {
         .then(() => {
           setAnswering(false);
           setLiveBySession((previous) =>
-            withState(previous, key, (state) => recordAnswer(state, target, label), () => createLiveState()),
+            withState(previous, key, (state) => recordAnswer(state, target, label, undefined, decision, text), () => createLiveState()),
           );
+          if (target.kind === "start_app") {
+            // The server starts it just after the answer.
+            window.setTimeout(() => refreshAppsRef.current(), 1000);
+          }
           // R3: answering approve_all optimistically switches this session's
           // selector to Don't ask (never-auto questions never offer it).
           if (decision === "approve_all" && target.choices.some((choice) => choice.decision === "approve_all")) {
@@ -1733,36 +1893,60 @@ export function App(): React.ReactElement {
     [client, answering, changeApproval],
   );
 
-  const focusSession = React.useCallback((sessionId: string): void => {
-    if (sessionId.length === 0) {
-      return;
-    }
-    selectedIdRef.current = sessionId;
-    setSelectedId(sessionId);
-    setTab("chat");
-    closeSidebarForNavigation();
-    setPanelOpen(true);
-  }, [closeSidebarForNavigation]);
-
   const selectSession = React.useCallback((id: string): void => {
+    const kind = sideOf(projectSourcesRef.current, id);
+    if (kind !== null && kind !== sideRef.current) {
+      setSideMoves(true);
+    }
     setSelectedId(id);
+    setUsageOpen(false);
     closeSidebarForNavigation();
     setTab("chat");
   }, [closeSidebarForNavigation]);
 
-  // New session stays available while other sessions run (R8): it only clears
-  // the selection and prepares a fresh draft live state.
-  const newSession = React.useCallback((): void => {
+  // Home stays available while other sessions run (R8): it only clears the
+  // selection and prepares a fresh draft live state.
+  const openHome = React.useCallback((): void => {
     setSelectedId(null);
+    setUsageOpen(false);
     setDraftWorkspace(null);
     setSession(draftSession());
     setTrajectory(null);
     setTrajectoryError(null);
     setAnswering(false);
     setTab("chat");
-    closeSidebarForNavigation();
+    setSubAgentChoices(({ [DRAFT_SESSION_KEY]: _chosen, ...others }) => others);
+    setModelPicks(({ [DRAFT_SESSION_KEY]: _chosen, ...others }) => others);
     setLiveBySession((previous) => withState(previous, DRAFT_SESSION_KEY, () => createLiveState(), () => createLiveState()));
-  }, [closeSidebarForNavigation]);
+  }, []);
+  const newSession = React.useCallback((): void => {
+    lastOpenRef.current[sideRef.current] = null;
+    openHome();
+    closeSidebarForNavigation();
+  }, [openHome, closeSidebarForNavigation]);
+
+  // The other side opens on the session that was last open there, or on Home.
+  // Nothing here waits for the server. On a narrow window the sidebar stays
+  // open, because its list is what changed.
+  const changeSide = React.useCallback(
+    (next: SessionKind): void => {
+      if (next === sideRef.current) {
+        return;
+      }
+      const last = lastOpenRef.current[next];
+      setSideMoves(true);
+      setHomeSide(next);
+      setUsageOpen(false);
+      // A first turn can run before the list has its session.
+      if (last !== null && (sideOf(projectSourcesRef.current, last) === next || turnForSession(activeTurnsRef.current, last) !== null)) {
+        setSelectedId(last);
+        setTab("chat");
+      } else if (selectedIdRef.current !== null) {
+        openHome();
+      }
+    },
+    [openHome],
+  );
 
   // R5: "Open folder…" and the picker switch the current workspace; the next
   // "New session" starts there (POST /api/turns carries its workspace).
@@ -1781,7 +1965,7 @@ export function App(): React.ReactElement {
     [newSession],
   );
 
-  // The project chooser: an existing project attributes the draft at once.
+  // The folder menu of the message box: a known folder attributes the draft at once.
   const pickDraftProject = React.useCallback((path: string): void => {
     setChosenWorkspace(path);
     setDraftWorkspace(path);
@@ -1791,24 +1975,30 @@ export function App(): React.ReactElement {
   const openSettings = React.useCallback((): void => {
     setSettingsOpen(true);
     closeSidebarForNavigation();
-    setMenuOpen(false);
     loadSettings();
   }, [loadSettings, closeSidebarForNavigation]);
 
-  // WEB-24 F1: both running controls drive the one right-hand Details panel.
-  const requestDetailsPanel = React.useCallback((request: "toggle" | "open" | "close"): void => {
-    setPanelOpen((current) => nextDetailsPanelOpen(current, request));
+  const closeUsage = React.useCallback((): void => {
+    setUsageOpen(false);
   }, []);
+  const openSidebar = React.useCallback((): void => {
+    toggleSidebar(true);
+  }, [toggleSidebar]);
+  const closeFile = React.useCallback((): void => {
+    setOpenFile(null);
+  }, []);
+  const loadUsage = React.useCallback(
+    (days: 7 | 30, tz: string): Promise<UsageAnswer> =>
+      client?.getUsage === undefined ? Promise.reject(new Error("This server does not count consumption.")) : client.getUsage(days, tz),
+    [client],
+  );
+  const openUsage = React.useCallback((): void => {
+    setUsageOpen(true);
+    closeSidebarForNavigation();
+  }, [closeSidebarForNavigation]);
 
-  // WEB-24 F6/F10: optimistic title fallback and the top-bar menu state.
+  // WEB-24 F6: optimistic title fallback.
   const pendingTitle = session !== null && session.title.trim().length > 0 ? session.title : (optimisticSession?.title ?? "");
-  const toggleMenu = React.useCallback((): void => {
-    setMenuOpen((open) => !open);
-  }, []);
-  const closeMenu = React.useCallback((): void => {
-    setMenuOpen(false);
-  }, []);
-
   // WEB-24 F4: optimistic project-pref saves (display only; server is
   // authoritative and the UI reverts on a real API error).
   const saveProjectPrefs = React.useCallback(
@@ -2020,7 +2210,8 @@ export function App(): React.ReactElement {
         });
         applyToProjectSources((projects) => removeSessionFromProjects(projects, deletedId));
         if (selectedIdRef.current === deletedId) {
-          const next = sessionIdAfterDelete(known, deletedId, selectedIdRef.current);
+          // The next one of the same side, or its Home.
+          const next = sessionIdAfterDelete(onSide(known, sideRef.current), deletedId, selectedIdRef.current);
           if (next !== null) {
             setSelectedId(next);
           } else {
@@ -2127,7 +2318,7 @@ export function App(): React.ReactElement {
             const projects: readonly ProjectGroup[] = Array.isArray(sessions.projects) ? sessions.projects : [];
             const known = selectedIdRef.current;
             if (known !== null && findSession(projects, known) === null) {
-              const next = firstSessionId(projects);
+              const next = firstSessionId(onSide(withChats(projects), sideRef.current));
               if (next !== null) {
                 setSelectedId(next);
               } else {
@@ -2188,8 +2379,13 @@ export function App(): React.ReactElement {
         const focusInField =
           tag === "input" || tag === "textarea" || tag === "select" || (target !== null && target.isContentEditable);
         const focusIsComposer = target !== null && target.id === "composer-text";
+        // On a narrow window the sidebar covers the page: Esc closes it before it stops a turn.
+        if (sidebarOpen && !focusInField && !dialogOpenRef.current && window.matchMedia("(max-width: 900px)").matches) {
+          event.preventDefault();
+          setSidebarOpen(false);
+          return;
+        }
         const action = escAction({
-          menuOpen: menuOpenRef.current,
           settingsOpen: settingsOpenRef.current,
           pickerOpen: pickerOpenRef.current,
           shortcutsOpen: shortcutsOpenRef.current,
@@ -2198,11 +2394,6 @@ export function App(): React.ReactElement {
           focusIsComposer,
           turnActive: turnActiveRef.current,
         });
-        if (action === "close-menu") {
-          event.preventDefault();
-          setMenuOpen(false);
-          return;
-        }
         if (action === "close-shortcuts") {
           event.preventDefault();
           setShowShortcuts(false);
@@ -2243,7 +2434,11 @@ export function App(): React.ReactElement {
       setRegenFilesChanged(null);
       setRegenBusy(true);
       void regenApi
-        .call(client, sessionId, { undo_files: undoFiles, model: lastModelRef.current })
+        .call(client, sessionId, {
+          undo_files: undoFiles,
+          model: boxModelRef.current,
+          ...(subAgentChoices[sessionKey(sessionId)] !== undefined ? { sub_agents: subAgentChoices[sessionKey(sessionId)] } : {}),
+        })
         .then((created) => {
           setRegenBusy(false);
           regenSnapshotRef.current = null;
@@ -2269,7 +2464,7 @@ export function App(): React.ReactElement {
           setBanner({ message: `Could not regenerate: ${describeError(error)}`, actions: [] });
         });
     },
-    [client, restoreRegenSnapshot],
+    [client, restoreRegenSnapshot, subAgentChoices],
   );
 
   const closePicker = React.useCallback((): void => {
@@ -2342,7 +2537,6 @@ export function App(): React.ReactElement {
           return;
         }
         setOpenFile({ path, lineStart: null, lineEnd: null, project });
-        setPanelOpen(true);
       });
     },
     [registerProject],
@@ -2425,9 +2619,39 @@ export function App(): React.ReactElement {
   // The session detail carries no cwd: a stored session's folder comes from
   // the workspaces list that groups it.
   const storedSessionFolder = session === null ? null : (session.cwd ?? sessionWorkspace(sidebarProjects, session.id));
-  const linkWorkspaceRoot = storedSessionFolder ?? (boot.phase === "ready" ? boot.bootstrap.cwd : "");
+  const { app, refresh: refreshApps, stop: stopApp } = useApps(
+    client,
+    session === null || session.id === DRAFT_ID || session.id !== selectedId || isChat ? null : { id: session.id, folder: storedSessionFolder ?? "", below: session.folder ?? "" },
+  );
+  refreshAppsRef.current = refreshApps;
+  // Its question can be answered in another tab.
+  const appSteps = live.activity.filter((item) => item.tool === START_APP_TOOL && item.status !== "running").length;
   React.useEffect(() => {
-    if (session === null || !filesEnabled) {
+    if (appSteps > 0) {
+      refreshApps();
+    }
+  }, [appSteps, refreshApps]);
+  // A session that was started here is not read from the server until its turn
+  // ends, so its branch is asked for once.
+  const branchMissing = !isChat && client !== null && selectedId !== null && session !== null && session.id !== DRAFT_ID && session.branch === undefined;
+  React.useEffect(() => {
+    if (!branchMissing || client === null || selectedId === null || askedBranchRef.current === selectedId) {
+      return;
+    }
+    askedBranchRef.current = selectedId;
+    client.session(selectedId).then(
+      (detail) => {
+        const { branch } = detail;
+        if (branch !== undefined) {
+          setSession((previous) => (previous !== null && previous.id === selectedId ? { ...previous, branch } : previous));
+        }
+      },
+      () => undefined,
+    );
+  }, [branchMissing, client, selectedId]);
+  const linkWorkspaceRoot = isChat ? "" : (storedSessionFolder ?? (boot.phase === "ready" ? boot.bootstrap.cwd : ""));
+  React.useEffect(() => {
+    if (session === null || !filesEnabled || isChat) {
       setResolvedLinks(new Map<string, ResolvedFileLink>());
       return;
     }
@@ -2441,7 +2665,7 @@ export function App(): React.ReactElement {
     let cancelled = false;
     const load = async (): Promise<void> => {
       try {
-        const response = await fetch(`/api/sessions/${encodeURIComponent(session.id)}/files/resolve`, {
+        const response = await apiFetch(`/api/sessions/${encodeURIComponent(session.id)}/files/resolve`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ paths: inputs }),
@@ -2479,7 +2703,7 @@ export function App(): React.ReactElement {
     return () => {
       cancelled = true;
     };
-  }, [filesEnabled, session, linkWorkspaceRoot]);
+  }, [filesEnabled, session, linkWorkspaceRoot, isChat]);
   if (boot.phase === "loading") {
     // WEB-28 Q15: the boot brand lives inside StateViews now.
     return <LoadingApp />;
@@ -2526,8 +2750,34 @@ export function App(): React.ReactElement {
             (model): model is StatusModel =>
               model !== null && typeof model === "object" && typeof model.name === "string" && typeof model.model === "string",
           )
-          .map(({ name, model, remote, status }) => ({ name, model, remote, status }))
+          .map(({ name, model, remote, status, vision, entry, served }) => ({
+            name,
+            model,
+            remote,
+            status,
+            ...(entry !== undefined ? { entry } : {}),
+            ...(served !== undefined ? { served } : {}),
+            vision: vision ?? configuredModels.find((configured) => configured.name === name)?.vision === true,
+          }))
       : configuredModels;
+  const storedSession = session !== null && session.id === selectedId ? session : null;
+  const chosenModel = modelPicks[selectedKey] ?? entryKey(storedSession?.model);
+  const chosenSubAgents = subAgentChoices[selectedKey] ?? readSubAgents(storedSession?.sub_agents);
+  const inBox = boxModel(displayModels, chosenModel).model;
+  boxModelRef.current = inBox !== null ? modelKey(inBox) : (chosenModel ?? "");
+  // A new session takes the choices along with its first message.
+  const saveChoice = (patch: SessionPatch): void => {
+    if (selectedId === null || bootstrap.history !== "saved") {
+      return;
+    }
+    client?.patchSession?.(selectedId, patch).catch((error: unknown) => {
+      setBanner({ message: `Your choice counts, but it could not be saved with the session: ${describeError(error)}`, actions: [] });
+    });
+  };
+  const chooseModel = (model: string): void => {
+    setModelPicks((previous) => ({ ...previous, [selectedKey]: model }));
+    saveChoice({ model });
+  };
   const noticeMemory: NoticeMemory = noticeMemoryRef.current.get(selectedKey) ?? new Map();
   noticeMemoryRef.current.set(selectedKey, noticeMemory);
   const visibleNotices = noticesOncePerSession(
@@ -2542,6 +2792,10 @@ export function App(): React.ReactElement {
     "--layout-sidebar-w": `${panelWidths.sidebar}px`,
     "--layout-panel-w": `${panelWidths.panel}px`,
   };
+  // What waits on the hidden side, also while a search narrows the list.
+  const waiting = waitingBySide(nowRows({ projects: safeProjects, views: runningViews }));
+  const hiddenSide: SessionKind = side === "chat" ? "code" : "chat";
+  const hiddenWaiting = waiting[hiddenSide] > 0 ? `${hiddenSide === "chat" ? "Chat" : "Code"}: ${waitingWords(hiddenSide, waiting[hiddenSide])}` : "";
   const visibleProjects = applyProjectPrefs(mergeOptimisticSession(safeProjects, optimisticSession), projectPrefs)
     .map((project) => ({
       ...project,
@@ -2554,31 +2808,42 @@ export function App(): React.ReactElement {
     }))
     .filter((project) => project.sessions.length > 0 || normalizedSearch.length === 0);
 
-  const displayMessages = displayMessagesFor(session, live.optimisticUser);
+  const turnCount = Array.isArray(session?.turns) ? session.turns.length : 0;
+  const pageUndo = selectedId !== null && !turnActive && pageUndos[selectedId]?.turns === turnCount ? pageUndos[selectedId] : undefined;
+  const bringError = selectedId !== null && !turnActive && bringErrors[selectedId]?.turns === turnCount ? bringErrors[selectedId]?.text : undefined;
+  const liveTitles: Record<string, string> = {};
+  for (const [id, state] of Object.entries(liveBySession)) {
+    if (id === DRAFT_SESSION_KEY) {
+      continue;
+    }
+    if (state.turn !== null) {
+      if (id === selectedId && pendingTitle.trim().length > 0) {
+        liveTitles[id] = pendingTitle;
+      } else if (state.optimisticUser !== null) {
+        liveTitles[id] = optimisticSessionTitle(state.optimisticUser);
+      }
+    }
+  }
+  const sandboxText = statusSandbox ?? bootstrap.sandbox ?? "";
+  const flow = readFlow(configKeyValue(configData, "agent.flow"));
+  const askUndo = client?.undoTurn !== undefined && selectedId !== null && !turnActive ? (): void => setUndoOpen(true) : undefined;
+
   const choices = projectChoices(applyProjectPrefs(mergeOptimisticSession(safeProjects, optimisticSession), projectPrefs));
   const draftChoice = draftWorkspace === null ? null : (choices.find((choice) => choice.path === draftWorkspace) ?? null);
-  // A new session with no folder yet (and nothing sent) asks where it works.
-  const choosingProject = selectedId === null && draftWorkspace === null && live.turn === null && live.optimisticUser === null;
   // "@" in the composer completes files of the folder this session works in:
   // the stored session's own folder, or the one chosen for a new session.
-  const mentionWorkspace = newSessionWorkspace(
-    selectedId,
-    draftWorkspace,
-    session !== null && session.id === selectedId ? storedSessionFolder : sessionWorkspace(sidebarProjects, selectedId),
-  );
+  const mentionWorkspace = isChat
+    ? null
+    : newSessionWorkspace(
+        selectedId,
+        draftWorkspace,
+        session !== null && session.id === selectedId ? storedSessionFolder : sessionWorkspace(sidebarProjects, selectedId),
+      );
   const answeredQuestion = live.answered.length > 0 ? live.answered[live.answered.length - 1] ?? null : null;
   const storedEvents = trajectory !== null && Array.isArray(trajectory.events) ? trajectory.events : [];
   const trajectoryForView: TrajectoryResponse = {
     events: visibleTrajectory(storedEvents, [...live.trajectory, ...liveAgentTrajectory(live)], live.turn !== null),
   };
-  // WEB-24 F12: the stored turn summary card data (no invented values).
-  const turnSummary = buildTurnSummary({
-    fileChanges: session !== null && Array.isArray(session.file_changes) ? session.file_changes : [],
-    actions: session !== null && Array.isArray(session.actions) ? session.actions : [],
-    events: storedEvents,
-    stats: live.stats,
-  });
-
   const agentScope = scope.kind === "agent";
   // WEB-33 group 3e: one chat page, scoped to the lead or one agent. The pure
   // selector returns the exact data for the ChatView, Trajectory, Changes,
@@ -2603,12 +2868,11 @@ export function App(): React.ReactElement {
           return;
         }
         setOpenFile({ path, lineStart, lineEnd, project: null });
-        setPanelOpen(true);
       },
     },
     agentTurnId: selectedTurnId,
     sendLead: (text: string, model?: string) => {
-      sendTurnRef.current(text, model ?? lastModelRef.current);
+      sendTurnRef.current(text, model ?? boxModelRef.current);
     },
     ...(client?.sendAgentMessage !== undefined
       ? { sendAgentMessage: (turnId: string, agentId: string, text: string) => client.sendAgentMessage!(turnId, agentId, text) }
@@ -2628,16 +2892,37 @@ export function App(): React.ReactElement {
     copy: (value: string) => {
       void copyText(value);
     },
-    openTrajectory: () => {
-      setTab("trajectory");
-    },
-    openChanges: () => {
-      setTab("changes");
-    },
   });
 
+  const shownFile = !usageOpen && openFile !== null && (session !== null || openFile.project !== null) ? openFile : null;
+  const fileOpen = shownFile !== null;
+  const folderPath = selectedId !== null ? linkWorkspaceRoot : "";
+  const waitingReview = live.question?.kind === "keep_files" ? live.question.review : undefined;
+  const changeCount = agentScope ? 0 : changedFileCount(session, waitingReview, turnActive ? live.liveFileChanges : []);
+  const lead = agentScope ? null : session;
+  const hasTurn = turnCount > 0 || live.turn !== null;
+  const lastFlow = storedFlow(lead?.turns?.at(-1));
+  const againStart = app !== null && app.reason.length > 0 ? app.command : null; // the bar has the button
+  const canStart = client?.startApp !== undefined && !agentScope && !isAlive(app);
+  const lastStart = live.outcome?.start ?? lastFlow?.start;
+  const end =
+    lead === null || turnActive
+      ? null
+      : turnEnd({
+          flow: lastFlow,
+          start: canStart && lastStart?.command !== againStart ? lastStart : undefined,
+          kept: live.kept,
+          decision: live.review?.decision ?? null,
+          pageUndo: pageUndo?.undo ?? null,
+          bringBack: lead.bring_back === true,
+          changes: ofLastTurn(readFileChanges(lead.file_changes), lastTurnSeq(lead)).length,
+          onMachine: (lead.actions ?? []).some((action) => action.place === "host" && action.seq > (lastTurnSeq(lead) ?? Number.POSITIVE_INFINITY)),
+        });
+  const shownTab: ViewTab = isChat && tab === "changes" ? "chat" : tab;
+  const noSessions = safeProjects.every((project) => !Array.isArray(project.sessions) || project.sessions.length === 0);
+
   return (
-    <div className={shellClass(sidebarOpen, panelOpen)} style={shellStyle}>
+    <div className={shellClass(sidebarOpen, fileOpen, sideMoves)} style={shellStyle}>
       <a className="skip-link" href="#main">
         Skip to content
       </a>
@@ -2645,34 +2930,30 @@ export function App(): React.ReactElement {
         <ResizeHandle
           side="sidebar"
           width={panelWidths.sidebar}
-          room={{ windowWidth, other: panelOpen ? panelWidths.panel : 0 }}
+          room={{ windowWidth, other: fileOpen ? panelWidths.panel : 0 }}
           onResize={(width) => resizePanel("sidebar", width)}
           onCommit={(width) => commitPanel("sidebar", width)}
         />
       ) : null}
-      {panelOpen && !isOverlayLayout(windowWidth) ? (
-        <ResizeHandle
-          side="panel"
-          width={panelWidths.panel}
-          room={{ windowWidth, other: sidebarOpen ? panelWidths.sidebar : 0 }}
-          onResize={(width) => resizePanel("panel", width)}
-          onCommit={(width) => commitPanel("panel", width)}
-        />
-      ) : null}
       <Sidebar
-        bootstrap={bootstrap}
         projects={visibleProjects}
+        side={side}
+        waiting={waiting}
+        onSide={changeSide}
         selectedId={selectedId}
+        page={settingsOpen ? "settings" : usageOpen ? "usage" : selectedId === null && !hasTurn ? "home" : null}
         search={search}
         onSearch={setSearch}
         onSelect={selectSession}
         onNewSession={newSession}
+        onOpenHome={newSession}
+        onOpenUsage={openUsage}
+        onOpenSettings={openSettings}
         onClose={() => {
           toggleSidebar(false);
         }}
         onRenameSession={beginRename}
         onDeleteSession={requestDeleteSession}
-        onClearHistory={openClearDialog}
         renameId={renameId}
         renameValue={renameValue}
         onRenameValueChange={setRenameValue}
@@ -2682,15 +2963,6 @@ export function App(): React.ReactElement {
         runningSessions={runningSessions}
         runningViews={runningViews}
         onStopTurn={stopTurnById}
-        onOpenFolder={() => {
-          setPickerOpen(true);
-        }}
-        onOpenSettings={openSettings}
-        runningPanelOpen={panelOpen}
-        onToggleRunningPanel={() => {
-          requestDetailsPanel("toggle");
-        }}
-        attentionTone={attention.tone}
         onRenameProject={renameProject}
         onMoveProject={moveProject}
         collapsedProjects={collapsedProjects}
@@ -2699,6 +2971,7 @@ export function App(): React.ReactElement {
         }}
         searchOpen={sidebarSearchOpen}
         onSearchOpenChange={setSidebarSearchOpen}
+        liveTitles={liveTitles}
       />
       <button
         type="button"
@@ -2709,41 +2982,35 @@ export function App(): React.ReactElement {
         }}
       />
       <main className="main" id="main">
-        <TopBar
-          bootstrap={bootstrap}
-          session={session}
-          tab={tab}
-          turnActive={turnActive}
-          waitingForAnswer={waitingForAnswer}
-          stopping={selectedStopping || live.stopping}
-          connection={selectedStreamState === "reconnecting" ? "reconnecting" : selectedStreamState === "offline" ? "offline" : null}
-          runningViews={runningViews}
-          panelOpen={panelOpen}
-          titleOverride={pendingTitle}
-          menuOpen={menuOpen}
-          onToggleMenu={toggleMenu}
-          onCloseMenu={closeMenu}
-          onOpenSettings={openSettings}
-          onTab={setTab}
-          onToggleSidebar={() => {
-            toggleSidebar(null);
-          }}
-          onNewSession={newSession}
-          onStop={stopTurn}
-          onTogglePanel={() => {
-            requestDetailsPanel("toggle");
-          }}
-          agentGroups={agentGroups}
-          agentTasks={agentTaskBoard}
-          viewedAgentId={viewedAgentId}
-          {...(openAgent !== undefined ? { onOpenAgent: openAgent } : {})}
-          onOpenLead={() => {
-            setScope({ kind: "lead" });
-            setTab("chat");
-          }}
-          {...(stopAgent !== undefined ? { onStopAgent: stopAgent } : {})}
-          {...(renameAgent !== undefined ? { onRenameAgent: renameAgent } : {})}
-        />
+        {usageOpen ? null : (
+          <TopBar
+            session={session}
+            titleOverride={optimisticSession?.title ?? ""}
+            folder={folderPath.length > 0 ? basename(folderPath) : ""}
+            folderPath={folderPath}
+            branch={selectedId === null ? undefined : session?.branch}
+            tab={shownTab}
+            chat={isChat}
+            waiting={hiddenWaiting}
+            onTab={(next) => {
+              if (isOverlayLayout(windowWidth)) {
+                // On a narrow window the file covers the page of the tab.
+                closeFile();
+              }
+              setFocusPath(null);
+              setTab(next);
+            }}
+            changeCount={changeCount}
+            sidebarOpen={sidebarOpen}
+            onOpenSidebar={openSidebar}
+            connection={selectedStreamState === "reconnecting" ? "reconnecting" : selectedStreamState === "offline" ? "offline" : null}
+            agentName={scopeData.title}
+            onBackToLead={() => {
+              setScope({ kind: "lead" });
+              setTab("chat");
+            }}
+          />
+        )}
         {boot.phase === "ready" && typeof boot.bootstrap.store_warning === "string" && boot.bootstrap.store_warning.trim().length > 0 ? (
           <div className="banner banner--error" role="status" aria-label="Memory store disabled">
             <span className="banner__text">{boot.bootstrap.store_warning.trim()}</span>
@@ -2777,12 +3044,21 @@ export function App(): React.ReactElement {
             </span>
           </div>
         ) : null}
-        <div className="main__body">
+        <div className={cx("main__body", fileOpen && "main__body--side")}>
+          <div className="main__page">
           <ErrorBoundary
-            key={tab}
-            label={tab === "chat" ? "The conversation view" : tab === "trajectory" ? "The trajectory view" : "The changes view"}
+            key={usageOpen ? "usage" : shownTab}
+            label={usageOpen ? "Consumption" : shownTab === "chat" ? "The conversation view" : shownTab === "trajectory" ? "The trajectory view" : "The changes view"}
           >
-            {tab === "chat" ? (
+            {usageOpen ? (
+              <UsagePage
+                load={loadUsage}
+                sidebarOpen={sidebarOpen}
+                onOpenSidebar={openSidebar}
+                onOpenSession={selectSession}
+                onClose={closeUsage}
+              />
+            ) : shownTab === "chat" ? (
               sessionError !== null ? (
                 <div className="error-state" role="alert">
                   <h2>Could not load the session</h2>
@@ -2797,28 +3073,28 @@ export function App(): React.ReactElement {
                     Retry
                   </button>
                 </div>
-              ) : choosingProject ? (
-                <ProjectChooser
-                  choices={choices}
-                  onPick={pickDraftProject}
-                  onBrowse={() => {
-                    setPickerOpen(true);
-                  }}
-                />
               ) : (
                 <ChatView
                   agents={agentScope ? [] : agents}
                   onOpenAgent={openAgent}
                   turnViews={scopeData.chat.turnViews ?? undefined}
                   {...(agentScope ? { composerDisabled: scopeData.chat.composerDisabled } : {})}
-                  {...(selectedId === null && draftWorkspace !== null
+                  {...(stopAgent !== undefined ? { onStopAgent: stopAgent } : {})}
+                  {...(renameAgent !== undefined ? { onRenameAgent: renameAgent } : {})}
+                  {...(selectedId === null
                     ? {
-                        draftWorkspace: { name: draftChoice?.name ?? basename(draftWorkspace), path: draftWorkspace },
-                        onChangeDraftWorkspace: () => {
-                          setDraftWorkspace(null);
+                        folder: {
+                          current: draftWorkspace === null ? null : { name: draftChoice?.name ?? basename(draftWorkspace), path: draftWorkspace },
+                          recent: choices,
+                          onPick: pickDraftProject,
+                          onBrowse: () => {
+                            setPickerOpen(true);
+                          },
                         },
                       }
                     : {})}
+                  chat={isChat}
+                  starters={noSessions}
                   mentionWorkspace={mentionWorkspace}
                   listMentions={listMentions}
                   {...(mentionWorkspace !== null
@@ -2829,21 +3105,46 @@ export function App(): React.ReactElement {
                       }
                     : {})}
                   bootstrap={bootstrap}
-                  models={displayModels}
+                  models={agentScope && scopeData.agent !== null && scopeData.agent.model.length > 0 ? agentModels(displayModels, scopeData.agent.model) : displayModels}
                   session={session}
                   loading={sessionLoading}
-                  messages={displayMessages}
                   activity={agentScope ? [] : live.activity}
                   plan={agentScope ? null : live.plan}
                   question={agentScope ? null : live.question}
                   streamText={agentScope ? "" : live.streamText}
                   busyLabel={agentScope ? null : live.busyLabel}
                   stats={agentScope ? scopeData.chat.live.stats : live.stats}
-                  liveCounts={agentScope ? null : liveTurnCounts(live)}
                   notices={agentScope ? [] : visibleNotices}
                   turnActive={agentScope ? scopeData.agent?.status === "running" : turnActive}
                   history={bootstrap.history}
-                  sandbox={statusSandbox ?? bootstrap.sandbox ?? ""}
+                  sandbox={sandboxText}
+                  flow={flow}
+                  flowSaving={savingKey === "agent.flow"}
+                  onFlowChange={changeFlow}
+                  subAgents={chosenSubAgents ?? readSubAgents(configKeyValue(configData, "agents.mode"))}
+                  onSubAgentsChange={(mode) => {
+                    setSubAgentChoices((previous) => ({ ...previous, [selectedKey]: mode }));
+                    saveChoice({ sub_agents: mode });
+                  }}
+                  pageUndo={agentScope ? null : (pageUndo?.undo ?? null)}
+                  {...(pageUndo !== undefined && !agentScope ? { undoNote: pageUndo.note } : {})}
+                  {...(askUndo !== undefined && !agentScope ? { onUndo: askUndo } : {})}
+                  {...(canStart ? { onStart: () => startApp() } : {})}
+                  {...(app !== null && !agentScope
+                    ? {
+                        appBar: (
+                          <AppBar
+                            key={app.id}
+                            app={app}
+                            onOutput={() => setOutputOf({ id: app.id, command: app.command })}
+                            {...(canStart && !turnActive ? { onAgain: () => startApp(app.id) } : {})}
+                            onStop={() => stopApp(app.id).catch((error: unknown) => setBanner({ message: `Could not stop the app: ${describeError(error)}`, actions: [] }))}
+                          />
+                        ),
+                      }
+                    : {})}
+                  {...(client?.bringBack !== undefined && !agentScope ? { onBringBack: bringBack } : {})}
+                  {...(bringError !== undefined && !agentScope ? { bringError } : {})}
                   answering={agentScope ? false : answering}
                   stopping={agentScope ? false : selectedStopping || live.stopping}
                   regenerateUnavailable={agentScope ? true : regenerateUnavailable}
@@ -2853,28 +3154,22 @@ export function App(): React.ReactElement {
                   effort={effort}
                   onEffortChange={setEffort}
                   onApprovalChange={changeApproval}
-                  onSend={(text, model) => {
+                  chosenModel={agentScope ? null : chosenModel}
+                  onChooseModel={chooseModel}
+                  onSend={(text, model, pictures) => {
                     if (agentScope) {
                       scopeData.composer.send(text);
                       return;
                     }
-                    sendTurnRef.current(text, model);
+                    sendTurnRef.current(text, model, pictures);
                   }}
                   now={clock}
-                  {...(composerDraft !== undefined ? { draft: composerDraft } : {})}
+                  {...(composerDraft !== undefined && composerDraft.session === selectedKey ? { draft: composerDraft } : {})}
                   {...(agentScope
                     ? {}
                     : {
-                        onRetry: (text: string) => {
-                          // A failed turn whose user message is already stored is
-                          // replayed through regenerate: no second user message.
-                          const stored = session !== null && session.id === selectedIdRef.current ? session.messages : null;
-                          if (client?.regenerate !== undefined && retryRoute(stored, text) === "regenerate") {
-                            regenerate();
-                            return;
-                          }
-                          sendTurnRef.current(text, lastModelRef.current);
-                        },
+                        onRetry: retryTurn,
+                        ...(client?.updateModel !== undefined ? { onUseModel: useOfferedModel } : {}),
                       })}
                   onStop={stopTurn}
                   onAnswer={agentScope ? () => undefined : answerQuestion}
@@ -2890,10 +3185,10 @@ export function App(): React.ReactElement {
                       return;
                     }
                     setOpenFile({ path, lineStart, lineEnd, project: null });
-                    setPanelOpen(true);
                   }}
-                  onOpenTrajectory={() => {
-                    setTab("trajectory");
+                  onOpenChange={(path: string) => {
+                    setFocusPath((previous) => ({ path, nonce: (previous?.nonce ?? 0) + 1 }));
+                    setTab("changes");
                   }}
                   commands={commands}
                   commandRuns={commandRuns}
@@ -2902,20 +3197,13 @@ export function App(): React.ReactElement {
                   onTerminalCommand={handleTerminalCommand}
                   onUnknownCommand={handleUnknownCommand}
                   live={agentScope ? scopeData.chat.live : live}
-                  turnSummary={agentScope ? null : turnSummary}
                   planApproved={agentScope ? false : planApprovedFromLive(live) === true}
-                  onOpenChanges={() => {
-                    setTab("changes");
-                  }}
-                  onFocusRunning={() => {
-                    setPanelOpen(true);
-                  }}
                   hasOlder={agentScope ? false : canLoadOlder(session)}
                   loadingOlder={agentScope ? false : olderLoading}
                   {...(agentScope ? {} : { onLoadOlder: loadOlderMessages })}
                 />
               )
-            ) : tab === "trajectory" ? (
+            ) : shownTab === "trajectory" ? (
               <TrajectoryView
                 trajectory={scopeData.trajectory.trajectory}
                 session={session}
@@ -2939,12 +3227,54 @@ export function App(): React.ReactElement {
                 loading={sessionLoading}
                 error={sessionError}
                 onRefresh={refreshSession}
-                onBackToChat={() => {
-                  setTab("chat");
-                }}
+                end={end}
+                focusPath={focusPath}
+                {...(agentScope
+                  ? {}
+                  : {
+                      question: live.question,
+                      answering,
+                      onAnswer: answerQuestion,
+                      reviewed: live.review,
+                      kept: live.kept,
+                      turnActive,
+                      onSend: (text: string) => {
+                        sendTurnRef.current(text, boxModelRef.current);
+                      },
+                      ...(askUndo !== undefined ? { onUndo: askUndo } : {}),
+                      ...(pageUndo !== undefined ? { undoNote: pageUndo.note } : {}),
+                      ...(canStart ? { onStart: startApp } : {}),
+                      ...(client?.bringBack !== undefined ? { onBringBack: bringBack } : {}),
+                      ...(bringError !== undefined ? { bringError } : {}),
+                      onCommit: () => {
+                        setTab("chat");
+                        sendTurnRef.current("commit these changes", boxModelRef.current);
+                      },
+                    })}
               />
             )}
           </ErrorBoundary>
+          </div>
+          {fileOpen && !isOverlayLayout(windowWidth) ? (
+            <ResizeHandle
+              side="panel"
+              width={panelWidths.panel}
+              room={{ windowWidth, other: sidebarOpen ? panelWidths.sidebar : 0 }}
+              onResize={(width) => resizePanel("panel", width)}
+              onCommit={(width) => commitPanel("panel", width)}
+            />
+          ) : null}
+          {shownFile !== null ? (
+            <RightPanel
+              sessionId={session?.id ?? ""}
+              path={shownFile.path}
+              lineStart={shownFile.lineStart ?? undefined}
+              lineEnd={shownFile.lineEnd ?? undefined}
+              filesCapability={bootstrap.capabilities.files}
+              {...(openFileFetch !== undefined ? { fetchFile: openFileFetch } : {})}
+              onClose={closeFile}
+            />
+          ) : null}
         </div>
       </main>
       {settingsOpen ? (
@@ -2978,6 +3308,7 @@ export function App(): React.ReactElement {
           onDeleteModel={deleteModelHandler}
           onSaveModel={saveModelHandler}
           onAddModel={addModelHandler}
+          onClearHistory={openClearDialog}
         />
       ) : null}
       {pickerOpen ? (
@@ -3006,47 +3337,39 @@ export function App(): React.ReactElement {
           onOpen={chooseWorkspace}
         />
       ) : null}
-      <RightPanel
-        open={panelOpen}
-        file={
-          openFile !== null && (session !== null || openFile.project !== null)
-            ? {
-                sessionId: session?.id ?? "",
-                ...(openFileFetch !== undefined ? { fetchFile: openFileFetch } : {}),
-                path: openFile.path,
-                lineStart: openFile.lineStart ?? undefined,
-                lineEnd: openFile.lineEnd ?? undefined,
-                filesCapability: bootstrap.capabilities.files,
-                onBack: () => {
-                  setOpenFile(null);
-                },
-                onOpenChanges:
-                  session !== null &&
-                  session.file_changes.some(
-                    (change) => change.path === openFile.path || change.path.endsWith("/" + openFile.path),
-                  )
-                    ? () => {
-                        setOpenFile(null);
-                        setTab("changes");
-                      }
-                    : undefined,
-              }
-            : null
-        }
-        plan={live.plan}
-        live={live}
-        views={runningViews}
-        onFocus={focusSession}
-        onStop={stopTurnById}
-        agents={agents.map((agent) => agentRowView(agent, clock, turnActive))}
-        onStopAgent={stopAgent}
-        onRenameAgent={renameAgent}
-        onOpenAgent={openAgent}
-        onClose={() => {
-          setOpenFile(null);
-          setPanelOpen(false);
-        }}
-      />
+      {outputOf !== null ? (
+        <AppOutputDialog
+          command={outputOf.command}
+          alive={app?.id === outputOf.id && isAlive(app)}
+          load={() => client?.appOutput?.(outputOf.id) ?? Promise.resolve(null)}
+          onClose={() => setOutputOf(null)}
+        />
+      ) : null}
+      {undoOpen && selectedId !== null ? (
+        <UndoDialog
+          projectName={folderPath.length > 0 ? basename(folderPath) : ""}
+          onUndo={(restoreChanged) => {
+            const undo = client?.undoTurn;
+            return undo === undefined
+              ? Promise.reject(new Error("This server cannot undo from the page."))
+              : undo
+                  .call(client, selectedId, restoreChanged !== undefined ? { restore_changed: restoreChanged } : {})
+                  // Also after an error: a part of the files can be back.
+                  .finally(refreshSession);
+          }}
+          onClose={() => {
+            setUndoOpen(false);
+          }}
+          onDone={(answer) => {
+            if (answer.undone) {
+              setPageUndos((previous) => ({
+                ...previous,
+                [selectedId]: { turns: turnCount, undo: { skipped: answer.skipped.length }, note: sentence(answer.notCovered) },
+              }));
+            }
+          }}
+        />
+      ) : null}
       {regenFilesChanged !== null ? (
         <RegenerateDialog
           filesChanged={regenFilesChanged}

@@ -25,10 +25,10 @@ import { Sidebar } from "../../src/components/Sidebar";
 import { TrajectoryView } from "../../src/components/TrajectoryView";
 import { readCommandResult } from "../../src/commands";
 import { readClearMetadata } from "../../src/history";
-import { createLiveState, reduceLive, replayFrames, turnOutcomeLabel } from "../../src/live";
+import { createLiveState, reduceLive, replayFrames } from "../../src/live";
 import type { LiveState } from "../../src/live";
 import { createDeduper } from "../../src/stream";
-import type { Bootstrap, ProjectGroup, SessionDetail, TrajectoryResponse, TurnOutcome } from "../../src/types";
+import type { Bootstrap, ProjectGroup, SessionDetail, TrajectoryResponse } from "../../src/types";
 
 const NOW = 1_700_000_000_000;
 // The Vite bundle runs from a temporary directory, so the runner passes the
@@ -196,21 +196,16 @@ test("every fixture renders its final state with the recorded outcome and reason
       html = renderChat(state);
     }, `${fixture.scenario}: ChatView threw on the final state`);
     const final = fixture.expect.final;
-    const badge = final.exit_code === 6 ? `refused · exit ${final.exit_code}` : `exit ${final.exit_code}`;
-    assert.ok(includesText(html, badge), `${fixture.scenario}: the exit badge ${JSON.stringify(badge)} is missing`);
+    // How it ended stands in the turn: the reason of a failure, once.
     const reason = final.reason ?? "";
-    if (reason.length > 0) {
-      assert.ok(html.includes("stats-footer__reason"), `${fixture.scenario}: no reason element for a failed/aborted turn`);
+    if (final.status === "failed" && reason.length > 0) {
       assert.ok(includesText(html, reason), `${fixture.scenario}: the reason ${JSON.stringify(reason)} is missing`);
     }
-    if (state.outcome !== null) {
-      assert.ok(
-        includesText(html, turnOutcomeLabel(state.outcome as TurnOutcome)),
-        `${fixture.scenario}: the outcome label is missing`,
-      );
-    }
+    assert.doesNotMatch(html, /exit \d+ ·|stats-footer/, `${fixture.scenario}: the old footer is back`);
   }
 });
+
+const STOP = 'aria-label="Stop';
 
 test("the Stop control renders for every live frame and never after the outcome", () => {
   for (const fixture of loadFixtures()) {
@@ -223,13 +218,13 @@ test("the Stop control renders for every live frame and never after the outcome"
         continue;
       }
       const html = renderChat(state);
-      assert.ok(html.includes("Stop"), `${fixture.scenario}: no Stop control while frame ${frame.id} (${frame.type}) is live`);
+      assert.ok(html.includes(STOP), `${fixture.scenario}: no Stop control while frame ${frame.id} (${frame.type}) is live`);
       checked += 1;
     }
     assert.ok(checked > 0, `${fixture.scenario}: no live frame rendered`);
     const final = replayFrames(frames, { now: NOW });
     const finalHtml = renderChat(final);
-    assert.ok(!finalHtml.includes("Stop"), `${fixture.scenario}: the Stop control survives the outcome`);
+    assert.ok(!finalHtml.includes(STOP), `${fixture.scenario}: the Stop control survives the outcome`);
   }
 });
 
@@ -243,20 +238,30 @@ test("every expected card renders from its recorded state", () => {
         assert.ok(index >= 0, `${fixture.scenario}: no plan state was replayed`);
         const plan = states[index]?.plan;
         const html = renderChat(states[index] as LiveState);
-        assert.ok(includesText(html, plan?.summary ?? ""), `${fixture.scenario}: the plan card is missing its summary`);
+        // The heading says "Plan", so the "plan: " in front of the summary is left out.
+        assert.ok(html.includes('<section class="plan"'), `${fixture.scenario}: no plan in the chat`);
+        const facts = [(plan?.summary ?? "").replace(/^plan:\s*/i, ""), ...(plan?.steps ?? []), ...(plan?.files ?? []), ...(plan?.commands ?? []), ...(plan?.mcp_tools ?? [])];
+        for (const fact of facts) {
+          assert.ok(includesText(html, fact), `${fixture.scenario}: the plan is missing ${fact}`);
+        }
       } else if (card.startsWith("question:")) {
         const kind = card.slice("question:".length);
         const index = states.findIndex((state) => state.question !== null && state.question.kind === kind);
         assert.ok(index >= 0, `${fixture.scenario}: no ${kind} question state was replayed`);
         const question = states[index]?.question;
         const html = renderChat(states[index] as LiveState);
+        // The plan stands above its question, so the card asks with its own words.
+        const asksPlan = kind === "plan_approval";
         assert.ok(
-          includesText(html, (question?.title ?? "").trim()),
+          includesText(html, asksPlan ? "Run this plan?" : (question?.title ?? "").trim()),
           `${fixture.scenario}: the ${kind} card is missing its title`,
         );
-        for (const choice of question?.choices ?? []) {
-          assert.ok(includesText(html, choice.label), `${fixture.scenario}: the ${kind} card misses choice ${choice.label}`);
-        }
+        const words: Partial<Record<string, string>> = asksPlan ? { approve: "Run plan", approve_all: "Run it and ask less", reject: "Reject", quit: "Stop" } : {};
+        const shown = /<div class="question-actions">([\s\S]*?)<\/div>/.exec(html)?.[1] ?? "";
+        const labels = [...shown.matchAll(/<button[^>]*>([^<]*)</g)].map((match) => match[1] ?? "");
+        const offered = (question?.choices ?? []).map((choice) => words[choice.decision] ?? escapeHtml(choice.label));
+        assert.ok(offered.length > 0, `${fixture.scenario}: the ${kind} question offers nothing`);
+        assert.deepEqual([...labels].sort(), [...offered].sort(), `${fixture.scenario}: the ${kind} card has other choices`);
       } else if (card.startsWith("tool:")) {
         const name = card.slice("tool:".length);
         const index = states.findIndex((state) => state.activity.some((item) => item.tool === name));
@@ -383,7 +388,8 @@ test("the recorded rename list renders the renamed session in the sidebar", () =
   assert.doesNotThrow(() => {
     html = renderToString(
       React.createElement(Sidebar, {
-        bootstrap: BOOTSTRAP,
+        side: "code",
+        onSide: () => undefined,
         projects,
         selectedId: null,
         search: "",
@@ -391,6 +397,10 @@ test("the recorded rename list renders the renamed session in the sidebar", () =
         onSelect: () => undefined,
         onNewSession: () => undefined,
         onClose: () => undefined,
+        onOpenHome: () => undefined,
+        onOpenUsage: () => undefined,
+        onOpenSettings: () => undefined,
+        page: null,
       }),
     );
   });
@@ -404,7 +414,8 @@ test("the recorded delete leaves no deleted session in the sidebar", () => {
   const projects = (record(last?.body)["projects"] ?? []) as ProjectGroup[];
   const html = renderToString(
     React.createElement(Sidebar, {
-      bootstrap: BOOTSTRAP,
+      side: "code",
+      onSide: () => undefined,
       projects,
       selectedId: null,
       search: "",
@@ -412,6 +423,10 @@ test("the recorded delete leaves no deleted session in the sidebar", () => {
       onSelect: () => undefined,
       onNewSession: () => undefined,
       onClose: () => undefined,
+      onOpenHome: () => undefined,
+      onOpenUsage: () => undefined,
+      onOpenSettings: () => undefined,
+      page: null,
     }),
   );
   assert.equal(html.includes("Delete this session"), false);
@@ -455,7 +470,7 @@ test("the recorded capped diff renders through the real Changes view", () => {
   let html = "";
   assert.doesNotThrow(() => {
     html = renderToString(
-      React.createElement(ChangesView, { session, onRefresh: () => undefined, onBackToChat: () => undefined }),
+      React.createElement(ChangesView, { session, onRefresh: () => undefined }),
     );
   });
   assert.match(html, /file-2\.txt/);

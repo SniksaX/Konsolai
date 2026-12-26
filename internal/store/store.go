@@ -1,9 +1,11 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -17,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/pictures"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/trace"
 )
@@ -81,8 +84,15 @@ func approvalModeOrDefault(mode string) string {
 	return mode
 }
 
+// The kinds of a session. A chat has no folder and no project.
+const (
+	KindCode = "code"
+	KindChat = "chat"
+)
+
 type Session struct {
 	ID             string
+	Kind           string
 	Profile        string
 	ProjectID      *int64
 	CWD            string
@@ -111,6 +121,8 @@ type Session struct {
 }
 
 type NewSession struct {
+	// Kind is KindCode when empty.
+	Kind      string
 	Profile   string
 	ProjectID *int64
 	CWD       string
@@ -132,6 +144,8 @@ type Message struct {
 	ToolCallID    string
 	TokenEstimate int
 	CWD           string
+	// Attachments describes the pictures of a user message.
+	Attachments []pictures.Info
 	// CreatedAt is the stored row time. It is set by the load functions and
 	// ignored by AppendMessage (the column defaults to now()).
 	CreatedAt time.Time
@@ -153,6 +167,8 @@ type ActionIn struct {
 	Output       string
 	FullOutput   string
 	ExitCode     *int
+	// Place is where a shell command ran: sealed, network or host, or "".
+	Place string
 }
 
 type FileChangeIn struct {
@@ -304,7 +320,7 @@ var RequiredColumns = map[string][]string{
 	"agent_runs":  {"turn_id", "parent_action_id", "transcript", "name", "effort"},
 	"agent_tasks": {"turn_id", "task_key", "title", "brief", "targets", "depends_on", "agent_run_id", "updated_at"},
 	"llm_calls":   {"started_at", "duration_ms", "rate_limits", "cached_tokens", "agent"},
-	"sessions":    {"owner_host", "owner_pid", "owner_start", "approval_mode", "last_reason"},
+	"sessions":    {"owner_host", "owner_pid", "owner_start", "approval_mode", "last_reason", "kind"},
 	"messages":    {"cwd"},
 	"turn_stats":  {"reasoning_tokens"},
 }
@@ -341,6 +357,8 @@ func schemaFix(table, column string) string {
 		return "0011_session_owner.sql"
 	case table == "sessions" && column == "approval_mode":
 		return "0013_session_approval_mode.sql"
+	case table == "sessions" && column == "kind":
+		return "0024_session_kind.sql"
 	case table == "messages" && column == "cwd":
 		return "0003_message_cwd.sql"
 	case table == "turn_stats" && column == "reasoning_tokens":
@@ -514,10 +532,11 @@ func (s *Store) CreateSession(ctx context.Context, ns NewSession) (string, error
 	defer cancel()
 	var id string
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO sessions (profile, project_id, cwd, mode, model, title, status, approval_mode)
-		VALUES ($1, $2, $3, $4, $5, $6, 'active', $7)
+		INSERT INTO sessions (profile, project_id, cwd, mode, model, title, status, approval_mode, kind)
+		VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8)
 		RETURNING id::text`,
-		ns.Profile, ns.ProjectID, ns.CWD, ns.Mode, ns.Model, redact.String(ns.Title), approvalModeOrDefault(ns.ApprovalMode)).Scan(&id)
+		ns.Profile, ns.ProjectID, ns.CWD, ns.Mode, ns.Model, redact.String(ns.Title), approvalModeOrDefault(ns.ApprovalMode),
+		cmp.Or(ns.Kind, KindCode)).Scan(&id)
 	if err != nil {
 		storeWriteError("sessions", "create", err)
 		return "", fmt.Errorf("store: create session: %w", err)
@@ -615,10 +634,17 @@ func (s *Store) AppendMessage(ctx context.Context, sessionID string, seq int, m 
 	if m.ToolCallID != "" {
 		toolCallID = &m.ToolCallID
 	}
+	var attachments []byte
+	if len(m.Attachments) > 0 {
+		var err error
+		if attachments, err = json.Marshal(m.Attachments); err != nil {
+			return fmt.Errorf("store: append message: attachments: %w", err)
+		}
+	}
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO messages (session_id, seq, role, content, tool_calls, tool_call_id, token_estimate, cwd)
-		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8)`,
-		sessionID, seq, m.Role, m.Content, nullableJSON(m.ToolCalls), toolCallID, m.TokenEstimate, m.CWD)
+		INSERT INTO messages (session_id, seq, role, content, tool_calls, tool_call_id, token_estimate, cwd, attachments)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		sessionID, seq, m.Role, m.Content, nullableJSON(m.ToolCalls), toolCallID, m.TokenEstimate, m.CWD, attachments)
 	if err != nil {
 		storeWriteError("messages", "append", err)
 		return fmt.Errorf("store: append message: %w", err)
@@ -633,11 +659,14 @@ func (s *Store) SessionByID(ctx context.Context, id string) (Session, error) {
 	err := s.pool.QueryRow(ctx, `
 		SELECT id::text, profile, project_id, cwd, mode, model, title, status,
 		       started_at, last_activity_at, ended_at, compacted_upto, COALESCE(compact_summary, ''),
-		       COALESCE(approval_mode, 'ask'), owner_host, owner_pid, owner_start, COALESCE(last_reason, '')
+		       COALESCE(approval_mode, 'ask'), owner_host, owner_pid, owner_start, COALESCE(last_reason, ''), kind
 		FROM sessions WHERE id = $1::uuid`, id).Scan(
 		&sess.ID, &sess.Profile, &sess.ProjectID, &sess.CWD, &sess.Mode, &sess.Model, &sess.Title, &sess.Status,
 		&sess.StartedAt, &sess.LastActivity, &sess.EndedAt, &sess.CompactedUpto, &sess.CompactSummary,
-		&sess.ApprovalMode, &sess.OwnerHost, &sess.OwnerPID, &sess.OwnerStart, &sess.LastReason)
+		&sess.ApprovalMode, &sess.OwnerHost, &sess.OwnerPID, &sess.OwnerStart, &sess.LastReason, &sess.Kind)
+	if errors.Is(err, pgx.ErrNoRows) || isInvalidUUID(err) {
+		return Session{}, fmt.Errorf("store: session by id: %w: %w", ErrSessionNotFound, err)
+	}
 	if err != nil {
 		return Session{}, fmt.Errorf("store: session by id: %w", err)
 	}
@@ -674,7 +703,7 @@ func (s *Store) LoadMessages(ctx context.Context, sessionID string) ([]Message, 
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	rows, err := s.pool.Query(ctx, `
-		SELECT seq, role, content, tool_calls, COALESCE(tool_call_id, ''), token_estimate, COALESCE(cwd, ''), created_at
+		SELECT seq, role, content, tool_calls, COALESCE(tool_call_id, ''), token_estimate, COALESCE(cwd, ''), created_at, attachments
 		FROM messages WHERE session_id = $1::uuid ORDER BY seq`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("store: load messages: %w", err)
@@ -683,7 +712,7 @@ func (s *Store) LoadMessages(ctx context.Context, sessionID string) ([]Message, 
 	var out []Message
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.Seq, &m.Role, &m.Content, &m.ToolCalls, &m.ToolCallID, &m.TokenEstimate, &m.CWD, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.Seq, &m.Role, &m.Content, &m.ToolCalls, &m.ToolCallID, &m.TokenEstimate, &m.CWD, &m.CreatedAt, &m.Attachments); err != nil {
 			return nil, fmt.Errorf("store: scan message: %w", err)
 		}
 		out = append(out, m)
@@ -706,7 +735,7 @@ func (s *Store) LoadMessagesPage(ctx context.Context, sessionID string, limit, b
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	rows, err := s.pool.Query(ctx, `
-		SELECT seq, role, content, tool_calls, COALESCE(tool_call_id, ''), token_estimate, COALESCE(cwd, ''), created_at
+		SELECT seq, role, content, tool_calls, COALESCE(tool_call_id, ''), token_estimate, COALESCE(cwd, ''), created_at, attachments
 		FROM messages
 		WHERE session_id = $1::uuid AND ($3 = 0 OR seq < $3)
 		ORDER BY seq DESC
@@ -718,7 +747,7 @@ func (s *Store) LoadMessagesPage(ctx context.Context, sessionID string, limit, b
 	var desc []Message
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.Seq, &m.Role, &m.Content, &m.ToolCalls, &m.ToolCallID, &m.TokenEstimate, &m.CWD, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.Seq, &m.Role, &m.Content, &m.ToolCalls, &m.ToolCallID, &m.TokenEstimate, &m.CWD, &m.CreatedAt, &m.Attachments); err != nil {
 			return nil, false, fmt.Errorf("store: scan message: %w", err)
 		}
 		desc = append(desc, m)
@@ -738,7 +767,8 @@ func (s *Store) LoadMessagesPage(ctx context.Context, sessionID string, limit, b
 }
 
 // ListActionsPage loads the newest bounded page of a session's actions,
-// oldest→newest inside the page.
+// oldest→newest inside the page. The rows of questions and of the user's
+// choice are not among them, so they take no place on the page.
 func (s *Store) ListActionsPage(ctx context.Context, sessionID string, limit int) ([]ActionRow, bool, error) {
 	if limit < 1 {
 		return nil, false, fmt.Errorf("store: list actions page: limit must be positive")
@@ -748,7 +778,7 @@ func (s *Store) ListActionsPage(ctx context.Context, sessionID string, limit int
 	rows, err := s.pool.Query(ctx, `
 		SELECT seq, tool, args, kind, COALESCE(decision, 'auto'), COALESCE(reject_reason, ''), is_error,
 		       output, meta, duration_ms, started_at, COALESCE(tool_call_id, ''), exit_code
-		FROM actions WHERE session_id = $1::uuid
+		FROM actions WHERE session_id = $1::uuid AND tool NOT IN ('`+QuestionTool+`', '`+ChoiceTool+`')
 		ORDER BY seq DESC
 		LIMIT $2 + 1`, sessionID, limit)
 	if err != nil {
@@ -765,6 +795,7 @@ func (s *Store) ListActionsPage(ctx context.Context, sessionID string, limit int
 			&a.Output, &meta, &a.DurationMS, &started, &a.ToolCallID, &columnExit); err != nil {
 			return nil, false, fmt.Errorf("store: scan action: %w", err)
 		}
+		meta, a.Place = splitActionPlace(meta)
 		a.Meta, a.StartedAt = splitLegacyActionStarted(meta)
 		a.Meta, a.ExitCode = splitLegacyActionExitCode(a.Meta)
 		if columnExit != nil {
@@ -848,7 +879,7 @@ func (s *Store) RecordAction(ctx context.Context, a ActionIn) error {
 	_, err = s.pool.Exec(ctx, `
 		INSERT INTO actions (session_id, seq, tool, args, kind, decision, reject_reason, is_error, meta, duration_ms, output, full_output, started_at, tool_call_id, exit_code)
 		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
-		a.SessionID, row.Seq, row.Tool, row.Args, row.Kind, row.Decision, reason, row.IsError, row.Meta, row.DurationMS, row.Output, full, row.StartedAt, toolCallID, row.ExitCode)
+		a.SessionID, row.Seq, row.Tool, row.Args, row.Kind, row.Decision, reason, row.IsError, joinActionPlace(row.Meta, row.Place), row.DurationMS, row.Output, full, row.StartedAt, toolCallID, row.ExitCode)
 	if err != nil {
 		storeWriteError("actions", "insert", err)
 		return fmt.Errorf("store: record action: %w", err)
@@ -935,7 +966,7 @@ func (s *Store) ListSessions(ctx context.Context, profile string, limit int) ([]
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT id::text, profile, project_id, cwd, mode, model, title, status,
-		       started_at, last_activity_at, ended_at, COALESCE(approval_mode, 'ask'), COALESCE(last_reason, '')
+		       started_at, last_activity_at, ended_at, COALESCE(approval_mode, 'ask'), COALESCE(last_reason, ''), kind
 		FROM sessions WHERE profile = $1
 		ORDER BY last_activity_at DESC
 		LIMIT $2`, profile, limit)
@@ -947,7 +978,7 @@ func (s *Store) ListSessions(ctx context.Context, profile string, limit int) ([]
 	for rows.Next() {
 		var sess Session
 		if err := rows.Scan(&sess.ID, &sess.Profile, &sess.ProjectID, &sess.CWD, &sess.Mode, &sess.Model, &sess.Title, &sess.Status,
-			&sess.StartedAt, &sess.LastActivity, &sess.EndedAt, &sess.ApprovalMode, &sess.LastReason); err != nil {
+			&sess.StartedAt, &sess.LastActivity, &sess.EndedAt, &sess.ApprovalMode, &sess.LastReason, &sess.Kind); err != nil {
 			return nil, fmt.Errorf("store: scan session: %w", err)
 		}
 		out = append(out, sess)
@@ -1111,15 +1142,22 @@ func (s *Store) PruneIfDue(ctx context.Context, retentionDays int) error {
 	if retentionDays < 1 {
 		retentionDays = 90
 	}
+	var pruned []string
 	if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `
-			DELETE FROM sessions WHERE last_activity_at < now() - make_interval(days => $1)`, retentionDays); err != nil {
+		rows, err := tx.Query(ctx, `
+			DELETE FROM sessions WHERE last_activity_at < now() - make_interval(days => $1)
+			RETURNING id::text`, retentionDays)
+		if err == nil {
+			pruned, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		}
+		if err != nil {
 			return fmt.Errorf("store: prune sessions: %w", err)
 		}
 		return pruneChunks(ctx, tx, retentionDays)
 	}); err != nil {
 		return err
 	}
+	deletePictures(pruned...)
 	if _, err := s.pool.Exec(ctx, `DELETE FROM web_cache WHERE expires_at < now()`); err != nil {
 		return fmt.Errorf("store: prune web cache: %w", err)
 	}
@@ -1146,7 +1184,7 @@ func Here(projectID *int64, cwd string, sess Session) bool {
 	if projectID != nil {
 		return sess.ProjectID != nil && *sess.ProjectID == *projectID
 	}
-	return sess.CWD == cwd
+	return sess.CWD == cwd && sess.Kind != KindChat
 }
 
 // NumberedSessions is the list for /history, /resume, /show, /diff and the
@@ -1154,6 +1192,17 @@ func Here(projectID *int64, cwd string, sess Session) bool {
 // is no project) come first, then every other open session, newest first
 // inside each group. hereOnly keeps the current project.
 func (s *Store) NumberedSessions(ctx context.Context, profile string, projectID *int64, cwd string, limit int, hereOnly bool) ([]ListedSession, error) {
+	return s.listSessions(ctx, profile, "", projectID, cwd, limit, hereOnly)
+}
+
+// SessionsOfKind is NumberedSessions for the sessions of one kind, outside any
+// project.
+func (s *Store) SessionsOfKind(ctx context.Context, profile, kind, cwd string, limit int) ([]ListedSession, error) {
+	return s.listSessions(ctx, profile, kind, nil, cwd, limit, false)
+}
+
+// listSessions lists the sessions of one kind, or of both when kind is "".
+func (s *Store) listSessions(ctx context.Context, profile, kind string, projectID *int64, cwd string, limit int, hereOnly bool) ([]ListedSession, error) {
 	if s == nil || s.pool == nil {
 		return nil, fmt.Errorf("store: list sessions: no pool")
 	}
@@ -1164,7 +1213,7 @@ func (s *Store) NumberedSessions(ctx context.Context, profile string, projectID 
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT s.id::text, s.profile, s.project_id, s.cwd, s.mode, s.model, s.title, s.status,
-		       s.started_at, s.last_activity_at, s.ended_at, COALESCE(s.approval_mode, 'ask'), COALESCE(s.last_reason, ''),
+		       s.started_at, s.last_activity_at, s.ended_at, COALESCE(s.approval_mode, 'ask'), COALESCE(s.last_reason, ''), s.kind,
 		       COALESCE((
 		         SELECT m.content FROM messages m
 		         WHERE m.session_id = s.id AND m.role = 'user'
@@ -1180,6 +1229,7 @@ func (s *Store) NumberedSessions(ctx context.Context, profile string, projectID 
 		FROM sessions s
 		WHERE s.profile = $1
 		  AND NOT s.closed
+		  AND ($6 = '' OR s.kind = $6)
 		  AND (
 		    NOT $4::bool
 		    OR ($2::bigint IS NOT NULL AND s.project_id = $2)
@@ -1192,7 +1242,7 @@ func (s *Store) NumberedSessions(ctx context.Context, profile string, projectID 
 		    ELSE 1
 		  END
 		), s.last_activity_at DESC
-		LIMIT $5`, profile, projectID, cwd, hereOnly, limit)
+		LIMIT $5`, profile, projectID, cwd, hereOnly, limit, kind)
 	if err != nil {
 		return nil, fmt.Errorf("store: list sessions: %w", err)
 	}
@@ -1201,7 +1251,7 @@ func (s *Store) NumberedSessions(ctx context.Context, profile string, projectID 
 	for rows.Next() {
 		var row ListedSession
 		if err := rows.Scan(&row.ID, &row.Profile, &row.ProjectID, &row.CWD, &row.Mode, &row.Model, &row.Title, &row.Status,
-			&row.StartedAt, &row.LastActivity, &row.EndedAt, &row.Session.ApprovalMode, &row.Session.LastReason, &row.FirstUser, &row.Intent); err != nil {
+			&row.StartedAt, &row.LastActivity, &row.EndedAt, &row.Session.ApprovalMode, &row.Session.LastReason, &row.Kind, &row.FirstUser, &row.Intent); err != nil {
 			return nil, fmt.Errorf("store: scan list session: %w", err)
 		}
 		out = append(out, row)
@@ -1276,6 +1326,29 @@ type ActionRow struct {
 	// Meta is the stored metadata with the legacy WEB-29 start marker removed;
 	// no API payload exposes it (it exists for audits and tests).
 	Meta string
+	// Place is where a shell command ran: sealed, network or host. It is empty
+	// when that was not recorded, as in old rows.
+	Place string
+}
+
+// actionPlaceMarker carries the place at the end of the actions.meta column, so
+// that it needs no column of its own.
+const actionPlaceMarker = "\n__konsolai_place="
+
+// joinActionPlace returns the meta to store. A marker in the meta itself is
+// text of a command and says nothing.
+func joinActionPlace(meta, place string) string {
+	meta = strings.ReplaceAll(meta, actionPlaceMarker, "\n")
+	if place == "" {
+		return meta
+	}
+	return meta + actionPlaceMarker + place
+}
+
+// splitActionPlace is the reverse of joinActionPlace.
+func splitActionPlace(stored string) (meta, place string) {
+	meta, place, _ = strings.Cut(stored, actionPlaceMarker)
+	return meta, place
 }
 
 // actionExitCodeMarker carries the tool exit code in the existing free-text
@@ -1372,6 +1445,7 @@ func (s *Store) ListActions(ctx context.Context, sessionID string) ([]ActionRow,
 			&a.Output, &meta, &a.DurationMS, &started, &a.ToolCallID, &columnExit); err != nil {
 			return nil, fmt.Errorf("store: scan action: %w", err)
 		}
+		meta, a.Place = splitActionPlace(meta)
 		a.Meta, a.StartedAt = splitLegacyActionStarted(meta)
 		a.Meta, a.ExitCode = splitLegacyActionExitCode(a.Meta)
 		if columnExit != nil {

@@ -1,16 +1,410 @@
-/* WEB-27 P6/P5: sidebar-only presentation. Colours come exclusively from the
-   shared CSS variable contract (Track B owns app.css and the palette). */
+/* The sidebar: it stands on the page background, without a box or a line.
+   Position and width come from the grid and the overlay rules in app.css. */
 
-.project__title {
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+  min-height: 0;
+  padding: 12px;
+  color: var(--text);
+  background: var(--bg);
+  border-right: 0;
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+/* ---- brand --------------------------------------------------------------- */
+
+.sb-brand {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* The logo and the name are one link to Home. */
+.sb-brand__home {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  padding: 0 10px 0 8px;
+  color: var(--text);
+  border-radius: 9px;
+  text-decoration: none;
+}
+
+.sb-brand__home:hover {
+  background: var(--panel-2);
+}
+
+.sb-brand__name {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.sb-brand__close {
+  color: var(--muted);
+}
+
+/* The SVG draws the plate and the letter. */
+.brand-mark {
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+}
+
+.sb-brand .brand-mark {
+  flex: none;
+  width: 26px;
+  height: 26px;
+}
+
+.brand-mark svg {
+  display: block;
+}
+
+/* ---- the switch between Chat and Code ------------------------------------ */
+
+.side-switch {
+  position: relative;
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) 20px minmax(0, 1fr);
+  align-items: center;
+  height: 44px;
+  padding: 4px;
+  background: color-mix(in srgb, var(--panel-2) 55%, transparent);
+  border-radius: 12px;
+}
+
+/* The ground of the chosen side. */
+.side-switch__ground {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc((100% - 28px) / 2);
+  background: var(--panel-3);
+  border-radius: 9px;
+}
+
+.side-switch[data-side="code"] .side-switch__ground {
+  transform: translateX(calc(100% + 20px));
+}
+
+.side-switch__side {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  height: 36px;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  font: inherit;
   cursor: pointer;
 }
 
-/* The whole folder row opens or closes the project. */
-.project__collapse {
+.side-switch__side--on,
+.side-switch__side:hover {
+  color: var(--text);
+}
+
+.side-switch__name {
+  display: grid;
+  grid-template-columns: 0fr;
+  opacity: 0;
+}
+
+.side-switch__name > span {
+  overflow: hidden;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* The space to the icon goes away with the name. */
+.side-switch__name > span::before {
+  display: inline-block;
+  width: 9px;
+  content: "";
+}
+
+.side-switch__side--on .side-switch__name {
+  grid-template-columns: 1fr;
+  opacity: 1;
+}
+
+.side-switch__slash {
+  position: relative;
+  color: var(--muted);
+  font: 500 17px/20px var(--mono);
+  text-align: center;
+  transform: rotate(-8deg);
+}
+
+.side-switch[data-side="code"] .side-switch__slash {
+  transform: rotate(14deg);
+}
+
+/* A session of the hidden side waits for the user. */
+.side-switch__wait {
+  position: absolute;
+  top: 7px;
+  left: calc(50% + 13px);
+  width: 6px;
+  height: 6px;
+  background: var(--warn);
+  border-radius: 1.5px;
+}
+
+.side-icon {
+  flex: none;
+  overflow: visible;
+}
+
+/* ---- the motion of a change of the side ----------------------------------- */
+
+/* The shell has this class only while the side changes, so nothing moves on
+   load, when the sidebar opens, or when a list is drawn again. */
+@media (prefers-reduced-motion: no-preference) {
+  .shell--moves .side-switch__ground,
+  .shell--moves .side-switch__slash {
+    transition: transform 240ms cubic-bezier(0.3, 0.9, 0.3, 1);
+  }
+
+  .shell--moves .side-switch__side {
+    transition: color 160ms;
+  }
+
+  .shell--moves .side-switch__name {
+    transition: grid-template-columns 220ms cubic-bezier(0.3, 0.9, 0.3, 1), opacity 140ms;
+  }
+
+  .shell--moves .side-switch__side--on .side-icon__dot {
+    animation: side-dot 300ms steps(1) both;
+  }
+
+  .shell--moves .side-switch__side--on .side-icon__dot:nth-of-type(3) {
+    animation-delay: 70ms;
+  }
+
+  .shell--moves .side-switch__side--on .side-icon__dot:nth-of-type(4) {
+    animation-delay: 140ms;
+  }
+
+  .shell--moves .side-switch__side--on .side-icon__left {
+    animation: side-left 260ms steps(2) both;
+  }
+
+  .shell--moves .side-switch__side--on .side-icon__right {
+    animation: side-right 260ms steps(2) both;
+  }
+
+  .shell--moves .sb-list--chat {
+    animation: from-chat 200ms cubic-bezier(0.3, 0.9, 0.3, 1) both;
+  }
+
+  .shell--moves .sb-list--code {
+    animation: from-code 200ms cubic-bezier(0.3, 0.9, 0.3, 1) both;
+  }
+
+  /* The folder and the flow in the message box of Home. */
+  .shell--moves .composer__fold-in .menu-button {
+    flex: none;
+  }
+
+  .shell--moves .composer__fold {
+    transition: grid-template-columns 220ms cubic-bezier(0.3, 0.9, 0.3, 1), opacity 160ms;
+  }
+
+  /* It leaves the Tab order when the motion has ended. */
+  .shell--moves .composer__fold--closed {
+    transition: grid-template-columns 220ms cubic-bezier(0.3, 0.9, 0.3, 1), opacity 120ms, visibility 0s 220ms;
+  }
+}
+
+@keyframes side-dot {
+  0% {
+    opacity: 0;
+  }
+
+  40% {
+    opacity: 1;
+  }
+}
+
+@keyframes side-left {
+  from {
+    transform: translateX(2px);
+  }
+}
+
+@keyframes side-right {
+  from {
+    transform: translateX(-2px);
+  }
+}
+
+@keyframes from-chat {
+  from {
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+}
+
+@keyframes from-code {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+
+/* ---- New session, Search, Consumption, Settings -------------------------- */
+
+.sb-menu {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sb-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 36px;
+  padding: 0 8px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sb-item:hover {
+  background: var(--panel-2);
+}
+
+.sb-item[aria-current="page"] {
+  background: var(--panel-3);
+}
+
+.sb-item__name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+}
+
+.sb-item__key {
+  flex: none;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.sb-search {
+  width: 100%;
+  margin: 4px 0;
+  padding: 0 10px;
+  font-size: 13.5px;
+}
+
+/* ---- the list ------------------------------------------------------------ */
+
+/* The list goes to the edge, so that a focus ring is not cut off. */
+.sb-list {
   display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  margin: -8px -12px 0;
+  padding: 4px 12px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-width: thin;
+}
+
+.sb-now,
+.project {
+  flex: none;
+  min-width: 0;
+}
+
+.sb-now__title,
+.project__title {
+  display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 2px;
+  min-height: 28px;
+  margin: 0 0 2px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.sb-now__title {
+  padding: 0 8px;
+}
+
+.sb-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sb-empty,
+.sb-note {
+  margin: 0;
+  padding: 4px 8px;
+  color: var(--muted);
+}
+
+.sb-note {
+  padding-left: 30px;
+  font-size: 12px;
+}
+
+/* ---- a session ----------------------------------------------------------- */
+
+.sb-row {
+  position: relative;
+  border-radius: 8px;
+  color: var(--text);
+}
+
+.sb-row:hover,
+.sb-row:focus-within {
+  background: var(--panel-2);
+}
+
+.sb-row--active,
+.sb-row--active:hover,
+.sb-row--active:focus-within {
+  background: var(--panel-3);
+}
+
+.sb-row__open {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
   min-width: 0;
   padding: 7px 8px;
   color: inherit;
@@ -22,10 +416,134 @@
   cursor: pointer;
 }
 
-.project__collapse:hover,
-.project__collapse:focus-visible {
+.sb-row__mark {
+  margin-top: 4px;
+}
+
+.sb-row__mark--active {
+  color: var(--accent);
+}
+
+.sb-row__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* Two lines. TitleText ends them after a whole word; only a word that is
+   longer than a line breaks. */
+.sb-row__title .title-text {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.sb-row--now .sb-row__title {
+  font-weight: 500;
+}
+
+.sb-row__text {
+  overflow: hidden;
+  color: var(--accent);
+  font-size: 12px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sb-row__text--waiting {
+  color: var(--warn);
+}
+
+/* The side of a session that a search found. */
+.sb-row__side {
+  flex: none;
+  padding-top: 5px;
+  color: var(--muted);
+  line-height: 0;
+}
+
+/* The actions lie over the end of the row, so the title does not move when they
+   show. They stay in the Tab order, and the focus shows them. */
+.sb-row__actions {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  display: flex;
+  background: inherit;
+  border-radius: 8px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sb-row:hover .sb-row__actions,
+.sb-row:focus-within .sb-row__actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sb-action {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  color: var(--muted);
+}
+
+.sb-action:disabled {
+  opacity: 0.45;
+}
+
+.sb-action--danger:hover:not(:disabled) {
+  color: var(--bad);
+}
+
+.sb-rename,
+.project__rename-form {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sb-rename input,
+.project__rename-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 0 8px;
+  font-size: 13.5px;
+}
+
+/* ---- a project ----------------------------------------------------------- */
+
+.project[aria-level="2"] {
+  padding-left: 14px;
+}
+
+.project__title {
+  cursor: pointer;
+}
+
+.project__collapse {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.project__collapse:hover {
   color: var(--text);
-  background: var(--panel);
 }
 
 .project__name {
@@ -35,148 +553,66 @@
   white-space: nowrap;
 }
 
-/* App entries under New session (Settings, Running) and Clear history at the
-   bottom share one plain row style. */
-.sidebar__nav {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.sidebar__nav-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 8px;
-  color: var(--text-soft);
-  background: transparent;
-  border: 0;
-  border-radius: 8px;
-  font: inherit;
-  font-size: 14px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.sidebar__nav-item:hover,
-.sidebar__nav-item:focus-visible {
-  color: var(--text);
-  background: var(--panel);
-}
-
-.sidebar__running-title .pulse-dot {
-  margin: 0 3px;
-}
-
-.sidebar__section-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 14px 4px 4px 8px;
-}
-
-.sidebar__section-title {
-  flex: 1;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.sidebar__section-actions {
-  display: flex;
-  gap: 2px;
-}
-
-.sidebar__section-action {
-  width: 28px;
-  height: 28px;
-  color: var(--muted);
-}
-
-.sidebar__section-action:hover,
-.sidebar__section-action--on {
-  color: var(--text);
-}
-
-.sidebar .search-field {
-  margin: 2px 0 6px;
-}
-
-.sidebar__close {
-  color: var(--muted);
-}
-
-.project__selected-marker {
+/* The closed folder always shows; the open one only when it can be used. */
+.project__icon {
   flex: none;
-  margin-left: 2px;
-  color: var(--accent);
-  font-size: 9px;
-  line-height: 1;
+  color: var(--muted);
 }
 
-/* WEB-28 Q2: only the pencil button fades on hover/focus; the inline rename
-   FORM must never be hidden by an opacity rule. */
-.project__rename-button {
+.project__icon--open {
   opacity: 0;
-  transition: opacity 100ms ease;
 }
 
-.project__title:hover .project__rename-button,
-.project__title:focus-within .project__rename-button,
-.project__rename-button:focus-visible {
+.project__title:hover .project__icon--open,
+.project__title:focus-within .project__icon--open {
   opacity: 1;
 }
 
-.project__rename-form {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.project__rename-form input {
-  flex: 1;
-  min-width: 0;
-  padding: 4px 6px;
-  color: var(--input-text);
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-sm);
-}
-
-/* WEB-29 T4: the real Konsolai K mark. The SVG draws the plate, gradient and
-   ring; this wrapper only sizes it, and the attention tone retints the plate
-   through inherited custom properties so the K/ring ink stays brand-fg. */
-.brand-mark {
+.project__selected-marker {
   display: grid;
+  flex: none;
   place-items: center;
-  border-radius: var(--radius-sm);
+  width: 28px;
+  height: 28px;
 }
 
-.brand-mark svg {
-  display: block;
+/* Only the pencil fades; the rename form must never be hidden. */
+.project__rename-button {
+  opacity: 0;
 }
 
-.brand-mark--question {
-  --brand-plate: var(--warn);
+.project__title:hover .project__rename-button,
+.project__title:focus-within .project__rename-button {
+  opacity: 1;
 }
 
-.brand-mark--error {
-  --brand-plate: var(--bad);
-}
+/* ---- the bottom ---------------------------------------------------------- */
 
-.brand-mark--working {
-  --brand-plate: var(--ok);
-}
-
-.brand-screen {
+.sb-foot {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 18px;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.brand-screen .brand-mark {
-  width: 44px;
-  height: 44px;
+/* ---- touch --------------------------------------------------------------- */
+
+@media (hover: none) {
+  .sb-row {
+    display: flex;
+    align-items: flex-start;
+  }
+
+  .sb-row__actions {
+    position: static;
+    flex: none;
+    padding: 3px 4px 0 0;
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .project__icon--open,
+  .project__rename-button {
+    opacity: 1;
+  }
 }

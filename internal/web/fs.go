@@ -23,7 +23,7 @@ import (
 // can read (the root included) names-only, GET /api/fs/workspace says whether a
 // folder may be opened as a workspace, and POST /api/fs/mkdir creates one plain
 // directory. All routes are human-only: no model tool exposes them and they sit
-// behind the cookie/Host/Origin/CSP middleware. Every target path is
+// behind the key/Host/Origin/CSP middleware. Every target path is
 // symlink-resolved. The sensitive read denylist is refused for the directory
 // itself and everything below it, including the Konsolai secrets directory and
 // every profile safety.extra_read_deny prefix (the same list the file tools

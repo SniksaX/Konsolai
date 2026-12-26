@@ -62,6 +62,8 @@ type Service interface {
 	SetCompact(ctx context.Context, id string, upto int, summary string) error
 	ListFacts(ctx context.Context, profile string, projectID *int64) (user, project []store.Fact, err error)
 	NumberedSessions(ctx context.Context, profile string, projectID *int64, cwd string, limit int, hereOnly bool) ([]store.ListedSession, error)
+	// SessionsOfKind is NumberedSessions for code sessions or chats alone.
+	SessionsOfKind(ctx context.Context, profile, kind, cwd string, limit int) ([]store.ListedSession, error)
 	ListFileChanges(ctx context.Context, sessionID string) ([]store.FileChangeRow, error)
 	DeleteFact(ctx context.Context, scope string, id int64) error
 	ListActions(ctx context.Context, sessionID string) ([]store.ActionRow, error)
@@ -79,6 +81,9 @@ type Service interface {
 	RecentShellOutputs(ctx context.Context, profile string, limit int) ([]string, error)
 	CloseSessions(ctx context.Context, profile string, projectID *int64, cwd string) (int64, error)
 	UsageReport(ctx context.Context, since *time.Time) (store.UsageReport, error)
+	// Usage sums the stored model calls of one profile per day, session and
+	// model.
+	Usage(ctx context.Context, profile string, days []store.UsageDay) ([]store.UsageRow, error)
 	SchemaVersion(ctx context.Context) (int, error)
 	WelcomeMemory(ctx context.Context, profile string, projectID *int64) (facts, sessions int, err error)
 	WelcomeRecent(ctx context.Context, profile string, projectID *int64, cwd string, limit int) (display []store.WelcomeRow, latest store.WelcomeRow, hasLatest bool, err error)
@@ -115,6 +120,9 @@ type Service interface {
 	// user message, newest first: the rows the /undo machinery reverts when the
 	// page asked to undo them before the regenerate.
 	RegenerateFileChanges(ctx context.Context, profile, id string) ([]store.FileChangeRow, error)
+	// MarkReverted hides one file change from every list once it is undone. id
+	// is the ID of a listed row.
+	MarkReverted(ctx context.Context, id int64) error
 	// DeleteRegenerateTail removes every stored message, action, file change and
 	// turn_stats row after the last user message, keeping that user row and
 	// everything before it. It is one transaction; the compact summary rules are

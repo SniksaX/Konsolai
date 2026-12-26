@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -52,6 +53,26 @@ func newSlotServer(t *testing.T, n int) (*slotServer, string) {
 	}))
 	t.Cleanup(srv.Close)
 	return s, srv.URL + "/v1"
+}
+
+// Nothing reaches a server before the policy, which can be the user's yes to a
+// remote one, allows it: not the question for its slots either.
+func TestNoSlotsRequestBeforeThePolicy(t *testing.T) {
+	s, url := newSlotServer(t, 4)
+	c := slotClient(url, corestate.New(corestate.Options{}), StickyAuto)
+	refused := errors.New("refused")
+	c.SetPolicy(func() error { return refused })
+	ask := func() error {
+		_, _, err := c.Complete(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, ChatOptions{})
+		return err
+	}
+	if err := ask(); !errors.Is(err, refused) || s.slotsReads.Load() != 0 {
+		t.Fatalf("error %v, %d slot requests before the yes", err, s.slotsReads.Load())
+	}
+	c.SetPolicy(func() error { return nil })
+	if err := ask(); err != nil || s.slotsReads.Load() != 1 {
+		t.Fatalf("error %v, %d slot requests after the yes", err, s.slotsReads.Load())
+	}
 }
 
 func (s *slotServer) lastSlot() (float64, bool) {

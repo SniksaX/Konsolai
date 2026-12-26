@@ -64,6 +64,9 @@ func TestSandboxInfo(t *testing.T) {
 			if got := s.Wait(context.Background()); got != c.label || s.Label() != c.label {
 				t.Errorf("label %q, then %q, want %q", got, s.Label(), c.label)
 			}
+			if on := s.On(); on != (c.label == "") {
+				t.Errorf("on is %v with the label %q", on, c.label)
+			}
 			if got := s.Notice(context.Background()); got != c.notice {
 				t.Errorf("notice %q, want %q", got, c.notice)
 			}
@@ -76,7 +79,7 @@ func TestSandboxInfo(t *testing.T) {
 		})
 	}
 	var none *SandboxInfo
-	if none.Label() != "" || none.Wait(context.Background()) != "" || none.Notice(context.Background()) != "" {
+	if none.On() || none.Label() != "" || none.Wait(context.Background()) != "" || none.Notice(context.Background()) != "" {
 		t.Error("a missing sandbox shows something")
 	}
 }
@@ -86,7 +89,12 @@ func TestSandboxLabelNeverWaits(t *testing.T) {
 	e := &fakeEngine{st: sandbox.Status{State: sandbox.Unsupported}, ready: make(chan struct{})}
 	s := NewSandboxInfo(e, "", func() bool { return false })
 	got := make(chan string, 1)
-	go func() { got <- s.Label() }()
+	go func() {
+		if s.On() {
+			got <- "on"
+		}
+		got <- s.Label()
+	}()
 	select {
 	case l := <-got:
 		if l != "" {
@@ -157,6 +165,21 @@ func TestDoctorAndStatusShowTheSandbox(t *testing.T) {
 		if s := run(name); !strings.Contains(s, "active (unshare)") {
 			t.Errorf("%s:\n%s", name, s)
 		}
+	}
+	run("set", "memory_limit", "4GB")
+	for _, name := range []string{"doctor", "status"} {
+		if s := run(name); !strings.Contains(s, "4.0 GB for all commands and apps together") {
+			t.Errorf("%s after /set memory_limit 4GB:\n%s", name, s)
+		}
+	}
+	for _, bad := range []string{"off", "100MB"} {
+		if s := run("set", "memory_limit", bad); !strings.Contains(s, "safety.memory_limit must be") || svc.Snapshot().MemoryLimit() != 4<<30 {
+			t.Errorf("/set memory_limit %s: %s", bad, s)
+		}
+	}
+	run("set", "memory_limit", "auto")
+	if svc.Snapshot().MemoryLimit() != 0 {
+		t.Error("auto keeps the size")
 	}
 	run("set", "sandbox", "off")
 	for _, name := range []string{"doctor", "status"} {

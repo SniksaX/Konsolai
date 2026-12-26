@@ -213,6 +213,10 @@ var toolVerbs = regexp.MustCompile(`^(?:⚠ outside plan: )?(?:run:|read|list|se
 const (
 	planTool = "propose_plan"
 	planMark = "plan: "
+	// showPlanTool shows a plan in an Auto turn.
+	showPlanTool = "show_plan"
+	startAppTool = "start_app"
+	agentTool    = "agent_spawn"
 )
 
 // newStep is the line of a call, before it has a result.
@@ -220,8 +224,13 @@ func newStep(id, tool, description, summary string) *trStep {
 	st := &trStep{id: id, kind: toolKind(tool), title: cleanLine(description)}
 	summary = cleanLine(summary)
 	switch verb := toolVerbs.FindString(summary); {
-	case tool == planTool:
+	case tool == planTool, tool == showPlanTool:
 		st.title, st.where = "Plan", strings.TrimPrefix(summary, planMark)
+	case tool == startAppTool:
+		if st.title == "" {
+			st.title = "Start the app"
+		}
+		st.where = strings.TrimPrefix(summary, "start the app: ")
 	case st.kind == "other" && st.title == "":
 		st.title, st.where, _ = strings.Cut(summary, " ")
 	case st.kind == "other":
@@ -709,10 +718,10 @@ func (s *EventSink) trToolFinished(ev event.ToolFinished) {
 		st = t.steps[i]
 		t.steps = slices.Delete(t.steps, i, i+1)
 	}
+	if (ev.Name == planTool && ev.OK || ev.Name == showPlanTool) && t.last == "answer" {
+		return // the line of the question says it
+	}
 	if ev.Name == planTool && ev.OK {
-		if t.last == "answer" {
-			return // the line of the question says it
-		}
 		ev.Meta = ""
 	}
 	mark := seg{"✓", asSuccess}
@@ -720,6 +729,9 @@ func (s *EventSink) trToolFinished(ev event.ToolFinished) {
 		mark = seg{"✗", asError}
 	}
 	title, where := st.cells(t.cols())
+	if ev.Name == agentTool && theme.DisplayWidth(title+ev.Meta)+timeWidth+7 > t.cols() {
+		ev.Meta, _, _ = strings.Cut(ev.Meta, " (") // no room to say why there are sub-agents
+	}
 	line := stepLine(t.cols(), mark, title, where, resultCells(st, ev), ev.Duration)
 	if foldable(st.kind) && ev.OK {
 		if t.fold != nil && t.fold.kind == st.kind {
@@ -896,8 +908,8 @@ func (s *EventSink) trStats(ev event.StatsReady) {
 	if n := st.PromptTokens + st.CompletionTokens; n > 0 {
 		parts = append(parts, shortCount(n)+" tokens")
 	}
-	if cost, ok := eventTurnCost(st); ok {
-		parts = append(parts, eventUSD(cost))
+	if cost, ok := st.Cost(); ok {
+		parts = append(parts, event.FormatUSD(cost))
 	}
 	if len(parts) == 0 {
 		return

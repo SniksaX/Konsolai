@@ -1,9 +1,11 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -450,7 +452,7 @@ func (m *Memory) CreateSession(_ context.Context, ns store.NewSession) (string, 
 	id := fmt.Sprintf("mem-%d", m.nextID)
 	now := time.Now()
 	m.sessions[id] = &memSession{Session: store.Session{
-		ID: id, Profile: ns.Profile, ProjectID: ns.ProjectID, CWD: ns.CWD, Mode: ns.Mode,
+		ID: id, Kind: cmp.Or(ns.Kind, store.KindCode), Profile: ns.Profile, ProjectID: ns.ProjectID, CWD: ns.CWD, Mode: ns.Mode,
 		Model: ns.Model, Title: clipText(redact.String(ns.Title), maxTextBytes), Status: "active", StartedAt: now, LastActivity: now,
 		ApprovalMode: createdApprovalMode(ns.ApprovalMode),
 	}}
@@ -622,6 +624,7 @@ func (m *Memory) ListActionsPage(ctx context.Context, sessionID string, limit in
 	if err != nil {
 		return nil, false, err
 	}
+	rows = slices.DeleteFunc(rows, func(a store.ActionRow) bool { return a.Tool == store.QuestionTool || a.Tool == store.ChoiceTool })
 	return newest(rows, limit), len(rows) > limit, nil
 }
 
@@ -676,6 +679,14 @@ func (m *Memory) ListFacts(_ context.Context, profile string, projectID *int64) 
 }
 
 func (m *Memory) NumberedSessions(_ context.Context, profile string, projectID *int64, cwd string, limit int, hereOnly bool) ([]store.ListedSession, error) {
+	return m.listSessions(profile, limit, func(s store.Session) bool { return !hereOnly || here(projectID, cwd, s) })
+}
+
+func (m *Memory) SessionsOfKind(_ context.Context, profile, kind, _ string, limit int) ([]store.ListedSession, error) {
+	return m.listSessions(profile, limit, func(s store.Session) bool { return s.Kind == kind })
+}
+
+func (m *Memory) listSessions(profile string, limit int, wanted func(store.Session) bool) ([]store.ListedSession, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.check(); err != nil {
@@ -687,10 +698,7 @@ func (m *Memory) NumberedSessions(_ context.Context, profile string, projectID *
 	var out []store.ListedSession
 	for _, id := range m.sortedIDs() {
 		s := m.sessions[id]
-		if s.Profile != profile || m.closedSessions[id] {
-			continue
-		}
-		if hereOnly && !here(projectID, cwd, s.Session) {
+		if s.Profile != profile || m.closedSessions[id] || !wanted(s.Session) {
 			continue
 		}
 		out = append(out, store.ListedSession{Session: s.Session, FirstUser: cutRunes(firstUser(s.messages), 120), Intent: s.Mode})
@@ -757,10 +765,7 @@ func (m *Memory) sortedIDs() []string {
 }
 
 func here(projectID *int64, cwd string, s store.Session) bool {
-	if projectID != nil {
-		return s.ProjectID != nil && *s.ProjectID == *projectID
-	}
-	return s.CWD == cwd
+	return store.Here(projectID, cwd, s)
 }
 
 func lastUser(msgs []store.Message) string {
@@ -878,7 +883,7 @@ func (m *Memory) WelcomeRecent(_ context.Context, profile string, projectID *int
 		if len(rows) == limit {
 			break
 		}
-		rows = append(rows, store.WelcomeRow{Title: s.Title, FirstUser: cutRunes(firstUser(s.messages), 120), Intent: s.Mode, CWD: s.CWD, LastAt: s.LastActivity, Here: here(projectID, cwd, s.Session)})
+		rows = append(rows, store.WelcomeRow{Title: s.Title, FirstUser: cutRunes(firstUser(s.messages), 120), Intent: s.Mode, Kind: s.Kind, CWD: s.CWD, LastAt: s.LastActivity, Here: here(projectID, cwd, s.Session)})
 	}
 	if len(rows) == 0 {
 		return nil, store.WelcomeRow{}, false, nil

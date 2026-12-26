@@ -132,7 +132,7 @@ func (r *r5ReviewServer) r5ReviewGet(path string) (int, []byte) {
 	return resp.StatusCode, raw
 }
 
-// r5ReviewAnonymousGet sends one GET with no cookie at all.
+// r5ReviewAnonymousGet sends one GET with no key at all.
 func r5ReviewAnonymousGet(t *testing.T, base, path string) (int, []byte) {
 	t.Helper()
 	resp, err := http.Get(base + path)
@@ -166,7 +166,7 @@ func r5ReviewPayload(t *testing.T, frame approvalFrame) map[string]any {
 }
 
 // TestLiveToolOutputIsStreamedOnlyToTheAuthenticatedPage is the review's core
-// check: the live stream needs the page cookie, the secret a shell command
+// check: the live stream needs the page key, the secret a shell command
 // prints is masked on it like in the stored session, and it is never written to
 // the server log or stored (messages, actions or file changes all read back
 // redacted).
@@ -174,7 +174,7 @@ func TestLiveToolOutputIsStreamedOnlyToTheAuthenticatedPage(t *testing.T) {
 	secret := r5ReviewSecret()
 	server := r5ReviewStart(t, r5ReviewTurn(secret)...)
 
-	// Without the page cookie the live stream is not available at all.
+	// Without the page key the live stream is not available at all.
 	if status, raw := r5ReviewAnonymousGet(t, server.base, "/events"); status != http.StatusUnauthorized {
 		t.Fatalf("anonymous /events: %d %s", status, raw)
 	}

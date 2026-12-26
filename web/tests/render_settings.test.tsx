@@ -205,8 +205,10 @@ test("P4 shell: full page header, search, navigation and back to chat", () => {
   assert.match(html, />Settings</);
   assert.match(html, /aria-label="Search settings"/);
   assert.match(html, /placeholder="Search keys and descriptions"/);
-  assert.match(html, />Back to chat</);
-  assert.match(html, /aria-label="Close settings"/);
+  // One button leaves the page, in the header, on every section.
+  for (const section of ["config", "about"] as const) {
+    assert.equal(render({ section }).split("Back to chat").length, 2);
+  }
   assert.match(html, />Esc</);
   assert.match(html, /aria-label="Settings sections"/);
   for (const label of ["Configuration", "Models", "API keys", "Profiles", "Appearance", "Notifications", "About"]) {
@@ -399,6 +401,14 @@ test("P4 API keys: set chips, replace form and add provider key", () => {
   assert.equal(reveal.includes("sk-"), false);
 });
 
+test("web search: the setting and the key say that the key is optional", () => {
+  const keys = [{ key: "tools.web.search", value: "exa", default: "exa", type: "select", description: "who searches the web", source: "default", editable: true, restart_needed: false, options: ["exa", "searxng", "off"] }];
+  const row = render({ section: "config" as SettingsSection, config: { sections: [{ name: "tools", keys }] } as never });
+  assert.match(row, /Exa needs no key\.[^<]*exa_search/);
+  const html = render({ section: "secrets" as SettingsSection, secrets: { secrets: [{ name: "openai_api", set: true }, { name: "exa_search", set: false }] } as never });
+  assert.equal(html.split("Optional, for web searches with Exa.").length, 2);
+});
+
 test("P4 profiles: current profile and the restart note", () => {
   const html = render({ section: "profiles" as SettingsSection });
   assert.match(html, /Current profile:/);
@@ -447,7 +457,40 @@ test("P4 about: paths with copy buttons, database state and the capability warni
   assert.match(html, /configured/);
   assert.match(html, /as powerful as editing config\.yaml/);
   assert.match(html, /Only the holder of this local token can use it/);
-  assert.match(html, /Back to chat/);
+});
+
+test("clear history has one place, in About, and only when the server can", () => {
+  const on = { onClearHistory: () => undefined };
+  assert.match(render({ section: "about", ...on }), /<button type="button" class="button">(?:(?!<\/button>).)*Clear history<\/button>/);
+  assert.equal(render({ section: "about" }).includes("Clear history"), false);
+  for (const section of ["config", "models", "secrets", "profiles", "appearance", "notifications"] as const) {
+    assert.equal(render({ section, ...on }).includes("Clear history"), false, section);
+  }
+});
+
+test("model prices: three fields for a remote model, and an empty cached price is not 0", () => {
+  const model = { name: "api", model: "m", endpoint: "https://example.test/v1", remote: true, key_set: true, roles: ["main"], price_in: 0.15, price_out: 0.6 };
+  const field = (label: string, part: Record<string, unknown>): string => {
+    const html = render({ section: "models", models: { models: [{ ...model, ...part }], roles: { main: "api", fast: null } } });
+    return new RegExp(`<input[^>]*aria-label="${label} of api"[^>]*>`).exec(html)?.[0] ?? "";
+  };
+  assert.match(field("Input price", {}), /value="0\.15"/);
+  assert.match(field("Output price", {}), /value="0\.6"/);
+  assert.match(field("Cached input price", {}), /placeholder="not set"/);
+  assert.match(field("Cached input price", {}), /value=""/);
+  assert.match(field("Cached input price", { price_cached: 0 }), /value="0"/);
+  // A model on this machine costs nothing, so it has no prices to set.
+  assert.equal(field("Input price", { remote: false }), "");
+});
+
+test("the model form says if a model reads pictures, also for one on this machine", () => {
+  const chosen = (vision: unknown, remote = true): string => {
+    const model = { name: "api", model: "m", endpoint: "http://127.0.0.1:9/v1", remote, key_set: true, roles: [], vision };
+    const html = render({ section: "models", models: { models: [model], roles: { main: "api", fast: null } } as never }).replaceAll("<!-- -->", "");
+    const group = /aria-label="Reads pictures of api">[\s\S]*?<\/div>/.exec(html)?.[0] ?? "";
+    return /aria-pressed="true"[^>]*>([^<]*)</.exec(group)?.[1] ?? "";
+  };
+  assert.deepEqual([chosen(undefined), chosen(true), chosen(false, false)], ["Not set", "Yes", "No"]);
 });
 
 test("P4 only the selected section renders", () => {

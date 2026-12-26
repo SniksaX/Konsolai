@@ -41,6 +41,7 @@ declare module "react" {
   }
   export function useState<S>(initial: S | (() => S)): [S, (next: S | ((prev: S) => S)) => void];
   export function useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
+  export function useLayoutEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
   export function useMemo<T>(factory: () => T, deps: readonly unknown[]): T;
   export function useRef<T>(initial: T): { current: T };
   export function useRef<T>(initial: T | null): { current: T | null };
@@ -49,6 +50,9 @@ declare module "react" {
     readonly target: T;
     readonly currentTarget: T;
     readonly button: number;
+    readonly metaKey: boolean;
+    readonly ctrlKey: boolean;
+    readonly shiftKey: boolean;
     preventDefault(): void;
     stopPropagation(): void;
   }
@@ -70,6 +74,17 @@ declare module "react" {
   export interface ChangeEvent<T = Element> {
     readonly target: T & { value: string };
     readonly currentTarget: T & { value: string };
+  }
+  export interface ClipboardEvent<T = Element> {
+    readonly currentTarget: T;
+    readonly clipboardData: DataTransfer;
+    preventDefault(): void;
+  }
+  export interface DragEvent<T = Element> {
+    readonly currentTarget: T;
+    readonly relatedTarget: EventTarget | null;
+    readonly dataTransfer: DataTransfer;
+    preventDefault(): void;
   }
   export interface FormEvent<T = Element> {
     readonly target: T;

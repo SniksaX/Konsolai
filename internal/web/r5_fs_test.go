@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -18,7 +17,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
 
-// R5 route tests. They drive Server.Handler (token exchange, then cookie and
+// R5 route tests. They drive Server.Handler (the key of a used link, then key and
 // Host/Origin middleware) with a throwaway $HOME and $KONSOLAI_CONFIG, so no
 // test ever reads or writes the real configuration or home directory.
 
@@ -51,30 +50,11 @@ func r5Start(t *testing.T, opts Options) *r5Site {
 	t.Cleanup(h.Close)
 	t.Cleanup(srv.Shutdown)
 
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	browser := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}}
-	resp, err := browser.Get(h.URL + "/?token=" + r5Token)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusFound {
-		t.Fatalf("token exchange: %d", resp.StatusCode)
-	}
-	cookies := resp.Cookies()
-	if len(cookies) != 1 {
-		t.Fatalf("token exchange cookies %+v", cookies)
-	}
-	u, err := url.Parse(h.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jar.SetCookies(u, cookies)
+	browser := signedIn(t, h.URL, srv.Token())
+	// Each test here says itself whether a request has an Origin.
+	transport := browser.Transport.(originTransport)
+	transport.origin = ""
+	browser.Transport = transport
 	return &r5Site{t: t, srv: srv, base: h.URL, browser: browser}
 }
 
@@ -108,7 +88,7 @@ func (r *r5Site) r5Do(method, path string, body []byte, origin bool) (*http.Resp
 	return resp, raw
 }
 
-// r5DoAnonymous sends one request with no cookie at all.
+// r5DoAnonymous sends one request with no key at all.
 func r5DoAnonymous(t *testing.T, base, method, path string, body []byte) (*http.Response, []byte) {
 	t.Helper()
 	var reader io.Reader
@@ -196,7 +176,7 @@ type r5FSListing struct {
 	Truncated bool `json:"truncated"`
 }
 
-// r5List performs one GET /api/fs/list with the cookie.
+// r5List performs one GET /api/fs/list with the key.
 func (r *r5Site) r5List(query string) (*http.Response, []byte) {
 	r.t.Helper()
 	target := "/api/fs/list"
@@ -231,7 +211,7 @@ func (r *r5Site) r5Mkdir(parent, name string, origin bool) (*http.Response, []by
 	return r.r5Do(http.MethodPost, "/api/fs/mkdir", body, origin)
 }
 
-func TestFSRoutesRequireCookieAndOrigin(t *testing.T) {
+func TestFSRoutesRequireKeyAndOrigin(t *testing.T) {
 	home := r5Home(t)
 	dir := r5MustMkdir(t, filepath.Join(home, "work"))
 	site := r5Start(t, Options{})
@@ -244,7 +224,7 @@ func TestFSRoutesRequireCookieAndOrigin(t *testing.T) {
 			t.Fatalf("%s: missing security headers (CSP %q)", path, csp)
 		}
 	}
-	// No cookie: 401 on both routes before any handler.
+	// No key: 401 on both routes before any handler.
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodGet, "/api/fs/list"},
 		{http.MethodGet, "/api/fs/workspace?path=/"},
@@ -253,7 +233,7 @@ func TestFSRoutesRequireCookieAndOrigin(t *testing.T) {
 		resp, raw := r5DoAnonymous(t, site.base, tc.method, tc.path, []byte(`{"path":"`+dir+`","name":"x"}`))
 		r5WantError(t, resp.StatusCode, raw, http.StatusUnauthorized, "unauthorized")
 	}
-	// A GET with a foreign Origin is 403; the cookie is fine.
+	// A GET with a foreign Origin is 403; the key is fine.
 	req, err := http.NewRequest(http.MethodGet, site.base+"/api/fs/list", nil)
 	if err != nil {
 		t.Fatal(err)

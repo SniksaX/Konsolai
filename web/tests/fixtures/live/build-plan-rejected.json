@@ -43,6 +43,17 @@
     },
     {
       "id": "4",
+      "event": "turn_flow",
+      "data": {
+        "data": {
+          "try_first": false
+        },
+        "type": "turn_flow",
+        "version": 1
+      }
+    },
+    {
+      "id": "5",
       "event": "busy",
       "data": {
         "data": {
@@ -55,7 +66,7 @@
       }
     },
     {
-      "id": "5",
+      "id": "6",
       "event": "model_status",
       "data": {
         "data": {
@@ -68,7 +79,7 @@
       }
     },
     {
-      "id": "6",
+      "id": "7",
       "event": "busy",
       "data": {
         "data": {
@@ -81,7 +92,7 @@
       }
     },
     {
-      "id": "7",
+      "id": "8",
       "event": "model_call",
       "data": {
         "data": {
@@ -108,7 +119,7 @@
       }
     },
     {
-      "id": "8",
+      "id": "9",
       "event": "busy",
       "data": {
         "data": {
@@ -120,7 +131,7 @@
       }
     },
     {
-      "id": "9",
+      "id": "10",
       "event": "plan_shown",
       "data": {
         "data": {
@@ -144,7 +155,7 @@
       }
     },
     {
-      "id": "10",
+      "id": "11",
       "event": "confirm_required",
       "data": {
         "data": {
@@ -166,7 +177,7 @@
       }
     },
     {
-      "id": "11",
+      "id": "12",
       "event": "question",
       "data": {
         "data": {
@@ -200,7 +211,7 @@
       }
     },
     {
-      "id": "12",
+      "id": "13",
       "event": "busy",
       "data": {
         "data": {
@@ -213,7 +224,7 @@
       }
     },
     {
-      "id": "13",
+      "id": "14",
       "event": "model_status",
       "data": {
         "data": {
@@ -226,7 +237,7 @@
       }
     },
     {
-      "id": "14",
+      "id": "15",
       "event": "busy",
       "data": {
         "data": {
@@ -239,7 +250,7 @@
       }
     },
     {
-      "id": "15",
+      "id": "16",
       "event": "model_call",
       "data": {
         "data": {
@@ -266,7 +277,7 @@
       }
     },
     {
-      "id": "16",
+      "id": "17",
       "event": "busy",
       "data": {
         "data": {
@@ -278,7 +289,7 @@
       }
     },
     {
-      "id": "17",
+      "id": "18",
       "event": "answer_ended",
       "data": {
         "data": {
@@ -290,7 +301,7 @@
       }
     },
     {
-      "id": "18",
+      "id": "19",
       "event": "turn_ended",
       "data": {
         "data": {
@@ -304,7 +315,7 @@
       }
     },
     {
-      "id": "19",
+      "id": "20",
       "event": "stream_closed",
       "data": {
         "exit_code": 0,

@@ -184,6 +184,11 @@ function appCss(): string {
   return readFileSync(join(stylesDir, "app.css"), "utf8");
 }
 
+/** pageCss is one other stylesheet of the page (the chat, the side column). */
+function pageCss(name: string): string {
+  return readFileSync(join(stylesDir, name), "utf8");
+}
+
 function topLevelRules(rules: Rule[]): Rule[] {
   return rules.filter((rule) => rule.media === null);
 }
@@ -386,7 +391,10 @@ test("default: app.css :root is the amber palette default", () => {
   assert.equal(root["color-scheme"], "dark");
   // The amber palette's raw values (the only raw colours allowed in CSS).
   assert.equal(root["--bg"], "#1A1005");
-  assert.equal(root["--panel"], "#2B1B09");
+  // The panel, a row and a card are the design's mixes of the two surfaces.
+  assert.equal(root["--panel"], "color-mix(in srgb, #2B1B09 62%, #1A1005)");
+  assert.equal(root["--panel-2"], "color-mix(in srgb, #2B1B09 91%, #B8966A)");
+  assert.equal(root["--panel-3"], "color-mix(in srgb, #2B1B09 80%, #B8966A)");
   assert.ok((root["--accent"] ?? "").includes("#FFA033"), "the default accent is not the amber palette accent");
   for (const name of DERIVED_THEME_VARS) {
     assert.ok(root[name] !== undefined, `app.css :root does not define ${name}`);
@@ -721,63 +729,77 @@ function findTop(rules: Rule[], selector: string): Rule | undefined {
   return rules.find((rule) => rule.media === null && splitSelectors(rule.selector).includes(selector));
 }
 
-test("Q3: the shell grid templates cover all four sidebar/panel combinations", () => {
+test("Q3: the shell has two columns, and the side column stands inside main", () => {
   const top = topLevelRules(parseCss(appCss()));
   const shell = findTop(top, ".shell");
   assert.ok(shell, "app.css has no .shell rule");
   assert.equal(shell.declarations["display"], "grid");
   assert.equal(gridTemplate(shell, "grid-template-rows"), "minmax(0, 1fr)");
-  const openColumns = gridTemplate(shell, "grid-template-columns");
-  // 0.7.1 A13: the side columns read the resize widths, 292px/320px by default.
-  assert.match(openColumns, /^var\(--layout-sidebar-w, 292px\) minmax\(0, 1fr\)$/, `open shell columns: ${openColumns}`);
-  assert.match(gridTemplate(shell, "grid-template-areas"), /"sidebar main"/);
-
-  const openPanel = findTop(top, ".shell--panel-open");
-  assert.ok(openPanel, "app.css has no .shell--panel-open rule");
-  assert.match(
-    gridTemplate(openPanel, "grid-template-columns"),
-    /^var\(--layout-sidebar-w, 292px\) minmax\(0, 1fr\) var\(--layout-panel-w, 320px\)$/,
-    "open+panel shell columns",
-  );
-  assert.match(gridTemplate(openPanel, "grid-template-areas"), /"sidebar main panel"/);
+  // 0.7.1 A13: the columns read the resize widths, 264px/288px by default.
+  assert.equal(gridTemplate(shell, "grid-template-columns"), "var(--layout-sidebar-w, 264px) minmax(0, 1fr)");
+  assert.equal(gridTemplate(shell, "grid-template-areas"), '"sidebar main"');
 
   const collapsed = findTop(top, ".shell--sidebar-collapsed");
   assert.ok(collapsed, "app.css has no .shell--sidebar-collapsed rule");
-  assert.match(gridTemplate(collapsed, "grid-template-columns"), /^minmax\(0, 1fr\)$/, "collapsed shell columns");
-  assert.match(gridTemplate(collapsed, "grid-template-areas"), /"main"/);
-
-  const collapsedPanel = findTop(top, ".shell--sidebar-collapsed.shell--panel-open");
-  assert.ok(collapsedPanel, "app.css has no collapsed+panel shell rule");
-  assert.match(
-    gridTemplate(collapsedPanel, "grid-template-columns"),
-    /^minmax\(0, 1fr\) var\(--layout-panel-w, 320px\)$/,
-    "collapsed+panel shell columns",
-  );
-  assert.match(gridTemplate(collapsedPanel, "grid-template-areas"), /"main panel"/);
-  // The right panel is the third grid area; sidebar/main/panel map to areas.
+  assert.equal(gridTemplate(collapsed, "grid-template-columns"), "minmax(0, 1fr)");
+  assert.equal(gridTemplate(collapsed, "grid-template-areas"), '"main"');
   assert.equal(findTop(top, ".sidebar")?.declarations["grid-area"], "sidebar");
   assert.equal(findTop(top, ".main")?.declarations["grid-area"], "main");
-  assert.equal(findTop(top, ".right-panel")?.declarations["grid-area"], "panel");
+  // No rule gives the shell a third column again.
+  for (const rule of parseCss(appCss())) {
+    if (rule.selector.includes(".shell")) {
+      assert.ok(!(rule.declarations["grid-template-areas"] ?? "").includes("panel"), `${rule.selector} has a panel area`);
+      assert.ok(!(rule.declarations["grid-template-columns"] ?? "").includes("--layout-panel-w"), `${rule.selector} has a panel column`);
+    }
+  }
+
+  const side = topLevelRules(parseCss(pageCss("side.css")));
+  const body = findTop(side, ".main__body");
+  assert.ok(body, "side.css has no .main__body rule");
+  assert.equal(body.declarations["display"], "grid");
+  assert.equal(body.declarations["position"], "relative", "the line of the file panel starts below the header");
+  assert.equal(body.declarations["min-height"], "0");
+  assert.equal(gridTemplate(body, "grid-template-columns"), "minmax(0, 1fr)");
+  assert.equal(gridTemplate(body, "grid-template-rows"), "minmax(0, 1fr)");
+  assert.equal(gridTemplate(findTop(side, ".main__body--side"), "grid-template-columns"), "minmax(0, 1fr) var(--layout-panel-w, 288px)");
+  const panel = findTop(side, ".right-panel");
+  assert.ok(panel, "side.css has no .right-panel rule");
+  assert.equal(panel.declarations["position"], "relative", "the side column is in the flow of main");
+  assert.equal(panel.declarations["overflow-y"], "auto", "the side column scrolls on its own");
+  assert.equal(panel.declarations["overflow-x"], "hidden");
+  assert.equal(panel.declarations["min-width"], "0");
 });
 
-test("Q3: the right panel stays a fixed overlay at the narrow breakpoint", () => {
-  const rules = parseCss(appCss());
-  const narrow = rules.filter((rule) => rule.media !== null && rule.media.includes("max-width: 900px"));
-  const panel = narrow.find((rule) => splitSelectors(rule.selector).includes(".right-panel"));
-  assert.ok(panel, "the narrow-window right panel has no rule");
-  assert.equal(panel.declarations["position"], "fixed");
-  assert.equal(panel.declarations["z-index"], "50");
-  // The narrow shell itself is one column (the panel is out of the grid).
-  const shell = narrow.find(
-    (rule) =>
-      splitSelectors(rule.selector).includes(".shell") && rule.declarations["grid-template-areas"] !== undefined,
+test("Q3: at the narrow breakpoint the side column stands under the page, and a file covers it", () => {
+  const narrow = parseCss(pageCss("side.css")).filter((rule) => rule.media !== null && rule.media.includes("max-width: 900px"));
+  const at = (selector: string): Record<string, string> => {
+    const rule = narrow.find((candidate) => splitSelectors(candidate.selector).includes(selector));
+    assert.ok(rule, `side.css has no narrow rule for ${selector}`);
+    return rule.declarations;
+  };
+  const body = at(".main__body--side");
+  assert.equal(body["display"], "block");
+  assert.equal(body["overflow-y"], "auto", "page and column scroll as one");
+  assert.equal(at(".main__body--side .main__page")["height"], "100%", "the page keeps the whole height");
+  const panel = at(".right-panel");
+  assert.equal(panel["overflow"], "visible", "no scroller inside the scroller");
+  assert.equal(panel["position"], undefined, "the side column is no overlay");
+  const file = at(".right-panel--file");
+  // It stands in .main__body, so the header above it can still be used, and the
+  // sidebar (30) with its backdrop (20) opens over it.
+  assert.equal(file["position"], "absolute");
+  assert.equal(file["z-index"], "15");
+  assert.equal(file["width"], "min(420px, 100%)");
+  assert.equal(file["background"], "var(--panel)", "an open file is not see-through");
+  // The narrow shell itself is one column.
+  const shells = parseCss(appCss()).filter(
+    (rule) => rule.media !== null && rule.media.includes("max-width: 900px") && splitSelectors(rule.selector).includes(".shell"),
   );
-  assert.ok(shell, "the narrow shell has no grid-template-areas rule");
-  assert.match(gridTemplate(shell, "grid-template-areas"), /"main"/);
-  const columns = narrow.find(
-    (rule) => splitSelectors(rule.selector).includes(".shell") && rule.declarations["grid-template-columns"] !== undefined,
-  );
-  assert.match(gridTemplate(columns, "grid-template-columns"), /^minmax\(0, 1fr\)$/);
+  const areas = shells.find((rule) => rule.declarations["grid-template-areas"] !== undefined);
+  assert.equal(gridTemplate(areas, "grid-template-areas"), '"main"');
+  for (const rule of shells.filter((candidate) => candidate.declarations["grid-template-columns"] !== undefined)) {
+    assert.equal(gridTemplate(rule, "grid-template-columns"), "minmax(0, 1fr)");
+  }
 });
 
 test("Q3: every .shell child is a grid item or positioned out of the grid", () => {
@@ -785,6 +807,7 @@ test("Q3: every .shell child is a grid item or positioned out of the grid", () =
   const rules = parseCss(appCss());
   // Direct children that are not grid areas MUST be removed from the grid.
   assert.equal(findTop(top, ".skip-link")?.declarations["position"], "absolute");
+  assert.equal(findTop(top, ".resize-handle")?.declarations["position"], "absolute");
   assert.equal(findTop(top, ".shell__backdrop")?.declarations["display"], "none");
   const backdropNarrow = rules.find(
     (rule) =>
@@ -795,13 +818,10 @@ test("Q3: every .shell child is a grid item or positioned out of the grid", () =
   assert.equal(backdropNarrow?.declarations["position"], "fixed");
   // The grid templates name exactly the children that are grid items, so no
   // other direct child can overflow unplaced.
-  const areaOwners = new Set<string>();
-  for (const selector of [".sidebar", ".main", ".right-panel"]) {
-    const area = findTop(top, selector)?.declarations["grid-area"];
-    assert.ok(typeof area === "string" && area.length > 0, `${selector} is not placed in a grid area`);
-    areaOwners.add(area);
-  }
-  assert.deepEqual([...areaOwners].sort(), ["main", "panel", "sidebar"]);
+  const owners = top
+    .filter((rule) => rule.declarations["grid-area"] !== undefined)
+    .map((rule) => `${rule.selector} ${rule.declarations["grid-area"]}`);
+  assert.deepEqual(owners.sort(), [".main main", ".sidebar sidebar"]);
 });
 
 test("Q3: the z-index contract for the surfaces track B owns", () => {
@@ -809,10 +829,12 @@ test("Q3: the z-index contract for the surfaces track B owns", () => {
   const narrow = rules.filter((rule) => rule.media !== null && rule.media.includes("max-width: 900px"));
   const sidebar = narrow.find((rule) => splitSelectors(rule.selector).includes(".sidebar"));
   assert.equal(sidebar?.declarations["z-index"], "30", "the narrow sidebar overlay must be z-index 30");
-  const panel = narrow.find((rule) => splitSelectors(rule.selector).includes(".right-panel"));
-  assert.equal(panel?.declarations["z-index"], "50", "the narrow right panel must be z-index 50");
-  for (const selector of [".overlay", ".topbar__menu-panel", ".slash-palette", ".running-indicator__menu"]) {
-    const rule = findTop(topLevelRules(rules), selector);
+  // An open file is the only part of the side column above the page (50, tested above).
+  for (const [file, selector] of [
+    ["app.css", ".overlay"],
+    ["composer.css", ".slash-palette"],
+  ] as const) {
+    const rule = findTop(topLevelRules(parseCss(pageCss(file))), selector);
     assert.ok(rule, `no rule for menu/dialog surface ${selector}`);
     assert.equal(rule.declarations["z-index"], "60", `${selector} must sit above panels (z-index 60)`);
   }
@@ -910,45 +932,46 @@ test("T4 index.html links the shared SVG mark", () => {
 // columns can always shrink (min-width: 0 / minmax(0, 1fr)).
 // ---------------------------------------------------------------------------
 
-function readableCss(): { readonly text: string; readonly css: string } {
-  const readable = readFileSync(join(here, "..", "src", "styles.css"), "utf8");
-  const app = readFileSync(join(stylesDir, "app.css"), "utf8");
-  return { text: readable, css: `${readable}\n${app}` };
-}
-
-function declarationsOf(css: string, selector: string): readonly string[] {
-  const found: string[] = [];
-  for (const match of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    const selectorList = (match[1] as string).split(",").map((part) => part.trim());
-    if (selectorList.includes(selector)) {
-      found.push((match[2] as string).replace(/\s+/g, " "));
-    }
-  }
-  return found;
-}
+/** The stylesheets of the chat page. */
+const CHAT_PAGE = ["styles.css", "styles/app.css", "styles/chat.css", "styles/steps.css", "styles/ask.css", "styles/composer.css", "styles/side.css"];
 
 test("WEB-32b layout: chat, work, answer and file view columns can shrink", () => {
-  const { text, css } = readableCss();
-  for (const selector of [".chat", ".chat-column", ".work", ".answer-block", ".file-view", ".file-view__scroll"]) {
-    const escaped = selector.replace(/\./g, "\\.");
-    const rule = new RegExp(`${escaped}[\\s\\S]{0,220}?min-width:\\s*0`).exec(css);
-    assert.ok(rule !== null, `${selector} must allow shrinking (min-width: 0)`);
+  const rules = CHAT_PAGE.flatMap((file) => topLevelRules(parseCss(readFileSync(join(webRoot, "src", file), "utf8"))));
+  for (const selector of [
+    ".main",
+    ".main__page",
+    ".right-panel",
+    ".chat-column",
+    ".chat",
+    ".work",
+    ".work-row",
+    ".answer",
+    ".card",
+    ".composer",
+    ".file-view",
+    ".file-view__scroll",
+  ]) {
+    assert.equal(mergedDeclarations(rules, selector)["min-width"], "0", `${selector} must allow shrinking (min-width: 0)`);
   }
-  assert.match(text, /minmax\(0, 1fr\)|minmax\(0,1fr\)/, "the file-view/readable grid uses minmax(0, 1fr)");
-  // Only tables, code and the file-view code region scroll horizontally.
-  const autoSelectors: string[] = [];
-  for (const match of text.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    if (/overflow-x\s*:\s*auto/.test(match[2] as string)) {
-      autoSelectors.push((match[1] as string).trim());
-    }
-  }
-  assert.ok(autoSelectors.some((selector) => selector.includes("table-scroll")), "tables scroll in their own scroller");
-  for (const selector of autoSelectors) {
-    assert.match(selector, /table-scroll|\.code-block__pre|pre|code|file-view__scroll/, `unexpected horizontal scroller: ${selector}`);
+  assert.equal(mergedDeclarations(rules, ".chat")["overflow-x"], "hidden", "the chat never scrolls sideways");
+  // Only tables, code and output scroll horizontally.
+  const scrollers = CHAT_PAGE.filter((file) => file !== "styles/app.css").flatMap((file) =>
+    parseCss(readFileSync(join(webRoot, "src", file), "utf8"))
+      .filter((rule) => rule.declarations["overflow-x"] === "auto" || rule.declarations["overflow"] === "auto")
+      .flatMap((rule) => splitSelectors(rule.selector)),
+  );
+  assert.ok(scrollers.some((selector) => selector.includes("table-scroll")), "tables scroll in their own scroller");
+  for (const selector of scrollers) {
+    assert.match(
+      selector,
+      /table-scroll$|\.tool-table$|\.code-block__pre$|\bpre$|^pre\.|__code$|\.file-view__scroll$|\.check__output$|\.work-row__detail$|\.thinking__body$/,
+      `unexpected horizontal scroller: ${selector}`,
+    );
   }
 });
 
 test("a notice keeps its lines: the sandbox's list has one file per line", () => {
-  const css = readFileSync(join(stylesDir, "app.css"), "utf8");
-  assert.match(css, /\.notice span \{[^}]*white-space: pre-wrap;/);
+  const span = mergedDeclarations(topLevelRules(parseCss(pageCss("chat.css"))), ".notice span");
+  assert.equal(span["white-space"], "pre-wrap");
+  assert.equal(span["overflow-wrap"], "anywhere", "a long path does not widen the chat");
 });

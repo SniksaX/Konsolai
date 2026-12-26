@@ -41,6 +41,12 @@ const (
 	// CheckRunning is shown while the last check of a turn runs, so that the
 	// user can skip it. It goes away without an answer when the check ends.
 	CheckRunning
+	// ShowPlan asks in an Auto turn, before the first change, whether the user
+	// agrees with the direction. A yes allows no file, no command and no network.
+	ShowPlan
+	// StartApp asks before an app starts on the user's machine, where it runs
+	// until he stops it.
+	StartApp
 )
 
 // String returns the stable lowercase name of a Kind.
@@ -76,6 +82,10 @@ func (k Kind) String() string {
 		return "keep_files"
 	case CheckRunning:
 		return "check_running"
+	case ShowPlan:
+		return "show_plan"
+	case StartApp:
+		return "start_app"
 	default:
 		return fmt.Sprintf("kind(%d)", int(k))
 	}
@@ -104,7 +114,7 @@ const (
 	ChoiceKeepSome Choice = "keep_some"
 	// ChoiceChange and ChoiceContinue answer the KeepFiles question of a
 	// try-first turn. The turn goes on: with what the user typed (Answer.Text),
-	// or as before with new limits.
+	// or as before with new limits. ChoiceChange answers a ShowPlan question too.
 	ChoiceChange   Choice = "change"
 	ChoiceContinue Choice = "continue"
 )
@@ -167,6 +177,10 @@ type Question struct {
 	// Diff holds the diffs of a ReviewQuestion, or of the files that a
 	// HostCommand gets, one file after the other.
 	Diff string `json:",omitempty"`
+	// Matters are the files of a KeepFiles question with groups that the user
+	// should look at first, with the reason in their Matters. Their diffs are in
+	// Diff. A question with a Review has them there.
+	Matters []ReviewFile `json:",omitempty"`
 	// Plain says that Detail is a diff or Konsolai's own text and not the content
 	// of a file, so that it gets no line numbers.
 	Plain bool `json:",omitempty"`
@@ -174,6 +188,10 @@ type Question struct {
 	// Access those of a HostCommand question. nil for every other question.
 	Review *Review `json:",omitempty"`
 	Access *Access `json:",omitempty"`
+	// Plan is what a ShowPlan question shows, and nil for every other question.
+	Plan *PlanCard `json:",omitempty"`
+	// App is what a StartApp question is about, and nil for every other question.
+	App *AppCard `json:",omitempty"`
 	// Undo says what an UndoConfirm question does to each file, for the terminal.
 	Undo []UndoItem `json:"-"`
 }
@@ -395,7 +413,7 @@ func (q Question) groupNumbers(text string) ([]int, error) {
 // must hold group numbers. ChoiceChange needs a text too. It returns the text
 // to deliver.
 func (q Question) ValidateText(c Choice, text string) (string, error) {
-	if q.Kind == KeepFiles && c == ChoiceChange {
+	if (q.Kind == KeepFiles || q.Kind == ShowPlan) && c == ChoiceChange {
 		return typed(text, ChangeTextMax)
 	}
 	if q.Kind == KeepFiles && c == ChoiceKeepSome {
@@ -439,7 +457,47 @@ func UndoConfirmQuestion(title string) Question {
 
 // RemoteConfirmQuestion asks to send prompts to a remote model host.
 func RemoteConfirmQuestion(host string) Question {
-	return Question{Kind: RemoteConfirm, Title: remoteTitle(host), Detail: host, Choices: yesNoChoices(), Default: ChoiceNo}
+	return RemoteQuestion(host, false)
+}
+
+// RemoteQuestion is RemoteConfirmQuestion for a turn that may send pictures too.
+func RemoteQuestion(host string, pictures bool) Question {
+	return Question{Kind: RemoteConfirm, Title: remoteTitle(host, pictures), Detail: host, Choices: yesNoChoices(), Default: ChoiceNo}
+}
+
+// Who of a session wants to send something to a remote model.
+const (
+	RemoteMain   = "main"
+	RemoteFast   = "fast"
+	RemoteAgents = "agents"
+)
+
+// SessionRemoteQuestion asks before something of a session that runs on this
+// machine goes to a remote model.
+func SessionRemoteQuestion(who, model, host string, pictures bool) Question {
+	what := "with the file contents and command output in it"
+	if pictures {
+		what = "with the pictures, file contents and command output in it"
+	}
+	q := Question{Kind: RemoteConfirm, Choices: yesNoChoices(), Default: ChoiceNo,
+		Title:  fmt.Sprintf("Send this session to %s at %s?", model, host),
+		Detail: "Until now it ran on this machine. The whole conversation goes there, " + what + "."}
+	switch who {
+	case RemoteFast:
+		q.Title = fmt.Sprintf("Send your messages to the fast model %s at %s?", model, host)
+		q.Detail = "This session runs on this machine. The fast model decides how to handle a message. With a no, the model of this session does that too."
+	case RemoteAgents:
+		q.Title = fmt.Sprintf("Let sub-agents send files to %s at %s?", model, host)
+		q.Detail = "This session runs on this machine, and its sub-agents use a remote model. With a no, it works without sub-agents."
+	}
+	return q
+}
+
+// SearchQuestion asks before the first web search with a provider. host is who
+// gets the words.
+func SearchQuestion(provider, host string) Question {
+	return Question{Kind: RemoteConfirm, Title: "Search the web with " + provider + "?",
+		Detail: "The words of each search go to " + host + ". Your files do not.", Choices: yesNoChoices(), Default: ChoiceNo}
 }
 
 // MCPPrivateQuestion asks to send a private MCP server's results to a remote model.
@@ -447,7 +505,10 @@ func MCPPrivateQuestion(server string) Question {
 	return Question{Kind: MCPPrivate, Title: mcpTitle(server), Detail: server, Choices: yesNoChoices(), Default: ChoiceNo}
 }
 
-func remoteTitle(host string) string {
+func remoteTitle(host string, pictures bool) string {
+	if pictures {
+		return fmt.Sprintf("this sends your prompts, file contents and pictures to %s", host)
+	}
 	return fmt.Sprintf("this sends your prompts and file contents to %s", host)
 }
 
@@ -467,6 +528,7 @@ func (q Question) Subject() string {
 // question from approve-all or auto-approve state, so the answer is always an
 // explicit user decision: the code-running writes (sensitive_write,
 // run_written_file), what leaves the sandbox (host_command, keep_files), the
+// plan of an Auto turn (show_plan), an app that keeps running (start_app), the
 // remote-model confirmation and the private-MCP-server consent. Both consents send data off the machine (G2), so approve-all memory,
 // a configured all_safe approval mode and the --yes flag never approve them;
 // only an explicit yes (or, for the remote model, the configured privacy
@@ -474,7 +536,8 @@ func (q Question) Subject() string {
 func (q Question) NeverAutoAnswered() bool {
 	return q.Kind == SensitiveWrite || q.Kind == RunWrittenFile ||
 		q.Kind == RemoteConfirm || q.Kind == MCPPrivate ||
-		q.Kind == HostCommand || q.Kind == KeepFiles || q.Kind == CheckRunning
+		q.Kind == HostCommand || q.Kind == KeepFiles || q.Kind == CheckRunning ||
+		q.Kind == ShowPlan || q.Kind == StartApp
 }
 
 // ChoiceAllowed reports whether a choice is offered by the question.

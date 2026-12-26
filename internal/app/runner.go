@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
+	"github.com/SniksaX/Konsolai/internal/apps"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/configsvc"
 	"github.com/SniksaX/Konsolai/internal/corestate"
@@ -39,6 +40,9 @@ type RunnerOptions struct {
 	// Sandbox is the process's sandbox engine. Every production entry sets it:
 	// without one the model's shell commands run on the host.
 	Sandbox sandbox.Engine
+	// Apps keeps the apps that the user lets a turn start. Only an entry that
+	// stays and that closes it sets it.
+	Apps *apps.Manager
 
 	// MCPRuntime is the process MCP runtime (turn.NewMCPRuntime). The terminal
 	// and the web entry point build it once and pass it here so the runner and
@@ -66,6 +70,7 @@ func NewRunner(o RunnerOptions) *turn.Runner {
 		Version:    o.Version,
 		SlashHelp:  o.SlashHelp,
 		Sandbox:    o.Sandbox,
+		Apps:       o.Apps,
 	}
 	if o.AllowRemote {
 		r.AllowRemote = true

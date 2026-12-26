@@ -159,6 +159,55 @@ function tint(color: string, weight: number): string {
   return `color-mix(in srgb, ${color} ${weight}%, transparent)`;
 }
 
+/** Text on every surface reaches this contrast (the check asks for 4.5). */
+const READABLE = 4.55;
+
+type Rgb = readonly [number, number, number];
+
+function parseHex(color: string): Rgb | null {
+  const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color);
+  return match === null
+    ? null
+    : [Number.parseInt(match[1] as string, 16), Number.parseInt(match[2] as string, 16), Number.parseInt(match[3] as string, 16)];
+}
+
+function blend(first: Rgb, second: Rgb, weight: number): Rgb {
+  const part = (index: 0 | 1 | 2): number => (first[index] * (100 - weight) + second[index] * weight) / 100;
+  return [part(0), part(1), part(2)];
+}
+
+function luminance(color: Rgb): number {
+  const [r, g, b] = color.map((value) => {
+    const share = value / 255;
+    return share <= 0.04045 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrastRatio(first: Rgb, second: Rgb): number {
+  const [a, b] = [luminance(first), luminance(second)];
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+/**
+ * readable keeps a palette colour as it is when it can be read on every
+ * surface, and otherwise mixes in as little of the text colour as it needs. A
+ * palette that is not plain hex gets a fixed share.
+ */
+function readable(color: string, fg: string, surfaces: readonly (Rgb | null)[]): string {
+  const [own, text] = [parseHex(color), parseHex(fg)];
+  if (own === null || text === null || surfaces.includes(null)) {
+    return mix(color, fg, 16);
+  }
+  for (let weight = 0; weight < 100; weight++) {
+    const mixed = blend(own, text, weight);
+    if (surfaces.every((surface) => contrastRatio(mixed, surface as Rgb) >= READABLE)) {
+      return weight === 0 ? color : mix(color, fg, weight);
+    }
+  }
+  return fg;
+}
+
 function readColorMap(value: unknown): Readonly<Record<string, string>> | null {
   if (!isRecord(value)) {
     return null;
@@ -327,49 +376,57 @@ export function deriveThemeVariables(theme: ThemeInfo | null, light: boolean): R
   const colors = paletteRoleColors(theme, light);
   const role = (name: string): string => colors[name] as string;
   const variables: Record<string, string> = {};
-  const bg = role("background");
-  const panel = role("panel");
+  // The page behind everything is the darker of the two exported surfaces in a
+  // light palette, so that the panel stands out from it like in a dark one.
+  const swapped = light && theme.light !== undefined;
+  const bg = role(swapped ? "panel" : "background");
+  const base = role(swapped ? "background" : "panel");
   const fg = role("foreground");
-  const mutedRole = role("muted");
   const border = role("border");
   const accentRole = role("accent");
-  const successRole = role("success");
-  const warningRole = role("warning");
-  const dangerRole = role("danger");
-  const linkRole = role("link");
   // The ink for shadows/scrims is the dark end of each palette: the background
   // in a dark palette, the foreground in a light palette.
   const ink = light ? fg : bg;
+  // The three surfaces: the panel, a row or chip on it, and a card.
+  const tone = light ? accentRole : role("muted");
+  const [rowShare, cardShare] = light ? [7, 14] : [9, 20];
+  const surfaces = ((): (Rgb | null)[] => {
+    const [back, front, shade] = [parseHex(bg), parseHex(base), parseHex(tone)];
+    return back === null || front === null || shade === null
+      ? [null]
+      : [back, blend(front, back, 38), blend(front, shade, rowShare), blend(front, shade, cardShare)];
+  })();
+  const text = (name: string): string => readable(role(name), fg, surfaces);
 
   variables["--bg"] = bg;
-  variables["--bg-raised"] = mix(bg, panel, 35);
-  variables["--panel"] = panel;
-  variables["--panel-2"] = mix(panel, fg, 13);
-  variables["--panel-3"] = mix(panel, fg, 26);
-  variables["--border"] = border;
-  variables["--border-soft"] = tint(border, 55);
-  variables["--border-strong"] = mix(border, mutedRole, 35);
+  variables["--bg-raised"] = mix(bg, base, 30);
+  variables["--panel"] = mix(base, bg, 38);
+  variables["--panel-2"] = mix(base, tone, rowShare);
+  variables["--panel-3"] = mix(base, tone, cardShare);
+  variables["--border"] = tint(fg, 15);
+  variables["--border-soft"] = tint(fg, 9);
+  variables["--border-strong"] = tint(fg, 26);
   variables["--text"] = fg;
   variables["--text-soft"] = mix(fg, bg, 18);
-  variables["--muted"] = mix(mutedRole, fg, 18);
-  variables["--faint"] = mix(mutedRole, fg, 4);
-  variables["--accent"] = mix(accentRole, fg, 16);
+  variables["--muted"] = text("muted");
+  variables["--faint"] = variables["--muted"] as string;
+  variables["--accent"] = text("accent");
   variables["--accent-dim"] = tint(variables["--accent"] as string, 14);
   variables["--accent-hover"] = mix(variables["--accent"] as string, fg, 12);
   variables["--accent-contrast"] = bg;
-  variables["--accent-blue"] = mix(linkRole, fg, 12);
+  variables["--accent-blue"] = text("link");
   variables["--heading"] = role("heading");
   variables["--meta"] = role("meta");
-  variables["--ok"] = mix(successRole, fg, 20);
-  variables["--warn"] = mix(warningRole, fg, 30);
-  variables["--bad"] = mix(dangerRole, fg, 16);
-  variables["--link"] = mix(linkRole, fg, 12);
+  variables["--ok"] = text("success");
+  variables["--warn"] = text("warning");
+  variables["--bad"] = text("danger");
+  variables["--link"] = text("link");
   variables["--brand-fg"] = variables["--accent-contrast"] as string;
   variables["--brand-end"] = role("banner_bottom");
-  variables["--sidebar-top"] = mix(panel, bg, 35);
+  variables["--sidebar-top"] = bg;
   variables["--sidebar-bottom"] = bg;
-  variables["--input-bg"] = mix(panel, bg, 45);
-  variables["--input-border"] = mix(border, mutedRole, 30);
+  variables["--input-bg"] = bg;
+  variables["--input-border"] = mix(border, role("muted"), 30);
   variables["--input-text"] = fg;
   variables["--focus-ring"] = tint(variables["--accent"] as string, 45);
   variables["--overlay"] = tint(ink, 68);
@@ -378,21 +435,21 @@ export function deriveThemeVariables(theme: ThemeInfo | null, light: boolean): R
   variables["--shadow-ink"] = ink;
   variables["--shadow-soft"] = tint(ink, 28);
   variables["--shadow-strong"] = tint(ink, 60);
-  variables["--well"] = mix(bg, panel, 30);
-  variables["--ok-soft"] = tint(variables["--ok"] as string, 12);
+  variables["--well"] = bg;
+  variables["--ok-soft"] = tint(variables["--ok"] as string, 13);
   variables["--ok-line"] = tint(variables["--ok"] as string, 32);
-  variables["--warn-soft"] = tint(variables["--warn"] as string, 12);
+  variables["--warn-soft"] = tint(variables["--warn"] as string, 13);
   variables["--warn-line"] = tint(variables["--warn"] as string, 32);
-  variables["--bad-soft"] = tint(variables["--bad"] as string, 10);
+  variables["--bad-soft"] = tint(variables["--bad"] as string, 13);
   variables["--bad-line"] = tint(variables["--bad"] as string, 30);
   variables["--info-soft"] = tint(variables["--link"] as string, 10);
   variables["--info-line"] = tint(variables["--link"] as string, 30);
   variables["--on-strong"] = bg;
   variables["--control-h"] = "36px";
-  variables["--radius"] = "12px";
+  variables["--radius"] = "14px";
   variables["--radius-sm"] = "8px";
-  variables["--mono"] = 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace';
-  variables["--sans"] = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+  variables["--mono"] = '"Geist Mono", ui-monospace, monospace';
+  variables["--sans"] = "Geist, Inter, system-ui, sans-serif";
   variables["color-scheme"] = light ? "light" : "dark";
   return variables;
 }

@@ -59,7 +59,7 @@ func TestScoutToolCap(t *testing.T) {
 		t.Fatalf("reports missing:\n%s", res.Output)
 	}
 	again := runTool(t, context.Background(), turn, "call-2", "four")
-	if !again.IsError || !strings.Contains(again.Output, "scout limit reached") {
+	if !again.IsError || !strings.Contains(again.Output, "sub-agent limit reached") {
 		t.Fatalf("second call over the cap: %+v", again)
 	}
 	got := turn.TakeResults("call-1")

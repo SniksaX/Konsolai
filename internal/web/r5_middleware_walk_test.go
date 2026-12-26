@@ -13,12 +13,12 @@ import (
 // documented route the tree ships — including the init-registered R5 routes
 // that the fixed matrix does not list yet — and proves the whole chain:
 //
-//	no token/cookie -> 401, never a handler answer;
-//	forged cookie -> 401;
-//	foreign Host -> 403 before the cookie check;
+//	no key -> 401, never a handler answer;
+//	forged key -> 401;
+//	foreign Host -> 403 before the key check;
 //	foreign Origin -> 403 for reads and writes;
 //	state-changing method without Origin -> 403 (CSRF);
-//	cookie + matching loopback Origin -> reaches the handler (no auth block);
+//	key + matching loopback Origin -> reaches the handler (no auth block);
 //	CSP/nosniff/referrer headers on every answer;
 //	every route is actually mounted (no plain mux 404 for a registered route).
 //
@@ -76,23 +76,23 @@ func TestMiddlewareWalkEveryRouteIsGated(t *testing.T) {
 
 		// 1. No credential at all: refused by the middleware with the headers.
 		resp := fixture.do(route.method, route.target, body(), nil)
-		assertSecurityHeaders(t, resp, label+" no cookie")
+		assertSecurityHeaders(t, resp, label+" no key")
 		if resp.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("%s without cookie: %d, want 401", label, resp.StatusCode)
+			t.Fatalf("%s without key: %d, want 401", label, resp.StatusCode)
 		}
-		if got := decodeSecurityError(t, resp, label+" no cookie"); got.Error.Code != "unauthorized" {
-			t.Fatalf("%s without cookie: error code %q", label, got.Error.Code)
+		if got := decodeSecurityError(t, resp, label+" no key"); got.Error.Code != "unauthorized" {
+			t.Fatalf("%s without key: error code %q", label, got.Error.Code)
 		}
 		resp.Body.Close()
 
-		// 2. A syntactically valid but never-issued cookie is refused.
-		resp = fixture.do(route.method, route.target, body(), securityCookieValue(strings.Repeat("ab", 32)))
+		// 2. A syntactically valid but never-issued key is refused.
+		resp = fixture.do(route.method, route.target, body(), securityKeyValue(strings.Repeat("ab", 32)))
 		if resp.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("%s forged cookie: %d, want 401", label, resp.StatusCode)
+			t.Fatalf("%s forged key: %d, want 401", label, resp.StatusCode)
 		}
 		resp.Body.Close()
 
-		// 3. Foreign Host: 403 before the cookie check.
+		// 3. Foreign Host: 403 before the key check.
 		resp = fixture.do(route.method, route.target, body(), func(req *http.Request) {
 			req.Host = "evil.example:8080"
 		})
@@ -101,9 +101,9 @@ func TestMiddlewareWalkEveryRouteIsGated(t *testing.T) {
 		}
 		resp.Body.Close()
 
-		// 4. Issued cookie + foreign Origin: 403 for every method.
+		// 4. Issued key + foreign Origin: 403 for every method.
 		resp = fixture.do(route.method, route.target, body(), func(req *http.Request) {
-			fixture.withCookie(req)
+			fixture.withKey(req)
 			req.Header.Set("Origin", foreignOrigin)
 		})
 		if resp.StatusCode != http.StatusForbidden {
@@ -112,8 +112,8 @@ func TestMiddlewareWalkEveryRouteIsGated(t *testing.T) {
 		resp.Body.Close()
 
 		if isMutation(route.method) {
-			// 5. Cookie, no Origin: the CSRF rule refuses the mutation.
-			resp = fixture.doWithoutOrigin(route.method, route.target, body(), fixture.withCookie)
+			// 5. Key, no Origin: the CSRF rule refuses the mutation.
+			resp = fixture.doWithoutOrigin(route.method, route.target, body(), fixture.withKey)
 			assertSecurityHeaders(t, resp, label+" no origin")
 			if resp.StatusCode != http.StatusForbidden {
 				t.Fatalf("%s without Origin: %d, want 403", label, resp.StatusCode)
@@ -123,9 +123,9 @@ func TestMiddlewareWalkEveryRouteIsGated(t *testing.T) {
 			}
 			resp.Body.Close()
 
-			// 6. Cookie + matching loopback Origin: not blocked by auth. The
+			// 6. Key + matching loopback Origin: not blocked by auth. The
 			// invalid body makes the handler answer a 4xx (proving it ran).
-			resp = fixture.do(route.method, route.target, body(), fixture.withCookie)
+			resp = fixture.do(route.method, route.target, body(), fixture.withKey)
 			assertSecurityHeaders(t, resp, label+" allowed")
 			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 				t.Fatalf("%s same-origin mutation was blocked: %d", label, resp.StatusCode)
@@ -137,8 +137,8 @@ func TestMiddlewareWalkEveryRouteIsGated(t *testing.T) {
 			continue
 		}
 
-		// 6. Cookie + matching Origin on a read: not blocked, and mounted.
-		resp = fixture.do(route.method, route.target, nil, fixture.withCookie)
+		// 6. Key + matching Origin on a read: not blocked, and mounted.
+		resp = fixture.do(route.method, route.target, nil, fixture.withKey)
 		assertSecurityHeaders(t, resp, label+" allowed")
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 			t.Fatalf("%s same-origin read was blocked: %d", label, resp.StatusCode)
@@ -151,13 +151,13 @@ func TestMiddlewareWalkEveryRouteIsGated(t *testing.T) {
 
 	// The R5 routes really answer (init registrar mounted inside the chain).
 	for _, target := range []string{"/api/workspaces", "/api/fs/list"} {
-		resp := fixture.do(http.MethodGet, target, nil, fixture.withCookie)
+		resp := fixture.do(http.MethodGet, target, nil, fixture.withKey)
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("%s: %d, want 200", target, resp.StatusCode)
 		}
 		resp.Body.Close()
 	}
-	resp := fixture.do(http.MethodPost, "/api/fs/mkdir", strings.NewReader("{"), fixture.withCookie)
+	resp := fixture.do(http.MethodPost, "/api/fs/mkdir", strings.NewReader("{"), fixture.withKey)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("/api/fs/mkdir invalid body: %d, want 400 (handler reached)", resp.StatusCode)
 	}

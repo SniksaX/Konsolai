@@ -59,11 +59,13 @@ type Model struct {
 	Remote bool   `json:"remote,omitempty"`
 }
 
-// Pricing is the price per million tokens for a remote model.
+// Pricing is the price per million tokens for a remote model. A nil PriceCached
+// means that cached input tokens cost PriceIn.
 type Pricing struct {
-	Remote   bool    `json:"remote,omitempty"`
-	PriceIn  float64 `json:"price_in,omitempty"`
-	PriceOut float64 `json:"price_out,omitempty"`
+	Remote      bool     `json:"remote,omitempty"`
+	PriceIn     float64  `json:"price_in,omitempty"`
+	PriceOut    float64  `json:"price_out,omitempty"`
+	PriceCached *float64 `json:"price_cached,omitempty"`
 }
 
 // Stats is the data behind the end-of-turn stats line and summary block.
@@ -75,6 +77,7 @@ type Stats struct {
 	ReasoningTokens  int           `json:"reasoning_tokens,omitempty"`
 	MaxStep          time.Duration `json:"max_step_ns"`
 	PromptTokens     int           `json:"prompt_tokens,omitempty"`
+	CachedTokens     int           `json:"cached_tokens,omitempty"`
 	CompletionTokens int           `json:"completion_tokens,omitempty"`
 	ModelTime        time.Duration `json:"model_time_ns,omitempty"`
 	ToolTime         time.Duration `json:"tool_time_ns,omitempty"`
@@ -95,9 +98,9 @@ type Plan struct {
 	MCPTools      []string `json:"mcp_tools,omitempty"`
 	AbsolutePaths []string `json:"absolute_paths,omitempty"`
 	// Later are those of Files that run code later, so that each asks again.
-	// Sealed says that commands run in the sandbox. Both are for the terminal.
-	Later  []string `json:"-"`
-	Sealed bool     `json:"-"`
+	// Sealed says that commands run in the sandbox.
+	Later  []string `json:"later,omitempty"`
+	Sealed bool     `json:"sealed,omitempty"`
 }
 
 // TurnStarted opens one turn.
@@ -174,6 +177,10 @@ type ToolFinished struct {
 	// Place is where a shell command ran: sealed, network or host, see
 	// interaction.PlaceSealed. It is empty for every other tool.
 	Place string `json:"place,omitempty"`
+	// Added and Removed are the lines of exactly this edit, for write_file and
+	// edit_file. They are nil when that is not known.
+	Added   *int `json:"added,omitempty"`
+	Removed *int `json:"removed,omitempty"`
 }
 
 // ToolRejected reports a refused tool call.
@@ -240,9 +247,9 @@ type StatsReady struct {
 type Notice struct {
 	Level string `json:"level"`
 	Text  string `json:"text"`
-	// Kept is set when Text says what a try-first turn kept. It is for the
-	// terminal, which draws it.
-	Kept *Kept `json:"-"`
+	// Kept is set when Text says what a try-first turn kept. A color terminal
+	// and the page draw it instead of Text.
+	Kept *Kept `json:"kept,omitempty"`
 	// Once names a notice that a color terminal shows once per start, muted.
 	Once string `json:"-"`
 }
@@ -250,11 +257,11 @@ type Notice struct {
 // Kept is what the user said yes to at the end of a turn.
 type Kept struct {
 	// Size names it, such as "3 files" and "35 packages".
-	Size []string
+	Size []string `json:"size"`
 	// Commit says that the project is a git repository. Undo says that /undo can
 	// take it back.
-	Commit bool
-	Undo   bool
+	Commit bool `json:"commit"`
+	Undo   bool `json:"undo"`
 }
 
 // TurnEnded closes one turn.

@@ -118,3 +118,57 @@ func TestFolderMarkIsNotASensitiveFile(t *testing.T) {
 		})
 	}
 }
+
+// TestMarkReverted: a change that was undone is in no list, and the others and
+// the other sessions stay.
+func TestMarkReverted(t *testing.T) {
+	for _, f := range serviceFactories(t) {
+		t.Run(f.name, func(t *testing.T) {
+			ctx := context.Background()
+			svc := f.open(t)
+			var ids []string
+			for _, title := range []string{"one", "two"} {
+				id, err := svc.CreateSession(ctx, store.NewSession{Profile: "p", CWD: "/work/app", Mode: "act", Model: "m", Title: title})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := svc.AppendMessage(ctx, id, 1, store.Message{Role: "user", Content: "q"}); err != nil {
+					t.Fatal(err)
+				}
+				for i, path := range []string{"a.txt", "b.txt"} {
+					if err := svc.RecordFileChange(ctx, store.FileChangeIn{SessionID: id, Seq: i + 2, Path: path, AfterHash: "h", Diff: "d"}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				ids = append(ids, id)
+			}
+			rows, err := svc.ListFileChanges(ctx, ids[0])
+			if err != nil || len(rows) != 2 {
+				t.Fatalf("%+v %v", rows, err)
+			}
+			if err := svc.MarkReverted(ctx, rows[0].ID); err != nil {
+				t.Fatal(err)
+			}
+			want := func(what string, rows []store.FileChangeRow, err error, n int) {
+				t.Helper()
+				if err != nil || len(rows) != n || rows[n-1].Path != "b.txt" {
+					t.Errorf("%s: %+v %v", what, rows, err)
+				}
+			}
+			rows, err = svc.ListFileChanges(ctx, ids[0])
+			want("all", rows, err, 1)
+			rows, _, err = svc.ListFileChangesPage(ctx, ids[0], 10)
+			want("page", rows, err, 1)
+			rows, err = svc.RegenerateFileChanges(ctx, "p", ids[0])
+			want("regenerate", rows, err, 1)
+			if point, err := svc.RegeneratePoint(ctx, "p", ids[0]); err != nil || point.FilesChanged != 1 {
+				t.Errorf("point %+v %v", point, err)
+			}
+			rows, err = svc.ListFileChanges(ctx, ids[1])
+			want("the other session", rows, err, 2)
+			if err := svc.MarkReverted(ctx, 1<<40); err != nil {
+				t.Errorf("an unknown row: %v", err)
+			}
+		})
+	}
+}

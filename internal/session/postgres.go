@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/store"
@@ -277,6 +278,14 @@ func (p *Postgres) NumberedSessions(ctx context.Context, profile string, project
 	return s.NumberedSessions(ctx, profile, projectID, cwd, limit, hereOnly)
 }
 
+func (p *Postgres) SessionsOfKind(ctx context.Context, profile, kind, cwd string, limit int) ([]store.ListedSession, error) {
+	s, err := p.store()
+	if err != nil {
+		return nil, err
+	}
+	return s.SessionsOfKind(ctx, profile, kind, cwd, limit)
+}
+
 func (p *Postgres) ListFileChanges(ctx context.Context, sessionID string) ([]store.FileChangeRow, error) {
 	s, err := p.store()
 	if err != nil {
@@ -353,6 +362,15 @@ func (p *Postgres) WelcomeRecent(ctx context.Context, profile string, projectID 
 		return nil, store.WelcomeRow{}, false, err
 	}
 	return s.WelcomeRecent(ctx, profile, projectID, cwd, limit)
+}
+
+// LastArgs returns the arguments of the newest action row of one tool.
+func (p *Postgres) LastArgs(ctx context.Context, sessionID, tool string) (json.RawMessage, error) {
+	s, err := p.store()
+	if err != nil {
+		return nil, err
+	}
+	return s.LastArgs(ctx, sessionID, tool)
 }
 
 func (p *Postgres) ModelRate(ctx context.Context, model string, lastN int) (*float64, error) {

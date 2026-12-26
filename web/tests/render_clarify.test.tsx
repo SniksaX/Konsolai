@@ -44,10 +44,10 @@ test("v0.8.2 ClarifyCard: question, options 1 to 3, something else, skip and can
   assert.match(html, /rename the function/);
   assert.match(html, /rename both/);
   assert.match(html, /Something else/);
-  assert.match(html, /Skip/);
-  assert.match(html, /Cancel/);
+  assert.match(html, /<kbd class="clarify-key">s<\/kbd> Skip</);
+  assert.match(html, /<kbd class="clarify-key">c<\/kbd> Cancel</);
   const keys = [...html.matchAll(/<kbd class="clarify-key">([^<]+)<\/kbd>/g)].map((m) => m[1]);
-  assert.deepEqual(keys, ["1", "2", "3", "4", "s", "c"]);
+  assert.deepEqual(keys, ["1", "2", "3", "4", "c", "s"]);
   assert.doesNotMatch(html, /clarify-other__input/);
 });
 

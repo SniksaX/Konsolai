@@ -11,6 +11,7 @@ import (
 )
 
 const (
+	wordAuto = "auto"
 	wordTry  = "try first"
 	wordPlan = "plan first"
 )
@@ -58,6 +59,9 @@ func (f *nextFlow) word(cwd string) string {
 	}
 	if f.bad {
 		return wordPlan
+	}
+	if prof.Auto() {
+		return wordAuto
 	}
 	return wordTry
 }

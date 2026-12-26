@@ -114,6 +114,10 @@
           {
             "name": "default",
             "set": false
+          },
+          {
+            "name": "exa_search",
+            "set": false
           }
         ]
       }

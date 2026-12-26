@@ -1,45 +1,15 @@
-// WEB-24 layout state helpers (F1 right panel single toggle, F7 sidebar
-// collapse, F10 top-bar menu keyboard). Pure functions so the states can be
-// unit tested without a browser.
+// WEB-24 layout state helpers (F7 sidebar collapse). Pure functions so the
+// states can be unit tested without a browser.
 
 /**
  * shellClass is the one shell state both close paths set. Q3 adds the
  * panel-open class Track B's app.css grid areas use to place the right panel.
  */
-export function shellClass(sidebarOpen: boolean, panelOpen = false): string {
+export function shellClass(sidebarOpen: boolean, panelOpen = false, moves = false): string {
   const base = sidebarOpen ? "shell shell--sidebar-open" : "shell shell--sidebar-collapsed";
-  return panelOpen ? `${base} shell--panel-open` : base;
+  // moves: the change between Chat and Code runs its motion.
+  return `${base}${panelOpen ? " shell--panel-open" : ""}${moves ? " shell--moves" : ""}`;
 }
-
-/**
- * Both the top-bar "N running" control and the sidebar Running action drive
- * the SAME single right-hand Details panel: there is never a second panel.
- */
-export type DetailsRequest = "toggle" | "open" | "close";
-
-export function nextDetailsPanelOpen(current: boolean, request: DetailsRequest): boolean {
-  if (request === "open") {
-    return true;
-  }
-  if (request === "close") {
-    return false;
-  }
-  return !current;
-}
-
-/** menuKeyAction maps the menu button's keydown to its state action. */
-export function menuKeyAction(key: string): "close" | "toggle" | "none" {
-  if (key === "Escape") {
-    return "close";
-  }
-  if (key === "Enter" || key === " " || key === "Spacebar") {
-    return "toggle";
-  }
-  return "none";
-}
-
-/** The discoverable settings label in the top-bar menu. */
-export const SETTINGS_MENU_LABEL = "Settings";
 
 // ---- WEB-27 P1: sidebar starts collapsed bug -----------------------------
 
@@ -131,7 +101,6 @@ export function sidebarTogglePersists(windowWidth: number): boolean {
 // ---- WEB-28 Q9a: Escape key policy ---------------------------------------
 
 export interface EscState {
-  readonly menuOpen: boolean;
   readonly settingsOpen: boolean;
   readonly pickerOpen: boolean;
   readonly shortcutsOpen: boolean;
@@ -143,17 +112,14 @@ export interface EscState {
   readonly turnActive: boolean;
 }
 
-export type EscAction = "close-menu" | "close-shortcuts" | "stop-turn" | "none";
+export type EscAction = "close-shortcuts" | "stop-turn" | "none";
 
 /**
- * WEB-28 Q9a: Esc never stops a running turn while a menu/dialog/panel is open
- * or another field is focused. The menu closes first, then shortcuts, then any
- * open modal/field swallows Esc, and only the composer/body can stop the turn.
+ * WEB-28 Q9a: Esc never stops a running turn while a dialog/panel is open
+ * or another field is focused. The shortcuts close first, then any open
+ * modal/field swallows Esc, and only the composer/body can stop the turn.
  */
 export function escAction(state: EscState): EscAction {
-  if (state.menuOpen) {
-    return "close-menu";
-  }
   if (state.shortcutsOpen) {
     return "close-shortcuts";
   }
@@ -169,26 +135,6 @@ export function escAction(state: EscState): EscAction {
   return "none";
 }
 
-// ---- WEB-28 Q17: chat auto-scroll stickiness ------------------------------
-
-/**
- * shouldStickToBottom is true when the view is within `threshold` px of the
- * real bottom (or cannot scroll at all). ChatView only auto-scrolls on new
- * deltas when this was true before the update; sending always re-sticks.
- */
-export function shouldStickToBottom(
-  scrollTop: number,
-  clientHeight: number,
-  scrollHeight: number,
-  threshold = 80,
-): boolean {
-  if (![scrollTop, clientHeight, scrollHeight, threshold].every((value) => Number.isFinite(value))) {
-    return false;
-  }
-  const max = Math.max(0, scrollHeight - clientHeight);
-  return max - scrollTop <= threshold;
-}
-
 // ---- 0.7.1 A13: resizable sidebar and Details panel ------------------------
 
 export type PanelSide = "sidebar" | "panel";
@@ -201,8 +147,8 @@ export interface PanelLimit {
 }
 
 export const PANEL_LIMITS: Readonly<Record<PanelSide, PanelLimit>> = {
-  sidebar: { min: 220, max: 440, initial: 292 },
-  panel: { min: 280, max: 640, initial: 320 },
+  sidebar: { min: 220, max: 440, initial: 264 },
+  panel: { min: 260, max: 640, initial: 288 },
 };
 
 /** The conversation column never gets narrower than this while resizing. */

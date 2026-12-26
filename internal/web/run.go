@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"runtime"
 	"time"
+
+	"github.com/SniksaX/Konsolai/internal/apps"
 )
 
 // RunOptions configures Serve. NoOpen disables the browser launch.
@@ -17,7 +19,8 @@ type RunOptions struct {
 }
 
 // Serve binds 127.0.0.1 on the requested port (0 picks a free one), prints the
-// token URL to out, opens the browser when possible and serves until ctx ends.
+// link to out, opens the browser when possible and serves until ctx ends. A link
+// works once: after that out gets the next one.
 func Serve(ctx context.Context, ro RunOptions, out func(string)) (string, error) {
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", ro.Port))
 	if err != nil {
@@ -29,6 +32,14 @@ func Serve(ctx context.Context, ro RunOptions, out func(string)) (string, error)
 		return "", fmt.Errorf("web: not a TCP listener")
 	}
 	ro.Options.Port = tcp.Port
+	// Nothing that the user started here outlives the server.
+	defer ro.Apps.Close(apps.StopGrace)
+	host := tcp.AddrPort().String()
+	if out != nil {
+		ro.Options.LinkUsed = func(token string) {
+			out("A browser is signed in. Another one needs this new link: " + link(host, token))
+		}
+	}
 	srv, err := New(ro.Options)
 	if err != nil {
 		return "", err
@@ -36,7 +47,7 @@ func Serve(ctx context.Context, ro RunOptions, out func(string)) (string, error)
 	// One startup cleanup for every entry point: close the sessions a dead
 	// process left active before the first request can read them.
 	srv.ReapDeadSessions(ctx)
-	url := fmt.Sprintf("http://127.0.0.1:%d/?token=%s", tcp.Port, srv.Token())
+	url := link(host, srv.Token())
 	if out != nil {
 		out(url)
 	}
@@ -48,6 +59,9 @@ func Serve(ctx context.Context, ro RunOptions, out func(string)) (string, error)
 	go func() { errCh <- httpSrv.Serve(ln) }()
 	select {
 	case <-ctx.Done():
+		if n := srv.waitingChanges(); n > 0 && out != nil {
+			out(waitingLine(n))
+		}
 		srv.Shutdown()
 		shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
@@ -59,6 +73,15 @@ func Serve(ctx context.Context, ro RunOptions, out func(string)) (string, error)
 		}
 		return url, err
 	}
+}
+
+// waitingLine is said when the server stops while changes wait.
+func waitingLine(sessions int) string {
+	where := "one session"
+	if sessions > 1 {
+		where = fmt.Sprintf("%d sessions", sessions)
+	}
+	return "Changes in " + where + " were not kept. They end with this server, and your project is as it was."
 }
 
 func openBrowser(url string) {

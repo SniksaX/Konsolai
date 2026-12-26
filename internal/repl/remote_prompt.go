@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
@@ -40,7 +42,7 @@ func remoteAnswer(line string) bool {
 // A cancelled question is a decline with no error, exactly like Ctrl+C or EOF
 // on the old editor prompt; a prompt failure is returned as an error.
 func remotePromptFromInteractor(ctx context.Context, i interaction.Interactor, host string) (bool, error) {
-	ans, err := i.Ask(ctx, interaction.RemoteConfirmQuestion(host))
+	ans, err := i.Ask(ctx, interaction.RemoteQuestion(host, config.Runtime().Remote().Pictures(host)))
 	if err != nil {
 		return false, err
 	}
@@ -73,6 +75,25 @@ func wireRemotePrompt(i interaction.Interactor) (restore func()) {
 		return remotePromptFromInteractor(context.Background(), i, host)
 	})
 	return func() { config.SetRemotePrompt(nil) }
+}
+
+// notePrivatePrompt reports the question about a private MCP server, which has a
+// prompt of its own here, with the other questions of the turn.
+func notePrivatePrompt(r *turn.Runner, i *ui.Interactor) {
+	ask := r.MCPPrivateConfirm
+	if ask == nil {
+		return
+	}
+	r.MCPPrivateConfirm = func(server string) (bool, error) {
+		start := time.Now()
+		ok, err := ask(server)
+		a := interaction.Answer{Choice: interaction.ChoiceNo}
+		if ok {
+			a.Choice = interaction.ChoiceYes
+		}
+		i.Note(interaction.MCPPrivateQuestion(server), start, a, err)
+		return ok, err
+	}
 }
 
 // answerReader reads the answer to a question through the editor. A folded paste

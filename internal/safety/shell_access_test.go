@@ -85,11 +85,31 @@ func TestPlainGit(t *testing.T) {
 	}
 }
 
+func TestWritesLock(t *testing.T) {
+	for cmd, name := range map[string]string{
+		"npm install left": "package-lock.json", "CI=1 pnpm -C web add x": "pnpm-lock.yaml", "yarn": "yarn.lock", "cd web && bun add x 2>&1 | tail -5": "bun.lock", "bun i": "bun.lockb",
+		"uv add x": "uv.lock", "poetry add x": "poetry.lock", "go get x@v1": "go.sum", "cargo add x": "Cargo.lock", "bundle install": "Gemfile.lock", "composer require x/y": "composer.lock",
+	} {
+		if !WritesLock(cmd, name) || WritesLock(cmd, "other.lock") || WritesLock(cmd, "package.json") {
+			t.Errorf("%s: %s", cmd, name)
+		}
+	}
+	for _, cmd := range []string{"npm ci", "npm test", "npm view x", "bun x tool", "node a.js", "echo npm install"} {
+		if WritesLock(cmd, "package-lock.json") || WritesLock(cmd, "bun.lock") {
+			t.Error(cmd)
+		}
+	}
+}
+
 func TestNeedsNetworkAndHost(t *testing.T) {
 	for cmd, want := range map[string]bool{
 		"npm install": true, "npm ci && npm test": true, "npm test": false, "npm run build": false, "yarn": true, "yarn test": false,
 		"python3 -m pip install x": true, "python3 a.py": false, "go get x@v1": true, "go build ./...": false, "go test ./...": false,
 		"curl -s localhost:8080": true, "echo curl": false, "FOO=1 npm install": true, "pip list": false, "cargo build": false, "cargo add x": true,
+		// A server that the command itself started needs no network.
+		"node server.js & sleep 1; curl -s localhost:8080": false, "(npm run dev > log 2>&1 &) && sleep 2 && curl -sf \"http://127.0.0.1:5173/\"; kill %1": false,
+		"node server.js & sleep 1; curl -s https://example.com": true, "node server.js & sleep 1; curl -s localhost:80 https://example.com": true,
+		"node server.js & sleep 1; npm install; curl localhost": true, "make 2>&1; curl localhost:8080": true, "make && curl localhost:8080": true, "node a.js & sleep 1; curl localhost.example.com": true,
 		"npm --prefix web install": true, "npm -w add test": false, "pnpm -w add x": true, "pnpm -C web add x": true, "yarn --cwd web": true, "python3 -m pip": false, "npm": false, "A=1": false,
 	} {
 		if got := NeedsNetwork(cmd); got != want {

@@ -27,6 +27,27 @@ var manifests = map[string]string{
 	"bundle": "Gemfile Gemfile.lock", "composer": "composer.json composer.lock",
 }
 
+// lockFiles are those of manifests that a package manager writes when they do
+// not exist yet.
+var lockFiles = map[string]string{
+	"npm": "package-lock.json", "pnpm": "pnpm-lock.yaml", "yarn": "yarn.lock", "bun": "bun.lock bun.lockb", "uv": "uv.lock", "poetry": "poetry.lock",
+	"go": "go.sum", "cargo": "Cargo.lock", "bundle": "Gemfile.lock", "composer": "composer.lock",
+}
+
+// WritesLock reports whether name, without a folder, is the lock file of a
+// package manager that cmd runs to change what is installed.
+func WritesLock(cmd, name string) bool {
+	return slices.ContainsFunc(SplitSegments(cmd), func(seg string) bool {
+		words := strings.Fields(seg)
+		for len(words) > 0 && reAssign.MatchString(words[0]) {
+			words = words[1:]
+		}
+		return len(words) > 0 && hasName(lockFiles[filepath.Base(words[0])], name) && downloads(words) && !slices.ContainsFunc(words, func(w string) bool {
+			return hasName("ci view outdated audit create dlx", w) // these write none
+		})
+	})
+}
+
 // packageFolders are the folders that a package manager fills. One that runs
 // without what waits in there leaves a mix of two installs.
 var packageFolders = map[string]string{
@@ -48,22 +69,76 @@ func DependencyFolder(rel string) string {
 	return ""
 }
 
-// ToolCache returns the folder in a folder of installed packages that a build or
-// an interpreter fills with what it can make again, when rel is in one, or "". No
-// package manager needs it.
+// ToolCache returns the folder that a build or an interpreter fills with what it
+// can make again, when rel is in one, or "". No package manager needs it. The
+// caches of Python count everywhere, the others only in a folder of installed
+// packages.
 func ToolCache(rel string) string {
 	dir := DependencyFolder(rel)
 	if dir == "" {
-		return ""
+		return PythonCache(rel)
 	}
 	parts := strings.Split(rel, "/")
 	for i := strings.Count(dir, "/") + 1; i < len(parts)-1; i++ {
 		switch parts[i] {
-		case ".cache", ".vite", ".vite-temp", ".vitest-cache", "__pycache__":
+		case ".cache", ".vite", ".vite-temp", ".vitest-cache":
+			return strings.Join(parts[:i+1], "/")
+		}
+		if pythonCache(parts[i]) {
+			return strings.Join(parts[:i+1], "/")
+		}
+	}
+	return PythonCache(rel)
+}
+
+// PythonCache returns the topmost folder in which Python or one of its tools
+// keeps what it can make again, when rel is in one, or "".
+func PythonCache(rel string) string {
+	parts := strings.Split(rel, "/")
+	for i, p := range parts[:len(parts)-1] {
+		if pythonCache(p) {
 			return strings.Join(parts[:i+1], "/")
 		}
 	}
 	return ""
+}
+
+// BuildFolders returns the folders above rel that have a name of build output,
+// the topmost first. Only what is in them can say whether a program made them.
+func BuildFolders(rel string) (out []string) {
+	if DependencyFolder(rel) != "" {
+		return nil
+	}
+	for i, c := range rel {
+		if c != '/' {
+			continue
+		}
+		switch path.Base(rel[:i]) {
+		case "dist", "build", "out", ".next", ".nuxt", ".svelte-kit", "coverage":
+			out = append(out, rel[:i])
+		}
+	}
+	return out
+}
+
+// CoverageReport reports a file that the tools for test coverage write into a
+// folder named coverage. Source code can lie in such a folder too.
+func CoverageReport(rel string) bool {
+	switch name := path.Base(rel); name {
+	case "lcov.info", "clover.xml", "index.html", ".last_run.json":
+		return true
+	default:
+		ext := path.Ext(name)
+		return strings.HasPrefix(name, "coverage") && (ext == ".json" || ext == ".xml")
+	}
+}
+
+func pythonCache(name string) bool {
+	switch name {
+	case "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache":
+		return true
+	}
+	return false
 }
 
 // readsNoManifest are the subcommands that work without the project's files.

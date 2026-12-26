@@ -235,15 +235,16 @@ func FriendlyTable() string {
 		{"reasoning", "default | none | minimal | low | medium | high", "llm.reasoning_effort"},
 		{"sticky_slots", "auto | on | off", "llm.sticky_slots"},
 		{"sandbox", "auto | off", "safety.sandbox"},
+		{"memory_limit", "<size> | auto", "safety.memory_limit"},
 		{"approve", "ask | in_plan | all_safe", "agent.approve"},
-		{"flow", "plan_first | try_first", "agent.flow"},
+		{"flow", "auto | try_first | plan_first", "agent.flow"},
 		{"plan", "act_low|act_high|build on|off", "agent.plan.act_low, agent.plan.act_high, agent.plan.build"},
 		{"trace", "on | off", "ui.trace"},
 		{"stats", "on | off", "ui.stats"},
 		{"badge", "on | off", "ui.badge"},
 		{"language", "auto | en | fr", "language.mode"},
 		{"languages", "<list>", "language.languages"},
-		{"web", "on|off | results <n>", "tools.web.enabled, tools.web.results"},
+		{"web", "on|off | results <n> | search exa|searxng|off | searxng_url <url>|off | key", "tools.web.enabled, tools.web.results, tools.web.search, tools.web.searxng_url"},
 		{"memory", "on | off", "memory.enabled"},
 		{"rag", "on | off", "rag.enabled"},
 		{"idle", "<minutes>", "memory.session_idle_minutes"},
@@ -252,7 +253,7 @@ func FriendlyTable() string {
 		{"ctx", "warn|hot <pct>", "ui.ctx_warn_pct, ui.ctx_hot_pct"},
 		{"timeout", "shell <sec> | model <sec>", "tools.shell.default_timeout_sec, llm.idle_timeout_seconds"},
 		{"mcp", "add stdio <name> <command> [args...] | add http <name> <url> | remove | enable | disable | trust <name> ask|read_only|auto | allow | deny <name> <glob> | header | env <name> <KEY> <value>", "mcp.servers.*, mcp.max_inline_tools"},
-		{"agents", "on | off | max_per_turn <n> | token_budget <n> | model <name> | depth <n>", "agents.enabled, agents.max_per_turn, agents.token_budget, agents.model, agents.depth"},
+		{"agents", "auto | on | off | max_per_turn <n> | token_budget <n> | model <name> | depth <n>", "agents.mode, agents.max_per_turn, agents.token_budget, agents.model, agents.depth"},
 	}
 	var b strings.Builder
 	b.WriteString("| name | values | keys |\n| --- | --- | --- |\n")
@@ -263,7 +264,7 @@ func FriendlyTable() string {
 }
 
 // AgentsSubNames are the names `/set agents <name> <value>` takes, one per
-// agents.* key besides agents.enabled (which is `/set agents on|off`).
+// agents.* key besides agents.mode (which is `/set agents auto|on|off`).
 var AgentsSubNames = []string{"max_per_turn", "token_budget", "model", "depth"}
 
 // CompleteSet returns tab candidates for /set.
@@ -321,10 +322,13 @@ func CompleteSet(parts []string, partial string, haveSpace bool) []string {
 		}
 		return nil
 	case "web":
-		return filterPrefix([]string{"on", "off", "results"}, partial)
+		if len(parts) >= 2 && parts[1] == "search" && (len(parts) > 2 || haveSpace) {
+			return filterPrefix([]string{SearchExa, SearchSearxng, SearchOff}, partial)
+		}
+		return filterPrefix([]string{"on", "off", "results", "search", "searxng_url", "key"}, partial)
 	case "agents":
 		if len(parts) == 1 || (len(parts) == 2 && !haveSpace) {
-			return filterPrefix(append([]string{"on", "off", "default"}, AgentsSubNames...), partial)
+			return filterPrefix(append([]string{AgentsAuto, AgentsOn, AgentsOff, "default"}, AgentsSubNames...), partial)
 		}
 		return nil
 	case "mcp":

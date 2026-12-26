@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/limits"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/store"
@@ -68,6 +69,7 @@ func runRun(ctx context.Context, env *Env, args []string) int {
 	if !env.Plain {
 		outw = ui.NewGutter(outw)
 	}
+	limits.Shared().SetMax(env.Profile.MemoryLimit())
 	reg := tools.NewRegistry(g, outw, nil, nil, nil, tools.Options{
 		ShellDefaultTimeout: env.Profile.ShellDefaultTimeout(),
 		ShellMaxTimeout:     env.Profile.ShellMaxTimeout(),
@@ -118,14 +120,14 @@ func runRun(ctx context.Context, env *Env, args []string) int {
 		mark = "✗"
 	}
 	fmt.Fprintf(env.out(), "%s %s · %s\n", mark, res.Meta, elapsed.Round(time.Millisecond))
-	if sid := items[0].ID; sid != "" && env.Mem != nil && env.Mem.Store() != nil {
+	if sid := items[0].ID; sid != "" && !items[0].Chat && env.Mem != nil && env.Mem.Store() != nil {
 		s := env.Mem.Store()
 		seq, err := s.NextSeq(ctx, sid)
 		if err == nil {
 			_ = s.RecordAction(ctx, store.ActionIn{
 				SessionID: sid, Seq: seq, Tool: "run_shell", Args: raw,
 				Kind: act.Kind().String(), Decision: "auto", IsError: res.IsError,
-				Meta: res.Meta, Duration: elapsed, Output: res.Output,
+				Meta: res.Meta, Duration: elapsed, Output: res.Output, Place: interaction.PlaceHost,
 			})
 			_ = s.TouchSession(ctx, sid)
 		}

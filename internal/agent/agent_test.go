@@ -412,7 +412,8 @@ func TestContextElision(t *testing.T) {
 	}
 	replies = append(replies, llm.Message{Role: llm.RoleAssistant, Content: "done"})
 	client, rep := newReplay(t, replies)
-	rep.promptTokens = []int{32000, 32000, 32000, 32000, 32000, 32000, 32000, 32000, 32000}
+	// Near the window of the model, with room for the system prompt after elision.
+	rep.promptTokens = []int{31000, 31000, 31000, 31000, 31000, 31000, 31000, 31000, 31000}
 	err = testRun(context.Background(), Config{
 		Client:    client,
 		Tools:     tools.NewRegistry(g, io.Discard, list, nil, nil),
@@ -2566,8 +2567,8 @@ func TestExportDocUnknownContentRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := rep.lastTool()
-	if !strings.Contains(got.Content, "invalid arguments for export_doc") {
-		t.Fatalf("want the model-facing invalid-arguments message, got %q", got.Content)
+	if !strings.Contains(got.Content, `export_doc has no argument "content"; it takes `) {
+		t.Fatalf("want the model-facing message about the argument, got %q", got.Content)
 	}
 }
 

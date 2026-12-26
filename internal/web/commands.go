@@ -36,7 +36,7 @@ type CommandsOptions struct {
 // commandRoutes registers the page command API. activeTurn reports whether a
 // turn is running (the run endpoint is idle-only because data commands mutate
 // the session store). The phase-2 glue calls this from Server.routes, so both
-// routes stay behind the token/cookie, Host/Origin and CSP middleware. When
+// routes stay behind the key, Host/Origin and CSP middleware. When
 // opts is nil both routes answer 501, the historical "commands not wired"
 // contract.
 func commandRoutes(mux *http.ServeMux, opts *CommandsOptions, activeTurn func() bool) {

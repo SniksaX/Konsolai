@@ -15,13 +15,22 @@ type RecallFunc func(ctx context.Context, query, scope string, k int) ([]rag.Hit
 
 type recallTool struct {
 	search RecallFunc
+	// chat says that it finds the user's facts and other chats, and nothing else.
+	chat bool
 }
 
-func newRecall(search RecallFunc) *recallTool {
-	return &recallTool{search: search}
+func newRecall(search RecallFunc, chat bool) *recallTool {
+	return &recallTool{search: search, chat: chat}
 }
 
 func (t *recallTool) Spec() llm.ToolSpec {
+	if t.chat {
+		return llm.ToolSpec{Type: "function", Function: llm.FunctionSpec{
+			Name:        "recall",
+			Description: "Search what the user told you to remember and the user's other chats.",
+			Parameters:  WithDescription(`{"type":"object","properties":{"query":{"type":"string","description":"What to look for."},"k":{"type":"integer","description":"How many results to return (1-10, default 6)."}},"required":["query"]}`),
+		}}
+	}
 	return llm.ToolSpec{
 		Type: "function",
 		Function: llm.FunctionSpec{

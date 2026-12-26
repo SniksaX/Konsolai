@@ -75,7 +75,7 @@ func TestAllSafeDoesNotAskTheOutsidePlanShell(t *testing.T) {
 // both reach the page, and rejecting the shell keeps it from running.
 func TestAskModeAsksTheOutsidePlanShell(t *testing.T) {
 	server := startApprovalServerDecision(t, buildDecision,
-		approvalPlan("run the probe", []string{"notes.md"}, nil),
+		approvalPlan("run the probe", nil, []string{"go vet ./..."}),
 		approvalToolCall("s1", "run_shell", map[string]any{"command": "touch outside-marker.txt"}),
 		testsupport.FinishCall(),
 	)

@@ -9,6 +9,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/scout"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/turn"
 )
 
 // The stored scouts of a session (v0.8), for a reloaded page: one row per
@@ -42,8 +43,10 @@ type agentRunJSON struct {
 	Agent string `json:"agent"`
 	// Name and Effort are the agent's name and preset (v0.9.0); absent on
 	// rows stored before them.
-	Name       string          `json:"name,omitempty"`
-	Effort     string          `json:"effort,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	// Why is event.AgentStarted.Why; absent on rows from before it.
+	Why        string          `json:"why,omitempty"`
 	CallID     string          `json:"call_id"`
 	Turn       int             `json:"turn"`
 	Task       string          `json:"task"`
@@ -64,17 +67,19 @@ type agentRunJSON struct {
 	Transcript json.RawMessage `json:"transcript,omitempty"`
 }
 
-// agentRunRows converts the stored runs, newest agentRunsMax, in turn order.
-func agentRunRows(runs []store.AgentRun, workspace string) []agentRunJSON {
+// agentRunRows converts the stored runs, newest agentRunsMax, in turn order. acts
+// are the actions of the session.
+func agentRunRows(runs []store.AgentRun, acts []store.ActionRow, workspace string) []agentRunJSON {
 	if len(runs) > agentRunsMax {
 		runs = runs[len(runs)-agentRunsMax:]
 	}
 	out := make([]agentRunJSON, 0, len(runs))
-	for _, run := range runs {
+	whys := turn.AgentWhys(runs, acts)
+	for i, run := range runs {
 		row := agentRunJSON{
 			// Masked again on the way out: a row stored before the task was
 			// masked at write time must not reach the page raw.
-			Agent: run.Agent, Name: redact.String(run.Name), Effort: run.Effort, CallID: run.ToolCallID, Turn: run.Turn, Task: redact.String(run.Task),
+			Agent: run.Agent, Name: redact.String(run.Name), Effort: run.Effort, Why: whys[i], CallID: run.ToolCallID, Turn: run.Turn, Task: redact.String(run.Task),
 			Status: run.Status, Model: run.Model, TokensIn: run.TokensIn, TokensOut: run.TokensOut,
 			StartedAt: run.StartedAt.UTC().Format(time.RFC3339Nano),
 			Summary:   redact.String(run.Summary), Error: redact.String(run.Error),

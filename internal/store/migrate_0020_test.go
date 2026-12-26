@@ -14,10 +14,7 @@ func TestMigration0020AddsNullableCachedTokens(t *testing.T) {
 	s := openSchema(t)
 	applySchemaUpTo(t, s, 19)
 	ctx := context.Background()
-	id, err := s.CreateSession(ctx, NewSession{Profile: "p", CWD: "/work/app", Mode: "answer", Title: "cached calls"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := oldSession(t, s, NewSession{Profile: "p", CWD: "/work/app", Mode: "answer", Title: "cached calls"})
 	if _, err := s.pool.Exec(ctx, `INSERT INTO llm_calls (session_id, seq, turn, step, started_at, duration_ms, prompt_tokens)
 		VALUES ($1::uuid, 1, 1, 1, $2, 900, 1200)`, id, time.Now().UTC()); err != nil {
 		t.Fatalf("insert at 0019: %v", err)

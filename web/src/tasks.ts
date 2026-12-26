@@ -2,12 +2,12 @@
 //
 // The session detail carries additive `agent_tasks` rows (status pending,
 // running, done, failed, blocked or cancelled; owner agent; depends_on task
-// keys; tokens). This module is the pure reader/view model the Agents popover
-// and the Trajectory Spawn rows use: it tolerates a missing, partial or old
+// keys; tokens). This module is the pure reader that the Trajectory Spawn rows
+// use: it tolerates a missing, partial or old
 // server field (no tasks -> no board) and never invents a status.
 
 import { isRecord, readArray, readNumber, readTrimmed } from "./read.ts";
-import type { AgentTask, AgentTaskStatus, SessionDetail } from "./types.ts";
+import type { AgentTask, AgentTaskStatus } from "./types.ts";
 import type { LiveAgent } from "./agents.ts";
 import { previewText } from "./markdown.ts";
 
@@ -78,93 +78,6 @@ export function readAgentTasks(value: unknown): readonly AgentTask[] {
   return out;
 }
 
-/** AgentTaskRow is one task-board row, pre-resolved for display. */
-export interface AgentTaskRow {
-  readonly id: number;
-  readonly key: string;
-  readonly turn: number;
-  readonly title: string;
-  readonly owner: string;
-  /** The owner's readable agent name (the id when the agent is unknown). */
-  readonly ownerName: string;
-  readonly ownerAgentId: string;
-  readonly status: AgentTaskStatus;
-  readonly statusLabel: string;
-  /** "after t1, t2" when the task has dependencies; "" otherwise. */
-  readonly dependsLabel: string;
-  readonly dependsOn: readonly string[];
-  readonly tokens: number;
-  readonly effort: string;
-}
-
-const STATUS_LABEL: Readonly<Record<AgentTaskStatus, string>> = {
-  pending: "pending",
-  running: "running",
-  done: "done",
-  failed: "failed",
-  blocked: "blocked",
-  cancelled: "cancelled",
-};
-
-/** taskAgentId is the owner's agent id when the server put one there. */
-function taskAgentId(owner: string, agents: readonly LiveAgent[]): string {
-  const text = owner.trim();
-  if (text.length === 0) {
-    return "";
-  }
-  if (/^a[0-9]+$/.test(text)) {
-    return text;
-  }
-  for (const agent of agents) {
-    if (agent.name === text || agent.id === text) {
-      return agent.id;
-    }
-  }
-  return text;
-}
-
-/** agentTaskRows resolves the board rows against the session's agents. */
-export function agentTaskRows(tasks: readonly AgentTask[], agents: readonly LiveAgent[]): readonly AgentTaskRow[] {
-  return tasks.map((task) => {
-    const agentId = taskAgentId(task.owner, agents);
-    const agent = agents.find((item) => item.id === agentId);
-    return {
-      id: task.id,
-      key: task.key,
-      turn: task.turn,
-      title: previewText(task.title, 120),
-      owner: task.owner,
-      ownerName: previewText(agent?.name.length ? agent.name : agentId, 48),
-      ownerAgentId: agent === undefined ? "" : agent.id,
-      status: task.status,
-      statusLabel: STATUS_LABEL[task.status],
-      dependsLabel: task.dependsOn.length > 0 ? `after ${task.dependsOn.join(", ")}` : "",
-      dependsOn: task.dependsOn,
-      tokens: task.tokens,
-      effort: task.effort,
-    };
-  });
-}
-
-/** The task board's minimal filter choices (the board stays compact). */
-export type TaskFilter = "all" | "pending" | "running" | "done";
-
-export const TASK_FILTERS: readonly TaskFilter[] = ["all", "pending", "running", "done"];
-
-/** filterAgentTaskRows is the minimal task-board filter. */
-export function filterAgentTaskRows(rows: readonly AgentTaskRow[], filter: TaskFilter): readonly AgentTaskRow[] {
-  switch (filter) {
-    case "pending":
-      return rows.filter((row) => row.status === "pending");
-    case "running":
-      return rows.filter((row) => row.status === "running");
-    case "done":
-      return rows.filter((row) => row.status === "done" || row.status === "failed" || row.status === "blocked" || row.status === "cancelled");
-    default:
-      return rows;
-  }
-}
-
 /** taskForAgent finds the task board row an agent run worked: newest owner
  *  match, preferring the run's own turn. Spawn rows use its key and deps. */
 export function taskForAgent(
@@ -210,9 +123,4 @@ export function spawnTaskFields(task: AgentTask | null): { readonly taskId: stri
     return { taskId: "", dependsOn: [] };
   }
   return { taskId: task.key, dependsOn: task.dependsOn };
-}
-
-/** AgentTasksOf reads the session detail's board; null-safe for old sessions. */
-export function agentTasksOf(session: SessionDetail | null): readonly AgentTask[] {
-  return session !== null ? readAgentTasks(session.agent_tasks) : [];
 }

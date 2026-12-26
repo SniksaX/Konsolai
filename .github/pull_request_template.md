@@ -25,5 +25,5 @@ cd web && npx tsc --noEmit && npm test && npm run build
 - [ ] `scripts/check-commit-msg.sh --range <base>..HEAD` passes.
 - [ ] `scripts/check-v051-freeze.py` passes.
 - [ ] Docs updated when behavior, flags, settings or the API changed.
-- [ ] `agents.enabled` keeps its default `false` (scouts stay opt-in).
+- [ ] `agents.mode` keeps its default `auto`.
 - [ ] The verification section above contains real command output.

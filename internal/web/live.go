@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -17,12 +18,16 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
+	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/pictures"
 	"github.com/SniksaX/Konsolai/internal/redact"
+	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/tools"
 	"github.com/SniksaX/Konsolai/internal/trace"
 	"github.com/SniksaX/Konsolai/internal/turn"
 )
@@ -68,8 +73,12 @@ type liveTurn struct {
 	done      bool
 	exit      int
 	cancelled bool
-	pending   map[string]*pendingQuestion
-	cancelC   chan struct{}
+	// closed says that nothing may be asked anymore: the server stops.
+	closed  bool
+	pending map[string]*pendingQuestion
+	// waited is how long the answered questions stood open.
+	waited  time.Duration
+	cancelC chan struct{}
 	// scoutStop stops one running scout of the turn (v0.8); nil while the
 	// turn offers no scouts.
 	scoutStop func(agent string) bool
@@ -79,6 +88,9 @@ type liveTurn struct {
 	// scoutMessage sends one follow-up message to an agent of this turn (the
 	// agent chat, group 3e); nil while the turn offers no scouts.
 	scoutMessage func(agent, text string) error
+	// tryFirst says that the turn works in the sandbox first and asks at the
+	// end; nil until the core has decided.
+	tryFirst *bool
 }
 
 // activeTurnJSON is the discovery view of the one running turn. It is served by
@@ -104,6 +116,11 @@ type activeTurnJSON struct {
 	// reload and shows in a second tab. Absent until a step was reported.
 	Plan         *activePlanJSON `json:"plan,omitempty"`
 	PlanProgress []planStepJSON  `json:"plan_progress,omitempty"`
+	// TryFirst is the data of the last turn_flow frame. Absent until known.
+	TryFirst *bool `json:"try_first,omitempty"`
+	// WaitedMS is how long the turn has waited for the user, an open question
+	// included. It is no part of the turn's time.
+	WaitedMS int64 `json:"waited_ms,omitempty"`
 }
 
 // newTurn builds the turn state. The caller registers it as the active turn
@@ -111,7 +128,7 @@ type activeTurnJSON struct {
 // never leave a stale active pointer behind.
 func (s *Server) newTurn(ctx context.Context, sessionID, workspace string, req TurnRequest) (*liveTurn, context.Context) {
 	tctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	model := req.Model
+	model := strings.TrimPrefix(req.Model, EntryPrefix)
 	if model == "" {
 		model = s.mainModelID()
 	}
@@ -155,7 +172,9 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	policy := NewInteractor(initialAllSafe, &webTransport{turn: lt})
 	lt.policy = policy
 	lt.mu.Unlock()
+	req.AfterStop = lt.afterStop
 	res, recovered := s.callStartTurn(tctx, req, sink, policy)
+	tctx = context.WithoutCancel(tctx) // a stop is no reason to lose the end
 	cancelled := lt.wasCancelled()
 	end := sink.takeEnded()
 	switch {
@@ -174,6 +193,10 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 		end.exitCode = 130
 		end.status = event.StatusAborted
 	}
+	if end.status == event.StatusFailed && res.UseModel != nil {
+		end.useModel, end.reason = res.UseModel, reasonWrongModel
+	}
+	s.keepUseModel(lt.session, end.useModel)
 	if end.reason == "" && strings.TrimSpace(res.Reason) != "" {
 		end.reason = sanitizeReason(res.Reason)
 	}
@@ -187,10 +210,12 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	} else if end.status == "aborted" || end.status == "refused" || end.status == event.StatusDoneWithWarnings {
 		endLevel = trace.LevelWarn
 	}
-	// WEB-33 footer: the wall time of the turn (start of the turn to now), never
-	// the model+tool sum; the token sums come from the core's stats_ready
-	// payload (summed over every provider call of the turn).
-	end.durationMS = time.Since(lt.startedAt).Milliseconds()
+	// WEB-33 footer: the wall time of the turn (start of the turn to now) without
+	// the time it waited for the user, never the model+tool sum; the token sums
+	// come from the core's stats_ready payload (summed over every provider call
+	// of the turn).
+	// A finished turn never lasts 0 ms, which would mean that nothing measured it.
+	end.durationMS = max(1, (time.Since(lt.startedAt) - lt.waitedFor()).Milliseconds())
 	// The token footer sums the recorded llm_calls of this turn (the same source
 	// the reloaded session detail uses). The stats_ready payload is a fallback
 	// for a turn whose calls are not readable from the store.
@@ -203,6 +228,10 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	}
 	trace.Log(endLevel, "turn", "end", "turn", lt.id, "session", lt.session, "status", end.status, "exit_code", end.exitCode, "reason", end.reason, "ms", end.durationMS)
 	fallback := s.turnEndedFallback(tctx, lt, end, sink.sawAnswerText())
+	end.start = res.Start
+	if req.BringBack || req.StartApp {
+		fallback = nil // the turn before has the answer
+	}
 	lt.publishEnded(end, fallback)
 	// Free the session's active slot before the final frame is published: once a
 	// client has seen stream_closed, a session stream request must already
@@ -340,6 +369,11 @@ func (s *Server) activeTurnCount() int {
 // endpoint, a connection string or a credential.
 var reasonURL = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://\S+`)
 
+const (
+	reasonRemoteDeclined = "the remote model was declined"
+	reasonStayedHere     = "nothing was sent to the remote model, as you chose"
+)
+
 // turnReason is the short, sanitized reason carried by a failed or aborted
 // turn_ended. A finished turn carries none.
 func turnReason(exitCode int, cancelled bool, captured string) string {
@@ -357,7 +391,11 @@ func turnReason(exitCode int, cancelled bool, captured string) string {
 		}
 		return "aborted"
 	case 6:
-		// A refusal has its own status; no extra reason is needed.
+		// A refusal has its own status. Only a no to a remote model needs words:
+		// the turn did nothing, and no step says why.
+		if said := classifyTurnError(captured); said == reasonStayedHere || said == reasonRemoteDeclined {
+			return said
+		}
 		return ""
 	}
 	return classifyTurnError(captured)
@@ -377,9 +415,11 @@ func classifyTurnError(captured string) string {
 	}
 	lower := strings.ToLower(line)
 	switch {
+	case strings.Contains(lower, "nothing was sent to"):
+		return reasonStayedHere
 	case strings.Contains(lower, "remote use declined"), strings.Contains(lower, "remote confirmation"),
 		strings.Contains(lower, "remote use refused"), strings.Contains(lower, "allow_remote is false"):
-		return "the remote model was declined"
+		return reasonRemoteDeclined
 	case strings.Contains(lower, "stopped responding"), strings.Contains(lower, "idle timeout"):
 		return "the model server stopped responding"
 	case strings.Contains(lower, "cannot reach the model server"), strings.Contains(lower, "connection refused"),
@@ -437,11 +477,16 @@ type turnEnd struct {
 	status   string
 	exitCode int
 	reason   string
-	// WEB-33 footer facts: the turn's WALL duration (not model+tool) and the
-	// token sums over every provider call, filled in right before publishing.
+	// WEB-33 footer facts: the turn's WALL duration without the user's answers
+	// (not model+tool) and the token sums over every provider call, filled in
+	// right before publishing.
 	durationMS       int64
 	promptTokens     int
 	completionTokens int
+	// start is how the user can start the app of the turn.
+	start *tools.StartCommand
+	// useModel is the model that would have served it.
+	useModel *turn.UseModel
 }
 
 // turnTokenTotals sums the recorded prompt/completion tokens over the newest
@@ -484,8 +529,15 @@ type turnEndedData struct {
 	Reason          string `json:"reason,omitempty"`
 	FallbackSummary string `json:"fallback_summary,omitempty"`
 	Generated       bool   `json:"generated,omitempty"`
-	// WEB-33: the footer values. duration_ms is the turn WALL time; the token
-	// fields are sums over the turn's provider calls.
+	// BringBack says that the changes the user did not keep can come back.
+	BringBack bool `json:"bring_back,omitempty"`
+	// Start is how the user can start the app of the turn.
+	Start *tools.StartCommand `json:"start,omitempty"`
+	// UseModel is the one model that the server offers instead of the saved one.
+	UseModel *turn.UseModel `json:"use_model,omitempty"`
+	// WEB-33: the footer values. duration_ms is the turn WALL time without the
+	// time it waited for the user; the token fields are sums over the turn's
+	// provider calls.
 	DurationMS       int64 `json:"duration_ms,omitempty"`
 	PromptTokens     int   `json:"prompt_tokens,omitempty"`
 	CompletionTokens int   `json:"completion_tokens,omitempty"`
@@ -497,7 +549,7 @@ type turnEndedData struct {
 func (lt *liveTurn) publishEnded(end *turnEnd, fallback *answerFallbackJSON) {
 	data := turnEndedData{Status: end.status, ExitCode: end.exitCode, Reason: end.reason,
 		DurationMS: end.durationMS, PromptTokens: end.promptTokens, CompletionTokens: end.completionTokens,
-		StartedAt: frameTime()}
+		StartedAt: frameTime(), BringBack: turn.HasHeld(lt.session), Start: end.start, UseModel: end.useModel}
 	if fallback != nil {
 		data.FallbackSummary = fallback.Text
 		data.Generated = fallback.Generated
@@ -528,16 +580,38 @@ func (lt *liveTurn) finish(code int) {
 	lt.mu.Unlock()
 	notifySubs(subs)
 	close(lt.cancelC)
-	lt.cancel()
+	lt.stop(false)
 }
 
 // markCancelled records the user's stop request so the end frame reports the
 // cancellation even when the core exits with its generic abort code.
-func (lt *liveTurn) markCancelled() {
+func (lt *liveTurn) markCancelled() { lt.stop(true) }
+
+// stop ends the running round. After a stop by the user the turn can still ask
+// about the work so far; any other stop ends it for good.
+func (lt *liveTurn) stop(byUser bool) {
 	lt.mu.Lock()
-	lt.cancelled = true
+	if byUser {
+		lt.cancelled = true
+	} else {
+		lt.closed = true
+	}
+	cancel := lt.cancel
 	lt.mu.Unlock()
-	lt.cancel()
+	cancel()
+}
+
+// afterStop gives the turn a new context after a stop by the user. The question
+// stays on the page until he answers it.
+func (lt *liveTurn) afterStop(bool) (context.Context, bool) {
+	lt.mu.Lock()
+	defer lt.mu.Unlock()
+	if !lt.cancelled || lt.closed {
+		return nil, false
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	lt.cancel = cancel
+	return ctx, true
 }
 
 func (lt *liveTurn) wasCancelled() bool {
@@ -614,7 +688,7 @@ func notifySubs(subs []chan struct{}) {
 func questionFields(p *pendingQuestion) map[string]any {
 	choices := make([]map[string]string, 0, len(p.q.Choices))
 	for _, c := range p.q.Choices {
-		choices = append(choices, map[string]string{"label": c.Label(), "decision": string(c)})
+		choices = append(choices, map[string]string{"label": p.q.Label(c), "decision": string(c)})
 	}
 	fields := map[string]any{
 		"question_id": p.id, "kind": p.q.Kind.String(), "title": p.q.Title, "detail": p.q.Detail,
@@ -635,9 +709,21 @@ func questionFields(p *pendingQuestion) map[string]any {
 	// The same as detail, as facts. Both are the real text and never masked.
 	if p.q.Review != nil {
 		fields["review"] = p.q.Review
+		if diff := p.q.Diff + p.q.Review.BuiltDiff; diff != "" {
+			fields["diff"] = diff
+		}
+	}
+	if len(p.q.Matters) > 0 {
+		fields["matters"] = p.q.Matters
 	}
 	if p.q.Access != nil {
 		fields["access"] = p.q.Access
+	}
+	if p.q.Plan != nil {
+		fields["plan"] = p.q.Plan
+	}
+	if p.q.App != nil {
+		fields["app"] = p.q.App
 	}
 	return fields
 }
@@ -647,6 +733,7 @@ func (lt *liveTurn) view() activeTurnJSON {
 	lt.mu.Lock()
 	pending := lt.pendingQuestionJSONLocked()
 	lastEventID := lt.nextID
+	tryFirst := lt.tryFirst
 	lt.mu.Unlock()
 	now := time.Now()
 	progress := lt.progress.Load()
@@ -661,7 +748,22 @@ func (lt *liveTurn) view() activeTurnJSON {
 		LastEventID:     lastEventID,
 		ModelState:      state,
 		RunningTools:    tools,
+		TryFirst:        tryFirst,
+		WaitedMS:        lt.waitedFor().Milliseconds(),
 	}
+}
+
+// waitedFor is how long the turn has waited for the user's answers until now.
+func (lt *liveTurn) waitedFor() time.Duration {
+	lt.mu.Lock()
+	defer lt.mu.Unlock()
+	waited := lt.waited
+	for _, p := range lt.pending {
+		if p.waits() {
+			return waited + time.Since(p.since) // at most one is open
+		}
+	}
+	return waited
 }
 
 func (lt *liveTurn) pendingQuestionJSONLocked() json.RawMessage {
@@ -866,6 +968,26 @@ func (w *webSink) errorText() string {
 }
 
 func (w *webSink) WantsPlanEvents() bool { return true }
+
+// TryFirst takes the core's word whether the turn works in the sandbox first and
+// asks at the end. The page hears of it when it changes.
+func (w *webSink) TryFirst(on bool) {
+	w.emitMu.Lock()
+	defer w.emitMu.Unlock()
+	data, _ := json.Marshal(map[string]any{
+		"version": event.Version, "type": "turn_flow", "data": map[string]any{"try_first": on},
+	})
+	lt := w.turn
+	lt.mu.Lock()
+	if lt.tryFirst != nil && *lt.tryFirst == on {
+		lt.mu.Unlock()
+		return
+	}
+	lt.tryFirst = &on
+	subs := lt.appendLocked("turn_flow", data)
+	lt.mu.Unlock()
+	notifySubs(subs)
+}
 
 // takeEnded returns the turn_ended the core published, and forgets it. The
 // server publishes it itself once it knows the reason and the final exit code,
@@ -1142,6 +1264,17 @@ func (s *Server) startTurnHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotImplemented, "internal", "turns are not wired in this adapter yet")
 		return
 	}
+	if isTurnForm(r) {
+		req, err := readTurnForm(r)
+		if err != nil {
+			// A browser reads the answer only after it could send everything.
+			_, _ = io.Copy(io.Discard, r.Body)
+			writePictureError(w, err)
+			return
+		}
+		s.startTurn(w, r, req)
+		return
+	}
 	var req TurnRequest
 	dec := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes+1))
 	if err := dec.Decode(&req); err != nil {
@@ -1160,8 +1293,12 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 		writeError(w, http.StatusRequestEntityTooLarge, "bad_request", "turn too large")
 		return
 	}
-	if req.Model != "" && !s.modelAllowed(req.Model) {
-		writeError(w, http.StatusBadRequest, "bad_request", "unknown model")
+	status, message := s.takeChoice(r.Context(), &req)
+	if status == http.StatusConflict {
+		writeError(w, status, "model_gone", message)
+		return
+	} else if status != 0 {
+		writeError(w, status, "bad_request", message)
 		return
 	}
 	switch req.Approval {
@@ -1176,6 +1313,14 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 		writeError(w, http.StatusBadRequest, "bad_request", "unknown effort")
 		return
 	}
+	if _, ok := config.ParseAgentsMode(req.SubAgents); !ok && req.SubAgents != "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "sub_agents must be auto, on or off")
+		return
+	}
+	if refused := req.checkKind(); refused != "" {
+		writeError(w, http.StatusBadRequest, "bad_request", refused)
+		return
+	}
 	if req.Workspace != "" {
 		// The turn workspace uses exactly the file-browser confinement (R5):
 		// absolute, existing, symlink-resolved, inside $HOME or /tmp, never a
@@ -1187,6 +1332,9 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 			return
 		}
 		req.Workspace = resolved
+	}
+	if !s.takePictures(w, r, &req) {
+		return
 	}
 
 	s.turnMu.Lock()
@@ -1208,13 +1356,17 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 	if req.SessionID == "" {
 		req.UpdateRouting = true
 	}
-	sessionID, sessionCWD, status, code, message := s.turnSessionID(w, r, req)
+	newSession := req.SessionID == ""
+	sessionID, sessionCWD, status, code, message := s.turnSessionID(w, r, &req)
 	if status != 0 {
 		s.turnMu.Unlock()
 		if message != "" {
 			writeError(w, status, code, message)
 		}
 		return
+	}
+	if newSession {
+		s.keepChoice(r.Context(), sessionID, req)
 	}
 	// The regenerate route's destructive pre-step runs here, under the same lock
 	// as the per-session and cap checks: a busy session or a full cap answered
@@ -1223,10 +1375,18 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 	// failure before the first token still leaves the conversation readable
 	// (the core is told to reuse this row instead of appending a second one).
 	if !req.ReuseUserMessage && s.opts.Sessions != nil && sessionID != "" {
-		seq, err := s.opts.Sessions.NextSeq(r.Context(), sessionID)
+		var err error
+		for _, p := range req.Pictures {
+			err = cmp.Or(err, pictures.Save(sessionID, p.Info, p.Data))
+		}
+		seq := 0
+		if err == nil {
+			seq, err = s.opts.Sessions.NextSeq(r.Context(), sessionID)
+		}
 		if err == nil {
 			err = s.opts.Sessions.AppendMessage(r.Context(), sessionID, seq, store.Message{
 				Role: "user", Content: req.Text,
+				Attachments: llm.Message{Pictures: req.Pictures}.PictureInfos(),
 			})
 			if err == nil {
 				err = s.opts.Sessions.TouchSession(r.Context(), sessionID)
@@ -1255,6 +1415,9 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 			return
 		}
 	}
+	if !newSession {
+		s.keepChoice(r.Context(), sessionID, req)
+	}
 	lt, tctx := s.newTurn(r.Context(), sessionID, sessionCWD, req)
 	trace.Info("turn", "create", "turn", lt.id, "session", sessionID, "workspace", sessionCWD,
 		"profile", s.opts.Profile, "model", s.turnTraceModelID(req.Model))
@@ -1268,11 +1431,11 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 // given id must exist; its stored cwd wins over a supplied workspace, and a
 // mismatch is a 400. An absent id creates a new session in the workspace (or
 // the server cwd), so a turn never resumes an older session by cwd or idle
-// time. A nil session service leaves the id empty.
-func (s *Server) turnSessionID(w http.ResponseWriter, r *http.Request, req TurnRequest) (sessionID, cwd string, status int, code, message string) {
+// time. A chat has no directory. A nil session service leaves the id empty.
+func (s *Server) turnSessionID(w http.ResponseWriter, r *http.Request, req *TurnRequest) (sessionID, cwd string, status int, code, message string) {
 	ctx := r.Context()
 	cwd = s.opts.CWD
-	if req.Workspace != "" {
+	if req.Workspace != "" || req.Kind == store.KindChat {
 		cwd = req.Workspace
 	}
 	if s.opts.Sessions == nil {
@@ -1289,22 +1452,20 @@ func (s *Server) turnSessionID(w http.ResponseWriter, r *http.Request, req TurnR
 		if req.Workspace != "" && !sameWorkspace(req.Workspace, sess.CWD) {
 			return "", "", http.StatusBadRequest, "bad_request", "workspace does not match the session"
 		}
+		req.Kind = sess.Kind
 		return req.SessionID, sess.CWD, 0, "", ""
 	}
-	title := req.Text
-	if utf8.RuneCountInString(title) > 80 {
-		title = string([]rune(title)[:80])
-	}
+	title := session.AutoTitle(req.Text)
 	// The intent and serving model are only known after the turn's router runs,
 	// so the pre-created row carries schema-valid placeholders; the turn writes
 	// the routed values back (turn.Request.UpdateRouting).
 	var projectID *int64
-	if s.opts.ProjectID != nil {
+	if s.opts.ProjectID != nil && req.Kind != store.KindChat {
 		projectID = s.opts.ProjectID(ctx, cwd)
 	}
 	id, err := s.opts.Sessions.CreateSession(ctx, store.NewSession{
-		Profile: s.opts.Profile, ProjectID: projectID, CWD: cwd, Mode: turn.SessionMode(req.Intent),
-		Model: s.mainModelID(), Title: title,
+		Kind: req.Kind, Profile: s.opts.Profile, ProjectID: projectID, CWD: cwd, Mode: turn.SessionMode(req.Intent),
+		Model: s.turnTraceModelID(req.Model), Title: title,
 		// A new session starts with the process default; the page can change it
 		// per session and later turns read the row.
 		ApprovalMode: s.opts.Approval,
@@ -1338,13 +1499,8 @@ func sameWorkspace(a, b string) bool {
 // for the provider lines (B3): the page-selected model's configured id, or the
 // main role's model id when no model was picked.
 func (s *Server) turnTraceModelID(requested string) string {
-	requested = strings.TrimSpace(requested)
-	if requested != "" {
-		for _, m := range s.modelRows() {
-			if m.Name == requested || m.Model == requested {
-				return m.Model
-			}
-		}
+	if m, ok := s.modelRow(requested); ok {
+		return m.Model
 	}
 	return s.mainModelID()
 }
@@ -1359,15 +1515,6 @@ func (s *Server) mainModelID() string {
 		return rows[0].Model
 	}
 	return ""
-}
-
-func (s *Server) modelAllowed(name string) bool {
-	for _, m := range s.modelRows() {
-		if m.Name == name || m.Model == name {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Server) turnActionHTTP(w http.ResponseWriter, r *http.Request) {
@@ -1566,7 +1713,8 @@ type sessionReasonWriter interface {
 }
 
 // persistTurnReason stores the sanitized failure reason on the session (also the
-// warning of a turn done with warnings, stored as finished), or clears it when
+// warning of a turn done with warnings, stored as finished, and the reason of a
+// refusal that has one), or clears it when
 // the turn finished cleanly. A write failure is traced but never
 // turns a finished turn into a failure.
 func (s *Server) persistTurnReason(ctx context.Context, sessionID, status, reason string) {
@@ -1578,7 +1726,7 @@ func (s *Server) persistTurnReason(ctx context.Context, sessionID, status, reaso
 		return
 	}
 	value := ""
-	if status == event.StatusFailed || status == event.StatusDoneWithWarnings {
+	if status == event.StatusFailed || status == event.StatusDoneWithWarnings || status == "refused" && reason != "" {
 		value = sanitizeReason(reason)
 	}
 	if err := writer.SetSessionLastReason(ctx, sessionID, value); err != nil {

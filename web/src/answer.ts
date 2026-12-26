@@ -37,7 +37,8 @@ export function keepReviewDraft(id: string, draft: ReviewDraft): void {
 export function answerRequest(question: Question, decision: Decision, text?: string): AnswerRequest {
   const takesText =
     (question.kind === "clarify" && decision === "option_4") ||
-    (question.kind === "keep_files" && (decision === "keep_some" || decision === "change"));
+    (question.kind === "keep_files" && (decision === "keep_some" || decision === "change")) ||
+    (question.kind === "show_plan" && decision === "change");
   return {
     question_id: question.question_id,
     decision,
@@ -62,6 +63,9 @@ export function answerLabel(question: Question, decision: Decision, text?: strin
       return "go on";
     }
     return decision === "approve" ? "keep all" : "keep nothing";
+  }
+  if (question.kind === "show_plan" && decision === "change") {
+    return `change: ${text ?? ""}`;
   }
   return question.choices.find((choice) => choice.decision === decision)?.label ?? decisionLabel(decision);
 }

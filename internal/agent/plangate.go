@@ -3,29 +3,21 @@ package agent
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/tools"
+	"github.com/SniksaX/Konsolai/internal/trace"
 )
 
-func hasProposePlan(msg llm.Message) bool {
-	for _, c := range msg.ToolCalls {
-		if c.Function.Name == "propose_plan" {
-			return true
-		}
-	}
-	return false
-}
+func hasProposePlan(msg llm.Message) bool { return hasCall(msg, "propose_plan") }
 
-func hasFinishCall(msg llm.Message) bool {
-	for _, c := range msg.ToolCalls {
-		if c.Function.Name == "finish" {
-			return true
-		}
-	}
-	return false
+func hasFinishCall(msg llm.Message) bool { return hasCall(msg, "finish") }
+
+func hasCall(msg llm.Message, tool string) bool {
+	return slices.ContainsFunc(msg.ToolCalls, func(c llm.ToolCall) bool { return c.Function.Name == tool })
 }
 
 func proposePlanValid(reg *tools.Registry, msg llm.Message) bool {
@@ -53,7 +45,7 @@ func proposePlanValid(reg *tools.Registry, msg llm.Message) bool {
 func mutatingSpecs(specs []llm.ToolSpec, reg *tools.Registry) []llm.ToolSpec {
 	keep := map[string]bool{
 		"write_file": true, "edit_file": true, "run_shell": true,
-		"export_doc": true, "remember": true, "finish": true,
+		"export_doc": true, "remember": true, "finish": true, tools.StartAppName: true,
 	}
 	out := make([]llm.ToolSpec, 0, 6)
 	for _, s := range specs {
@@ -62,6 +54,30 @@ func mutatingSpecs(specs []llm.ToolSpec, reg *tools.Registry) []llm.ToolSpec {
 		}
 	}
 	return out
+}
+
+// writesElsewhere reports a tool that changes something and that all has, for a
+// mode that does not offer it.
+func writesElsewhere(all *tools.Registry, name string) bool {
+	if all == nil {
+		return false
+	}
+	t, ok := all.Get(name)
+	switch name {
+	case "write_file", "edit_file", "export_doc", "remember", tools.StartAppName:
+		return ok
+	}
+	return mcpBackedSpec(all, name) && !tools.IsReadOnlyTool(t)
+}
+
+// lookupStepsUp ends a lookup at an attempt to change something. The caller
+// reruns the turn as act. The page shows no refused row for it; the trace still
+// names the call and the reason.
+func lookupStepsUp(state *runState, call llm.ToolCall) error {
+	trace.Log(trace.LevelWarn, "tool", "rejected", "name", call.Function.Name, "call_id", call.ID,
+		"reason", tools.ErrLookupMutating.Error()+"; the turn continues as act")
+	state.skipSummary = true
+	return tools.ErrLookupMutating
 }
 
 // mcpBackedSpec reports whether the named tool calls an MCP server.
@@ -103,7 +119,7 @@ func prePlanSpecs(specs []llm.ToolSpec) []llm.ToolSpec {
 	keep := map[string]bool{
 		"propose_plan": true,
 		"read_file":    true, "list_dir": true, "find_files": true,
-		"outline": true, "recall": true, "web_fetch": true,
+		"outline": true, "recall": true, "web_fetch": true, tools.WebSearchName: true,
 		"mcp_find_tool": true,
 		// v0.8: the read-only scouts explore before the plan like the
 		// explorers above; the tool exists only while agents are enabled.

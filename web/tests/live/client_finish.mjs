@@ -1,17 +1,16 @@
-// WEB-24 Track T: drives the REAL web/src/api.ts and the REAL web/src/turnSummary.ts
-// through a completed build turn against the real server, to cover the F12 page
+// WEB-24 Track T: drives the REAL web/src/api.ts and the REAL
+// web/src/conversation.ts through a completed build turn against the real server, to cover the F12 page
 // contract end to end:
 //   - the plan question is answered through the real client,
 //   - the SSE stream is read through the real client (page path),
 //   - the stored session the page reloads carries the finish summary exactly once
 //     in full markdown and never the synthetic "not executed: turn ended" row,
-//   - the real turn-summary card builder turns the real session payload
-//     (file changes, actions, trajectory events, live stats) into the card the
-//     page renders.
+//   - the real conversation builder turns the real session payload into the one
+//     turn the page renders, with its steps and its answer.
 // The Go test (TestR24F12RealClient) asserts the MARK lines and the exit code.
 //
 // This script only shims window.location.origin/window.setTimeout/fetch with the
-// cookie jar and the loopback Origin the strict CSRF rule requires; the client
+// key and the loopback Origin the strict CSRF rule requires; the client
 // itself is the committed source, SSR-built by Vite here.
 
 import { build } from "vite";
@@ -26,7 +25,7 @@ if (!base || !token) {
   process.exit(2);
 }
 // The in-memory session backend does not store action rows, so the command part
-// of the Turn summary card is only asserted over the Postgres backend ("full").
+// of the steps is only asserted over the Postgres backend ("full").
 const requireCommands = mode === "full";
 
 const STEP_TIMEOUT_MS = 90000;
@@ -67,12 +66,12 @@ async function buildEntry(entry, name) {
 
 const pageOrigin = new URL(base).origin;
 const realFetch = globalThis.fetch.bind(globalThis);
-let cookie = "";
-const cookieFetch = (input, init = {}) => {
+let key = "";
+const keyFetch = (input, init = {}) => {
   const url = new URL(String(input), pageOrigin).toString();
   const headers = new Headers(init.headers);
-  if (cookie.length > 0) {
-    headers.set("Cookie", cookie);
+  if (key.length > 0) {
+    headers.set("X-Konsolai-Key", key);
   }
   const method = (init.method ?? "GET").toUpperCase();
   if (method !== "GET" && method !== "HEAD") {
@@ -82,10 +81,13 @@ const cookieFetch = (input, init = {}) => {
 };
 
 async function exchangeToken() {
-  const exchange = await realFetch(`${base}/?token=${token}`, { redirect: "manual" });
-  const cookies = exchange.headers.getSetCookie();
-  check(exchange.status === 302 && cookies.length === 1, `token exchange ${exchange.status}`);
-  cookie = cookies[0].split(";")[0];
+  const exchange = await realFetch(`${base}/api/key`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: new URL(base).origin },
+    body: JSON.stringify({ token }),
+  });
+  check(exchange.status === 200 && exchange.headers.getSetCookie().length === 0, `sign in ${exchange.status}`);
+  key = (await exchange.json()).key;
 }
 
 const SUMMARY = "# Done\n\nAll **good**: `go test ./...` passes.\n\n- one\n- two\n";
@@ -99,17 +101,16 @@ const PLAN = {
 async function main() {
   await exchangeToken();
   globalThis.window = { location: { origin: pageOrigin }, setTimeout, clearTimeout };
-  globalThis.fetch = cookieFetch;
+  globalThis.fetch = keyFetch;
 
   const api = await buildEntry("src/api.ts", "api");
-  const summaryModule = await buildEntry("src/turnSummary.ts", "turnSummary");
+  const conversation = await buildEntry("src/conversation.ts", "conversation");
   const client = new api.ApiClient();
 
   const created = await client.createTurn({ text: "build the shop" });
   check(created.turn_id.length > 0 && created.session_id.length > 0, "turn not created");
   mark(`turn-created ${created.turn_id}`);
 
-  let stats = null;
   let answered = false;
   let closed = false;
   const frameTypes = [];
@@ -119,9 +120,6 @@ async function main() {
       {
         onEvent: (frame) => {
           frameTypes.push(frame.type);
-          if (frame.type === "stats_ready") {
-            stats = frame.data.stats ?? null;
-          }
           // Only the canonical question frame is answerable; confirm_required is
           // the legacy display event with Go-shaped fields (no question_id).
           const question = frame.type === "question" ? frame.data : null;
@@ -179,18 +177,14 @@ async function main() {
 
   const trajectory = await client.trajectory(created.session_id);
   check((trajectory.events ?? []).length > 0, "the trajectory is empty");
-  const card = summaryModule.buildTurnSummary({
-    fileChanges: detail.file_changes ?? [],
-    actions: detail.actions ?? [],
-    events: trajectory.events ?? [],
-    stats: stats,
-  });
-  check(card.hasData === true, "the real turn-summary card has no data");
-  check(card.files.some((file) => file.path === "main.go" && file.isNew === true), `card files ${JSON.stringify(card.files)}`);
+  const turns = conversation.buildConversation({ session: detail, turnActive: false, now: Date.now() });
+  check(turns.length === 1, `the page shows ${turns.length} turns, want 1`);
+  check(turns[0].answerText.trim() === SUMMARY.trim(), "the answer of the turn is not the finish summary");
+  const commands = turns[0].work.rows.filter((row) => row.kind === "run");
   if (requireCommands) {
-    check(card.commands.length >= 1, `the real turn-summary card has no command row (actions ${JSON.stringify((detail.actions ?? []).map((action) => action.tool))})`);
+    check(commands.length >= 1, `the steps have no command (actions ${JSON.stringify((detail.actions ?? []).map((action) => action.tool))})`);
   }
-  mark(`turn-summary-card files=${card.files.length} commands=${card.commands.length} tokens=${card.totalTokens}`);
+  mark(`turn-steps rows=${turns[0].work.rows.length} commands=${commands.length}`);
   mark("F12-CLIENT-OK");
 }
 

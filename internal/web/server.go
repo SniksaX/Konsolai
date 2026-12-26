@@ -2,9 +2,6 @@ package web
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,8 +17,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SniksaX/Konsolai/internal/apps"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/pictures"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/trace"
@@ -32,8 +32,7 @@ const (
 	Version      = "v1"
 	maxBodyBytes = 1 << 20
 	maxSSE       = 8
-	cookieName   = "konsolai_web"
-	headerPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	headerPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 	// DefaultMaxTurns is the per-process cap on active turns when the entry
 	// passes no --max-turns value.
@@ -51,12 +50,18 @@ type TurnRequest struct {
 	Approval string `json:"approval"`
 	// Effort is the composer's effort preset (v0.9.0): low, medium or max;
 	// empty uses the runner's session preset.
-	Effort    string `json:"effort,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	// SubAgents is agents.mode for this turn: auto, on or off; empty uses the
+	// config.
+	SubAgents string `json:"sub_agents,omitempty"`
 	SessionID string `json:"session_id"`
 	// Workspace is the optional absolute directory a NEW session runs in. With
 	// a session id the stored session cwd wins and a different workspace is a
 	// 400; the server resolves the authoritative directory into CWD.
 	Workspace string `json:"workspace"`
+	// Kind is "code" (also when empty) or "chat" for a NEW session. A stored one
+	// keeps its own, which the server puts here.
+	Kind string `json:"kind"`
 	// UpdateRouting marks a turn whose session row the server pre-created with
 	// a placeholder; the core writes the routed intent and serving model back.
 	UpdateRouting bool `json:"-"`
@@ -80,34 +85,58 @@ type TurnRequest struct {
 	// turn can slip in between. A non-zero status aborts the start without
 	// registering the turn. json:"-".
 	BeforeStart func(ctx context.Context) (status int, code, message string) `json:"-"`
+	// AfterStop is turn.Request.AfterStop. The server sets it for every turn.
+	AfterStop func(atQuestion bool) (context.Context, bool) `json:"-"`
+	// BringBack opens the question about the changes that were not kept again.
+	// Only its route sets it.
+	BringBack bool `json:"-"`
+	// StartApp asks about the start command of the last turn. Only its route sets
+	// it.
+	StartApp bool `json:"-"`
+	// StartAgain is turn.Request.StartAgain.
+	StartAgain string `json:"-"`
+	// Pictures belong to the message. The regenerate route names them without
+	// their bytes.
+	Pictures []llm.Picture `json:"-"`
 }
 
 // StartTurn runs one turn through the shared core runner. The server supplies
 // the per-turn event sink; the runner is built by the entry with app.NewRunner.
 type StartTurn func(ctx context.Context, req TurnRequest, sink event.Sink, ask interaction.Interactor) turn.Result
 
+// EntryPrefix in front of a model name says that it is the name of an entry of
+// the settings, and not a label such as "main".
+const EntryPrefix = "entry:"
+
 // Model is one bootstrap model row. It carries no endpoint URL or key.
 type Model struct {
-	Name   string `json:"name"`
+	Name string `json:"name"`
+	// Entry is the name in the settings. The page sends it with EntryPrefix, so
+	// a turn gets the model that was shown also when the roles change.
+	Entry  string `json:"entry,omitempty"`
 	Model  string `json:"model"`
 	Remote bool   `json:"remote"`
 	Status string `json:"status"`
+	// Vision says that the model can read pictures.
+	Vision bool `json:"vision"`
 }
 
 // Options configures the local server. Sessions is the session service; a nil
 // service serves the bootstrap with history not-saved.
 type Options struct {
-	Sessions  session.Service
-	CWD       string
-	Profile   string
-	Version   string
-	History   string // "saved" or "not-saved"
-	Approval  string
-	Models    []Model
-	Port      int
-	Token     string    // tests; empty generates one
-	Dist      fs.FS     // tests; nil uses the embedded build
-	StartTurn StartTurn // nil keeps the turn endpoints at 501
+	Sessions session.Service
+	CWD      string
+	Profile  string
+	Version  string
+	History  string // "saved" or "not-saved"
+	Approval string
+	Models   []Model
+	// LiveModels, when set, reads the list from the settings of this moment.
+	LiveModels func() []Model
+	Port       int
+	Token      string    // tests; empty generates one
+	Dist       fs.FS     // tests; nil uses the embedded build
+	StartTurn  StartTurn // nil keeps the turn endpoints at 501
 	// StartAgentTurn runs one stored agent's follow-up on a new turn of its
 	// session (group 3f). Nil keeps POST
 	// /api/sessions/{session}/agents/{agent}/messages at 501.
@@ -119,6 +148,9 @@ type Options struct {
 	StatusProbe StatusProbe
 	// statusRefresh overrides the 30 s cache window in tests.
 	statusRefresh time.Duration
+
+	// LinkUsed gets the token of the next link when one was used.
+	LinkUsed func(token string)
 
 	// LogWriter receives the server's error log (session creation failures and
 	// recovered turn panics). Nil writes to os.Stderr; tests pass a buffer.
@@ -165,6 +197,13 @@ type Options struct {
 	// sandbox, such as "no sandbox", and "" otherwise. It must not block: every
 	// bootstrap and status request calls it.
 	Sandbox func() string
+	// SandboxOn says that they run in the sandbox. While both have nothing to
+	// say, the check is not done yet. It must not block either.
+	SandboxOn func() bool
+
+	// Apps are the apps of this process. Serve ends them with the server. nil
+	// starts none.
+	Apps *apps.Manager
 
 	// Setup is the first-run setup screen. Nil never offers it.
 	Setup *SetupOptions
@@ -179,7 +218,6 @@ type Options struct {
 // Server is the local web adapter.
 type Server struct {
 	opts      Options
-	token     string
 	dist      fs.FS
 	statusSrc *statusSource // guarded by mu
 	models    []Model       // guarded by mu; the setup screen replaces it
@@ -194,15 +232,18 @@ type Server struct {
 	recent   []*liveTurn
 	maxTurns int
 
-	// cookieMu guards cookies, the values this process issued at the token
-	// exchange. A request is authenticated only with one of them, so a local
-	// process cannot forge a long cookie and skip the exchange.
-	cookieMu sync.Mutex
-	cookies  map[string]struct{}
+	// keyMu guards the token of the next link and the keys that this process gave.
+	keyMu sync.Mutex
+	token string
+	keys  map[string]struct{}
 
 	// opened are the folders the user opened with POST /api/workspaces/open.
 	openedMu sync.Mutex
 	opened   openedWorkspaces
+
+	// useModels is what would have helped the failed last turn, by session.
+	useMu     sync.Mutex
+	useModels map[string]*turn.UseModel
 }
 
 // New builds a server. It never listens.
@@ -212,11 +253,7 @@ func New(opts Options) (*Server, error) {
 	}
 	tok := strings.TrimSpace(opts.Token)
 	if tok == "" {
-		var b [32]byte
-		if _, err := rand.Read(b[:]); err != nil {
-			return nil, err
-		}
-		tok = hex.EncodeToString(b[:])
+		tok = newSecret()
 	}
 	dist := opts.Dist
 	if dist == nil {
@@ -234,22 +271,19 @@ func New(opts Options) (*Server, error) {
 	if opts.MaxTurns == 0 {
 		opts.MaxTurns = DefaultMaxTurns
 	}
-	s := &Server{opts: opts, token: tok, dist: dist, cookies: map[string]struct{}{},
+	s := &Server{opts: opts, token: tok, dist: dist, keys: map[string]struct{}{},
 		turns: map[string]*liveTurn{}, maxTurns: opts.MaxTurns, models: opts.Models}
 	s.statusSrc = newStatusSource(opts.StatusProbe, opts.statusRefresh)
 	s.handlers = s.security(s.routes())
 	return s, nil
 }
 
-// Token is the exchange token (never logged by the server).
-func (s *Server) Token() string { return s.token }
-
 // Handler is the full middleware/handler chain.
 func (s *Server) Handler() http.Handler { return s.traceHTTP(s.handlers) }
 
 // traceHTTP logs one line per HTTP request: method, path (query stripped),
-// status and duration. It never logs headers or the query string, so the
-// ?token= exchange value cannot enter the trace.
+// status and duration. It never logs headers, bodies or the query string, so no
+// key and no token of a link can enter the trace.
 func (s *Server) traceHTTP(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !trace.Enabled() {
@@ -283,7 +317,7 @@ func quietPoll(method, path string, status int) bool {
 	if method != http.MethodGet || status >= 400 {
 		return false
 	}
-	return path == "/api/turns/active" || path == "/api/status"
+	return path == "/api/turns/active" || path == "/api/status" || path == "/api/apps"
 }
 
 // traceStatusWriter records the response status for the HTTP trace line.
@@ -348,6 +382,9 @@ func (s *Server) security(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
+		// No other page may load anything from here or keep hold of this window.
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		if !s.allowedHost(r) {
 			writeError(w, http.StatusForbidden, "forbidden", "host is not allowed")
 			return
@@ -356,61 +393,29 @@ func (s *Server) security(next http.Handler) http.Handler {
 			writeError(w, http.StatusForbidden, "forbidden", "origin is not allowed")
 			return
 		}
-		// First exchange: GET /?token=... sets the cookie.
-		if r.URL.Path == "/" && r.Method == http.MethodGet && r.URL.Query().Get("token") != "" {
-			got := r.URL.Query().Get("token")
-			if subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) != 1 {
-				writeError(w, http.StatusUnauthorized, "unauthorized", "invalid token")
-				return
-			}
-			cookie := s.newCookie()
-			http.SetCookie(w, cookie)
-			http.Redirect(w, r, "/", http.StatusFound)
-			return
-		}
 		if strings.Contains(r.URL.Path, "..") {
 			writeError(w, http.StatusNotFound, "not_found", "not found")
 			return
 		}
-		if !s.authorized(r) {
-			writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid session")
+		if !open(r) && !s.authorized(r) {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid key")
 			return
 		}
-		// CSRF: a cookie alone does not prove a state-changing request came from
-		// the page. A real browser sends the same-origin Origin header on every
-		// POST/PUT/PATCH/DELETE, so a request without it is refused before the
-		// handler. The token exchange and every GET (including SSE) stay
-		// cookie-gated only.
+		// A browser sends the Origin with every request that changes something, so
+		// one without it does not come from the page.
 		if !isSafeMethod(r.Method) && r.Header.Get("Origin") == "" {
 			writeError(w, http.StatusForbidden, "forbidden", "origin header is required")
 			return
 		}
 		if !isSafeMethod(r.Method) {
-			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+			limit := int64(maxBodyBytes)
+			if isTurnForm(r) {
+				limit = pictureBodyBytes
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-func (s *Server) newCookie() *http.Cookie {
-	var b [32]byte
-	_, _ = rand.Read(b[:])
-	value := hex.EncodeToString(b[:])
-	s.cookieMu.Lock()
-	s.cookies[value] = struct{}{}
-	s.cookieMu.Unlock()
-	return &http.Cookie{Name: cookieName, Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode}
-}
-
-func (s *Server) authorized(r *http.Request) bool {
-	c, err := r.Cookie(cookieName)
-	if err != nil || len(c.Value) < 32 {
-		return false
-	}
-	s.cookieMu.Lock()
-	_, ok := s.cookies[c.Value]
-	s.cookieMu.Unlock()
-	return ok
 }
 
 // extraRoutes lets a feature file register its handlers without editing this
@@ -423,6 +428,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/", s.index)
 	mux.HandleFunc("/assets/", s.asset)
 	mux.HandleFunc("/favicon.ico", s.favicon)
+	mux.HandleFunc(keyPath, s.giveKey)
 	mux.HandleFunc("/api/bootstrap", s.bootstrap)
 	mux.HandleFunc("/api/status", s.status)
 	mux.HandleFunc("/api/sessions", s.sessions)
@@ -549,12 +555,21 @@ func (s *Server) sandboxLabel() string {
 	return s.opts.Sandbox()
 }
 
+// addSandbox puts what is known about the sandbox into an answer.
+func (s *Server) addSandbox(body map[string]any) {
+	if label := s.sandboxLabel(); label != "" {
+		body["sandbox"] = label
+	} else if s.opts.SandboxOn != nil && s.opts.SandboxOn() {
+		body["sandbox_on"] = true
+	}
+}
+
 func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
 		return
 	}
-	models := append([]Model{}, s.modelRows()...)
+	models := s.modelRows()
 	payload := map[string]any{
 		"version": Version, "app": s.opts.Version, "cwd": s.opts.CWD, "history": s.opts.History,
 		"models": models, "approval": s.opts.Approval,
@@ -569,9 +584,7 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 	if warning := s.storeWarning(); warning != "" {
 		payload["store_warning"] = warning
 	}
-	if label := s.sandboxLabel(); label != "" {
-		payload["sandbox"] = label
-	}
+	s.addSandbox(payload)
 	// Themes, appearance, the approval mode and other settings come from the
 	// feature files (R9/R11) without editing the bootstrap shape here.
 	for k, v := range s.bootstrapExtras() {
@@ -584,16 +597,20 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 // model keeps its last known row and is re-probed in the background.
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
-	src, models := s.statusSrc, s.models
+	src := s.statusSrc
 	s.mu.Unlock()
-	src.serveHTTP(w, r, models, s.sandboxLabel())
+	src.serveHTTP(w, r, s.modelRows(), s.addSandbox)
 }
 
 // modelRows is the current model list. The slice is replaced, never edited.
 func (s *Server) modelRows() []Model {
+	if s.opts.LiveModels != nil {
+		return s.opts.LiveModels()
+	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.models
+	models := s.models
+	s.mu.Unlock()
+	return s.liveVision(models)
 }
 
 // setModels replaces the model list and forgets the old probe results.
@@ -606,6 +623,7 @@ func (s *Server) setModels(models []Model) {
 
 type sessionRow struct {
 	ID           string `json:"id"`
+	Kind         string `json:"kind"`
 	Title        string `json:"title"`
 	Status       string `json:"status"`
 	AgeMS        int64  `json:"age_ms"`
@@ -669,7 +687,10 @@ func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		key := "other"
-		if row.ProjectID != nil {
+		if row.Kind == store.KindChat {
+			key = "chats"
+			basenames[key] = chatsProject
+		} else if row.ProjectID != nil {
 			key = strconv.FormatInt(*row.ProjectID, 10)
 			base, _ := projectDisplayName(row.CWD)
 			basenames[key] = base
@@ -681,9 +702,7 @@ func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
 			groups[key] = group
 			order = append(order, key)
 		}
-		group.sessions = append(group.sessions, sessionRow{ID: row.ID, Title: row.Title, Status: row.Status,
-			AgeMS: time.Since(row.LastActivity).Milliseconds(), UpdatedAt: row.LastActivity.UTC().Format(time.RFC3339),
-			ApprovalMode: row.ApprovalMode, LastReason: row.LastReason})
+		group.sessions = append(group.sessions, newSessionRow(row.Session))
 	}
 	out := make([]projectRow, 0, len(order))
 	for _, key := range order {
@@ -691,7 +710,7 @@ func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
 		name := "Other"
 		if key != "other" {
 			name = basenames[key]
-			if basenameCount[name] > 1 {
+			if key != "chats" && basenameCount[name] > 1 {
 				_, parent := projectDisplayName(group.cwd)
 				name = name + " · " + parent
 			}
@@ -715,6 +734,8 @@ type messageJSON struct {
 	ToolCalls  json.RawMessage `json:"tool_calls"`
 	ToolCallID string          `json:"tool_call_id"`
 	CWD        string          `json:"cwd"`
+	// Attachments describes the pictures of a user message.
+	Attachments []pictures.Info `json:"attachments,omitempty"`
 	// A tool result is capped in the API view only; the stored row is untouched.
 	ContentTruncated bool `json:"content_truncated"`
 	ContentBytes     int  `json:"content_bytes"`
@@ -761,6 +782,13 @@ type actionJSON struct {
 	// Cwd is the working folder a shell call named (v0.8.3), relative to the
 	// workspace; absent for the workspace root and for other tools.
 	Cwd string `json:"cwd,omitempty"`
+	// Place is where a shell command ran: sealed, network or host; absent when
+	// it was not recorded.
+	Place string `json:"place,omitempty"`
+	// Added and Removed are the lines of exactly this edit; absent when they are
+	// not known.
+	Added   *int `json:"added,omitempty"`
+	Removed *int `json:"removed,omitempty"`
 }
 
 type fileChangeJSON struct {
@@ -826,14 +854,15 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	acts, _, _ := s.opts.Sessions.ListActionsPage(r.Context(), id, ActionsMax)
+	flows := acts // with the rows that no view shows
 	acts = store.WithoutFlow(acts)
-	changes, moreChanges, _ := s.opts.Sessions.ListFileChangesPage(r.Context(), id, FileChangesMax)
+	changes, moreChanges, changesErr := s.opts.Sessions.ListFileChangesPage(r.Context(), id, FileChangesMax)
 	var nextCursor *string
 	if hasMore && len(msgs) > 0 {
 		cursor := encodeMessageCursor(msgs[0].Seq)
 		nextCursor = &cursor
 	}
-	detail := map[string]any{"id": sess.ID, "title": sess.Title, "status": sess.Status,
+	detail := map[string]any{"id": sess.ID, "kind": sess.Kind, "title": sess.Title, "status": sess.Status,
 		"approval_mode": sess.ApprovalMode,
 		"created_at":    sess.StartedAt.UTC().Format(time.RFC3339), "updated_at": sess.LastActivity.UTC().Format(time.RFC3339),
 		"messages": pageMessageRows(msgs), "has_more": hasMore, "next_cursor": nextCursor,
@@ -842,11 +871,23 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 		// A session detail names the running turn when this session owns it, so
 		// a reloaded page can show Stop again instead of Send.
 		"active_turn": s.activeTurnForSession(sess.ID)}
+	s.addChoice(r.Context(), sess.ID, detail)
 	if moreChanges {
 		detail["file_changes_more"] = true
 	}
+	if turn.HasHeld(sess.ID) {
+		detail["bring_back"] = true
+	}
+	if use := s.useModelOf(sess.ID); use != nil {
+		detail["use_model"] = use
+	}
 	if folder := sessionFolder(sess.CWD); folder != "" {
 		detail["folder"] = folder
+	}
+	if branch, known := gitBranch(sess.CWD); branch != "" {
+		detail["branch"] = branch
+	} else if known {
+		detail["branch"] = nil // no git repository
 	}
 	// Group 4: the additive agent task board is present only for a session
 	// that actually spawned agents, so old session details (and the frozen
@@ -867,13 +908,14 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 	// seq, so a reloaded conversation shows each turn's own footer. turn_stats
 	// stays the last turn's block for older pages.
 	if turns := s.turnStatsForSession(r.Context(), sess.ID, msgs, hasMore, acts, changes); len(turns) > 0 {
+		addTurnFlows(turns, beforeSeq, flows, changes, moreChanges || changesErr != nil)
 		detail["turns"] = turns
 		detail["turn_stats"] = turns[len(turns)-1]
 	}
 	// v0.8: the session's stored scouts, so a reloaded page rebuilds the agent
 	// rows and lanes. Absent when the session never ran a scout.
 	if runs, err := s.opts.Sessions.ListAgentRuns(r.Context(), sess.ID); err == nil && len(runs) > 0 {
-		detail["agent_runs"] = agentRunRows(runs, sess.CWD)
+		detail["agent_runs"] = agentRunRows(runs, acts, sess.CWD)
 	}
 	writeJSON(w, http.StatusOK, detail)
 }
@@ -925,7 +967,7 @@ func (s *Server) trajectory(w http.ResponseWriter, r *http.Request, id string) {
 			kind, lane = "TOOL", "tools"
 		}
 		events = append(events, trajectoryEvent{ID: "m" + strconv.Itoa(m.Seq), Kind: kind, Lane: lane,
-			Summary: m.Content, Detail: m.Content})
+			Summary: m.Content, Detail: withPictures(m)})
 	}
 	for _, a := range acts {
 		out := a.Output
@@ -935,8 +977,9 @@ func (s *Server) trajectory(w http.ResponseWriter, r *http.Request, id string) {
 	writeJSON(w, http.StatusOK, map[string]any{"events": events})
 }
 
-// Shutdown cancels every active turn and releases their pending questions.
-// The server stops listening; a second signal is the caller's decision.
+// Shutdown cancels every active turn and releases their pending questions, and
+// ends the changes that could still come back. The server stops listening; a
+// second signal is the caller's decision.
 func (s *Server) Shutdown() {
 	if s == nil {
 		return
@@ -945,6 +988,22 @@ func (s *Server) Shutdown() {
 	turns := s.activeTurnsLocked()
 	s.turnMu.Unlock()
 	for _, lt := range turns {
-		lt.cancel()
+		lt.stop(false)
 	}
+	turn.DropAllHeld()
+}
+
+// waitingChanges counts the sessions whose changes wait for an answer or can
+// still come back. They end with the process.
+func (s *Server) waitingChanges() int {
+	s.turnMu.Lock()
+	turns := s.activeTurnsLocked()
+	s.turnMu.Unlock()
+	n := len(turn.HeldSessions())
+	for _, lt := range turns {
+		if lt.asksToKeep() {
+			n++
+		}
+	}
+	return n
 }

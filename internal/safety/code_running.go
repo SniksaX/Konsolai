@@ -70,6 +70,19 @@ var sensitivePathGlobs = []string{
 	".cargo/config.toml",
 }
 
+// GitHook reports a file that git runs by itself, or that a tool for git hooks
+// reads. rel is relative to the project.
+func GitHook(rel string) bool {
+	parts := strings.Split(strings.ToLower(filepath.ToSlash(rel)), "/")
+	for _, dir := range parts[:len(parts)-1] {
+		if dir == ".husky" {
+			return true
+		}
+	}
+	base := parts[len(parts)-1]
+	return base == ".pre-commit-config.yaml" || base == "lefthook.yml"
+}
+
 // ClassifyWrite classifies a resolved write path without a project root. The
 // git worktree root is inferred when one exists, so scripts/ still classifies.
 func ClassifyWrite(resolvedPath string, extraPatterns []string) (WriteClass, string) {

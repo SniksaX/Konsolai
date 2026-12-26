@@ -27,6 +27,7 @@
                 "age_ms": 0,
                 "approval_mode": "ask",
                 "id": "session-1",
+                "kind": "code",
                 "status": "active",
                 "title": "Renamed title",
                 "updated_at": "TIMESTAMP"
@@ -48,6 +49,7 @@
         "file_changes": [],
         "has_more": false,
         "id": "session-1",
+        "kind": "code",
         "messages": [],
         "next_cursor": null,
         "status": "active",

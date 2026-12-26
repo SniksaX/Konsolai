@@ -31,12 +31,13 @@ func TestAgentsCommandListsTheLatestTurn(t *testing.T) {
 	cwd := t.TempDir()
 	env := &Env{Mem: memory.NewGuardService(svc, nil), Cwd: cwd}
 	env.Profile.Name = "p"
+	env.Profile.Agents.Mode = "off"
 
 	res, err := agentsData(ctx, env, nil)
 	if err != nil || len(res.Items) != 1 {
 		t.Fatalf("empty: %+v err=%v", res, err)
 	}
-	if notice, ok := res.Items[0].(result.Notice); !ok || !strings.Contains(notice.Text, "scouts are off") {
+	if notice, ok := res.Items[0].(result.Notice); !ok || !strings.Contains(notice.Text, "they are off") {
 		t.Fatalf("empty notice %+v", res.Items[0])
 	}
 
@@ -55,9 +56,19 @@ func TestAgentsCommandListsTheLatestTurn(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	for i, why := range []string{"On", "Auto: this project has more than 16,000 tokens of code"} {
+		at := started.Add(time.Duration(i-1) * time.Second)
+		if err := svc.RecordAction(ctx, store.ActionIn{SessionID: id, Tool: "agent_spawn", Kind: "read_only", Decision: "auto",
+			Meta: "a1 started (" + why + ")", StartedAt: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	res, err = agentsData(ctx, env, nil)
-	if err != nil || res.ExitCode != 0 || len(res.Items) != 1 {
+	if err != nil || res.ExitCode != 0 || len(res.Items) != 2 {
 		t.Fatalf("listed: %+v err=%v", res, err)
+	}
+	if why, ok := res.Items[1].(result.Notice); !ok || why.Text != "why: Auto: this project has more than 16,000 tokens of code" {
+		t.Fatalf("why %+v", res.Items[1])
 	}
 	table, ok := res.Items[0].(result.Table)
 	if !ok || len(table.Rows) != 2 {

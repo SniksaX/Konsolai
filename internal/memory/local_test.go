@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/pictures"
 )
 
 func withStateHome(t *testing.T) string {
@@ -123,5 +125,30 @@ func TestClearLast(t *testing.T) {
 	}
 	if err := ClearLast(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLastSessionHasNoPictureBytes(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	shot := llm.Picture{Info: pictures.Info{Hash: strings.Repeat("a", 64), Type: "image/png", Name: "shot.png", Width: 4, Height: 3}, Data: []byte("picture bytes")}
+	if err := pictures.Save("", shot.Info, shot.Data); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveLast(LastSession{Profile: "p", CWD: "/w", Messages: []llm.Message{{Role: llm.RoleUser, Content: "look", Pictures: []llm.Picture{shot}}}}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(LastPath())
+	if err != nil || strings.Contains(string(raw), "picture bytes") || strings.Contains(string(raw), base64.StdEncoding.EncodeToString(shot.Data)) {
+		t.Fatalf("%s %v", raw, err)
+	}
+	last, ok := LoadLast("p", "/w", 0)
+	if !ok || len(last.Messages) != 1 || len(last.Messages[0].Pictures) != 1 || last.Messages[0].Pictures[0].Info != shot.Info {
+		t.Fatalf("%+v", last)
+	}
+	if err := ClearLast(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pictures.Read("", shot.Hash); err == nil {
+		t.Error("the file is still there")
 	}
 }

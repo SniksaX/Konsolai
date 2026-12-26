@@ -29,8 +29,8 @@ export function BrandMark({ size = 22, className, title }: BrandMarkProps): Reac
     >
       <defs>
         <linearGradient id={BRAND_GRADIENT_ID} x1="0" y1="0" x2="0" y2="1" gradientTransform="rotate(140 0.5 0.5)">
-          <stop offset="0" stopColor="var(--brand-plate, var(--accent))" />
-          <stop offset="1" stopColor="var(--brand-plate-end, var(--brand-end))" />
+          <stop offset="0" stopColor="var(--accent)" />
+          <stop offset="1" stopColor="var(--brand-end)" />
         </linearGradient>
       </defs>
       <rect x="2" y="2" width="60" height="60" rx="14" fill={`url(#${BRAND_GRADIENT_ID})`} />

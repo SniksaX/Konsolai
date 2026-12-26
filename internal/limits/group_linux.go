@@ -1,0 +1,519 @@
+package limits
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strconv"
+	"sync"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+const (
+	// Most processes and threads, by Kind. Without systemd only the sandbox can
+	// have a limit: on the machine the kernel counts all programs of the user.
+	boxTasks  = 512
+	hostTasks = 1024
+	// oomScore makes the kernel take a command before the user's programs, if it
+	// ever comes to that.
+	oomScore = 800
+	// fastest is how fast a program is expected to take memory, per second. The
+	// time to the next look is what it needs for the rest at that speed.
+	fastest = 8 << 30
+	// The bounds of the time between two looks.
+	lookSoon = 10 * time.Millisecond
+	lookLate = 500 * time.Millisecond
+	// scanEvery is the time between two looks through all programs of the
+	// computer, without systemd. The looks between them follow the known ones.
+	scanEvery = 500 * time.Millisecond
+	// waitTurn is the time between two tries to start while another command has
+	// the only place.
+	waitTurn = 100 * time.Millisecond
+)
+
+// Group is what shares one limit. The zero value is not usable, see New.
+type Group struct {
+	reserve   int64
+	noSystemd bool
+	free      func() int64
+
+	setup sync.Once
+	cg    *cgroups // nil without systemd
+	why   string   // why there is no systemd
+
+	mu sync.Mutex
+	// max is the setting, and limit what counts since the last start.
+	max, limit int64
+	scarce     bool
+	jobs       map[*Job]bool
+	watching   bool
+	wake       chan struct{}
+	// scanned is when all programs were looked through.
+	scanned time.Time
+}
+
+// New returns a group of its own, for tests. See Shared.
+func New(o Options) *Group {
+	g := &Group{max: o.Max, reserve: o.Reserve, noSystemd: o.NoSystemd, free: o.Free, jobs: map[*Job]bool{}, wake: make(chan struct{}, 1)}
+	if g.reserve == 0 {
+		g.reserve = defaultReserve
+	}
+	if g.free == nil {
+		g.free = func() int64 { return memInfo("MemAvailable") }
+	}
+	return g
+}
+
+// SetMax changes the setting. 0 is half of the RAM. It counts from the next
+// start.
+func (g *Group) SetMax(n int64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.max = n
+}
+
+func (g *Group) most() int64 {
+	if g.max > 0 {
+		return g.max
+	}
+	return memInfo("MemTotal") / 2
+}
+
+// Describe says for /status which limit and which way are active.
+func (g *Group) Describe() string {
+	g.prepare()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	text := Size(g.most()) + " for all commands and apps together"
+	if all, _ := g.measure(); g.low(all) {
+		text += fmt.Sprintf(", but the PC is low on memory now: commands run one at a time with %s each, and no app starts", Size(g.small()))
+	}
+	if g.cg == nil {
+		return text + ", the weaker way without systemd: " + g.why
+	}
+	return text
+}
+
+// Systemd reports whether the stronger way is active.
+func (g *Group) Systemd() bool {
+	g.prepare()
+	return g.cg != nil
+}
+
+func (g *Group) prepare() {
+	g.setup.Do(func() {
+		if g.noSystemd {
+			g.why = "it is not used here"
+			return
+		}
+		cg, err := openCgroups()
+		if err != nil {
+			g.why = err.Error()
+			return
+		}
+		g.cg = cg
+	})
+}
+
+// Job is one started command or app with all its processes.
+type Job struct {
+	g     *Group
+	kind  Kind
+	pid   int
+	began time.Time
+	// dir is its control group, or "".
+	dir string
+	// tasks says that the control group limits the number of processes.
+	tasks bool
+	// known are its processes, by the time they began, without a control group.
+	known map[int]uint64
+	// max is its own limit on a computer that is low on memory, or 0.
+	max   int64
+	stop  *Stop
+	ended bool
+}
+
+// Start starts cmd as cmd.Start does, and counts it from then on. The caller
+// calls End after cmd.Wait. The error is a *NoRoom when too little memory is
+// free. On a computer that is low on memory it waits until no other command
+// runs, or ctx ends. See Turn for a command with a time limit.
+func (g *Group) Start(ctx context.Context, cmd *exec.Cmd, kind Kind) (*Job, error) {
+	g.prepare()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	own, err := g.waitRoom(ctx, kind, nil)
+	if err != nil {
+		return nil, err
+	}
+	j := &Job{g: g, kind: kind, max: own}
+	if g.cg != nil && g.cg.alive() {
+		folder, err := g.cg.add(j)
+		if err == nil {
+			defer folder.Close()
+			if cmd.SysProcAttr == nil {
+				cmd.SysProcAttr = &syscall.SysProcAttr{}
+			}
+			cmd.SysProcAttr.UseCgroupFD, cmd.SysProcAttr.CgroupFD = true, int(folder.Fd())
+		}
+	}
+	j.began = time.Now()
+	// The sandbox waits for Inside before the command in it starts.
+	early := false
+	if kind == Sandboxed {
+		err = cmd.Start()
+	} else {
+		early, err = startWithPriority(cmd)
+	}
+	if err != nil {
+		if j.dir != "" {
+			_ = os.Remove(j.dir)
+		}
+		return nil, err
+	}
+	j.pid = cmd.Process.Pid
+	if !early {
+		setOOMScore(j.pid)
+	}
+	if j.dir == "" {
+		j.known = map[int]uint64{}
+		if p, ok := readProcess(j.pid); ok {
+			j.known[j.pid] = p.start
+		}
+	}
+	g.jobs[j] = true
+	g.weigh()
+	if !g.watching {
+		g.watching = true
+		go g.watch()
+	}
+	select {
+	case g.wake <- struct{}{}:
+	default:
+	}
+	return j, nil
+}
+
+// Turn waits until a command can start, so that the wait takes nothing from the
+// command's own time. waiting is called when it has to wait. The error is as for
+// Start.
+func (g *Group) Turn(ctx context.Context, waiting func()) error {
+	g.prepare()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	_, err := g.waitRoom(ctx, Host, waiting)
+	return err
+}
+
+// waitRoom is makeRoom that waits while another command has the only place.
+func (g *Group) waitRoom(ctx context.Context, kind Kind, waiting func()) (own int64, err error) {
+	for {
+		own, err = g.makeRoom(kind)
+		var none *NoRoom
+		if !errors.As(err, &none) || !none.Busy {
+			return own, err
+		}
+		if ctx.Err() != nil {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				err = ctx.Err()
+			}
+			return 0, err
+		}
+		g.mu.Unlock()
+		if waiting != nil {
+			waiting()
+			waiting = nil
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(waitTurn):
+		}
+		g.mu.Lock()
+	}
+}
+
+// normal is the usual limit from what is free now. enough says that it leaves
+// room for one more command.
+func (g *Group) normal(all int64) (limit int64, scarce, enough bool) {
+	most := g.most()
+	limit = most
+	if free := all + g.free() - g.reserve; free < limit {
+		limit, scarce = free, true
+	}
+	return limit, scarce, limit-all >= min(leastRoom, most/2)
+}
+
+// low reports that other programs leave too little for the usual limit.
+func (g *Group) low(all int64) bool {
+	_, scarce, enough := g.normal(all)
+	return scarce && !enough
+}
+
+// small is what a command gets then.
+func (g *Group) small() int64 { return min(smallRoom, g.most()) }
+
+// makeRoom sets the limit from what is free now. On a computer that is low on
+// memory it returns the limit that the command has for itself. An app that runs
+// keeps the limit that it started with.
+func (g *Group) makeRoom(kind Kind) (own int64, err error) {
+	all, _ := g.measure()
+	limit, scarce, enough := g.normal(all)
+	switch {
+	case enough:
+	case !scarce:
+		return 0, &NoRoom{Own: true, All: all, Limit: limit}
+	default:
+		free := g.free()
+		if free < leastFree {
+			return 0, &NoRoom{Free: free}
+		}
+		if kind == App {
+			return 0, &NoRoom{Free: free, App: true}
+		}
+		for j := range g.jobs {
+			if j.kind != App && !j.ended {
+				return 0, &NoRoom{Free: free, Busy: true}
+			}
+		}
+		own = g.small()
+		limit = all + own
+		if len(g.jobs) > 0 {
+			limit = max(limit, g.limit)
+		}
+	}
+	g.limit, g.scarce = limit, scarce
+	if g.cg != nil {
+		g.cg.setLimit(g.cg.run, limit)
+	}
+	return own, nil
+}
+
+// Inside names the first process in the sandbox, before the command starts.
+func (j *Job) Inside(pid int) {
+	if j == nil {
+		return
+	}
+	setOOMScore(pid)
+	// Since Linux 5.14 the kernel counts for each user namespace. Before, it
+	// would count all programs of the user.
+	if !j.tasks && kernelAtLeast(5, 14) {
+		_ = unix.Prlimit(pid, unix.RLIMIT_NPROC, &unix.Rlimit{Cur: boxTasks, Max: boxTasks}, nil)
+	}
+}
+
+// End is called when the command has ended. It returns why Konsolai stopped it,
+// or nil. A process that detached itself from the command is still counted.
+func (j *Job) End() *Stop {
+	if j == nil {
+		return nil
+	}
+	g := j.g
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	j.ended = true
+	if j.stop == nil && j.dir != "" && cgroupNumber(j.dir+"/memory.events", "oom_kill") > 0 {
+		// The kernel was faster.
+		limit := cmp.Or(j.max, g.limit)
+		j.stop = &Stop{Used: limit, All: limit, Limit: limit, After: time.Since(j.began), Scarce: g.scarce, Small: j.max > 0}
+	}
+	g.forget()
+	return j.stop
+}
+
+// forget drops the jobs that ended and have no process left.
+func (g *Group) forget() {
+	for j := range g.jobs {
+		if j.ended && j.empty() {
+			delete(g.jobs, j)
+		}
+	}
+	g.weigh()
+}
+
+func (j *Job) empty() bool {
+	if j.dir != "" {
+		return os.Remove(j.dir) == nil || !exists(j.dir)
+	}
+	for pid, start := range j.known {
+		if p, ok := readProcess(pid); ok && p.start == start {
+			return false
+		}
+	}
+	return true
+}
+
+// weigh gives everything the usual share of the processor while an app runs, and
+// a small one otherwise.
+func (g *Group) weigh() {
+	if g.cg == nil {
+		return
+	}
+	app := false
+	for j := range g.jobs {
+		app = app || j.kind == App
+	}
+	g.cg.setWeight(app)
+}
+
+func (g *Group) watch() {
+	for {
+		// A short command is over before the first look.
+		time.Sleep(lookSoon)
+		pause := g.look()
+		if pause == 0 {
+			return
+		}
+		select {
+		case <-time.After(pause - lookSoon):
+		case <-g.wake:
+		}
+	}
+}
+
+// look measures once and stops what uses the most at the limit. It returns the
+// time to the next look, or 0 when nothing is left to watch.
+func (g *Group) look() time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.forget()
+	if len(g.jobs) == 0 {
+		g.watching = false
+		return 0
+	}
+	from := time.Now()
+	all, each := g.measure()
+	took := time.Since(from)
+	if g.scanned.After(from) && listsChildren() {
+		took = 0 // the next looks are quick ones
+	}
+	stopping, left := false, g.limit-all
+	for j := range g.jobs {
+		if j.stop == nil && j.max > 0 {
+			used := each(j)
+			if left = min(left, j.max-used); used >= j.max {
+				j.stop = &Stop{Used: used, All: used, Limit: j.max, After: time.Since(j.began), Scarce: true, Small: true}
+			}
+		}
+		if j.stop != nil {
+			// It is on its way out, so it does not count for the others.
+			stopping = true
+			j.kill()
+			all -= each(j)
+		}
+	}
+	if all >= g.limit {
+		var most *Job
+		used := int64(-1)
+		for j := range g.jobs {
+			if j.stop == nil {
+				if n := each(j); n > used {
+					most, used = j, n
+				}
+			}
+		}
+		if most != nil {
+			most.stop = &Stop{Used: used, All: all, Limit: g.limit, After: time.Since(most.began), Scarce: g.scarce}
+			most.kill()
+			stopping = true
+		}
+	}
+	if stopping {
+		return lookSoon
+	}
+	pause := time.Duration(float64(left) / fastest * float64(time.Second))
+	return max(min(max(pause, lookSoon), lookLate), 3*took)
+}
+
+// measure returns the memory of everything together, and a function for that of
+// one job.
+func (g *Group) measure() (all int64, each func(*Job) int64) {
+	if len(g.jobs) == 0 {
+		return 0, func(*Job) int64 { return 0 }
+	}
+	loose := []*Job{} // without a control group
+	for j := range g.jobs {
+		if j.dir == "" {
+			loose = append(loose, j)
+		}
+	}
+	counted := map[*Job]int64{}
+	if len(loose) > 0 {
+		if time.Since(g.scanned) >= scanEvery || !listsChildren() {
+			counted = countProcesses(findProcesses(loose), g.limit)
+			g.scanned = time.Now()
+		} else {
+			counted = countProcesses(followProcesses(loose), g.limit)
+		}
+	}
+	for _, n := range counted {
+		all += n
+	}
+	if len(loose) < len(g.jobs) {
+		all += g.cg.used(g.cg.run)
+	}
+	return all, func(j *Job) int64 {
+		if j.dir != "" {
+			return g.cg.used(j.dir)
+		}
+		return counted[j]
+	}
+}
+
+func (j *Job) kill() {
+	if j.dir != "" {
+		killCgroup(j.dir)
+		return
+	}
+	// A program can start another one meanwhile.
+	for range 5 {
+		found := findProcesses([]*Job{j})[j]
+		if len(found) == 0 {
+			return
+		}
+		for _, p := range found {
+			_ = unix.Kill(p.pid, unix.SIGKILL)
+		}
+	}
+}
+
+func setOOMScore(pid int) {
+	_ = os.WriteFile(fmt.Sprintf("/proc/%d/oom_score_adj", pid), []byte(strconv.Itoa(oomScore)), 0)
+}
+
+func exists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
+}
+
+// memInfo reads one line of /proc/meminfo, in bytes.
+func memInfo(name string) int64 {
+	b, _ := os.ReadFile("/proc/meminfo")
+	return kilobytes(b, name)
+}
+
+// kilobytes reads the number behind "name:", which is in kB.
+func kilobytes(b []byte, name string) int64 {
+	for line := range bytes.Lines(b) {
+		if rest, ok := bytes.CutPrefix(line, []byte(name+":")); ok {
+			n, _ := strconv.ParseInt(string(bytes.TrimSpace(bytes.TrimSuffix(bytes.TrimSpace(rest), []byte("kB")))), 10, 64)
+			return n << 10
+		}
+	}
+	return 0
+}
+
+func kernelAtLeast(major, minor int) bool {
+	var u unix.Utsname
+	if unix.Uname(&u) != nil {
+		return false
+	}
+	var a, b int
+	_, _ = fmt.Sscanf(unix.ByteSliceToString(u.Release[:]), "%d.%d", &a, &b)
+	return a > major || a == major && b >= minor
+}

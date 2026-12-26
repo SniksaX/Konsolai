@@ -2,6 +2,7 @@ package turn
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,12 +13,12 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/intent"
+	"github.com/SniksaX/Konsolai/internal/limits"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/rag"
@@ -26,6 +27,8 @@ import (
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/scout"
+	"github.com/SniksaX/Konsolai/internal/session"
+	"github.com/SniksaX/Konsolai/internal/staging"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/sysctx"
 	"github.com/SniksaX/Konsolai/internal/tools"
@@ -34,19 +37,26 @@ import (
 // RunTurn runs one turn and emits the turn lifecycle events on the sink. The
 // body keeps its historical control flow; the terminal sink is silent for these
 // two events, so the bytes are unchanged.
-func (r *Runner) RunTurn(ctx context.Context, req Request) Result {
+func (r *Runner) RunTurn(ctx context.Context, req Request) (ended Result) {
 	// Turns on one runner are serialized: the turn-scoped fields (Profile,
 	// the last* memory, LastWindow, the escalation flags) are written and read
 	// by the running turn only; agents run with their own state.
 	r.runMu.Lock()
 	defer r.runMu.Unlock()
+	r.useModel = nil
+	defer func() {
+		if ended.ExitCode != 0 {
+			ended.UseModel = r.useModel
+		}
+	}()
 	// One immutable profile per turn: the service snapshot is copied and the
 	// turn never re-reads the file, so a live change applies from the next turn.
-	if r.Config != nil {
+	if r.Config != nil && !r.ProfileSet {
 		if snap := r.Config.Snapshot(); snap.Name != "" {
 			r.Profile = snap
 		}
 	}
+	limits.Shared().SetMax(r.Profile.MemoryLimit())
 	if r.Sink != nil {
 		started := event.TurnStarted{}
 		if req.Model != "" {
@@ -82,8 +92,15 @@ func endPrecreatedSession(ctx context.Context, mem *memory.Guard, sessionID stri
 }
 
 func (r *Runner) runTurn(ctx context.Context, req Request) Result {
+	req.Kind = r.kindOf(ctx, req)
 	cwd := req.Cwd
-	if cwd == "" {
+	if req.isChat() {
+		// Not the folder of the process either.
+		cwd, req.Cwd = "", ""
+		if req.StartApp || req.BringBack {
+			return Result{SessionID: req.SessionID, ExitCode: 1, Reason: "a chat has no folder"}
+		}
+	} else if cwd == "" {
 		var err error
 		cwd, err = os.Getwd()
 		if err != nil {
@@ -93,10 +110,29 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	r.escalated = false
 	r.remoteYes = req.Yes
-	r.lastReason = ""
+	r.agentsActive = r.agentsMode(req) == config.AgentsOn // auto decides when the turn needs tools
+	r.lastReason, r.lastOutcome, r.lastStart = "", "", nil
+	if req.StartApp {
+		return r.runStartApp(ctx, req, cwd)
+	}
+	// The next turn of a session decides about the work that waits to come back.
+	waits := takeHeld(heldKey(cmp.Or(req.SessionID, req.ResumeSession), cwd))
+	wanted := waits != nil && waits.cwd == cwd && (req.BringBack || req.Intent == "" && IsContinue(req.Text))
+	defer func() { waits.release(wanted) }()
+	if req.BringBack {
+		if !wanted {
+			return Result{SessionID: req.SessionID, ExitCode: 1, Reason: "there is nothing to bring back"}
+		}
+		req.Text = waits.text
+	}
+	if wanted {
+		req.held = waits
+	}
 	// WEB-33: say once, at turn start, which configured MCP servers are rooted
 	// outside this session's workspace.
-	r.warnMCPRootsOutside(cwd)
+	if !req.isChat() {
+		r.warnMCPRootsOutside(cwd)
+	}
 	// One runtime per core: clients and the MCP runtime share this runner's
 	// corestate, so a policy memory never leaks between two cores.
 	r.Client.SetRuntime(r.Runtime)
@@ -110,14 +146,14 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if r.FastClient != nil {
 		r.FastClient.SetTraceIdentity(r.Profile.Name, r.Profile.FastModelID())
 	}
-	setReasoningHeadroom(r.Client, r.Profile, r.Profile.Roles.Main)
-	setReasoningHeadroom(r.FastClient, r.Profile, r.Profile.Roles.Fast)
+	setLiveOptions(r.Client, r.Profile, r.Profile.Roles.Main)
+	setLiveOptions(r.FastClient, r.Profile, r.Profile.Roles.Fast)
 	if r.MCPRuntime != nil {
 		r.MCPRuntime.SetRuntime(r.Runtime)
 	}
 	// An identity question is answered from the configured model facts: it makes
 	// no model call, so it needs no client and no remote confirmation.
-	if identityFloor(req.Text) {
+	if identityFloor(req.Text) && len(req.Pictures) == 0 {
 		mem := r.mem()
 		projectID := UpsertProject(ctx, mem, cwd)
 		return r.answerIdentityTurn(ctx, req, cwd, mem, projectID)
@@ -125,8 +161,12 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	// The remote gate runs on the client that is actually about to call, so a
 	// turn served only by local models never prompts. Refusals still happen
 	// before that client's request (llm.Client calls the policy first).
-	applyRemotePolicyConsent(r.Client, r.Profile, "main", r.Profile.Roles.Main, req.Yes, r.AllowRemote, r.Runtime)
-	applyRemotePolicyConsent(r.FastClient, r.Profile, "fast", r.Profile.Roles.Fast, req.Yes, r.AllowRemote, r.Runtime)
+	r.session = remoteSession{ctx: ctx, id: cmp.Or(req.SessionID, req.ResumeSession)}
+	if r.session.id == "" && req.New {
+		r.ranLocal = false
+	}
+	r.applyRemote(r.Client, "main", r.Profile.Roles.Main)
+	r.applyRemote(r.FastClient, "fast", r.Profile.Roles.Fast)
 	if r.RebindNext {
 		r.Client = nil
 		r.FastClient = nil
@@ -146,10 +186,20 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if strings.TrimSpace(text) == "" {
 		return Result{ExitCode: 2}
 	}
-	expanded, atts := ExpandMentionsWithConfig(ctx, cwd, text, r.Profile.Safety.ExtraSensitivePaths, r.Config)
-	if len(atts) > 0 {
-		r.printAttachments(atts)
-		text = expanded
+	if !req.BringBack {
+		var perr error
+		if text, perr = r.takePictures(cwd, &req, text); perr != nil {
+			fmt.Fprintln(r.errw(), "konsolai:", perr)
+			endPrecreatedSession(ctx, r.mem(), req.SessionID, 2)
+			return Result{SessionID: req.SessionID, ExitCode: 2}
+		}
+		if !req.isChat() {
+			expanded, atts := ExpandMentionsWithConfig(ctx, cwd, text, r.Profile.Safety.ExtraSensitivePaths, r.Config)
+			if len(atts) > 0 {
+				r.printAttachments(atts)
+				text = expanded
+			}
+		}
 	}
 	req.Text = text
 
@@ -157,10 +207,13 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	projectID := UpsertProject(ctx, mem, cwd)
 	// The snapshot describes the session workspace: a web server launched in
 	// another folder must never tell the model it works there (0.7.1 A9).
-	snap, err := sysctx.CollectAt(cwd)
-	if err != nil {
-		fmt.Fprintln(r.errw(), "konsolai:", err)
-		return Result{ExitCode: 1}
+	var snap sysctx.Snapshot
+	if !req.isChat() {
+		var err error
+		if snap, err = sysctx.CollectAt(cwd); err != nil {
+			fmt.Fprintln(r.errw(), "konsolai:", err)
+			return Result{ExitCode: 1}
+		}
 	}
 	r.beginStats(req.Intent)
 	defer r.endStats()
@@ -168,9 +221,9 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	// A remote main is resolved by its first real call, after the gate, so a
 	// turn served by local models never probes (or prompts for) the remote
 	// host. Local mains keep the early check.
-	if !r.Profile.ModelRemote(r.Profile.Roles.Main) {
+	if !r.Profile.ModelRemote(r.Profile.Roles.Main) && !req.BringBack {
 		if _, err := client.ResolveModel(ctx); err != nil {
-			fmt.Fprintln(r.errw(), ModelErrorLine(r.Profile.MainEndpoint(), err, req.Trace))
+			r.modelFailed(r.Profile.MainEndpoint(), err, req.Trace)
 			code := 1
 			if config.IsRemoteRefusal(err) {
 				code = 6
@@ -206,19 +259,24 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		return Result{ExitCode: 1}
 	}
 	defer closeConf()
+	defer func() { r.asked.end(memory.NewRecorder(mem, cmp.Or(req.SessionID, req.ResumeSession), cwd)) }()
 
-	cands := FindCandidates(ctx, mem, r.Profile, projectID, cwd)
+	var cands []ResumeCandidate
+	root, inRepo := "", false
+	if !req.isChat() {
+		cands = FindCandidates(ctx, mem, r.Profile, projectID, cwd)
+		root = repo.Root(cwd)
+		if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
+			inRepo = true
+		}
+	}
+	defer r.sayPictures(ctx, mem, req, cwd, cands)()
 	routerCands := ToIntentCandidates(cands)
 	if req.New || req.ResumeSession != "" || req.SessionID != "" {
 		routerCands = nil
 	}
-	root := repo.Root(cwd)
-	inRepo := false
-	if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
-		inRepo = true
-	}
 	typed := req.Text
-	if req.FullHistory {
+	if req.FullHistory || req.isChat() {
 		r.resetContinuity()
 	}
 	routedAt := time.Now()
@@ -227,10 +285,23 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		r.Sink.Emit(event.Busy{ID: "understanding", Label: "understanding", On: true})
 		understand = func() { r.Sink.Emit(event.Busy{ID: "understanding", On: false}) }
 	}
-	routeClient := r.routerClient(ctx)
+	r.RouterSource = "main"
+	routeClient := client
+	if !req.isChat() {
+		routeClient = r.routerClient(ctx)
+	}
 	dec, continued := intent.Decision{}, false
-	if !req.FullHistory {
+	switch {
+	case req.isChat():
+		dec, continued = chatDecision(), true
+	case req.held != nil:
+		dec, continued = req.held.dec, true
+		dec.Reason = "held"
+	case !req.FullHistory:
 		dec, continued = r.continueDecision(req.Text)
+	}
+	if !continued && req.Intent == "" && r.lastIntent == "" && IsContinue(req.Text) {
+		dec, continued = storedContinue(ctx, mem, cmp.Or(req.SessionID, req.ResumeSession), req.ReuseUserMessage)
 	}
 	if !(continued && dec.Reason == "continue-cut") {
 		r.answerCut = false
@@ -243,7 +314,8 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if !continued {
 		var routeErr error
 		routedBy := r.RouterSource
-		dec, routeErr = DecideIntentFloorWithError(ctx, routeClient, req.Intent, req.Text, req.New, routerCands, inRepo, r.Profile.Router.ActionVerbs, r.Profile.Router.Targets, prevCtx, mcpRouterLines(r.Profile))
+		routed := llm.Message{Content: req.Text, Pictures: req.Pictures}.Text()
+		dec, routeErr = DecideIntentFloorWithError(ctx, routeClient, req.Intent, routed, req.New, routerCands, inRepo, r.Profile.Router.ActionVerbs, r.Profile.Router.Targets, prevCtx, mcpRouterLines(r.Profile))
 		// The fast model is optional and only serves cheap steps: when it fails
 		// for any reason (dead host, timeout, 5xx, broken tool-call JSON, empty or
 		// unparsable output) the step is retried once on main. Only the trace
@@ -253,7 +325,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 				traceFastFallback("router", routeErr)
 				routeClient = mainClient
 				r.RouterSource = "main"
-				dec, routeErr = DecideIntentFloorWithError(ctx, routeClient, req.Intent, req.Text, req.New, routerCands, inRepo, r.Profile.Router.ActionVerbs, r.Profile.Router.Targets, prevCtx, mcpRouterLines(r.Profile))
+				dec, routeErr = DecideIntentFloorWithError(ctx, routeClient, req.Intent, routed, req.New, routerCands, inRepo, r.Profile.Router.ActionVerbs, r.Profile.Router.Targets, prevCtx, mcpRouterLines(r.Profile))
 			}
 		}
 		if routeErr != nil && llm.IsDeadHostError(routeErr) {
@@ -276,6 +348,10 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		if req.Intent == "" {
 			dec = r.mcpRouteFloor(ctx, dec, req.Text)
 		}
+	} else if req.isChat() {
+		// No router and no note: the history has what came before.
+	} else if dec.Reason == "held" {
+		// The agent has the messages of that turn, and adds this one to them.
 	} else if dec.Reason == "continue-promise" && r.lastUser != "" {
 		req.Text = r.lastUser
 		r.lastPromise = false
@@ -299,7 +375,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		}
 	}
 	r.RouterModel = routeClient.ModelID()
-	if r.RouterModel == "" {
+	if r.RouterModel == "" && !req.BringBack {
 		if id, err := routeClient.ResolveModel(ctx); err == nil {
 			r.RouterModel = id
 		}
@@ -331,7 +407,13 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if req.ReuseUserMessage {
 		history = historyWithoutTrailingUser(history)
 	}
+	if dec.Reason == "continue" {
+		// Before the arguments of older calls are shortened.
+		req.plan.stopped, _ = agent.StoppedPlan(history)
+		req.plan.agreed = agent.AgreedPlan(history)
+	}
 	r.setStatSession(sessionID)
+	r.setRemoteSession(sessionID)
 	if req.UpdateRouting {
 		if err := UpdateSessionRoute(ctx, mem, sessionID, string(dec.Intent), r.Profile.MainModelID(), projectID); err != nil {
 			fmt.Fprintln(r.errw(), "konsolai: update session route:", err)
@@ -339,7 +421,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	win := client.ContextWindow()
 	r.LastWindow = win
-	if ShouldCompactRatio(r.LastPromptTokens, win, r.Profile.CompactThreshold()) && len(history) > compactKeep {
+	if req.held == nil && ShouldCompactRatio(r.LastPromptTokens, win, r.Profile.CompactThreshold()) && len(history) > compactKeep {
 		before := client.EstimatePromptTokens(history, nil)
 		sum, upto, cerr := CompactMessages(ctx, client, history)
 		if cerr != nil && ctx.Err() == nil && r.Sink != nil {
@@ -361,29 +443,42 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 			r.printContinue(picked.Title)
 		}
 	}
+	if dec.Reason == "continue" && len(history) == 0 && r.stoppedPlan != "" {
+		// Without a stored history only this runner knows what was asked.
+		history = agent.StoppedAtPlan(r.stoppedRequest, r.stoppedPlan)
+		req.plan.stopped = r.stoppedPlan
+	}
 	if dec.Intent != intent.Answer && dec.Intent != intent.Lookup {
 		r.emitBadge(req, string(dec.Intent), false)
 	}
 	if intent.LooksLikeMemory(req.Text) {
 		dec.NeedsMemory = true
 	}
-	if hits := r.sessionMemoryHits(ctx, mem, projectID, req.Text, dec.NeedsMemory); len(hits) > 0 {
+	if req.held != nil {
+		// Its messages have what was recalled then.
+	} else if hits := r.sessionMemoryHits(ctx, mem, projectID, req.Text, dec.NeedsMemory, req.isChat()); len(hits) > 0 {
 		history = AppendRecallBackground(history, hits)
 		if r.Sink != nil {
 			r.Sink.Emit(event.Notice{Level: event.LevelMuted, Text: fmt.Sprintf("recalled %d memories", len(hits))})
 		}
 	}
-	if sessionID == "" && len(history) == 0 {
+	if sessionID == "" && len(history) == 0 && !req.isChat() {
 		sessionID = CreateSession(ctx, mem, r.Profile, projectID, cwd, string(dec.Intent), req.Text)
 	}
 	r.setStatSession(sessionID)
+	r.setRemoteSession(sessionID)
+	if !req.ReuseUserMessage {
+		r.savePictures(sessionID, req.Pictures)
+	}
 	// One shared ownership rule for the REPL, one-shot and web entries: the
 	// process that works on a session records its identity on the row, and a
 	// running turn keeps its activity fresh for the startup cleanup.
 	RecordSessionOwner(ctx, mem, sessionID)
-	stopHeartbeat := startSessionHeartbeat(ctx, mem, sessionID)
+	// A stopped turn can still wait for an answer.
+	stopHeartbeat := startSessionHeartbeat(context.WithoutCancel(ctx), mem, sessionID)
 	defer stopHeartbeat()
 	rec := memory.NewRecorder(mem, sessionID, cwd)
+	r.asked.to(rec)
 	trace := r.beginTrajectory(sessionID)
 	if trace != nil {
 		trace.window = r.LastWindow
@@ -396,14 +491,22 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		tap.msgs = tap.msgs[len(tap.msgs)-20:]
 	}
 	var store agent.Recorder = tap
-	if req.ReuseUserMessage {
+	if req.ReuseUserMessage && !req.BringBack {
 		store = newReuseUserRecorder(tap)
+	}
+	if client.ReadsPictures() {
+		history = loadPictures(sessionID, history, client.ContextWindow())
 	}
 	code, answer, ptok, usedMain := r.runProfile(ctx, client, snap, facts, history, store, mem, sessionID, projectID, req, cwd, conf, &dec, routerTime, thinkMode, typed)
 	if tap.answer != "" {
 		answer = tap.answer
 	}
 	r.LastWindow = client.ContextWindow()
+	r.ranLocal = r.ranLocal || !r.Profile.ModelRemote(r.Profile.Roles.Main)
+	r.stoppedPlan, _ = agent.StoppedPlan(tap.msgs)
+	if req.plan.stopped == "" || r.stoppedRequest == "" {
+		r.stoppedRequest = spoken // else the request is that of the turn before
+	}
 	if usedMain && ptok > 0 {
 		r.LastPromptTokens = ptok
 	}
@@ -424,17 +527,11 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		}
 	}
 	if code == 0 && answer != "" && r.Ingest != nil && (dec.Intent == intent.Answer || dec.Intent == intent.Lookup || dec.Intent == intent.Act || dec.Intent == intent.Build) {
-		title := req.Text
-		if utf8.RuneCountInString(title) > 80 {
-			title = string([]rune(title)[:80])
-		}
-		r.Ingest.EnqueueTurn(projectID, req.Text, answer, sessionID, title, 0)
+		title := session.AutoTitle(req.Text)
+		r.Ingest.EnqueueTurn(projectID, llm.Message{Content: req.Text, Pictures: req.Pictures}.Text(), answer, sessionID, title, 0)
 	}
-	if mem.Service() == nil && !mem.InMemory() {
-		title := req.Text
-		if utf8.RuneCountInString(title) > 80 {
-			title = string([]rune(title)[:80])
-		}
+	if mem.Service() == nil && !mem.InMemory() && !req.isChat() {
+		title := session.AutoTitle(req.Text)
 		prev, ok := memory.LoadLast(r.Profile.Name, cwd, 0)
 		if !req.New && ok && prev.Title != "" {
 			title = prev.Title
@@ -450,7 +547,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		})
 	}
 	return Result{
-		SessionID: sessionID, Intent: string(dec.Intent), ExitCode: code, Reason: r.lastReason, Answer: answer,
+		SessionID: sessionID, Intent: string(dec.Intent), ExitCode: code, Reason: r.lastReason, Outcome: r.lastOutcome, Start: r.lastStart, Answer: answer,
 		PromptTokens: ptok, Window: r.LastWindow,
 	}
 }
@@ -558,15 +655,22 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 	}
 	lang := agent.ReplyInstruction(dec.Language)
 	snap.Model = r.modelFacts("main")
+	if req.isChat() {
+		return r.runChat(ctx, client, req, dec, chatTurn{system: snap.Model.String() + facts, lang: lang, history: history, rec: rec,
+			mem: mem, sessionID: sessionID, confirmer: confirmer, storedText: storedText, think: thinkMode, plan: plan})
+	}
 	if dec.Intent == intent.Answer {
 		prompt := agent.AnswerPrompt + "\n" + lang
+		if tools.NewSearch(r.Profile) != nil {
+			prompt += "\n" + agent.SearchAnswerRule
+		}
 		if r.SlashHelp != "" {
 			prompt += "\nSlash commands:\n" + r.SlashHelp
 		}
 		answerClient := client
 		answerRole := "main"
 		// The low preset keeps answers on the main model.
-		if !plan.mainOnly {
+		if !plan.mainOnly && !r.MainAnswers && !needsMain(req, history) {
 			if fc := r.fastAnswer(ctx, *dec, snap, history, req.Text, prompt, req.Trace); fc != nil {
 				answerClient = fc
 				answerRole = "fast"
@@ -605,7 +709,11 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 	}
 	sg.SetExtraDeny(r.Profile.Safety.ExtraReadDeny, r.Profile.Safety.ExtraCommandDeny)
 	home, _ := os.UserHomeDir()
-	extras := safety.NamedRoots(req.Text, home)
+	request := req.Text
+	if req.held != nil {
+		request = req.held.text
+	}
+	extras := safety.NamedRoots(request, home)
 	if len(extras) > 0 {
 		sg.AllowRoots(extras)
 	}
@@ -626,23 +734,55 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 	}
 	var scouts *scout.Turn
 	var board *scout.Board
+	var current *staging.Box
+	waiting := func(ctx context.Context) bool {
+		return current != nil && current.TryFirst && current.Waiting(ctx) > 0
+	}
 	defer r.endScouts()
 	// The turn's scratch directory (run_shell cwd "scratch"): created on first
 	// use under the OS temp dir, removed when the turn ends.
 	scratch := tools.NewScratch()
 	defer func() { _ = scratch.Remove() }()
+	search := tools.NewSearch(r.Profile) // one for the turn: a no counts to its end
+	var afterStop func(bool) (context.Context, bool)
+	if req.AfterStop != nil {
+		afterStop = func(atQuestion bool) (context.Context, bool) {
+			next, ok := req.AfterStop(atQuestion)
+			if ok {
+				ctx = next // for the rest of this function too
+				scouts.SetContext(next)
+				board.Stop() // the agents stop with the work
+			}
+			return next, ok
+		}
+	}
+	why, offer := r.offerScouts(ctx, client, req, plan, sessionID, cwd, root)
+	offer = offer && r.agentsMayGoRemote()
 	for attempt := 0; attempt < 2; attempt++ {
+		var box *staging.Box
 		tryFirst, planWhy := r.tryFirst(req, dec, confirmer)
-		// A lookup keeps nothing, so its box starts empty and ends with it.
-		box := r.openBox(ctx, sg, dec.Intent == intent.Lookup, tryFirst)
-		defer box.Close()
+		if req.held != nil {
+			box, tryFirst, planWhy = req.held.box, true, ""
+			req.held.used = true
+		} else {
+			// A lookup keeps nothing, so its box starts empty and ends with it.
+			box = r.openBox(ctx, sg, dec.Intent == intent.Lookup, tryFirst)
+		}
+		current = box
+		var work *agent.Held
+		boxHeld := false
+		defer func() {
+			if !boxHeld {
+				box.Close()
+			}
+		}()
 		if tryFirst && box.Off() {
 			tryFirst, planWhy = false, "there is no sandbox"
 		}
 		if s, ok := r.Sink.(interface{ TryFirst(on bool) }); ok {
 			s.TryFirst(tryFirst)
 		}
-		if planWhy != "" && r.Sink != nil {
+		if planWhy != "" && r.Sink != nil && r.sayPlanFirst(req, confirmer, box) {
 			r.Sink.Emit(event.Notice{Level: event.LevelMuted, Text: "plan first: " + planWhy})
 		}
 		if attempt == 0 && box != nil && box.Reason != "" && r.Sandbox.Status(ctx).State == sandbox.Active {
@@ -650,10 +790,11 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			r.warnLine("no sandbox here: " + box.Reason + "; every command asks")
 		}
 		reg := r.Tools
+		starts := r.startsApps(req, dec, confirmer)
 		opts := tools.Options{
 			ReadOnlyShell:       dec.Intent == intent.Lookup,
 			DocsTask:            dec.Task == intent.TaskDocs,
-			Request:             req.Text,
+			Request:             request,
 			OnWebFetch:          onWeb,
 			Recall:              onRecall,
 			DisplayLines:        r.Profile.DisplayLines(),
@@ -661,16 +802,20 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			ShellMaxTimeout:     r.Profile.ShellMaxTimeout(),
 			ShellWaitDelay:      r.Profile.ShellWaitDelay(),
 			DisableWeb:          !r.Profile.WebOn(),
+			Search:              search,
 			Busy:                r.ToolBusy,
 			Quiet:               r.ToolQuiet,
 			ExtraSensitive:      r.Profile.Safety.ExtraSensitivePaths,
 			Config:              r.Config,
 			Scratch:             scratch,
 			Box:                 box,
+			StartApps:           starts,
+			SessionID:           sessionID,
 		}
 		if reg == nil {
 			reg = tools.NewRegistry(sg, toolOut, lister, memory.NewWebCache(mem), memory.NewFactStore(mem, r.Profile.Name, projectID, sessionID), opts)
 		}
+		opts.StartApps = false // the options go to the agents next, which start no app
 		reg = registryForRAG(reg, r.Profile.RAGEnabled())
 		var mcpOffered []string
 		var mcpTools []tools.Tool
@@ -694,32 +839,35 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 				reg = reg.Add(extra...)
 			}
 		}
-		// v0.8 scouts: one scout turn per request, offered only while
-		// agents.enabled is true. A scout gets the parent's guard, files, web
+		// v0.8 scouts: one scout turn per request, when the turn offers them
+		// (offerScouts). A scout gets the parent's guard, files, web
 		// cache and tool options, and only the MCP tools this turn already
 		// passed through the parent's gates.
-		if scouts == nil && r.Profile.AgentsOn() && plan.agents {
+		if scouts == nil && offer {
 			base := r.scoutBase(scout.Config{
 				Guard: sg, Files: lister, WebCache: memory.NewWebCache(mem), Options: opts,
 				RAG: r.Profile.RAGEnabled(), MCP: mcpTools, Sink: r.Sink, System: snap.String(), Lang: lang,
 				MaxSteps: r.Profile.MaxStepsFor("lookup"), Temperature: r.Profile.TemperatureFor("lookup"),
-				ModelCall: modelCallEvent, CallTrace: r.agentCallTrace(ctx),
+				ModelCall: modelCallEvent, CallTrace: r.agentCallTrace(ctx), Waiting: waiting,
 			}, r.servingModel(ctx, client, "main"))
-			base.Budget, base.Effort = plan.agentBudget, plan.preset
+			base.Budget, base.Effort, base.Why = plan.agentBudget, plan.preset, why
 			scouts = r.beginScouts(ctx, client, base, mem, sessionID)
 		}
 		// Group 4: the non-blocking task board runs alongside the legacy scout
 		// turn; it adds agent_spawn/agent_wait and guards finish, so the lead
 		// keeps working while its agents do.
-		if board == nil && r.Profile.AgentsOn() && plan.agents {
+		if board == nil && offer {
 			base := r.scoutBase(scout.Config{
 				Guard: sg, Files: lister, WebCache: memory.NewWebCache(mem), Options: opts,
 				RAG: r.Profile.RAGEnabled(), MCP: mcpTools, Sink: r.Sink, System: snap.String(), Lang: lang,
 				MaxSteps: r.Profile.MaxStepsFor("lookup"), Temperature: r.Profile.TemperatureFor("lookup"),
-				ModelCall: modelCallEvent, CallTrace: r.agentCallTrace(ctx),
+				ModelCall: modelCallEvent, CallTrace: r.agentCallTrace(ctx), Waiting: waiting,
 			}, r.servingModel(ctx, client, "main"))
-			base.Budget, base.Effort = plan.agentBudget, plan.preset
+			base.Budget, base.Effort, base.Why = plan.agentBudget, plan.preset, why
 			board = r.beginTaskBoard(ctx, base, mem, sessionID)
+		}
+		if board != nil {
+			// Also in the act run of a lookup that stepped up.
 			reg = reg.Add(board.Tools()...)
 			if finish, ok := reg.Get("finish"); ok {
 				reg = reg.Replace("finish", scout.FinishTool(finish, board))
@@ -765,9 +913,12 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			Guard:             sg,
 			NamedRoots:        extras,
 			StoredTask:        storedText,
+			Pictures:          req.Pictures,
 			CallTrace:         r.callTrace(),
 			Box:               box,
+			Apps:              r.Apps,
 			Yes:               req.Yes && !req.Attended,
+			Plan:              &agent.PlanWatch{},
 		}
 		if files, cmds, text, ok := agent.RestoreApprovedPlan(history); ok && strings.Contains(req.Text, continueNote) {
 			cfg.ResumePlan = true
@@ -792,7 +943,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			if board != nil {
 				names = append(names, scout.ToolName)
 			}
-			cfg.Tools = reg.Named(names...)
+			cfg.Tools, cfg.AllTools = reg.Named(names...), reg
 			if board != nil {
 				cfg.Tools = cfg.Tools.Hide(scout.ToolName)
 			}
@@ -830,9 +981,28 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		if note := tools.MCPUnloadedNote(mcpUnloaded); note != "" {
 			sys += "\n" + note
 		}
+		if _, ok := cfg.Tools.Get(tools.WebSearchName); ok {
+			cfg.Prompt += "\n" + agent.SearchRule
+		}
+		if board != nil {
+			cfg.Prompt += "\n" + scout.UseRule
+		}
+		if starts {
+			cfg.Prompt = tools.WithStartCommand(cfg.Prompt)
+		}
 		if tryFirst {
 			tryFirstConfig(&cfg, isGit(root))
+			if r.Profile.Auto() {
+				autoConfig(ctx, &cfg, root, req.plan)
+			}
 			cfg.CanUndo = mem.Store() != nil
+			// On a page without a history nothing says whose work it is.
+			if cfg.AfterStop = afterStop; afterStop != nil && (sessionID != "" || !req.FullHistory) {
+				cfg.Hold = func(h *agent.Held) { work = h }
+			}
+			if req.held != nil {
+				cfg.Held, cfg.Reopen = req.held.work, req.BringBack
+			}
 		}
 		cfg.Temperature = r.Profile.TemperatureFor(string(dec.Intent))
 		cfg.ToolChoiceMode = r.Profile.ChatToolChoiceFor(r.Profile.Roles.Main)
@@ -851,13 +1021,13 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		cfg.Serving = r.servingModel(ctx, client, "main")
 		r.Serving = cfg.Serving
 		cfg.OnToolsOffered = offeredToolsTracer(dec.Intent, cfg.RequirePlan)
-		// A lookup escalates to act once; after that (an answer turn already
-		// escalated to lookup) a mutating command is refused in place.
-		cfg.LookupRefuseInPlace = r.escalated || attempt > 0
 		err = agent.Run(ctx, cfg, sys, req.Text)
-		if dec.Intent == intent.Lookup && errors.Is(err, tools.ErrLookupMutating) && !r.escalated && attempt == 0 {
+		if dec.Intent == intent.Lookup && errors.Is(err, tools.ErrLookupMutating) {
+			// Once at most, also after a step up from answer: it is no lookup then.
 			r.escalated = true
 			dec.Intent = intent.Act
+			// What the user answered so far.
+			recordFlow(ctx, cfg, *dec, err)
 			r.emitBadge(req, "act", true)
 			// The lookup run already stored the user message; the act rerun
 			// replays the same request without a second row.
@@ -866,89 +1036,116 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			continue
 		}
 		stopped := ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, agent.ErrAborted)
+		if stopped {
+			board.Close()
+		}
 		if serr := agent.SettleBox(ctx, cfg, stopped); serr != nil && err == nil {
 			err = serr
 		}
-		recordFlow(ctx, cfg, err)
+		if err == nil && cfg.Plan.Nothing() {
+			err = agent.ErrNothingChanged
+		}
+		recordFlow(ctx, cfg, *dec, err)
+		r.lastStart = startOf(cfg, err)
+		if tryFirst {
+			r.lastOutcome = cfg.Stats.Outcome
+		}
+		if work != nil {
+			box.Rest()
+			h := &heldTurn{key: heldKey(sessionID, cwd), box: box, work: work, dec: *dec, text: request, cwd: cwd, until: time.Now().Add(HeldFor)}
+			h.hold()
+			boxHeld = true
+		}
 		if dec.Intent == intent.Build {
 			if lines := diffStatLines(root); len(lines) > 0 && r.Sink != nil {
 				r.Sink.Emit(event.DiffStat{Files: lines})
 			}
 		}
-		tok := 0
-		if cfg.Stats != nil {
-			tok = cfg.Stats.LastPromptTokens
-		}
-		if err == nil {
-			return 0, "", tok, true
-		}
-		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
-			return 130, "", tok, true
-		}
-		if errors.Is(err, agent.ErrAborted) {
-			fmt.Fprintln(r.errw(), "konsolai: aborted")
-			return 3, "", tok, true
-		}
-		var lastCheck *agent.CheckRun
-		if cfg.Stats != nil {
-			lastCheck = cfg.Stats.LastCheck
-		}
-		if errors.Is(err, agent.ErrMaxSteps) || errors.Is(err, agent.ErrStalled) {
-			// A stop right after a passing check is not a failure: the most
-			// recent verification succeeded, the model only never called finish.
-			if lastCheck.Passed() {
-				r.lastReason = failureReasonFor(err, cfg.MaxSteps, checkRows(lastCheck, nil), cwd, false)
-				fmt.Fprintf(r.errw(), "konsolai: done with warnings: %s\n", r.lastReason)
-				return ExitDoneWithWarnings, "", tok, true
-			}
-		}
-		if errors.Is(err, agent.ErrMaxSteps) {
-			r.lastReason = failureReasonFor(err, cfg.MaxSteps, checkRows(lastCheck, nil), cwd, false)
-			fmt.Fprintf(r.errw(), "konsolai: stopped after %d steps without finishing\n", cfg.MaxSteps)
-			return 4, "", tok, true
-		}
-		if code := limitCode(err); code != 0 {
-			r.lastReason = failureReasonFor(err, cfg.MaxSteps, checkRows(lastCheck, nil), cwd, false)
-			fmt.Fprintf(r.errw(), "konsolai: stopped: %s; the task was not completed\n", strings.TrimPrefix(err.Error(), "agent: "))
-			return code, "", tok, true
-		}
-		if errors.Is(err, agent.ErrRejected) || errors.Is(err, agent.ErrStalled) || errors.Is(err, agent.ErrMarkupLeak) {
-			var stored []store.ActionRow
-			if cfg.Stats == nil {
-				stored = lastCheckActions(ctx, mem, sessionID)
-			}
-			checks := checkRows(lastCheck, stored)
-			r.lastReason = failureReasonFor(err, cfg.MaxSteps, checks, cwd, false)
-			fmt.Fprintf(r.errw(), "konsolai: stopped: %s; the task was not completed\n", strings.TrimPrefix(err.Error(), "agent: "))
-			return 5, "", tok, true
-		}
-		if errors.Is(err, agent.ErrNoAnswer) {
-			r.lastReason = failureReasonFor(err, cfg.MaxSteps, nil, cwd, false)
-		}
-		if errors.Is(err, agent.ErrRefused) {
-			// The answer already states the refusal; the one-shot run exits with
-			// the dedicated refused code.
-			return 6, "", tok, true
-		}
-		if errors.Is(err, agent.ErrNoAnswer) {
-			fmt.Fprintln(r.errw(), "konsolai: the model returned no answer")
-			return 1, "", tok, true
-		}
-		if errors.Is(err, agent.ErrNoPlan) {
-			fmt.Fprintln(r.errw(), "konsolai: the model did not call propose_plan after the nudge; the task was not started")
-			return 1, "", tok, true
-		}
-		if errors.Is(err, agent.ErrContextOverflow) {
-			fmt.Fprintln(r.errw(), err.Error())
-			return 1, "", tok, true
-		}
-		fmt.Fprintln(r.errw(), ModelErrorLine(r.Profile.MainEndpoint(), err, req.Trace))
-		if config.IsRemoteRefusal(err) {
-			return 6, "", tok, true
-		}
-		return 1, "", tok, true
+		return r.afterRun(ctx, cfg, err, mem, sessionID, cwd, req.Trace)
 	}
 	return 1, "", 0, true
+}
+
+// afterRun turns the end of an agent run into the result of runProfile, and
+// says on the error stream why a run failed.
+func (r *Runner) afterRun(ctx context.Context, cfg agent.Config, err error, mem *memory.Guard, sessionID, cwd string, trace bool) (int, string, int, bool) {
+	tok := 0
+	if cfg.Stats != nil {
+		tok = cfg.Stats.LastPromptTokens
+	}
+	if err == nil {
+		return 0, "", tok, true
+	}
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		return 130, "", tok, true
+	}
+	if errors.Is(err, agent.ErrAborted) {
+		fmt.Fprintln(r.errw(), "konsolai: aborted")
+		return 3, "", tok, true
+	}
+	var lastCheck *agent.CheckRun
+	if cfg.Stats != nil {
+		lastCheck = cfg.Stats.LastCheck
+	}
+	if errors.Is(err, agent.ErrMaxSteps) || errors.Is(err, agent.ErrStalled) {
+		// A stop right after a passing check is not a failure: the most
+		// recent verification succeeded, the model only never called finish.
+		if lastCheck.Passed() {
+			r.lastReason = failureReasonFor(err, cfg.MaxSteps, checkRows(lastCheck, nil), cwd, false)
+			fmt.Fprintf(r.errw(), "konsolai: done with warnings: %s\n", r.lastReason)
+			return ExitDoneWithWarnings, "", tok, true
+		}
+	}
+	if errors.Is(err, agent.ErrMaxSteps) {
+		r.lastReason = failureReasonFor(err, cfg.MaxSteps, checkRows(lastCheck, nil), cwd, false)
+		fmt.Fprintf(r.errw(), "konsolai: stopped after %d steps without finishing\n", cfg.MaxSteps)
+		return 4, "", tok, true
+	}
+	if code := limitCode(err); code != 0 {
+		r.lastReason = failureReasonFor(err, cfg.MaxSteps, checkRows(lastCheck, nil), cwd, false)
+		fmt.Fprintf(r.errw(), "konsolai: stopped: %s; the task was not completed\n", strings.TrimPrefix(err.Error(), "agent: "))
+		return code, "", tok, true
+	}
+	if errors.Is(err, agent.ErrRejected) || errors.Is(err, agent.ErrStalled) || errors.Is(err, agent.ErrMarkupLeak) {
+		var stored []store.ActionRow
+		if cfg.Stats == nil {
+			stored = lastCheckActions(ctx, mem, sessionID)
+		}
+		checks := checkRows(lastCheck, stored)
+		r.lastReason = failureReasonFor(err, cfg.MaxSteps, checks, cwd, false)
+		fmt.Fprintf(r.errw(), "konsolai: stopped: %s; the task was not completed\n", strings.TrimPrefix(err.Error(), "agent: "))
+		return 5, "", tok, true
+	}
+	if errors.Is(err, agent.ErrNothingChanged) {
+		r.lastReason = err.Error()
+		fmt.Fprintln(r.errw(), "konsolai:", r.lastReason)
+		return 5, "", tok, true
+	}
+	if errors.Is(err, agent.ErrNoAnswer) {
+		r.lastReason = failureReasonFor(err, cfg.MaxSteps, nil, cwd, false)
+	}
+	if errors.Is(err, agent.ErrRefused) {
+		// The answer already states the refusal; the one-shot run exits with
+		// the dedicated refused code.
+		return 6, "", tok, true
+	}
+	if errors.Is(err, agent.ErrNoAnswer) {
+		fmt.Fprintln(r.errw(), "konsolai: the model returned no answer")
+		return 1, "", tok, true
+	}
+	if errors.Is(err, agent.ErrNoPlan) {
+		fmt.Fprintln(r.errw(), "konsolai: the model did not call propose_plan after the nudge; the task was not started")
+		return 1, "", tok, true
+	}
+	if errors.Is(err, agent.ErrContextOverflow) {
+		fmt.Fprintln(r.errw(), err.Error())
+		return 1, "", tok, true
+	}
+	r.modelFailed(r.Profile.MainEndpoint(), err, trace)
+	if config.IsRemoteRefusal(err) {
+		return 6, "", tok, true
+	}
+	return 1, "", tok, true
 }
 
 const fastWindowFillPct = 60
@@ -1029,8 +1226,8 @@ func (r *Runner) runAnswerWithStored(ctx context.Context, main, client *llm.Clie
 	if rec == nil {
 		rec = agent.NopRecorder{}
 	}
-	system := llm.Message{Role: llm.RoleSystem, Content: answerSystem(extra, snap)}
-	user := llm.Message{Role: llm.RoleUser, Content: query}
+	system := llm.Message{Role: llm.RoleSystem, Content: agent.WithPictureRule(answerSystem(extra, snap), req.Pictures, history)}
+	user := llm.Message{Role: llm.RoleUser, Content: query, Pictures: req.Pictures}
 	storedUser := user
 	if strings.TrimSpace(storedText) != "" {
 		storedUser.Content = storedText
@@ -1099,7 +1296,7 @@ func (r *Runner) runAnswerWithStored(ctx context.Context, main, client *llm.Clie
 			fmt.Fprintln(r.errw(), streamErr.Error())
 			return 1, out, ptok, usedMain, ""
 		}
-		fmt.Fprintln(r.errw(), ModelErrorLine(r.Profile.MainEndpoint(), streamErr, req.Trace))
+		r.modelFailed(r.Profile.MainEndpoint(), streamErr, req.Trace)
 		if config.IsRemoteRefusal(streamErr) {
 			return 6, out, ptok, usedMain, ""
 		}
@@ -1149,6 +1346,7 @@ func (r *Runner) runAnswerWithStored(ctx context.Context, main, client *llm.Clie
 		MaxStep:          modelTime,
 		PromptTokens:     usage.PromptTokens,
 		LastPromptTokens: usage.PromptTokens,
+		CachedTokens:     usage.CachedTokens,
 		CompletionTokens: usage.CompletionTokens,
 		ReasoningTokens:  usage.ReasoningTokens,
 		RouterTime:       routerTime,
@@ -1414,7 +1612,7 @@ func registryForRAG(reg *tools.Registry, rag bool) *tools.Registry {
 }
 
 func lookupToolNames(rag bool) []string {
-	names := []string{"list_dir", "read_file", "outline", "search", "find_files", "web_fetch"}
+	names := []string{"list_dir", "read_file", "outline", "search", "find_files", "web_fetch", tools.WebSearchName}
 	if rag {
 		names = append(names, "recall")
 	}

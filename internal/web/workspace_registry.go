@@ -22,6 +22,8 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+
+	"github.com/SniksaX/Konsolai/internal/store"
 )
 
 // workspaceID is the opaque id of a folder: "w" and 16 hex digits of the hash
@@ -51,7 +53,7 @@ func (s *Server) knownWorkspaces(ctx context.Context) []string {
 	current := s.workspaceCurrent()
 	known := []string{current}
 	if s.opts.Sessions != nil {
-		if rows, err := s.opts.Sessions.NumberedSessions(ctx, s.opts.Profile, nil, current, workspaceSessionCap, false); err == nil {
+		if rows, err := s.opts.Sessions.SessionsOfKind(ctx, s.opts.Profile, store.KindCode, current, workspaceSessionCap); err == nil {
 			for _, row := range rows {
 				if strings.TrimSpace(row.CWD) != "" {
 					known = append(known, filepath.Clean(row.CWD))

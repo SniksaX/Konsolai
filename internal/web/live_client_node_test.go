@@ -54,10 +54,10 @@ func TestLiveClientNode(t *testing.T) {
 	// Replies in order: turn 1 plan+finish, turn 2's silent reply (consumed while
 	// held and cancelled), turn 3 plan+finish.
 	server := startApprovalServerDecision(t, buildDecision,
-		approvalPlan("write the guide", []string{"docs/guide.md"}, []string{"go build ./..."}),
+		approvalPlan("write the guide", nil, []string{"go build ./..."}),
 		testsupport.FinishCall(),
 		testsupport.ContentMessage("held for the cancel"),
-		approvalPlan("write the docs", []string{"docs/web.md"}, []string{"go build ./..."}),
+		approvalPlan("write the docs", nil, []string{"go build ./..."}),
 		testsupport.FinishCall(),
 	)
 
@@ -189,7 +189,7 @@ func TestLiveClientActionsNode(t *testing.T) {
 		"MARK turn-sessions same=true other=true",
 		"MARK paging page1=2 more=true page2=",
 		"MARK paging-invalid code=bad_request",
-		"MARK commands data=19 runnable=19 history-exit=0",
+		"MARK commands data=20 runnable=20 history-exit=0",
 		"MARK commands-refused interactive=forbidden unknown=bad_request",
 		"MARK rename-delete renamed=true deleted-404=not_found",
 		"MARK clear scopes=2",

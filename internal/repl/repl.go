@@ -8,20 +8,24 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
+	"github.com/SniksaX/Konsolai/internal/apps"
 	"github.com/SniksaX/Konsolai/internal/banner"
 	"github.com/SniksaX/Konsolai/internal/commands"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/safety"
+	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/shellmode"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/tools"
 	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/ui"
 	"github.com/SniksaX/Konsolai/internal/ui/theme"
@@ -243,10 +247,17 @@ func Run(ctx context.Context, cfg Config) int {
 		return st.yes
 	}})
 	env.Interactor = interactor
+	if cfg.Runner != nil {
+		cfg.Runner.AlsoAsks = interactor
+		notePrivatePrompt(cfg.Runner, interactor)
+	}
 	if cfg.Runner != nil && cfg.Runner.OpenConfirm == nil {
 		cfg.Runner.OpenConfirm = func(bool) (agent.Confirmer, func(), error) {
 			return newServiceHintConfirmer(interactor, editorRead), func() {}, nil
 		}
+	}
+	if cfg.Runner != nil && cfg.Runner.AskRemote == nil {
+		cfg.Runner.AskRemote = interactor.Ask
 	}
 	// The REPL only starts on two TTYs, so this run has an interactive
 	// terminal; the one-shot entry installs its own runtime instead.
@@ -315,6 +326,20 @@ func Run(ctx context.Context, cfg Config) int {
 		}
 	}
 	defer func() { _ = rd.Close() }()
+	env.Apps.OnLimit(func(a apps.App) { fmt.Fprintln(ui.BackgroundWriter(errw), p.Warn(limitNote(a))) })
+	defer env.Apps.OnLimit(nil)
+	defer turn.DropAllHeld()
+	// leaves asks once before changes that can still come back are lost.
+	asked := false
+	leaves := func() bool {
+		if asked || len(turn.HeldSessions()) == 0 {
+			return true
+		}
+		asked = true
+		fmt.Fprintln(out, leaveQuestion)
+		fmt.Fprintln(out, p.Muted(leaveHint))
+		return false
+	}
 	setShell := func(on bool) {
 		st.mu.Lock()
 		st.shell = on
@@ -382,6 +407,9 @@ func Run(ctx context.Context, cfg Config) int {
 					setShell(false)
 					continue
 				}
+				if !leaves() {
+					continue
+				}
 				endSession(ctx, env, st)
 				return 0
 			}
@@ -405,6 +433,7 @@ func Run(ctx context.Context, cfg Config) int {
 			fmt.Fprintln(errw, "konsolai:", err)
 			return 1
 		}
+		leaving := asked
 		line = StripTerminalNoise(strings.TrimRight(line, "\n"))
 		if strings.TrimSpace(line) == "" {
 			if look {
@@ -421,6 +450,13 @@ func Run(ctx context.Context, cfg Config) int {
 		echoInput(out, line)
 		fmt.Fprintln(out)
 		trim := strings.TrimSpace(line)
+		if leaving && slices.Contains([]string{"y", "yes"}, strings.ToLower(trim)) {
+			endSession(ctx, env, st)
+			return 0
+		}
+		if !isLeave(trim) {
+			asked = false
+		}
 		if trim == "?" {
 			line = "/help"
 			trim = "/help"
@@ -433,7 +469,7 @@ func Run(ctx context.Context, cfg Config) int {
 			}
 			if strings.HasPrefix(trim, "/") {
 				code := dispatchLine(ctx, reg, env, line)
-				if code == -1 {
+				if code == -1 && leaves() {
 					endSession(ctx, env, st)
 					return 0
 				}
@@ -461,7 +497,7 @@ func Run(ctx context.Context, cfg Config) int {
 				continue
 			}
 			code := dispatchLine(ctx, reg, env, line)
-			if code == -1 {
+			if code == -1 && leaves() {
 				endSession(ctx, env, st)
 				return 0
 			}
@@ -475,7 +511,7 @@ func Run(ctx context.Context, cfg Config) int {
 			fmt.Fprintln(out)
 			continue
 		}
-		if st.mode != nil && st.mode.Hist.Len() > 0 {
+		if st.mode != nil && st.mode.Hist.Len() > 0 && !turn.IsContinue(line) {
 			n := st.mode.Hist.Len()
 			noun := "commands"
 			if n == 1 {
@@ -493,8 +529,19 @@ func Run(ctx context.Context, cfg Config) int {
 		res := cfg.Runner.RunTurn(turnCtx, turn.Request{
 			Text: line, Yes: st.yes, Attended: true, Trace: st.trace, Cwd: turnCwd,
 			ResumeSession: turnID, New: turnID == "" && !resumeIdle, KeepOpen: true,
+			AfterStop: func(atQuestion bool) (context.Context, bool) {
+				if atQuestion || ctx.Err() != nil {
+					return nil, false
+				}
+				cancel()
+				turnCtx, cancel = ui.InterruptContext(ctx)
+				st.mu.Lock()
+				st.cancel = cancel
+				st.mu.Unlock()
+				return turnCtx, true
+			},
 		})
-		cancelled := res.ExitCode == 130 || (turnCtx.Err() != nil && ctx.Err() == nil)
+		cancelled := (res.ExitCode == 130 && res.Outcome != "kept") || (turnCtx.Err() != nil && ctx.Err() == nil)
 		cancel()
 		st.mu.Lock()
 		st.cancel = nil
@@ -510,8 +557,41 @@ func Run(ctx context.Context, cfg Config) int {
 		if cancelled {
 			fmt.Fprintln(out, p.Muted("cancelled"))
 		}
+		if hint := startHint(res.Start, env.Apps); hint != "" {
+			fmt.Fprintln(out, p.Muted(hint))
+		}
 		fmt.Fprintln(out)
 	}
+}
+
+// startHint is the terminal's form of the page's button "Start it". The answer
+// itself does not name the command.
+func startHint(start *tools.StartCommand, running *apps.Manager) string {
+	if start == nil {
+		return ""
+	}
+	for _, a := range running.List() {
+		if a.State != apps.Ended && a.Command == start.Command {
+			return ""
+		}
+	}
+	return "to start it: " + sandbox.Visible(start.Command)
+}
+
+// limitNote tells about an app that the memory limit stopped.
+func limitNote(a apps.App) string {
+	return a.StoppedText() + ` "/apps start" starts it again`
+}
+
+// What is said before leaving ends changes that could still come back.
+const (
+	leaveQuestion = "Leave Konsolai? The changes that were not kept end with it."
+	leaveHint     = `yes, Ctrl+D or /exit again leaves; "continue" brings the changes back`
+)
+
+func isLeave(line string) bool {
+	name, _ := splitCmd(line)
+	return strings.HasPrefix(line, "/") && (name == "exit" || name == "quit")
 }
 
 // claimLine gives an active input mode a chance to take a slash line first.
@@ -671,6 +751,9 @@ func wireEnv(env *commands.Env, st *session, cfg Config) {
 	env.OnTrace = func(on bool) { st.trace = on }
 	env.OnNewSession = func() {
 		endSession(context.Background(), env, st)
+		if st.id == "" {
+			turn.DropAllHeld() // without a stored session it belongs to this one
+		}
 		st.id = ""
 	}
 	env.OnCompact = func(ctx context.Context) int {
@@ -862,7 +945,11 @@ func runCompact(ctx context.Context, r *turn.Runner, env *commands.Env, st *sess
 		fmt.Fprintln(env.Err, "konsolai: no model client")
 		return 1
 	}
-	hist := turn.LoadCompacted(ctx, env.Mem, st.id, env.Profile.Name, st.cwd)
+	cwd := st.cwd
+	if r.IsChat(ctx, st.id) {
+		cwd = "" // nothing of it goes to the project
+	}
+	hist := turn.LoadCompacted(ctx, env.Mem, st.id, env.Profile.Name, cwd)
 	if len(hist) == 0 {
 		fmt.Fprintln(env.Out, "nothing to compact")
 		return 0
@@ -878,9 +965,9 @@ func runCompact(ctx context.Context, r *turn.Runner, env *commands.Env, st *sess
 		fmt.Fprintln(env.Out, "nothing to compact")
 		return 0
 	}
-	turn.PersistCompact(ctx, env.Mem, st.id, env.Profile.Name, st.cwd, sum, upto, hist)
+	turn.PersistCompact(ctx, env.Mem, st.id, env.Profile.Name, cwd, sum, upto, hist)
 	if r.Ingest != nil {
-		r.Ingest.EnqueueSummary(turn.UpsertProject(ctx, env.Mem, st.cwd), st.id, sum, upto)
+		r.Ingest.EnqueueSummary(turn.UpsertProject(ctx, env.Mem, cwd), st.id, sum, upto)
 	}
 	after := r.Client.EstimatePromptTokens(turn.HistoryWithSummary(hist, sum, upto), nil)
 	fmt.Fprintln(env.Out, ui.CompactedLine(upto, before, after, win))

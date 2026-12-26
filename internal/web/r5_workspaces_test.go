@@ -88,7 +88,7 @@ func r5WorkspaceByPath(body r5Workspaces, path string) (int, bool) {
 	return -1, false
 }
 
-func TestWorkspacesRouteRequiresCookieAndOrigin(t *testing.T) {
+func TestWorkspacesRouteRequiresKeyAndOrigin(t *testing.T) {
 	r5Home(t)
 	site := r5Start(t, Options{})
 	resp, raw := r5DoAnonymous(t, site.base, http.MethodGet, "/api/workspaces", nil)

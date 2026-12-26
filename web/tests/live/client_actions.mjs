@@ -5,7 +5,7 @@
 //
 // The client source is real: web/src/api.ts is SSR-built by Vite here; this
 // script only shims window.location.origin/window.setTimeout/fetch with the
-// cookie jar and the loopback Origin the strict CSRF rule requires on every
+// key and the loopback Origin the strict CSRF rule requires on every
 // state-changing request.
 
 import { build } from "vite";
@@ -57,15 +57,17 @@ async function loadClient() {
 }
 
 async function exchangeToken() {
-  const exchange = await fetch(`${base}/?token=${token}`, { redirect: "manual" });
-  const cookies = exchange.headers.getSetCookie();
-  check(exchange.status === 302, `token exchange status ${exchange.status}`);
-  check(cookies.length === 1, `token exchange returned ${cookies.length} cookies`);
-  return cookies[0].split(";")[0];
+  const exchange = await fetch(`${base}/api/key`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: new URL(base).origin },
+    body: JSON.stringify({ token }),
+  });
+  check(exchange.status === 200 && exchange.headers.getSetCookie().length === 0, `sign in ${exchange.status}`);
+  return (await exchange.json()).key;
 }
 
 async function main() {
-  const cookie = await exchangeToken();
+  const key = await exchangeToken();
   const { ApiClient, ApiError } = await loadClient();
   const origin = new URL(base).origin;
   const realFetch = globalThis.fetch;
@@ -73,7 +75,7 @@ async function main() {
     const url = typeof input === "string" ? new URL(input, base).toString() : input;
     const method = (init.method ?? "GET").toUpperCase();
     const headers = new Headers(init.headers ?? {});
-    headers.set("Cookie", cookie);
+    headers.set("X-Konsolai-Key", key);
     if (method !== "GET" && method !== "HEAD") {
       headers.set("Origin", origin);
     }
@@ -163,8 +165,8 @@ async function main() {
   const commands = Array.isArray(listing.commands) ? listing.commands : [];
   const dataCommands = commands.filter((command) => command.class === "data");
   const runnable = commands.filter((command) => command.runnable === true);
-  check(dataCommands.length === 19, `${dataCommands.length} data commands`);
-  check(runnable.length === 19 && runnable.every((command) => command.class === "data"), "runnable commands include a non-data class");
+  check(dataCommands.length === 20, `${dataCommands.length} data commands`);
+  check(runnable.length === 20 && runnable.every((command) => command.class === "data"), "runnable commands include a non-data class");
   const historyRun = await tab.runCommand({ name: "history" });
   check(historyRun.exit_code === 0 && Array.isArray(historyRun.result?.items), "the history command returned no result");
   mark(`commands data=${dataCommands.length} runnable=${runnable.length} history-exit=${historyRun.exit_code}`);

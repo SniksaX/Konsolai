@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -10,9 +11,11 @@ import (
 	"maps"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/SniksaX/Konsolai/internal/apps"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
@@ -20,7 +23,6 @@ import (
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/staging"
 	"github.com/SniksaX/Konsolai/internal/tools"
-	"github.com/SniksaX/Konsolai/internal/trace"
 )
 
 type Recorder interface {
@@ -43,6 +45,8 @@ type ActionRecord struct {
 	ToolCallID   string
 	ExitCode     *int
 	Output       string
+	// Place is where a shell command ran, as in event.ToolFinished.
+	Place string
 }
 
 type NopRecorder struct{}
@@ -262,7 +266,10 @@ type Config struct {
 	Out            io.Writer
 	MaxSteps       int
 	ThinkingPolicy ThinkingPolicy
-	RequirePlan    bool
+	// Stop is asked before each step. When it says yes, the run ends as at the
+	// step limit: one last call without tools writes the summary.
+	Stop        func() bool
+	RequirePlan bool
 	// Clarify offers ask_clarification before the plan is proposed: the main
 	// agent of an act or build turn only, never a scout or a sub-agent.
 	Clarify     bool
@@ -298,20 +305,42 @@ type Config struct {
 	HideStats     bool
 	OnShell       func(output string)
 	Guard         *safety.Guard
+	// Pictures belong to the message that starts the turn.
+	Pictures []llm.Picture
 	// Box is the turn's sandbox, the one run_shell uses. nil means commands run
 	// on the host.
 	Box *staging.Box
+	// Plan finds out whether an approved plan changed anything, or is nil.
+	Plan *PlanWatch
 	// TryFirst lets the model work in the sandbox without a plan. The user
 	// decides at the end, see review.
 	TryFirst bool
+	// Auto lets the model of a try-first turn show a plan before its first
+	// change. NewProject makes that its first call. PlanAgain holds the arguments
+	// of a plan that the user is asked about at once, see StoppedPlan.
+	Auto, NewProject bool
+	PlanAgain        string
 	// WorkLimit ends a round of a try-first turn after this much time of the
 	// model and the tools.
 	WorkLimit time.Duration
 	// CheckLimit is how long the last check of a try-first turn may run.
 	CheckLimit time.Duration
+	// AfterStop gives a try-first turn that the user stopped a new context, so
+	// that he is still asked about the work. atQuestion says that the question
+	// about all changes was open. nil or false ends the turn without a question.
+	AfterStop func(atQuestion bool) (context.Context, bool)
+	// Hold takes over work that the user did not keep, so that it can come back.
+	// The caller then leaves the Box open.
+	Hold func(*Held)
+	// Held is such work. The turn goes on with it, in the Box it was made in.
+	// Reopen first asks the question about it again, without the model.
+	Held   *Held
+	Reopen bool
 	// Git says that the project is a git repository, and CanUndo that /undo can take
 	// the kept changes back.
 	Git, CanUndo bool
+	// Apps keeps the apps that start_app starts. nil starts none.
+	Apps *apps.Manager
 
 	asked *asked
 	// Yes is the --yes flag alone: AutoApprove is also set by the all_safe
@@ -345,12 +374,9 @@ type Config struct {
 	// is sent (the pre-plan subset, a forced single tool, the full set after
 	// approval). A nil callback changes nothing.
 	OnToolsOffered func([]llm.ToolSpec)
-	// LookupRefuseInPlace makes a mutating command in a lookup turn an
-	// ordinary refused call (a tool error the model sees, and the turn goes
-	// on) instead of ending the run with tools.ErrLookupMutating for the
-	// caller to escalate. The caller sets it when the turn cannot escalate
-	// again.
-	LookupRefuseInPlace bool
+	// AllTools are the tools of all modes, for a lookup. A call of one that
+	// writes is then an attempt like a mutating command, and nothing of it runs.
+	AllTools *tools.Registry
 	// Now is the injectable clock of the live-visibility coalescers; nil means
 	// time.Now. Tests advance it instead of sleeping.
 	Now func() time.Time
@@ -358,11 +384,7 @@ type Config struct {
 
 // Pricing is the serving model's location and its prices per million tokens.
 // A local model or two unset prices keep the turn's cost line off.
-type Pricing struct {
-	Remote   bool
-	PriceIn  float64
-	PriceOut float64
-}
+type Pricing = event.Pricing
 
 type Stats struct {
 	Steps            int
@@ -370,6 +392,7 @@ type Stats struct {
 	ToolTime         time.Duration
 	PromptTokens     int
 	LastPromptTokens int
+	CachedTokens     int
 	CompletionTokens int
 	ReasoningTokens  int
 	RouterTime       time.Duration
@@ -388,9 +411,15 @@ type Stats struct {
 	Outcome string
 	Kept    int
 	Check   string
+	// Plans counts the plans that an Auto turn showed, and Plan is the last
+	// answer: approved, changed or stopped.
+	Plans int
+	Plan  string
 	// LastCheck is the turn's last command that checked something (see
 	// safety.ReadCheck), or nil when nothing did since the last change.
 	LastCheck *CheckRun
+	// Start is how the user can start the app of this turn, or nil.
+	Start *tools.StartCommand
 }
 
 // CheckRun is one run_shell command of the turn and its exit code.
@@ -452,6 +481,8 @@ const (
 // runState holds the flags, counters and slices that the steps of one Run
 // share. Run keeps the control flow; the struct only gives the state a name.
 type runState struct {
+	// searchOff says that the user refused web search, so it is not offered.
+	searchOff bool
 	// clarified is set once ask_clarification asked its one question;
 	// clarifyClosed once a plan was proposed or a mutating call ran (the tool is offered no more).
 	clarified        bool
@@ -517,6 +548,9 @@ type runState struct {
 	runs  []commandRun
 	check string
 	acted bool
+	// failedRuns are the commands that failed at least once in this turn, by
+	// proofKey.
+	failedRuns map[string]bool
 	// before is the state of the waiting files before the last command with
 	// network.
 	before string
@@ -524,6 +558,15 @@ type runState struct {
 	fails map[string]int
 	// work is the time of the model and the tools in this round.
 	work time.Duration
+	// plans counts the plans of an Auto turn, and planCalls the requests that
+	// offered nothing else. planClosed ends them for this turn.
+	plans, planCalls int
+	planClosed       bool
+	// start is the start command that finish named. appArgs holds the arguments of
+	// a start_app call that waits for the changes, and appRefused a no to one.
+	start      *tools.StartCommand
+	appArgs    string
+	appRefused bool
 }
 
 // toolChoiceFor is the tool_choice value for a forced tool call. Auto mode
@@ -573,6 +616,7 @@ func (cfg Config) endStats(c *carry) {
 		return
 	}
 	c.st.Questions, c.st.AnswerTime = cfg.asked.n, cfg.asked.took
+	c.st.Start = cfg.offeredStart(c.state.start)
 	if cfg.Stats != nil {
 		*cfg.Stats = c.st
 	}
@@ -580,7 +624,7 @@ func (cfg Config) endStats(c *carry) {
 	if intent == "" {
 		intent = "act"
 	}
-	showSummary := !c.state.skipSummary && !cfg.HideStats && (cfg.Intent != "" || cfg.Err != nil)
+	showSummary := !c.state.skipSummary && !cfg.HideStats && (cfg.Intent != "" || cfg.Err != nil) && !(cfg.Reopen && c.st.Steps == 0)
 	if cfg.Sink != nil && (cfg.Trace || showSummary) {
 		cfg.Sink.Emit(event.StatsReady{Stats: EventStats(c.st, intent)})
 	}
@@ -607,10 +651,10 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 	msgs, userIdx := c.msgs, c.userIdx
 	if c.state == nil {
 		msgs = []llm.Message{
-			{Role: llm.RoleSystem, Content: prompt + "\n\n" + systemContext},
+			{Role: llm.RoleSystem, Content: WithPictureRule(prompt, cfg.Pictures, cfg.History) + "\n\n" + systemContext},
 		}
 		msgs = append(msgs, cfg.History...)
-		userMsg := llm.Message{Role: llm.RoleUser, Content: task}
+		userMsg := llm.Message{Role: llm.RoleUser, Content: task, Pictures: cfg.Pictures}
 		msgs = append(msgs, userMsg)
 		userIdx = len(msgs) - 1
 		storedUser := userMsg
@@ -647,9 +691,19 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 	}
 	st := &c.st
 
+	if cfg.PlanAgain != "" && state.plans == 0 && cfg.showPlanOffered(state) {
+		var err error
+		if msgs, err = cfg.planAgain(ctx, state, st, rec, msgs); err != nil {
+			return err
+		}
+	}
+
 	for step := 0; step < analysisLimit(cfg, state.sourceReads); step++ {
 		if cfg.TryFirst && cfg.WorkLimit > 0 && state.work >= cfg.WorkLimit {
 			return ErrWorkTime
+		}
+		if cfg.Stop != nil && cfg.Stop() {
+			break
 		}
 		if cfg.PendingMessages != nil {
 			for _, text := range cfg.PendingMessages() {
@@ -747,11 +801,22 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			}
 			opts.ToolChoice = cfg.toolChoiceFor("propose_plan")
 		}
-		if clarifyOffered(cfg, state) && !planForced && !state.toolsGone {
+		showPlan := cfg.showPlanForced(state)
+		if showPlan {
+			state.planCalls++
+			stepSpecs = []llm.ToolSpec{showPlanSpec()}
+			opts.ToolChoice = cfg.toolChoiceFor(ShowPlanToolName)
+		} else if cfg.showPlanOffered(state) {
+			stepSpecs = append(append([]llm.ToolSpec(nil), stepSpecs...), showPlanSpec())
+		}
+		if clarifyOffered(cfg, state) && !planForced && !showPlan && !state.toolsGone {
 			stepSpecs = append(append([]llm.ToolSpec(nil), stepSpecs...), clarifySpec())
 		}
 		if planProgressOffered(state) && !planForced && !state.toolsGone && opts.ToolChoice == "" {
 			stepSpecs = append(append([]llm.ToolSpec(nil), stepSpecs...), planProgressSpec())
+		}
+		if state.searchOff {
+			stepSpecs = slices.DeleteFunc(slices.Clone(stepSpecs), func(s llm.ToolSpec) bool { return s.Function.Name == tools.WebSearchName })
 		}
 		_, maxTok, elide, err := cfg.prepCall(msgs, stepSpecs, &state.readSpans, state.seenRead)
 		if err != nil {
@@ -805,6 +870,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			st.Steps++
 			st.noteModel(modelElapsed)
 			st.PromptTokens += usage.PromptTokens
+			st.CachedTokens += usage.CachedTokens
 			st.CompletionTokens += usage.CompletionTokens
 			st.ReasoningTokens += usage.ReasoningTokens
 			msgs = append(msgs, msg)
@@ -828,6 +894,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				st.Steps++
 				st.noteModel(modelElapsed)
 				st.PromptTokens += usage.PromptTokens
+				st.CachedTokens += usage.CachedTokens
 				st.CompletionTokens += usage.CompletionTokens
 				st.ReasoningTokens += usage.ReasoningTokens
 				if usage.PromptTokens > 0 {
@@ -839,6 +906,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				st.Steps++
 				st.noteModel(modelElapsed)
 				st.PromptTokens += usage.PromptTokens
+				st.CachedTokens += usage.CachedTokens
 				st.CompletionTokens += usage.CompletionTokens
 				st.ReasoningTokens += usage.ReasoningTokens
 				if usage.PromptTokens > 0 {
@@ -904,6 +972,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 		st.noteModel(modelElapsed)
 		state.work += modelElapsed
 		st.PromptTokens += usage.PromptTokens
+		st.CachedTokens += usage.CachedTokens
 		st.CompletionTokens += usage.CompletionTokens
 		st.ReasoningTokens += usage.ReasoningTokens
 		if usage.PromptTokens > 0 {
@@ -923,6 +992,21 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 		}
 		msgs = append(msgs, msg)
 		_ = rec.Message(ctx, msg)
+
+		if showPlan && !hasCall(msg, ShowPlanToolName) {
+			for _, call := range msg.ToolCalls {
+				tm := llm.Message{Role: llm.RoleTool, ToolCallID: call.ID, Content: planFirstOne}
+				msgs = append(msgs, tm)
+				_ = rec.Message(ctx, tm)
+			}
+			nudge := llm.Message{Role: llm.RoleSystem, Content: planNudge}
+			if !cfg.showPlanForced(state) {
+				nudge.Content = planGoOn
+			}
+			msgs = append(msgs, nudge)
+			_ = rec.Message(ctx, nudge)
+			continue
+		}
 
 		if len(msg.ToolCalls) == 0 {
 			if cfg.RequirePlan && !state.planApproved && !state.changeNudged && !state.sawGateReject && (cfg.Intent == "act" || cfg.Intent == "build") {
@@ -989,12 +1073,33 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 		hadLiveOut := false
 		stepProgress := false
 		sameFails := 0
+		newPlan := false
 		for _, call := range msg.ToolCalls {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 			if err := cfg.lost(); err != nil {
 				return err
+			}
+			if newPlan {
+				tm := llm.Message{Role: llm.RoleTool, ToolCallID: call.ID, Content: planNotNow}
+				msgs = append(msgs, tm)
+				_ = rec.Message(ctx, tm)
+				continue
+			}
+			if call.Function.Name == ShowPlanToolName && cfg.Auto {
+				because := ""
+				if showPlan {
+					because = interaction.BecauseNewProject
+				}
+				shown := state.plans
+				tm, changed, perr := cfg.runShowPlan(ctx, state, st, rec, call, because)
+				msgs = append(msgs, tm)
+				if perr != nil {
+					return perr
+				}
+				newPlan, stepProgress = changed, stepProgress || state.plans > shown
+				continue
 			}
 			if call.Function.Name == ClarifyToolName {
 				from := time.Now()
@@ -1018,6 +1123,9 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			}
 			tool, ok := cfg.Tools.Get(call.Function.Name)
 			args := json.RawMessage(call.Function.Arguments)
+			if !ok && writesElsewhere(cfg.AllTools, call.Function.Name) {
+				return lookupStepsUp(state, call)
+			}
 			if !ok {
 				state.prepRejectKey = ""
 				state.prepRejects = 0
@@ -1043,14 +1151,8 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				}
 			}
 			if err != nil {
-				lookupRefused := errors.Is(err, tools.ErrLookupMutating)
-				if lookupRefused && !cfg.LookupRefuseInPlace {
-					// The caller reruns the turn as act. The page shows no refused
-					// row for it; the trace still names the call and the reason.
-					trace.Log(trace.LevelWarn, "tool", "rejected", "name", call.Function.Name, "call_id", call.ID,
-						"reason", tools.ErrLookupMutating.Error()+"; the turn continues as act")
-					state.skipSummary = true
-					return err
+				if errors.Is(err, tools.ErrLookupMutating) {
+					return lookupStepsUp(state, call)
 				}
 				offered := false
 				for _, spec := range stepSpecs {
@@ -1075,9 +1177,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				} else if decodeErr && !offered {
 					cause = call.Function.Name + " is not available in this step"
 				} else if decodeErr {
-					cause = "invalid arguments for " + call.Function.Name + "; check the tool schema"
-				} else if lookupRefused {
-					cause = tools.ErrLookupMutating.Error() + "; this command was refused and did not run. Continue with read-only tools."
+					cause = argumentError(tool.Spec(), call.Function.Arguments, err)
 				}
 				emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: cause, Args: shortArgSummary(call.Function.Arguments)})
 				st.Rejects++
@@ -1182,6 +1282,15 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				stepReadOnly++
 			} else if kind != tools.Plan {
 				stepOther++
+			}
+			if app, ok := action.(*tools.StartAppAction); ok {
+				tm, asked, aerr := cfg.startAppCall(ctx, state, st, rec, call, app)
+				if aerr != nil {
+					return aerr
+				}
+				msgs = append(msgs, tm)
+				stepProgress = stepProgress || asked
+				continue
 			}
 			decision := "auto"
 			summary := action.Summary()
@@ -1385,6 +1494,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 							if cfg.Guard != nil {
 								cfg.Guard.AllowPlanFiles(state.planFiles)
 							}
+							cfg.Plan.approved(cfg.Guard, state.planFiles)
 							if planNote, err = cfg.approveBoxPlan(ctx, rec, state); err != nil {
 								return err
 							}
@@ -1408,6 +1518,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 							if cfg.Guard != nil {
 								cfg.Guard.AllowPlanFiles(state.planFiles)
 							}
+							cfg.Plan.approved(cfg.Guard, state.planFiles)
 							if planNote, err = cfg.approveBoxPlan(ctx, rec, state); err != nil {
 								return err
 							}
@@ -1559,10 +1670,19 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 					}
 				}
 			}
+			if search, ok := action.(*tools.WebSearchAction); ok {
+				answer, err := cfg.askSearch(ctx, search)
+				if err != nil {
+					return err
+				}
+				decision = cmp.Or(answer, decision)
+				state.searchOff = state.searchOff || answer == "rejected"
+			}
+			var kept []sandbox.Change
 			if !codeRunning {
 				cfg.markBefore(ctx, state, action)
 				liveCtx, flushLive := cfg.toolLiveOutput(tools.WithCallID(ctx, call.ID), call)
-				result, err = action.Run(liveCtx)
+				result, kept, err = cfg.runAction(liveCtx, rec, state, action)
 				if errors.Is(err, tools.ErrNeedsAccess) {
 					// Only git shows that late that the sandbox cannot do it.
 					d, reason, aerr := cfg.askAccess(ctx, state, action, accessQuestion(action))
@@ -1573,7 +1693,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 						return ErrAborted
 					case d == interaction.Approve:
 						decision = "approved"
-						result, err = action.Run(liveCtx)
+						result, kept, err = cfg.runAction(liveCtx, rec, state, action)
 					default:
 						decision = "rejected"
 						if reason == "" {
@@ -1587,12 +1707,13 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 					flushLive()
 				}
 			}
-			var kept []sandbox.Change
 			if err == nil {
 				note := planNote
 				var kerr error
 				if kind != tools.Plan {
-					kept, note, kerr = cfg.keepFromBox(ctx, rec, state, action)
+					var copied []sandbox.Change
+					copied, note, kerr = cfg.keepFromBox(ctx, rec, state, action)
+					kept = append(kept, copied...)
 				}
 				if note != "" {
 					result.Output = strings.TrimRight(result.Output, "\n") + "\n" + note
@@ -1600,11 +1721,12 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				if kerr != nil {
 					// The user stopped at a question about one file. The command ran,
 					// and other files may already be in the project.
-					cfg.recordStopped(ctx, rec, call, args, kind, decision, result, start, kept)
+					cfg.recordStopped(ctx, rec, call, args, kind, decision, result, action, start, kept)
 					return kerr
 				}
 			}
-			elapsed := time.Since(start)
+			// The user's own time at a question about this call is no work.
+			elapsed := time.Since(start) - (cfg.asked.time() - waited)
 			if err == nil && !result.IsError {
 				if d, ok := action.(tools.Discoverer); ok {
 					if extra := d.DiscoveredTools(); len(extra) > 0 {
@@ -1617,9 +1739,13 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				cfg, specs = retireExhausted(cfg, specs, call.Function.Name, tool)
 			}
 			st.ToolTime += elapsed
-			state.work += elapsed - (cfg.asked.time() - waited)
+			state.work += elapsed
 			if err != nil {
 				if ctx.Err() != nil {
+					cfg.recordCancelled(ctx, rec, call, args, kind, decision, action, start)
+					for _, c := range kept {
+						cfg.emitFileChanged(changeOf(c))
+					}
 					return err
 				}
 				result = tools.Result{Output: err.Error(), IsError: true, Meta: err.Error()}
@@ -1630,10 +1756,11 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			if call.Function.Name == "run_shell" && cfg.OnShell != nil {
 				cfg.OnShell(result.Output)
 			}
+			place := placeOf(action, result, err)
 			_ = rec.Action(ctx, ActionRecord{
 				Tool: call.Function.Name, Args: args, Kind: kind, Decision: decision,
 				IsError: result.IsError, Meta: result.Meta, Duration: elapsed, StartedAt: start, ToolCallID: call.ID,
-				ExitCode: result.ExitCode, Output: result.Output,
+				ExitCode: result.ExitCode, Output: result.Output, Place: place,
 			})
 			if call.Function.Name == "run_shell" {
 				if kind != tools.ReadOnly {
@@ -1641,6 +1768,9 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 					clear(state.seenRead)
 				}
 				cfg.noteRun(ctx, state, action, result)
+			}
+			if kind == tools.Mutating {
+				cfg.closePlan(ctx, state, action)
 			}
 			if call.Function.Name == "run_shell" && result.ExitCode != nil {
 				if cmd, ok := commandOf(action); ok {
@@ -1676,6 +1806,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				change := *result.Change
 				change.Path = projectPath(cfg.Guard, change.Path)
 				_ = rec.FileChange(ctx, change)
+				cfg.noteChange(change)
 				liveChange = &change
 				cfg.syncBox(change.Path)
 				if !result.IsError {
@@ -1724,7 +1855,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				}
 			}
 			if result.Final {
-				state.check = result.Check
+				state.check, state.start = result.Check, result.Start
 				text := trimLeadingBlanks(result.Output)
 				if strings.TrimSpace(text) == "" {
 					return ErrNoAnswer
@@ -1761,12 +1892,12 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			if cfg.Guard != nil {
 				guardRoot = cfg.Guard.Root()
 			}
-			place := ""
-			if ran, ok := action.(interface{ Ran() tools.ShellRun }); ok && (result.ExitCode != nil || strings.HasPrefix(result.Meta, "timed out")) {
-				place = placeWord(ran.Ran().Place)
+			finished := event.ToolFinished{ID: call.ID, Name: call.Function.Name, OK: !result.IsError, Meta: meta,
+				ExitCode: result.ExitCode, Error: toolErrorReason(result, guardRoot), Duration: elapsed, Place: place}
+			if added, removed, ok := tools.EditLines(call.Function.Name, args, result.Meta); ok && !result.IsError {
+				finished.Added, finished.Removed = &added, &removed
 			}
-			emit(cfg, event.ToolFinished{ID: call.ID, Name: call.Function.Name, OK: !result.IsError, Meta: meta,
-				ExitCode: result.ExitCode, Error: toolErrorReason(result, guardRoot), Duration: elapsed, Place: place})
+			emit(cfg, finished)
 			if liveChange != nil {
 				// The file change follows the tool line that produced it, so a live
 				// page renders the change after the call it belongs to.
@@ -1803,9 +1934,12 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 							action = again
 							liveCtx, flushLive := cfg.toolLiveOutput(ctx, call)
 							cfg.markBefore(ctx, state, action)
-							retried, retryErr := action.Run(liveCtx)
+							retried, kept, retryErr := cfg.runAction(liveCtx, rec, state, action)
 							if flushLive != nil {
 								flushLive()
+							}
+							for _, c := range kept {
+								cfg.emitFileChanged(changeOf(c))
 							}
 							if retryErr != nil && ctx.Err() != nil {
 								return retryErr
@@ -1818,9 +1952,11 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 							if result.ExitCode != nil {
 								st.noteCheck(cmd, kind, result, cfg.missedChanges(action))
 							}
-							kept, note, kerr := cfg.keepFromBox(ctx, rec, state, action)
+							var note string
+							var kerr error
+							kept, note, kerr = cfg.keepFromBox(ctx, rec, state, action)
 							if kerr != nil {
-								cfg.recordStopped(ctx, rec, call, args, kind, decision, result, start, kept)
+								cfg.recordStopped(ctx, rec, call, args, kind, decision, result, action, start, kept)
 								return kerr
 							}
 							if note != "" {
@@ -1998,6 +2134,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 		st.Steps++
 		st.noteModel(time.Since(t0))
 		st.PromptTokens += usage.PromptTokens
+		st.CachedTokens += usage.CachedTokens
 		st.CompletionTokens += usage.CompletionTokens
 		if usage.PromptTokens > 0 {
 			st.LastPromptTokens = usage.PromptTokens

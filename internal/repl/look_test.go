@@ -16,6 +16,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/commands"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
+	_ "github.com/SniksaX/Konsolai/internal/testsupport/gitenv" // git stays in the folders of the tests
 	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/ui"
 	"github.com/SniksaX/Konsolai/internal/ui/theme"
@@ -338,6 +339,13 @@ func TestFlowWord(t *testing.T) {
 	none := func(*config.Config) {}
 	if got := word(flowEngine{hold: open}, none); got != wordTry {
 		t.Errorf("with a sandbox: %q", got)
+	}
+	auto := func(c *config.Config) { c.Agent.Flow = "auto" }
+	if got := word(flowEngine{hold: open}, auto); got != wordAuto {
+		t.Errorf("auto with a sandbox: %q", got)
+	}
+	if got := word(flowEngine{hold: open, state: sandbox.Unavailable}, auto); got != wordPlan {
+		t.Errorf("auto without a sandbox: %q", got)
 	}
 	for name, got := range map[string]string{
 		"setting":        word(flowEngine{hold: open}, func(c *config.Config) { c.Agent.Flow = "plan_first" }),

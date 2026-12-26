@@ -7,7 +7,7 @@
 // data: URI, shows a size-only note for other binaries and a "first 1 MB" note
 // for truncated files, and highlights/scrolls to a linked line range.
 //
-// CSP: no inline styles, no remote URLs, no raw HTML — every node is React
+// CSP: no inline styles, no remote URLs, no raw HTML; every node is React
 // (text is escaped), images are data: URIs from the same-origin API only, and
 // the panel classes live in styles.css (Lead wires the CSS; this file never
 // writes a style attribute).
@@ -17,7 +17,8 @@
 
 import * as React from "react";
 import { cx } from "../format";
-import { IconChevron, IconClose, IconCopy, IconDiff, IconFile, IconRefresh } from "../icons";
+import { IconClose, IconCopy, IconFile, IconRefresh } from "../icons";
+import { apiFetch } from "../key";
 import { workspaceFileURL } from "../mention";
 
 
@@ -48,10 +49,6 @@ export interface FileViewProps {
   /** Bootstrap capabilities.files; false keeps the panel closed/shut. */
   readonly filesCapability?: boolean;
   readonly onClose: () => void;
-  /** Back arrow: return to the Details content without closing the panel. */
-  readonly onBack: () => void;
-  /** Present only when this session changed the file (opens the diff view). */
-  readonly onOpenChanges?: (path: string) => void;
   /** Injected fetch (Lead wires the api client); the default is same-origin fetch. */
   readonly fetchFile?: FetchFile;
 }
@@ -322,7 +319,7 @@ function renderTable(lines: string[], key: string): React.ReactElement {
   const head = tableCells(lines[0] as string);
   const rows = lines.slice(2).map((line) => tableCells(line));
   return (
-    <div key={key} className="file-view__md-table">
+    <div key={key} className="table-scroll">
       <table>
         <thead>
           <tr>
@@ -534,10 +531,10 @@ function MarkdownModeToggle({
   readonly onChange?: (mode: MarkdownMode) => void;
 }): React.ReactElement {
   return (
-    <div className="file-view__modes" role="group" aria-label="Markdown view">
+    <div className="tabs tabs--small" role="group" aria-label="Markdown view">
       <button
         type="button"
-        className={cx("file-view__mode", mode === "rendered" && "file-view__mode--active")}
+        className={cx("tab", mode === "rendered" && "tab--active")}
         aria-label="Rendered"
         aria-pressed={mode === "rendered"}
         onClick={() => onChange?.("rendered")}
@@ -546,7 +543,7 @@ function MarkdownModeToggle({
       </button>
       <button
         type="button"
-        className={cx("file-view__mode", mode === "raw" && "file-view__mode--active")}
+        className={cx("tab", mode === "raw" && "tab--active")}
         aria-label="Raw"
         aria-pressed={mode === "raw"}
         onClick={() => onChange?.("raw")}
@@ -608,7 +605,7 @@ export function FileViewBody(props: FileViewBodyProps): React.ReactElement {
       ) : (
         <div className="file-view__code" data-markdown-mode={isMarkdown ? mode : undefined}>
           {language.length > 0 ? <p className="file-view__language">{language}</p> : null}
-          {highlightedLines(file, lineStart, lineEnd)}
+          <div className="file-view__lines">{highlightedLines(file, lineStart, lineEnd)}</div>
         </div>
       )}
     </div>
@@ -619,9 +616,9 @@ export function FileViewBody(props: FileViewBodyProps): React.ReactElement {
 
 /** defaultFetchFile reads one file through the same-origin session API. */
 async function defaultFetchFile(sessionId: string, path: string): Promise<FilePayload> {
-  const response = await fetch(
+  const response = await apiFetch(
     `/api/sessions/${encodeURIComponent(sessionId)}/file?path=${encodeURIComponent(path)}`,
-    { credentials: "same-origin", headers: { Accept: "application/json" } },
+    { headers: { Accept: "application/json" } },
   );
   if (!response.ok) {
     throw new Error(fileErrorMessage(response.status));
@@ -637,8 +634,7 @@ async function defaultFetchFile(sessionId: string, path: string): Promise<FilePa
  */
 export function workspaceFetchFile(project: string): FetchFile {
   return async (_sessionId: string, path: string): Promise<FilePayload> => {
-    const response = await fetch(workspaceFileURL(project, path), {
-      credentials: "same-origin",
+    const response = await apiFetch(workspaceFileURL(project, path), {
       headers: { Accept: "application/json" },
     });
     if (!response.ok) {
@@ -672,11 +668,10 @@ function isOverlayBreakpoint(): boolean {
 /**
  * FileView is the wired view: it owns the fetch, the refresh, the markdown mode,
  * Esc-to-close, the linked-range scroll and the mobile-overlay focus trap. The
- * Lead passes filesCapability from the bootstrap and onOpenChanges only for a
- * path this session changed.
+ * Lead passes filesCapability from the bootstrap.
  */
 export function FileView(props: FileViewProps): React.ReactElement {
-  const { sessionId, path, lineStart, lineEnd, onClose, onBack, onOpenChanges, fetchFile } = props;
+  const { sessionId, path, lineStart, lineEnd, onClose, fetchFile } = props;
   const filesCapability = props.filesCapability ?? true;
   const [state, setState] = React.useState<FileViewState>(
     filesCapability ? { status: "loading" } : { status: "error", message: "File view is not available on this server" },
@@ -798,9 +793,6 @@ export function FileView(props: FileViewProps): React.ReactElement {
   return (
     <section className="file-view" ref={panelRef} tabIndex={-1} aria-label="File">
       <header className="file-view__header">
-        <button type="button" className="icon-button file-view__back" aria-label="Back to details" onClick={onBack}>
-          <IconChevron />
-        </button>
         <span className="file-view__title">
           <span className="file-view__icon" aria-hidden="true">
             <IconFile />
@@ -808,16 +800,6 @@ export function FileView(props: FileViewProps): React.ReactElement {
           <span className="file-view__path">{path}</span>
         </span>
         <span className="file-view__actions">
-          {onOpenChanges !== undefined ? (
-            <button
-              type="button"
-              className="button button--ghost button--small file-view__changes"
-              aria-label="Open changes"
-              onClick={() => onOpenChanges(path)}
-            >
-              <IconDiff /> Changes
-            </button>
-          ) : null}
           <button
             type="button"
             className="icon-button"
@@ -830,7 +812,7 @@ export function FileView(props: FileViewProps): React.ReactElement {
             <IconCopy />
           </button>
           {copied ? <span className="file-view__copied">Copied</span> : null}
-          <button type="button" className="icon-button" aria-label="Close details" onClick={onClose}>
+          <button type="button" className="icon-button" aria-label="Close the file" onClick={onClose}>
             <IconClose />
           </button>
         </span>

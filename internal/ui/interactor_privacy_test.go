@@ -18,7 +18,7 @@ func TestRemoteConfirmNeverAutoAnsweredByApproveAll(t *testing.T) {
 				AutoApprove: func() bool { return true },
 				LineReader:  script.read,
 			})
-			ok, err := in.AskRemote(context.Background(), "example.test")
+			ok, err := in.AskRemote(context.Background(), "example.test", false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -38,7 +38,7 @@ func TestRemoteConfirmNeverAutoAnsweredByApproveAll(t *testing.T) {
 func TestRemoteConfirmExplicitYesStillApproves(t *testing.T) {
 	script := &lineScript{lines: []string{"y\n"}}
 	in := NewInteractor(InteractorOptions{AutoApprove: func() bool { return true }, LineReader: script.read})
-	ok, err := in.AskRemote(context.Background(), "example.test")
+	ok, err := in.AskRemote(context.Background(), "example.test", false)
 	if err != nil || !ok {
 		t.Fatalf("explicit yes: ok=%v err=%v", ok, err)
 	}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/app"
+	"github.com/SniksaX/Konsolai/internal/apps"
 	"github.com/SniksaX/Konsolai/internal/commands"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/configsvc"
@@ -25,6 +26,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
+	"github.com/SniksaX/Konsolai/internal/pictures"
 	"github.com/SniksaX/Konsolai/internal/rag"
 	"github.com/SniksaX/Konsolai/internal/repl"
 	"github.com/SniksaX/Konsolai/internal/repo"
@@ -202,6 +204,7 @@ func main() {
 }
 
 func run() int {
+	defer pictures.EndProcess()
 	if len(os.Args) > 1 && os.Args[1] == "web" {
 		return runWebCommand(os.Args[2:])
 	}
@@ -380,6 +383,9 @@ func run() int {
 	runner.OpenConfirm = func(bool) (agent.Confirmer, func(), error) {
 		return withServiceHint(interactor, isRepl), func() {}, nil
 	}
+	if !isRepl {
+		runner.AskRemote = interactor.Ask
+	}
 	runner.ToolBusy = ui.ToolBusy
 	runner.ToolQuiet = func(label string, silence time.Duration) tools.QuietSink { return ui.ToolQuiet(label, silence) }
 	// One corestate runtime per process: the remote decision, the MCP private
@@ -390,7 +396,9 @@ func run() int {
 		RemoteCommandHint: isRepl,
 	}
 	if !isRepl {
-		rtOpts.RemotePrompt = func(host string) (bool, error) { return interactor.AskRemote(ctx, host) }
+		rtOpts.RemotePrompt = func(host string) (bool, error) {
+			return interactor.AskRemote(ctx, host, config.Runtime().Remote().Pictures(host))
+		}
 	}
 	rt := corestate.New(rtOpts)
 	config.SetRuntime(rt)
@@ -436,8 +444,14 @@ func run() int {
 	}
 
 	if isRepl {
+		// Apps outlive a turn, so only the REPL can start them. SIGTERM ends them
+		// at once: the prompt may wait for a key before it returns.
+		exitOnHangup()
+		defer processApps.Close(apps.StopGrace)
+		context.AfterFunc(ctx, func() { processApps.Close(apps.StopGrace) })
+		runner.Apps = processApps
 		env := commandEnv(runner, mem, prof, cwd, projectID, inv, emb, configSvc)
-		env.Sandbox = sandboxInfo
+		env.Sandbox, env.Apps = sandboxInfo, processApps
 		if mcpRT != nil {
 			env.MCP = mcpStatusAdapter{rt: mcpRT}
 		}
@@ -488,20 +502,16 @@ func run() int {
 	return res.ExitCode
 }
 
-// installSecondInterruptExit makes a second SIGINT within the same run exit
-// immediately, after the first one has already asked the turn to stop.
+// installSecondInterruptExit makes a second SIGINT within the same turn exit
+// immediately, after the first one has already asked the turn to stop. A turn
+// that asks what happens to its changes has answered the first one.
 func installSecondInterruptExit() {
 	ch := make(chan os.Signal, 2)
 	signal.Notify(ch, os.Interrupt)
 	go func() {
-		n := 0
 		for range ch {
-			if ui.InterruptSkips() {
-				continue
-			}
-			n++
-			if n >= 2 {
-				os.Exit(130)
+			if !ui.InterruptSkips() && ui.SecondInterrupt() {
+				exitNow(130)
 			}
 		}
 	}()

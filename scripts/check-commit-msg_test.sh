@@ -7,10 +7,20 @@ check="$root/scripts/check-commit-msg.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-git -C "$tmp" init -q
-git -C "$tmp" config user.email test@example.test
-git -C "$tmp" config user.name Test
-git -C "$tmp" config commit.gpgsign false
+# Git sets GIT_DIR and more for its hooks. With them, "git -C <folder>" works on
+# the repository of the hook and not on the one in the folder.
+unset $(git rev-parse --local-env-vars)
+# The name comes from the environment and the settings of the user are left out, so
+# nothing here has to write a config.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.test
+export GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.test
+
+git -C "${tmp:?}" init -q -b master
+if [[ "$(git -C "$tmp" rev-parse --absolute-git-dir)" != "$(cd "$tmp" && pwd -P)/.git" ]]; then
+	echo "git does not work in the temporary folder" >&2
+	exit 1
+fi
 
 commit() {
 	filename="$1"

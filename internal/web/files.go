@@ -6,7 +6,7 @@ package web
 //	POST /api/sessions/{id}/files/resolve {paths: []}  -> resolved link batch
 //
 // Both routes are human-only: no model tool exposes them. They sit behind the
-// same token cookie, Host/Origin and CSP middleware as every other route, and
+// same key, Host/Origin and CSP middleware as every other route, and
 // they never write anything.
 //
 // Confinement: a target is a workspace-relative path only. It is cleaned,

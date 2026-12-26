@@ -50,7 +50,7 @@ func r24AssertFinishClientOutput(t *testing.T, output string) {
 		"MARK plan-answered",
 		"MARK stream-closed frames=",
 		"MARK session-finish-summary-ok",
-		"MARK turn-summary-card files=",
+		"MARK turn-steps rows=",
 		"MARK F12-CLIENT-OK",
 	} {
 		if !strings.Contains(output, marker) {
@@ -69,13 +69,13 @@ func TestR24F12RealClient(t *testing.T) {
 }
 
 // TestR24PostgresF12RealClient is the full F12 real-client pass over Postgres,
-// where the stored action rows also feed the Turn summary card's command list.
+// where the stored action rows also feed the steps of the turn.
 func TestR24PostgresF12RealClient(t *testing.T) {
 	webDir := b1WebDir(t)
 	server := startPostgresWeb(t, buildDecision, r24FinishClientReplies(t)...)
 	output := b1RunNode(t, webDir, "client_finish.mjs", server.base, server.srv.Token(), "full")
 	r24AssertFinishClientOutput(t, output)
 	if strings.Contains(output, "commands=0") {
-		t.Fatalf("the Postgres real-client run has no Turn summary command row\n%s", output)
+		t.Fatalf("the Postgres real-client run has no command step\n%s", output)
 	}
 }

@@ -1,0 +1,59 @@
+/* The page inside the panel, with the side column of the chat beside it. */
+
+.main__body {
+  position: relative;
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+
+.main__body--side {
+  grid-template-columns: minmax(0, 1fr) var(--layout-panel-w, 288px);
+}
+
+.main__page {
+  min-width: 0;
+  min-height: 0;
+}
+
+.right-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 30px;
+  min-width: 0;
+  min-height: 0;
+  padding: 24px 24px 24px 8px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+@media (max-width: 900px) {
+  .main__body--side {
+    display: block;
+    overflow-y: auto;
+  }
+
+  .main__body--side .main__page {
+    height: 100%;
+  }
+
+  .right-panel {
+    padding: 24px 16px;
+    overflow: visible;
+  }
+
+  /* A file covers the page, but not the header. The sidebar opens above it. */
+  .right-panel--file {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 15;
+    width: min(420px, 100%);
+    background: var(--panel);
+    box-shadow: -24px 0 60px var(--shadow-strong);
+  }
+}

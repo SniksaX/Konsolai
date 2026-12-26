@@ -6,13 +6,22 @@ package interaction
 type Review struct {
 	// Stopped says why the turn stopped early, or is "".
 	Stopped string `json:"stopped,omitempty"`
+	// ByUser says that the user stopped it, and is asked about the work so far.
+	ByUser bool `json:"by_user,omitempty"`
 	// Problem says why the last yes copied nothing, or is "".
 	Problem string `json:"problem,omitempty"`
 	// Check is nil when nothing was tested. NotTested then says why.
 	Check     *ReviewCheck `json:"check,omitempty"`
 	NotTested string       `json:"not_tested,omitempty"`
 	// Files are in the order of the text, without those of installed packages.
-	Files    []ReviewFile    `json:"files,omitempty"`
+	Files []ReviewFile `json:"files,omitempty"`
+	// Built are folders of build output that commands of the turn made. Their
+	// files are not in Files, and the same yes keeps them.
+	Built []ReviewBuilt `json:"built,omitempty"`
+	// BuiltDiff holds the diffs of these files, for a frontend that opens one
+	// file at a time. The text has only the line of the folder.
+	BuiltDiff string `json:"-"`
+
 	Installs []ReviewInstall `json:"installs,omitempty"`
 	// Parts are other new things in folders of packages, by reason. The user
 	// approved them.
@@ -49,6 +58,9 @@ const (
 	CheckUnclear = "unclear"
 )
 
+// CheckFailedBefore is what the line of a passed check says about FailedBefore.
+const CheckFailedBefore = "it failed earlier in this turn"
+
 // ReviewCheck is the check of the turn.
 type ReviewCheck struct {
 	Command string `json:"command"`
@@ -62,9 +74,12 @@ type ReviewCheck struct {
 	// that something passed is passed.
 	Result string `json:"result"`
 	// Text says in words how it ended.
-	Text   string `json:"text"`
-	Exit   int    `json:"exit"`
-	Millis int64  `json:"millis,omitempty"`
+	Text string `json:"text"`
+	Exit int    `json:"exit"`
+	// FailedBefore says that the same command failed earlier in this turn. It
+	// is only set on a check that passed.
+	FailedBefore bool  `json:"failed_before,omitempty"`
+	Millis       int64 `json:"millis,omitempty"`
 	// Output holds the last lines, without colors.
 	Output string `json:"output,omitempty"`
 	// Notes are sentences that weaken the result.
@@ -88,6 +103,10 @@ type ReviewFile struct {
 	Approved bool `json:"approved,omitempty"`
 	// RunsLater says that it runs or steers something later.
 	RunsLater bool `json:"runs_later,omitempty"`
+	// Matters says in short words why the user should look at this file first,
+	// such as "can run code later, 808 lines", or is "". The same yes keeps it.
+	// These files come first.
+	Matters string `json:"matters,omitempty"`
 	// Why is the reason that it needs a yes of its own, or "". Without Approved
 	// that yes is still missing.
 	Why string `json:"why,omitempty"`
@@ -95,6 +114,18 @@ type ReviewFile struct {
 	Scripts string `json:"scripts,omitempty"`
 	// Hidden says why its diff is not in the question, or is "".
 	Hidden string `json:"hidden,omitempty"`
+}
+
+// ReviewBuilt is one folder of build output.
+type ReviewBuilt struct {
+	Folder string `json:"folder"`
+	Files  int    `json:"files"`
+	// Command made it, on one line.
+	Command string `json:"command"`
+	// Names are the paths of the files in the project.
+	Names []string `json:"names,omitempty"`
+	// Ignored says that git ignores the folder.
+	Ignored bool `json:"ignored,omitempty"`
 }
 
 // ReviewInstall is what one approved install brought. The numbers are those of
@@ -172,6 +203,10 @@ type ReviewCommand struct {
 	// is no check of them.
 	Partly bool `json:"partly,omitempty"`
 }
+
+// NoEnvFiles starts the note about the files with keys that a plain install does
+// not see.
+const NoEnvFiles = "It cannot read "
 
 // InstallWaits is the note of an install whose result is one line of the last
 // question.

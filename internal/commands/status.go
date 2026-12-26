@@ -138,6 +138,7 @@ func statusData(ctx context.Context, env *Env, _ []string) (result.Result, error
 	add("build_thinking", pol)
 	if env.Sandbox != nil {
 		add("sandbox", env.Sandbox.check(ctx).detail)
+		add("memory limit", memoryLimitCheck(env).detail)
 	}
 	if env.Profile.EmbedURL() == "" {
 		addMuted("embed", "not configured")

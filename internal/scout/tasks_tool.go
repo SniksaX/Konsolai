@@ -19,9 +19,13 @@ const (
 	WaitToolName  = "agent_wait"
 )
 
-const spawnDescription = "Hand one task to a read-only agent and return at once with its task and agent id. " +
-	"Use it for broad independent lookups (three or more unrelated areas) so the agents work while you continue. " +
-	"A single narrow lookup stays one agent or your own read. Give a short name, the effort preset, a brief " +
+// UseRule says when scouts are worth it. It is in the descriptions of the tools
+// that start scouts and in the prompt of a turn that offers them.
+const UseRule = "Use scouts when the job touches three or more separate parts of the project, or when you have questions that do not depend on each other. " +
+	"Not for a file you can name, and not for one search."
+
+const spawnDescription = "Start one scout, a read-only sub-agent that answers one question while you go on. The call returns at once with its task and agent id. " +
+	UseRule + " Call this once for each question. Give a short name, the effort preset, a brief " +
 	"(what to find and why), optional targets (paths/areas), optional depends_on task ids, optional acceptance " +
 	"criteria, and continue with an existing agent id to send it a follow-up. Agents cannot change files or run " +
 	"changing commands."
@@ -102,7 +106,28 @@ func (a *spawnAction) Run(ctx context.Context) (tools.Result, error) {
 	if err != nil {
 		return tools.Result{Output: "error: " + err.Error(), IsError: true}, nil
 	}
-	return tools.Result{Output: fmt.Sprintf("spawned %s agent %s (pending in the task board); continue your own work, then call agent_wait", task.Key, task.Agent)}, nil
+	return tools.Result{Meta: startedMeta(task.Agent, a.tool.Board.cfg.Base.Why), Output: fmt.Sprintf("spawned %s agent %s (pending in the task board); continue your own work, then call agent_wait", task.Key, task.Agent) + a.tool.Board.cfg.Base.waitingNote(ctx)}, nil
+}
+
+// startedMeta is the short result of agent_spawn for the user. It is stored with
+// the call, and WhyOf reads it back.
+func startedMeta(agent, why string) string {
+	if why == "" {
+		return agent + " started"
+	}
+	return agent + " started (" + why + ")"
+}
+
+// WhyOf returns why a turn had scouts, from the stored meta of a call that
+// started some, and the agent that an agent_spawn started.
+func WhyOf(tool, meta string) (agent, why string) {
+	switch tool {
+	case SpawnToolName:
+		agent, why, _ = strings.Cut(meta, " started (")
+	case ToolName:
+		_, why, _ = strings.Cut(meta, " (")
+	}
+	return agent, strings.TrimSuffix(why, ")")
 }
 
 // WaitTool is the lead's agent_wait tool.
@@ -150,7 +175,7 @@ func (a *waitAction) Run(ctx context.Context) (tools.Result, error) {
 		timeout = 120
 	}
 	output := a.tool.Board.Wait(ctx, a.args.Tasks, time.Duration(timeout)*time.Second)
-	return tools.Result{Output: output}, nil
+	return tools.Result{Output: output + a.tool.Board.cfg.Base.waitingNote(ctx)}, nil
 }
 
 // FinishTool wraps the finish action: a lead may not finish while spawned

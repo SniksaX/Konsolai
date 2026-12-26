@@ -20,7 +20,7 @@ import (
 )
 
 // F4 web contract: the sidebar project-preferences routes through the real
-// Server.Handler chain (token exchange, cookie, Host/Origin, CSP). The session
+// Server.Handler chain (link, key, Host/Origin, CSP). The session
 // service is the in-memory backend here; the session contract tests cover the
 // Postgres backend with the same observable shape.
 

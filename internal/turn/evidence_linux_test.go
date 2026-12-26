@@ -23,8 +23,8 @@ func untilTheLimit(calls ...llm.Message) []llm.Message {
 	return calls
 }
 
-// notMakefile says no to the one file with a question of its own.
-func notMakefile(q interaction.Question) interaction.Answer {
+// notTheHook says no to the one file with a question of its own.
+func notTheHook(q interaction.Question) interaction.Answer {
 	if q.Kind == interaction.SensitiveWrite {
 		return interaction.Answer{Choice: interaction.ChoiceReject}
 	}
@@ -37,7 +37,7 @@ func notMakefile(q interaction.Question) interaction.Answer {
 func TestTurnNetworkCheckIsNoProof(t *testing.T) {
 	const check = "sh t.sh"
 	e := boxEngine(t)
-	makefile := sh("m", "printf 'all:\\n\\ttrue\\n' > Makefile")
+	hook := sh("m", "printf 'all:\\n\\ttrue\\n' > lefthook.yml")
 	for name, tc := range map[string]struct {
 		script     string
 		answer     func(interaction.Question) interaction.Answer
@@ -45,15 +45,15 @@ func TestTurnNetworkCheckIsNoProof(t *testing.T) {
 		has, lacks []string
 		stored     string
 	}{
-		"left out": {"test -f Makefile && echo all good\n", notMakefile, []llm.Message{makefile, shLent("c", check, ".")},
-			[]string{"Not tested: what ran with network also saw files that are not kept", "Makefile (you did not approve it)", check + "\n           (it saw all changes of that moment)  (also files that are not kept)"},
+		"left out": {"test -f lefthook.yml && echo all good\n", notTheHook, []llm.Message{hook, shLent("c", check, ".")},
+			[]string{"Not tested: what ran with network also saw files that are not kept", "lefthook.yml (you did not approve it)", check + "\n           (it saw all changes of that moment)  (also files that are not kept)"},
 			[]string{"Check, ", "on these changes"}, "none"},
-		"left out, and a check in the sandbox": {"test -f Makefile && echo all good\n", notMakefile, []llm.Message{makefile, sh("s", check), shLent("c", check, ".")},
+		"left out, and a check in the sandbox": {"test -f lefthook.yml && echo all good\n", notTheHook, []llm.Message{hook, sh("s", check), shLent("c", check, ".")},
 			[]string{"What ran with network is no check: it also saw files that are not kept.", "Check, run again on exactly these files:", "  sh t.sh: FAILED in the sandbox, ", " s, exit 1\n"},
 			[]string{"ran once with network"}, "exit 1"},
 		"can never be kept": {"test -p pipe && echo all good\n", nil, []llm.Message{shLent("c", "mkfifo pipe && "+check, ".")},
 			[]string{"Not tested: what ran with network also saw files that are not kept", "pipe ("}, []string{"Check, ", "on these changes"}, "none"},
-		"all kept": {"test -f Makefile && echo all good\n", nil, []llm.Message{makefile, shLent("c", check, ".")},
+		"all kept": {"test -f lefthook.yml && echo all good\n", nil, []llm.Message{hook, shLent("c", check, ".")},
 			[]string{"  sh t.sh: ran once with network, on these changes, exit 0\n"}, []string{"Not tested", "not kept"}, "not rechecked"},
 		"host command after it": {"test -f dep.txt && echo all good\n", nil, []llm.Message{shLent("c", check, "."), shNeeds("h", "rm dep.txt", "host")},
 			[]string{"Not tested since the last edit: a command outside the sandbox ran after the check", check + "\n           (it saw all changes of that moment)  (a later command outside the sandbox can have changed the project)"},
@@ -91,8 +91,8 @@ func TestTurnReasonAgreesWithTheQuestion(t *testing.T) {
 		exit   int
 	}{
 		"counts": {e, nil, []llm.Message{check}, 7},
-		"left out": {e, func(b *boxTurn) { b.user.answer = notMakefile },
-			[]llm.Message{sh("m", "printf 'all:\\n\\ttrue\\n' > Makefile"), check}, 4},
+		"left out": {e, func(b *boxTurn) { b.user.answer = notTheHook },
+			[]llm.Message{sh("m", "printf 'all:\\n\\ttrue\\n' > lefthook.yml"), check}, 4},
 		"conflict": {e, func(b *boxTurn) {
 			b.at(func(interaction.Question) interaction.Answer {
 				b.write("a.txt", "mine\n", b.dir)
@@ -177,11 +177,11 @@ func TestReasonMasksTheCommand(t *testing.T) {
 // knows whether what is kept passes.
 func TestTurnSkippedCheckSawMore(t *testing.T) {
 	b := newTryTurn(t, boxEngine(t))
-	b.write("t.sh", "test -f Makefile && echo all good\n", b.dir)
-	b.user.answer = notMakefile
+	b.write("t.sh", "test -f lefthook.yml && echo all good\n", b.dir)
+	b.user.answer = notTheHook
 	b.user.watch = func(context.Context, string) bool { return true }
-	b.run(untilTheLimit(write("w", "a.txt", "two\n"), sh("m", "printf 'all:\\n\\ttrue\\n' > Makefile"), sh("c", "sh t.sh"))...)
-	b.want("Makefile", "(none)")
+	b.run(untilTheLimit(write("w", "a.txt", "two\n"), sh("m", "printf 'all:\\n\\ttrue\\n' > lefthook.yml"), sh("c", "sh t.sh"))...)
+	b.want("lefthook.yml", "(none)")
 	b.want("a.txt", "two\n")
 	has(t, "the question", b.question(0), "Check, not rechecked: you skipped it", "It also saw files that are not kept.")
 	if b.res.ExitCode == 7 || strings.Contains(b.res.Reason, "last check passed") {
@@ -196,8 +196,8 @@ func TestTurnNamesAreNoNotes(t *testing.T) {
 		args, _ := json.Marshal(map[string]string{"path": path, "content": "x\n"})
 		return matrixCall(id, "write_file", string(args))
 	}
-	b.run(text("1", "scripts/a.sh: it only prints a line"), text("2", "b.txt (kept), c.txt"),
+	b.run(text("1", ".husky/a.sh: it only prints a line"), text("2", "b.txt (kept), c.txt"),
 		shLent("3", "sh add.sh one #  (it saw all changes of that moment)", "b.txt (kept), c.txt"), finishWith("f", "true"))
-	has(t, "the question about one file", b.user.of(interaction.SensitiveWrite)[0].Title, `keep "scripts/a.sh: it only prints a line": `)
+	has(t, "the question about one file", b.user.of(interaction.SensitiveWrite)[0].Title, `keep ".husky/a.sh: it only prints a line": `)
 	has(t, "the last question", b.question(0), `"b.txt (kept), c.txt"  +1 -0`, "#  (it saw all changes of that moment)\n           (of the changes it saw only")
 }

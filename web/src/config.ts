@@ -75,6 +75,9 @@ export function readConfigKey(value: unknown): ConfigKey | null {
   return normalized;
 }
 
+/** Keys that change only the terminal. They stay valid, but this page does not offer them. */
+const TERMINAL_KEYS: ReadonlySet<string> = new Set(["ui.answer_panel", "ui.json_max_lines"]);
+
 /** readConfigResponse normalizes GET /api/config. */
 export function readConfigResponse(value: unknown): ConfigResponse | null {
   const record = isRecord(value) ? value : null;
@@ -95,7 +98,7 @@ export function readConfigResponse(value: unknown): ConfigResponse | null {
     const keys: ConfigKey[] = [];
     for (const rawKey of readArray(sectionRecord["keys"])) {
       const configKey = readConfigKey(rawKey);
-      if (configKey !== null) {
+      if (configKey !== null && !TERMINAL_KEYS.has(configKey.key)) {
         keys.push(configKey);
       }
     }
@@ -217,6 +220,8 @@ export function readConfigModel(value: unknown): ConfigModel | null {
     roles: readRoleList(record["roles"]),
     price_in: typeof record["price_in"] === "number" ? (readNumber(record["price_in"]) ?? undefined) : undefined,
     price_out: typeof record["price_out"] === "number" ? (readNumber(record["price_out"]) ?? undefined) : undefined,
+    price_cached: typeof record["price_cached"] === "number" ? (readNumber(record["price_cached"]) ?? undefined) : undefined,
+    vision: readBool(record["vision"]) ?? undefined,
     context: typeof record["context"] === "number" ? (readNumber(record["context"]) ?? undefined) : undefined,
   };
 }
@@ -326,6 +331,16 @@ export async function saveModelAndReload(
   if (updater === undefined) {
     throw new Error("This server does not expose model edits.");
   }
-  await updater.call(client, model.name, { roles: model.roles, model: model.model, endpoint: model.endpoint });
+  await updater.call(client, model.name, {
+    roles: model.roles,
+    model: model.model,
+    endpoint: model.endpoint,
+    ...(model.price_in !== undefined ? { price_in: model.price_in } : {}),
+    ...(model.price_out !== undefined ? { price_out: model.price_out } : {}),
+    // null takes the price away; 0 is a price.
+    price_cached: model.price_cached ?? null,
+    // null: the server decides by the model again.
+    vision: model.vision ?? null,
+  });
   return reloadModels(client);
 }

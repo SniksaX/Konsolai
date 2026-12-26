@@ -7,6 +7,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/rag"
+	"github.com/SniksaX/Konsolai/internal/store"
 )
 
 const (
@@ -61,7 +62,7 @@ func AppendRecallBackground(history []llm.Message, hits []rag.Hit) []llm.Message
 // sessionMemoryHits runs the session-scope recall for one request: same flags,
 // availability checks, limits and relevance tuning as before. The caller turns
 // the hits into a fenced background message instead of prefixing the request.
-func (r *Runner) sessionMemoryHits(ctx context.Context, mem *memory.Guard, projectID *int64, text string, needed bool) []rag.Hit {
+func (r *Runner) sessionMemoryHits(ctx context.Context, mem *memory.Guard, projectID *int64, text string, needed, chat bool) []rag.Hit {
 	if !needed || r.Embed == nil || mem == nil || mem.Store() == nil {
 		return nil
 	}
@@ -69,7 +70,11 @@ func (r *Runner) sessionMemoryHits(ctx context.Context, mem *memory.Guard, proje
 	if !st.RAGAvailable(ctx) {
 		return nil
 	}
-	hits, err := rag.SearchTune(ctx, st, r.Embed, r.Embed, r.Profile.Name, projectID, text, "sessions", 4, rag.TuneFrom(r.Profile))
+	scope := "sessions"
+	if chat {
+		scope = store.ScopeChats
+	}
+	hits, err := rag.SearchTune(ctx, st, r.Embed, r.Embed, r.Profile.Name, projectID, text, scope, 4, rag.TuneFrom(r.Profile))
 	if err != nil || len(hits) == 0 {
 		return nil
 	}

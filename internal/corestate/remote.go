@@ -17,6 +17,10 @@ type RemoteDecision struct {
 	mu     sync.Mutex
 	hosts  map[string]bool // host -> agreed; absent means not asked
 	tokens int
+	// pictures counts the running turns that send pictures to a host.
+	pictures map[string]int
+	// sessions holds the answers for one session that runs on this machine.
+	sessions map[sessionHost]bool
 
 	prompt      func(host string) (bool, error)
 	interactive func() bool
@@ -89,7 +93,7 @@ func (d *RemoteDecision) Reset() {
 		return
 	}
 	d.mu.Lock()
-	d.hosts, d.tokens = nil, 0
+	d.hosts, d.sessions, d.tokens = nil, nil, 0
 	d.mu.Unlock()
 }
 
@@ -117,6 +121,81 @@ func (d *RemoteDecision) Remember(host string, agreed bool) {
 	}
 	d.hosts[strings.ToLower(host)] = agreed
 	d.mu.Unlock()
+}
+
+type sessionHost struct{ session, host string }
+
+// maxSessionAnswers bounds the answers for sessions. Beyond it a session is
+// asked again.
+const maxSessionAnswers = 10000
+
+// Session returns what the user said about sending a session that runs on this
+// machine to a host.
+func (d *RemoteDecision) Session(session, host string) (asked, agreed bool) {
+	if d == nil {
+		return false, false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	agreed, asked = d.sessions[sessionHost{session, strings.ToLower(host)}]
+	return asked, agreed
+}
+
+// RememberSession records the answer for one session and host.
+func (d *RemoteDecision) RememberSession(session, host string, agreed bool) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.sessions == nil || len(d.sessions) >= maxSessionAnswers {
+		d.sessions = map[sessionHost]bool{}
+	}
+	d.sessions[sessionHost{session, strings.ToLower(host)}] = agreed
+}
+
+// MoveSession gives the answers of one session name to another one.
+func (d *RemoteDecision) MoveSession(from, to string) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for key, agreed := range d.sessions {
+		if key.session == from {
+			delete(d.sessions, key)
+			d.sessions[sessionHost{to, key.host}] = agreed
+		}
+	}
+}
+
+// SendsPictures marks a turn whose requests to the host carry pictures. The
+// returned func ends it.
+func (d *RemoteDecision) SendsPictures(host string) (done func()) {
+	if d == nil {
+		return func() {}
+	}
+	host = strings.ToLower(host)
+	add := func(n int) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if d.pictures == nil {
+			d.pictures = map[string]int{}
+		}
+		d.pictures[host] += n
+	}
+	add(1)
+	return func() { add(-1) }
+}
+
+// Pictures reports whether the question about this host must name pictures.
+func (d *RemoteDecision) Pictures(host string) bool {
+	if d == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.pictures[strings.ToLower(host)] > 0
 }
 
 // NoteTokens adds tokens spent on remote calls to this runtime's total.

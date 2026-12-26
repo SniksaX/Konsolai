@@ -275,3 +275,52 @@ func TestConfigModelProbe(t *testing.T) {
 		t.Errorf("unknown model probe status %d", resp.StatusCode)
 	}
 }
+
+// TestConfigModelsPriceCached: a body without the price keeps it, null unsets it.
+func TestConfigModelsPriceCached(t *testing.T) {
+	ss := newSettingsServer(t, "")
+	value := func(raw []byte) string {
+		t.Helper()
+		row := decode[map[string]json.RawMessage](t, raw)
+		return string(row["price_cached"])
+	}
+	resp, raw := ss.do(t, http.MethodPost, "/api/config/models", `{"name":"work","endpoint":"http://127.0.0.1:9000/v1","price_cached":0.07}`)
+	if resp.StatusCode != http.StatusOK || value(raw) != "0.07" {
+		t.Fatalf("add: %d %s", resp.StatusCode, raw)
+	}
+	for _, step := range []struct{ body, want string }{
+		{`{"price_in":1}`, "0.07"},
+		{`{"price_cached":0}`, "0"},
+		{`{"price_cached":null}`, "null"},
+		{`{"price_cached":0.5}`, "0.5"},
+	} {
+		if resp, raw := ss.do(t, http.MethodPatch, "/api/config/models/work", step.body); resp.StatusCode != http.StatusOK || value(raw) != step.want {
+			t.Fatalf("%s: %d %s", step.body, resp.StatusCode, raw)
+		}
+	}
+	for _, bad := range []string{`{"price_cached":-1}`, `{"price_cached":"cheap"}`} {
+		if resp, raw := ss.do(t, http.MethodPatch, "/api/config/models/work", bad); resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s: %d %s", bad, resp.StatusCode, raw)
+		}
+	}
+	if cfg, err := ss.svc.Load(); err != nil || cfg.Models["work"].PriceCached == nil || *cfg.Models["work"].PriceCached != 0.5 {
+		t.Fatalf("after refused bodies: %+v %v", cfg.Models["work"], err)
+	}
+}
+
+func TestConfigModelsVision(t *testing.T) {
+	ss := newSettingsServer(t, "")
+	if resp, raw := ss.do(t, http.MethodPost, "/api/config/models", `{"name":"work","endpoint":"http://127.0.0.1:9000/v1","vision":true}`); resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"vision":true`) {
+		t.Fatalf("add: %d %s", resp.StatusCode, raw)
+	}
+	for _, step := range []struct{ body, want string }{
+		{`{"price_in":1}`, `"vision":true`},
+		{`{"vision":false}`, `"vision":false`},
+		{`{"vision":null}`, ""},
+	} {
+		resp, raw := ss.do(t, http.MethodPatch, "/api/config/models/work", step.body)
+		if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), step.want) || step.want == "" && strings.Contains(string(raw), "vision") {
+			t.Fatalf("%s: %d %s", step.body, resp.StatusCode, raw)
+		}
+	}
+}

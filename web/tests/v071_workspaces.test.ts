@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { mergeOpenedFolders, readOpenedFolders, rememberOpenedFolder, OPENED_FOLDERS_KEY } from "../src/workspace.ts";
-import { readWorkspaces } from "../src/workspace.ts";
+import { readWorkspaces, withChats, workspacesToProjects } from "../src/workspace.ts";
 import { loadJSON } from "./v071/fixtures.ts";
 
 function memoryStorage(): Storage {
@@ -93,4 +93,30 @@ test("v071 workspaces: opened folders persist per viewer and survive a broken st
     rememberOpenedFolder(storage, `/work/p${index}`);
   }
   assert.equal(readOpenedFolders(storage).length, 20, "capped");
+});
+
+const chatRow = (id: string): Record<string, unknown> => ({ id, title: id, status: "finished", age_ms: 1, updated_at: null, kind: "chat" });
+
+test("chats: one group before the folders, newest first, and it stays when a folder is opened", () => {
+  const response = readWorkspaces({ ...loadJSON<Record<string, unknown>>("workspaces.json"), chats: [chatRow("c2"), { title: "no id" }, chatRow("c1")] });
+  assert.deepEqual(response?.chats?.map((session) => [session.id, session.kind]), [["c2", "chat"], ["c1", "chat"]]);
+  const projects = workspacesToProjects(mergeOpenedFolders(response, ["/work/projz"], null));
+  assert.deepEqual([projects[0]?.name, projects[0]?.chats, projects[0]?.workspace], ["Chats", true, undefined]);
+  assert.deepEqual(projects[0]?.sessions.map((session) => session.id), ["c2", "c1"]);
+  assert.equal(projects.filter((project) => project.chats === true).length, 1);
+  assert.equal(workspacesToProjects({ current: "", workspaces: [], chats: [] }).length, 0, "no empty group");
+});
+
+test("chats: an older server without them reads as before", () => {
+  const response = readWorkspaces(loadJSON("workspaces.json"));
+  assert.equal(response !== null && "chats" in response, false);
+});
+
+test("chats: the ones in the list of all sessions leave their group", () => {
+  const row = { id: "s1", title: "s1", status: "finished" as const, age_ms: 1, updated_at: null };
+  const chat = { ...row, id: "c1", kind: "chat" as const };
+  const groups = [{ id: "other", name: "Other", sessions: [chat] }, { id: "p", name: "p", sessions: [row, { ...chat, id: "c2" }] }];
+  assert.deepEqual(withChats(groups).map((group) => [group.name, group.sessions.map((session) => session.id)]), [["Chats", ["c1", "c2"]], ["p", ["s1"]]]);
+  const without = [{ id: "p", name: "p", sessions: [row] }];
+  assert.equal(withChats(without), without);
 });

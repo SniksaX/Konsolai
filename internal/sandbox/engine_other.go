@@ -2,7 +2,11 @@
 
 package sandbox
 
-import "context"
+import (
+	"context"
+
+	"github.com/SniksaX/Konsolai/internal/limits"
+)
 
 // Options configures New.
 type Options struct {
@@ -10,6 +14,8 @@ type Options struct {
 	Dir string
 	// Home is the user's real home folder.
 	Home string
+	// Limits is the memory limit of the commands.
+	Limits *limits.Group
 }
 
 type noEngine struct{}

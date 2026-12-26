@@ -1,6 +1,6 @@
 // Small, dependency-free formatters shared by the chat and trajectory views.
 
-import type { Decision, Lane, ModelStatus, SessionStatus, TurnStats } from "./types";
+import type { Decision, Lane, SessionStatus } from "./types";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -77,22 +77,26 @@ export function formatVersion(app: string | null | undefined): string {
   return trimmed.startsWith("v") ? trimmed : `v${trimmed}`;
 }
 
-export function modelStatusLabel(status: ModelStatus): string {
-  if (status === "up" || status === "online") {
-    return "online";
-  }
-  return status;
-}
-
 /**
  * modelDisplayName is the most specific label a model row has: the configured
- * model id, else its configured name, else a readable placeholder. It never
- * renders an empty label, so a model with no id cannot show as a bare status.
+ * model id, else what its server offers, else its name in the settings, else its
+ * label, else a readable placeholder. It never renders an empty label, so a
+ * model with no id cannot show as a bare status.
  */
-export function modelDisplayName(model: { readonly model?: string; readonly name?: string } | null | undefined): string {
+export function modelDisplayName(
+  model: { readonly model?: string; readonly served?: string; readonly entry?: string; readonly name?: string } | null | undefined,
+): string {
   const id = typeof model?.model === "string" ? model.model.trim() : "";
   if (id.length > 0) {
     return id;
+  }
+  const served = typeof model?.served === "string" ? (model.served.trim().split("/").at(-1) ?? "") : "";
+  if (served.length > 0) {
+    return served;
+  }
+  const entry = typeof model?.entry === "string" ? model.entry.trim() : "";
+  if (entry.length > 0) {
+    return entry;
   }
   const name = typeof model?.name === "string" ? model.name.trim() : "";
   if (name.length > 0) {
@@ -168,23 +172,6 @@ export function decisionTone(decision: Decision): "ok" | "warn" | "bad" | "muted
   return "muted";
 }
 
-export function statsSummary(stats: TurnStats): string {
-  const steps = typeof stats.steps === "number" && Number.isFinite(stats.steps) ? Math.max(0, Math.trunc(stats.steps)) : 0;
-  const parts: string[] = [`${steps} step${steps === 1 ? "" : "s"}`];
-  const tokens = (stats.prompt_tokens ?? 0) + (stats.completion_tokens ?? 0);
-  if (tokens > 0) {
-    parts.push(`${formatTokens(tokens)} tokens`);
-  }
-  const model = formatNs(stats.model_time_ns ?? 0);
-  if (model !== "0 ms") {
-    parts.push(`model ${model}`);
-  }
-  if ((stats.tool_time_ns ?? 0) > 0) {
-    parts.push(`tools ${formatNs(stats.tool_time_ns)}`);
-  }
-  return parts.join(" · ");
-}
-
 export function humanKind(kind: string): string {
   if (typeof kind !== "string" || kind.length === 0) {
     return "Unknown";
@@ -194,4 +181,17 @@ export function humanKind(kind: string): string {
     .split("_")
     .map((word) => (word.length === 0 ? word : word[0]?.toUpperCase() + word.slice(1)))
     .join(" ");
+}
+
+/**
+ * reveal makes text of a question safe to show. It hides nothing: a character
+ * that a page would not draw is named, in the form the server and the terminal
+ * use. Line breaks and tabs stay.
+ */
+export function reveal(text: string): string {
+  return text
+    .replace(/\r\n/g, "\n")
+    .replace(/[\p{Cc}\p{Cf}]/gu, (char) =>
+      char === "\n" || char === "\t" || char === "\u200d" ? char : `<U+${(char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}>`,
+    );
 }

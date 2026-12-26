@@ -530,6 +530,10 @@ func (s *Server) getConfigSecrets(w http.ResponseWriter, r *http.Request) {
 	for _, name := range names {
 		rows = append(rows, map[string]any{"name": name, "set": modelKeySet(cfg, name)})
 	}
+	if cfg.WebSearch() == config.SearchExa {
+		_, set := config.ReadSecret(config.SearchKeyName)
+		rows = append(rows, map[string]any{"name": config.SearchKeyName, "set": set})
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"secrets": rows})
 }
 
@@ -560,7 +564,7 @@ func (s *Server) postConfigSecrets(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "could not load the configuration")
 		return
 	}
-	if _, ok := cfg.Models[name]; !ok {
+	if _, ok := cfg.Models[name]; !ok && name != config.SearchKeyName {
 		writeError(w, http.StatusBadRequest, "bad_request", "unknown model")
 		return
 	}
@@ -582,8 +586,10 @@ type modelRow struct {
 	Roles          []string `json:"roles"`
 	PriceIn        float64  `json:"price_in"`
 	PriceOut       float64  `json:"price_out"`
+	PriceCached    *float64 `json:"price_cached"` // null: not set
 	ThinkingKwargs bool     `json:"thinking_kwargs"`
 	Context        int      `json:"context"`
+	Vision         *bool    `json:"vision,omitempty"` // missing: not set
 }
 
 // modelRowFor builds the page row for one model.
@@ -605,8 +611,10 @@ func modelRowFor(cfg config.Config, name string) modelRow {
 		Roles:          roles,
 		PriceIn:        m.PriceIn,
 		PriceOut:       m.PriceOut,
+		PriceCached:    m.PriceCached,
 		ThinkingKwargs: m.ThinkingKwargs,
 		Context:        m.Context,
+		Vision:         m.Vision,
 	}
 }
 
@@ -658,24 +666,38 @@ func (s *Server) getConfigModels(w http.ResponseWriter, r *http.Request) {
 // modelWriteBody is the shared add/edit body. Pointer fields mark a PATCH field
 // as present; POST requires name and endpoint.
 type modelWriteBody struct {
-	Name            string    `json:"name"`
-	Model           string    `json:"model"`
-	Endpoint        string    `json:"endpoint"`
-	APIKeyEnv       string    `json:"api_key_env"`
-	MaxTokensField  string    `json:"max_tokens_field"`
-	SendTemperature *bool     `json:"send_temperature"`
-	PriceIn         *float64  `json:"price_in"`
-	PriceOut        *float64  `json:"price_out"`
-	ThinkingKwargs  *bool     `json:"thinking_kwargs"`
-	Context         *int      `json:"context"`
-	ToolChoiceMode  string    `json:"tool_choice_mode"`
-	ThinkingMode    string    `json:"thinking_mode"`
-	ReasoningEffort string    `json:"reasoning_effort"`
-	Provider        string    `json:"provider"`
-	Roles           *[]string `json:"roles"`
+	Name            string       `json:"name"`
+	Model           string       `json:"model"`
+	Endpoint        string       `json:"endpoint"`
+	APIKeyEnv       string       `json:"api_key_env"`
+	MaxTokensField  string       `json:"max_tokens_field"`
+	SendTemperature *bool        `json:"send_temperature"`
+	PriceIn         *float64     `json:"price_in"`
+	PriceOut        *float64     `json:"price_out"`
+	PriceCached     opt[float64] `json:"price_cached"`
+	Vision          opt[bool]    `json:"vision"`
+	ThinkingKwargs  *bool        `json:"thinking_kwargs"`
+	Context         *int         `json:"context"`
+	ToolChoiceMode  string       `json:"tool_choice_mode"`
+	ThinkingMode    string       `json:"thinking_mode"`
+	ReasoningEffort string       `json:"reasoning_effort"`
+	Provider        string       `json:"provider"`
+	Roles           *[]string    `json:"roles"`
 	// Setup marks the first-run setup screen's save (add only): it creates the
 	// config file with this model as the main one and makes it live at once.
 	Setup bool `json:"setup"`
+}
+
+// opt tells a value that the body leaves out from an explicit null, which
+// unsets it.
+type opt[T any] struct {
+	sent  bool
+	value *T
+}
+
+func (p *opt[T]) UnmarshalJSON(raw []byte) error {
+	p.sent = true
+	return json.Unmarshal(raw, &p.value)
 }
 
 // applyModelBody folds a present field set onto a model. Fields are pointers so
@@ -701,6 +723,12 @@ func applyModelBody(m *config.Model, b modelWriteBody) {
 	}
 	if b.PriceOut != nil {
 		m.PriceOut = *b.PriceOut
+	}
+	if b.PriceCached.sent {
+		m.PriceCached = b.PriceCached.value
+	}
+	if b.Vision.sent {
+		m.Vision = b.Vision.value
 	}
 	if b.ThinkingKwargs != nil {
 		m.ThinkingKwargs = *b.ThinkingKwargs

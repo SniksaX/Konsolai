@@ -57,7 +57,7 @@ agent
   agent.think_lookup           auto
   agent.think_act              plan_step
   agent.approve                ask
-  agent.flow                   plan_first
+  agent.flow                   auto
   agent.plan.act_low           false
   agent.plan.act_high          true
   agent.plan.build             true
@@ -122,6 +122,8 @@ tools
   tools.shell.wait_delay_ms    2000
   tools.web.enabled            true
   tools.web.results            0
+  tools.web.search             exa
+  tools.web.searxng_url        ""
 mcp
   mcp.max_inline_tools         15
 store
@@ -140,6 +142,7 @@ safety
   safety.extra_command_deny    []
   safety.extra_sensitive_paths []
   safety.sandbox               auto
+  safety.memory_limit          ""
 router
   router.action_verbs          ["create", "write", "make", "add", "generate", "fix", "update", "edit", "change", "refactor", "rename", "delete", "remove", "install", "run", "build", "deploy", "commit", "move", "copy", "kill", "stop", "start", "restart", "test", "free", "close", "open", "launch", "crée", "créer", "écris", "écrire", "ajoute", "ajouter", "génère", "générer", "corrige", "corriger", "modifie", "modifier", "supprime", "supprimer", "installe", "installer", "lance", "lancer", "déplace", "renomme", "tue", "tuer", "arrête", "arrete", "arrêter", "arreter", "démarre", "demarre", "relance", "teste", "libère", "libere", "ferme"]
   router.targets               ["file", "folder", "directory", "project", "repo", "branch", "readme", "test", "function", "endpoint", "fichier", "dossier", "projet", "branche", "process", "pid", "port", "server", "container", "service", "processus", "serveur", "conteneur"]
@@ -149,9 +152,9 @@ privacy
   privacy.remote_roles         ["main", "fast"]
   privacy.session_token_cap    0
 agents
-  agents.enabled               false
-  agents.max_per_turn          3
+  agents.mode                  auto
+  agents.max_per_turn          4
   agents.depth                 1
   agents.model                 ""
-  agents.token_budget          20000
+  agents.token_budget          100000
   agents.max_parallel          0

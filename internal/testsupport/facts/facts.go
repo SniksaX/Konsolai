@@ -19,6 +19,7 @@ var own = []string{
 	"Check, run again on exactly these files, and with the new packages in", "Check, run again on exactly these files:", ", which are not copied:",
 	"Check, not rechecked: ", "  result: ",
 	"Files:", "needs a yes of its own", "not shown (you approved it)", "you approved its diff", "you approved it", "test file", "runs or steers something later",
+	"Build output:", "folders of build output", "folder of build output", "made by",
 	"Installed by ", "which you approved", "packages were there before:", "package was there before:", "replaced", "deleted", "programs", "program", "packages", "package", "files", "file", " in ",
 	"Other parts of the installed packages, not shown (you approved them):", "Each of them:",
 	"Left by another command with network, without the diff:", "Not copied:",
@@ -31,7 +32,7 @@ var own = []string{
 	"Does not see these waiting changes, and cannot overwrite them:",
 	"Does not see these files of earlier downloads, and can replace them:",
 	"Can run with network:", "Command:", "\n  | ",
-	"Keep these changes?", "Stopped:", "Keep the changes so far?", "also changed in your project, so nothing can be copied. Change something, or drop the changes?",
+	"Keep these changes?", "Stopped:", "Keep the changes so far?", "You stopped it. What about the work so far?", "also changed in your project, so nothing can be copied. Change something, or drop the changes?",
 	"No file is left to keep. Change something, or drop the changes?",
 	"This command gets the whole network, including localhost. It can send the project's files out.",
 	"This command runs outside the sandbox:", "It has your full access to files and network.", "No sandbox on this machine:", "This command runs with your full access to files and network.",
@@ -105,6 +106,11 @@ func Question(q interaction.Question) []string {
 		facts = append(facts, fmt.Sprintf("+%d -%d", r.Added, r.Removed))
 		for _, f := range r.Files {
 			facts = append(facts, fmt.Sprintf("+%d -%d", f.Added, f.Removed))
+		}
+		for _, b := range r.Built {
+			if b.Ignored {
+				facts = append(facts, "git ignores it")
+			}
 		}
 		locks := slices.Clone(r.Locks)
 		for _, in := range r.Installs {

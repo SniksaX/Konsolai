@@ -90,3 +90,20 @@ func (h *replServiceHint) WatchCheck(ctx context.Context, command string) bool {
 	}
 	return false
 }
+
+// OnAsked implements interaction.Watched.
+func (h *replServiceHint) OnAsked(fn func(interaction.Asked)) {
+	if w, ok := h.Confirmer.(interaction.Watched); ok {
+		w.OnAsked(fn)
+	}
+}
+
+// ConfirmPlan passes on the question about a plan.
+func (h *replServiceHint) ConfirmPlan(summary, preview string) (interaction.Decision, string, error) {
+	if ask, ok := h.Confirmer.(interface {
+		ConfirmPlan(summary, preview string) (interaction.Decision, string, error)
+	}); ok {
+		return ask.ConfirmPlan(summary, preview)
+	}
+	return h.Confirmer.Confirm(summary, preview)
+}

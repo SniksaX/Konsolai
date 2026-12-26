@@ -10,7 +10,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -257,29 +257,123 @@ test("contrast: every real palette meets the page's WCAG thresholds", () => {
 
 
 // ---------------------------------------------------------------------------
+// The new page: its text colours on its four surfaces, in all six themes.
+// ---------------------------------------------------------------------------
+
+/** Every rule of the page outside @media, app.css first. */
+const PAGE_RULES = ((): readonly { readonly selectors: readonly string[]; readonly body: string }[] => {
+  const src = join(here, "..", "src");
+  const files = [
+    join(src, "styles", "app.css"),
+    join(src, "styles.css"),
+    ...readdirSync(join(src, "styles")).filter((name) => name.endsWith(".css") && name !== "app.css").map((name) => join(src, "styles", name)),
+  ];
+  return files.flatMap((file) => {
+    const css = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, "");
+    return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
+      selectors: (match[1] as string).split(",").map((part) => part.replace(/\s+/g, " ").trim()),
+      body: match[2] as string,
+    }));
+  });
+})();
+
+/** ruleValue is the last value the page gives a selector, or "". */
+function ruleValue(selector: string, property: "color" | "background"): string {
+  let value = "";
+  for (const rule of PAGE_RULES) {
+    if (rule.selectors.includes(selector)) {
+      value = new RegExp(`(?:^|[;\\s])${property}:\\s*([^;]+)`).exec(rule.body)?.[1]?.trim() ?? value;
+    }
+  }
+  return value;
+}
+
+// [text variable, surface variable, minimum, the rule that sets the text, the
+// rule that paints the surface under it]. --well is the same colour as --bg.
+const PAGE_PAIRS: ReadonlyArray<readonly [string, string, number, string, string]> = [
+  ["--text", "--bg", 7, ".sidebar", ".sidebar"],
+  ["--text-soft", "--bg", 4.5, ".work-row__detail", ".work-row__detail"],
+  ["--muted", "--bg", 4.5, ".sb-item__key", ".sidebar"],
+  ["--accent", "--bg", 4.5, ".sb-row__text", ".sidebar"],
+  ["--ok", "--bg", 4.5, ".file-view__tok--string", ".file-view__body > .file-view__code"],
+  ["--bad", "--bg", 4.5, ".sb-action--danger:hover:not(:disabled)", ".sidebar"],
+  ["--warn", "--bg", 4.5, ".sb-row__text--waiting", ".sidebar"],
+  ["--text", "--panel", 7, "body", ".main"],
+  ["--text-soft", "--panel", 4.5, ".tab", ".main"],
+  ["--muted", "--panel", 4.5, ".work-row__target", ".main"],
+  ["--accent", "--panel", 4.5, ".glyph--run", ".main"],
+  ["--ok", "--panel", 4.5, ".glyph--ok", ".main"],
+  ["--bad", "--panel", 4.5, ".work-row__side--error", ".main"],
+  ["--warn", "--panel", 4.5, ".work-row__side--waiting", ".main"],
+  ["--text", "--panel-2", 7, ".home-starter", ".home-starter"],
+  ["--text-soft", "--panel-2", 4.5, ".notice", ".notice"],
+  ["--muted", "--panel-2", 4.5, ".work-row__target", ".work-row--opens:hover"],
+  ["--accent", "--panel-2", 4.5, ".badge--active", ".badge"],
+  ["--ok", "--panel-2", 4.5, ".badge--ok", ".badge"],
+  ["--bad", "--panel-2", 4.5, ".work-row__side--error", ".work-row--opens:hover"],
+  ["--warn", "--panel-2", 4.5, ".work-row__side--waiting", ".work-row--opens:hover"],
+  ["--text", "--panel-3", 7, ".tab--active", ".tab--active"],
+  ["--text-soft", "--panel-3", 4.5, ".card__quiet", ".card"],
+  ["--muted", "--panel-3", 4.5, ".composer__text::placeholder", ".composer"],
+  ["--accent", "--panel-3", 4.5, ".sb-row__text", ".sb-row--active"],
+  ["--ok", "--panel-3", 4.5, ".lines__added", ".card"],
+  ["--bad", "--panel-3", 4.5, ".lines__removed", ".card"],
+  ["--warn", "--panel-3", 4.5, ".plan-list__note", ".card"],
+  ["--accent-contrast", "--accent", 4.5, ".button--primary", ".button--primary"],
+  ["--accent-contrast", "--accent", 4.5, ".composer__send", ".composer__send"],
+];
+
+test("contrast: the text colours of the new page on its four surfaces, six themes, dark and light", () => {
+  assert.deepEqual(THEMES.map((theme) => theme.name), ["amber", "glacier", "nebula", "jade", "rose", "mono"]);
+  const texts = ["--text", "--text-soft", "--muted", "--accent", "--ok", "--bad", "--warn"];
+  for (const surface of ["--bg", "--panel", "--panel-2", "--panel-3"]) {
+    assert.deepEqual(PAGE_PAIRS.filter((pair) => pair[1] === surface).map((pair) => pair[0]), texts, `every text colour on ${surface}`);
+  }
+  // The rules really use the pair, so the list cannot outlive the page.
+  for (const [text, surface, , textRule, surfaceRule] of PAGE_PAIRS) {
+    assert.equal(ruleValue(textRule, "color"), `var(${text})`, `${textRule} does not use ${text}`);
+    const painted = ruleValue(surfaceRule, "background");
+    const wanted = surface === "--bg" ? ["var(--bg)", "var(--well)"] : [`var(${surface})`];
+    assert.ok(wanted.includes(painted), `${surfaceRule} is painted ${painted || "with nothing"}, not ${surface}`);
+  }
+  const failures: string[] = [];
+  for (const theme of THEMES) {
+    for (const light of [false, true]) {
+      const variables = deriveThemeVariables(theme, light);
+      assert.equal(variables["--well"], variables["--bg"], "--well is the colour of --bg");
+      for (const [text, surface, minimum, textRule] of PAGE_PAIRS) {
+        const ratio = contrast(resolveColor(variables[text] as string), resolveColor(variables[surface] as string));
+        if (ratio < minimum) {
+          failures.push(`${theme.name} ${light ? "light" : "dark"}: ${text} on ${surface} (${textRule}) ${ratio.toFixed(2)} < ${minimum}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(failures, []);
+});
+
+// ---------------------------------------------------------------------------
 // WEB-32b: the readable-answer components meet the same WCAG bar in all themes.
 // ---------------------------------------------------------------------------
 
-test("WEB-32b readability: work rows, chips, answer, code header, file view and reason card contrast", () => {
+test("WEB-32b readability: work rows, answer, code header, file view and reason card contrast", () => {
   // [label, foreground variable, background variable, minimum ratio]
   const pairs: ReadonlyArray<readonly [string, string, string, number]> = [
-    ["work read/list verb", "--accent-blue", "--panel", 4.5],
-    ["work run verb", "--text", "--panel", 7],
-    ["work edit verb", "--warn", "--panel", 4.5],
-    ["work create verb", "--ok", "--panel", 4.5],
-    ["work ok chip", "--ok", "--panel", 4.5],
-    ["work failed chip", "--bad", "--panel", 4.5],
-    ["work cancelled chip", "--warn", "--panel", 4.5],
-    ["work narration", "--muted", "--bg-raised", 4.5],
+    // A verb has the text colour whatever the action is.
+    ["work verb", "--text", "--panel", 7],
+    ["work verb under the pointer", "--text", "--panel-2", 7],
+    ["line over the steps", "--muted", "--panel", 4.5],
+    ["line over steps on the user's machine", "--warn", "--panel", 4.5],
+    ["work narration", "--text", "--panel", 7],
     ["answer text", "--text", "--panel", 7],
-    ["answer footer meta", "--muted", "--panel", 4.5],
-    ["code block header", "--text-soft", "--panel-2", 4.5],
-    ["code block text", "--text-soft", "--bg-raised", 4.5],
-    ["file view header", "--text-soft", "--panel-2", 4.5],
-    ["file view line numbers", "--muted", "--bg-raised", 4.5],
+    ["answer buttons", "--muted", "--panel", 4.5],
+    ["code block header", "--muted", "--well", 4.5],
+    ["code block text", "--text", "--well", 7],
+    ["file view path", "--text", "--panel", 7],
+    ["file view line numbers", "--faint", "--panel", 4.5],
     ["reason card text", "--bad", "--panel", 4.5],
   ];
-  assert.ok(THEMES.length >= 5, `expected 5 themes, got ${THEMES.length}`);
+  assert.ok(THEMES.length === 6, `expected 6 themes, got ${THEMES.length}`);
   const failures: string[] = [];
   for (const theme of THEMES) {
     for (const light of [false, true]) {
@@ -300,12 +394,48 @@ test("WEB-32b readability: work rows, chips, answer, code header, file view and 
     }
   }
   assert.deepEqual(failures, []);
-  // The readable-answer stylesheet actually styles these surfaces.
-  const css = readFileSync(join(here, "..", "src", "styles.css"), "utf8");
-  for (const selector of [".work-row__verb", ".work-chip--ok", ".work-chip--failed", ".answer__failure", ".answer-footer", ".work-row--narration"]) {
-    assert.ok(css.includes(selector), `${selector} is missing from styles.css`);
+  // The page's stylesheets actually style these surfaces.
+  for (const [selector, color] of [
+    [".work-row__verb", ""],
+    [".work-row--narration", ""],
+    [".work__header", "var(--muted)"],
+    [".work__title--warn", "var(--warn)"],
+    [".message-action", "var(--muted)"],
+    [".answer__failure strong", "color-mix(in srgb, var(--bad) 86%, var(--text))"],
+    [".code-block__bar", "var(--muted)"],
+    [".file-view__path", "var(--text)"],
+    [".file-view__gutter", "var(--faint)"],
+  ] as const) {
+    assert.ok(PAGE_RULES.some((rule) => rule.selectors.includes(selector)), `${selector} has no rule`);
+    assert.equal(ruleValue(selector, "color"), color, `the text colour of ${selector}`);
   }
-  for (const selector of [".file-view__header", ".file-view__path"]) {
-    assert.ok(css.includes(selector), `${selector} is missing from styles.css`);
+  assert.equal(ruleValue(".code-block", "background"), "var(--well)");
+  assert.equal(ruleValue(".main", "background"), "var(--panel)");
+});
+
+test("state text on its own tint reaches 4.5:1 in every theme", () => {
+  // [the rule that sets the text, the tint under it]
+  const tinted = [
+    [".banner--error", "--bad-soft"],
+    [".answer__failure strong", "--bad-soft"],
+    [".answer__failure--warning strong", "--warn-soft"],
+    [".boot__mark", "--warn-soft"],
+    [".tag--ok", "--ok-soft"],
+  ] as const;
+  const failures: string[] = [];
+  for (const theme of THEMES) {
+    for (const light of [false, true]) {
+      const variables = deriveThemeVariables(theme, light);
+      const resolve = (value: string): RGB => resolveColor(value.replace(/var\((--[\w-]+)\)/g, (_, name: string) => variables[name] ?? "").replaceAll("transparent", variables["--panel"] ?? "")); // on the panel
+      for (const [selector, tint] of tinted) {
+        const color = ruleValue(selector, "color");
+        assert.notEqual(color, "", `${selector} sets no text color`);
+        const ratio = contrast(resolve(color), resolve(`var(${tint})`));
+        if (ratio < 4.5) {
+          failures.push(`${theme.name} ${light ? "light" : "dark"}: ${selector} ${ratio.toFixed(2)}`);
+        }
+      }
+    }
   }
+  assert.deepEqual(failures, []);
 });

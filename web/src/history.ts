@@ -13,7 +13,7 @@ import type {
   SessionSummary,
 } from "./types.ts";
 import { readArray, readBool, readNumber, readRecord, readTrimmed, readText } from "./read.ts";
-import { workspacesToProjects } from "./workspace.ts";
+import { chatsGroup, withChats, workspacesToProjects } from "./workspace.ts";
 
 function normalizeScope(value: unknown): ClearScope | null {
   const scope = readTrimmed(value).toLowerCase();
@@ -287,6 +287,8 @@ export interface OptimisticSession {
   readonly title: string;
   /** The workspace directory the new session starts in. */
   readonly workspace: string;
+  /** A chat has no workspace and stands with the chats. */
+  readonly chat?: boolean;
 }
 
 /** optimisticSessionTitle keeps the row/top-bar title from the first message. */
@@ -295,7 +297,11 @@ export function optimisticSessionTitle(text: string): string {
   if (trimmed.length === 0) {
     return "New session";
   }
-  return Array.from(trimmed).slice(0, 80).join("");
+  // The same cut as on the server: after a whole word, with an ellipsis.
+  const letters = Array.from(trimmed);
+  const cut = letters.slice(0, 80).join("");
+  const word = cut.replace(/\s+\S*$/, "");
+  return letters.length <= 80 || word === cut ? cut : `${word}…`;
 }
 
 /**
@@ -320,6 +326,10 @@ export function mergeOptimisticSession(
     age_ms: 0,
     updated_at: null,
   };
+  if (optimistic.chat === true) {
+    const chats = projects.find((project) => project.chats === true);
+    return [chatsGroup([{ ...summary, kind: "chat" }, ...(chats?.sessions ?? [])]), ...projects.filter((project) => project !== chats)];
+  }
   const workspace = optimistic.workspace;
   if (workspace.length > 0) {
     for (const project of projects) {
@@ -420,7 +430,7 @@ export interface SidebarProjectSources {
  */
 export function sidebarProjectsFor(sources: SidebarProjectSources): readonly ProjectGroup[] {
   const base =
-    sources.workspaceData !== null ? workspacesToProjects(sources.workspaceData) : sources.readyProjects ?? [];
+    sources.workspaceData !== null ? workspacesToProjects(sources.workspaceData) : withChats(sources.readyProjects ?? []);
   return mergeOptimisticSession(base, sources.optimistic);
 }
 
