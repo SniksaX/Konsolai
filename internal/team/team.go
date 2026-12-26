@@ -25,8 +25,9 @@ var (
 	errStopped  = errors.New("the user stopped it")
 	errLeadStop = errors.New("the lead stopped it")
 	errPaused   = errors.New("the work was paused")
-	errMoney    = errors.New("the money limit was reached")
 	errProvider = errors.New("the user did not agree to this provider for this team")
+	// ErrMoney ends a member that used up its money or that of the run.
+	ErrMoney = errors.New("the money limit was reached")
 	// ErrInUse says that another Konsolai has this run open.
 	ErrInUse = errors.New("team: this run is open in another Konsolai")
 )
@@ -143,7 +144,33 @@ func New(ctx context.Context, o Options, card Card) (*Team, error) {
 	if _, err := os.Stat(filepath.Join(o.Dir, "state.json")); err == nil {
 		return nil, errors.New("team: this run exists already")
 	}
-	return open(ctx, o, &State{Project: o.Project, Card: card})
+	return open(ctx, o, &State{Project: o.Project, Card: card, File: card})
+}
+
+// Follow takes over the limits that the user changed in the card since this run began
+// or was last opened. The rest of the card stays as the run has it: the lead can have
+// changed it.
+func (t *Team) Follow(now Card) error {
+	t.mu.Lock()
+	next, file := t.st.Card, t.st.File
+	t.mu.Unlock()
+	next.Workers = slices.Clone(next.Workers)
+	if now.Limits != file.Limits {
+		next.Limits = now.Limits
+	}
+	if now.Lead.Money != file.Lead.Money {
+		next.Lead.Money = now.Lead.Money
+	}
+	for i, w := range next.Workers {
+		is, there := now.member(w.Name)
+		if was, _ := file.member(w.Name); there && is.Money != was.Money {
+			next.Workers[i].Money = is.Money
+		}
+	}
+	if err := next.check(t.o.Reach); err != nil {
+		return err
+	}
+	return t.change(func(s *State) { s.Card, s.File = next, now })
 }
 
 // Reopen goes on with a run after Konsolai was closed in the middle.
@@ -186,7 +213,7 @@ func open(ctx context.Context, o Options, s *State) (*Team, error) {
 	if t.start, err = t.repo.files(ctx, t.repo.head(ctx, startLine)); err != nil {
 		return fail(err)
 	}
-	if err := t.checkTools(s.Card); err != nil {
+	if err := t.checkMembers(s.Card); err != nil {
 		return fail(err)
 	}
 	t.openPackages()
@@ -428,7 +455,7 @@ func (t *Team) mayPay(member, provider string) error {
 	m, _ := t.st.Card.member(member)
 	about := t.last[member]
 	if spent := t.st.Spent[member]; m.Money > 0 && spent+about >= m.Money {
-		return fmt.Errorf("%w: %s used %s of %s, and the next call would pass it", errMoney, member, dollars(spent), dollars(m.Money))
+		return fmt.Errorf("%w: %s used %s of %s, and the next call would pass it", ErrMoney, member, dollars(spent), dollars(m.Money))
 	}
 	sum := about
 	for _, v := range t.st.Spent {
@@ -440,7 +467,7 @@ func (t *Team) mayPay(member, provider string) error {
 		}
 	}
 	if sum >= t.st.Card.Limits.Money {
-		return fmt.Errorf("%w: the %s for this run are used up", errMoney, dollars(t.st.Card.Limits.Money))
+		return fmt.Errorf("%w: the %s for this run are used up", ErrMoney, dollars(t.st.Card.Limits.Money))
 	}
 	t.next[member] = about
 	return nil
@@ -455,12 +482,8 @@ func (t *Team) paid(member string, cost float64) {
 	_ = writeState(t.o.Dir, t.st)
 }
 
-// hook makes a client pay from the team's money. A model with a provider and
-// without a price could not be limited, so it is refused.
-func (t *Team) hook(member string, m Model) error {
-	if _, ok := m.Price.Cost(1, 0, 1); !ok && m.Provider != "" {
-		return fmt.Errorf("team: the price of the model of %s is not known, so the money limit cannot hold", member)
-	}
+// hook makes a client pay from the team's money.
+func (t *Team) hook(member string, m Model) {
 	m.Client.SetPolicy(func() error {
 		if m.Policy != nil {
 			if err := m.Policy(); err != nil {
@@ -476,7 +499,6 @@ func (t *Team) hook(member string, m Model) error {
 			m.OnUsage(u)
 		}
 	})
-	return nil
 }
 
 // mayNotAct says why a member may not use a tool that acts outside. Everybody in a
