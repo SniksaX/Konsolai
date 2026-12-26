@@ -2,6 +2,9 @@ package limits
 
 import (
 	"bytes"
+	"cmp"
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -27,12 +30,16 @@ const (
 	// The bounds of the time between two looks.
 	lookSoon = 10 * time.Millisecond
 	lookLate = 500 * time.Millisecond
+	// waitTurn is the time between two tries to start while another command has
+	// the only place.
+	waitTurn = 100 * time.Millisecond
 )
 
 // Group is what shares one limit. The zero value is not usable, see New.
 type Group struct {
 	reserve   int64
 	noSystemd bool
+	free      func() int64
 
 	setup sync.Once
 	cg    *cgroups // nil without systemd
@@ -49,9 +56,12 @@ type Group struct {
 
 // New returns a group of its own, for tests. See Shared.
 func New(o Options) *Group {
-	g := &Group{max: o.Max, reserve: o.Reserve, noSystemd: o.NoSystemd, jobs: map[*Job]bool{}, wake: make(chan struct{}, 1)}
+	g := &Group{max: o.Max, reserve: o.Reserve, noSystemd: o.NoSystemd, free: o.Free, jobs: map[*Job]bool{}, wake: make(chan struct{}, 1)}
 	if g.reserve == 0 {
 		g.reserve = defaultReserve
+	}
+	if g.free == nil {
+		g.free = func() int64 { return memInfo("MemAvailable") }
 	}
 	return g
 }
@@ -77,6 +87,9 @@ func (g *Group) Describe() string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	text := Size(g.most()) + " for all commands and apps together"
+	if all, _ := g.measure(); g.low(all) {
+		text += fmt.Sprintf(", but the PC is low on memory now: commands run one at a time with %s each, and no app starts", Size(g.small()))
+	}
 	if g.cg == nil {
 		return text + ", the weaker way without systemd: " + g.why
 	}
@@ -116,21 +129,25 @@ type Job struct {
 	tasks bool
 	// known are its processes, by the time they began, without a control group.
 	known map[int]uint64
+	// max is its own limit on a computer that is low on memory, or 0.
+	max   int64
 	stop  *Stop
 	ended bool
 }
 
 // Start starts cmd as cmd.Start does, and counts it from then on. The caller
 // calls End after cmd.Wait. The error is a *NoRoom when too little memory is
-// free.
-func (g *Group) Start(cmd *exec.Cmd, kind Kind) (*Job, error) {
+// free. On a computer that is low on memory it waits until no other command
+// runs, or ctx ends. See Turn for a command with a time limit.
+func (g *Group) Start(ctx context.Context, cmd *exec.Cmd, kind Kind) (*Job, error) {
 	g.prepare()
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if err := g.makeRoom(); err != nil {
+	own, err := g.waitRoom(ctx, kind, nil)
+	if err != nil {
 		return nil, err
 	}
-	j := &Job{g: g, kind: kind}
+	j := &Job{g: g, kind: kind, max: own}
 	if g.cg != nil && g.cg.alive() {
 		folder, err := g.cg.add(j)
 		if err == nil {
@@ -169,22 +186,98 @@ func (g *Group) Start(cmd *exec.Cmd, kind Kind) (*Job, error) {
 	return j, nil
 }
 
-// makeRoom sets the limit from what is free now.
-func (g *Group) makeRoom() error {
-	all, _ := g.measure()
+// Turn waits until a command can start, so that the wait takes nothing from the
+// command's own time. waiting is called when it has to wait. The error is as for
+// Start.
+func (g *Group) Turn(ctx context.Context, waiting func()) error {
+	g.prepare()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	_, err := g.waitRoom(ctx, Host, waiting)
+	return err
+}
+
+// waitRoom is makeRoom that waits while another command has the only place.
+func (g *Group) waitRoom(ctx context.Context, kind Kind, waiting func()) (own int64, err error) {
+	for {
+		own, err = g.makeRoom(kind)
+		var none *NoRoom
+		if !errors.As(err, &none) || !none.Busy {
+			return own, err
+		}
+		if ctx.Err() != nil {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				err = ctx.Err()
+			}
+			return 0, err
+		}
+		g.mu.Unlock()
+		if waiting != nil {
+			waiting()
+			waiting = nil
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(waitTurn):
+		}
+		g.mu.Lock()
+	}
+}
+
+// normal is the usual limit from what is free now. enough says that it leaves
+// room for one more command.
+func (g *Group) normal(all int64) (limit int64, scarce, enough bool) {
 	most := g.most()
-	limit, scarce := most, false
-	if free := all + memInfo("MemAvailable") - g.reserve; free < limit {
+	limit = most
+	if free := all + g.free() - g.reserve; free < limit {
 		limit, scarce = free, true
 	}
-	if room := limit - all; room < min(leastRoom, most/2) {
-		return &NoRoom{Room: room, Own: !scarce, All: all, Limit: most, reserve: g.reserve}
+	return limit, scarce, limit-all >= min(leastRoom, most/2)
+}
+
+// low reports that other programs leave too little for the usual limit.
+func (g *Group) low(all int64) bool {
+	_, scarce, enough := g.normal(all)
+	return scarce && !enough
+}
+
+// small is what a command gets then.
+func (g *Group) small() int64 { return min(smallRoom, g.most()) }
+
+// makeRoom sets the limit from what is free now. On a computer that is low on
+// memory it returns the limit that the command has for itself. An app that runs
+// keeps the limit that it started with.
+func (g *Group) makeRoom(kind Kind) (own int64, err error) {
+	all, _ := g.measure()
+	limit, scarce, enough := g.normal(all)
+	switch {
+	case enough:
+	case !scarce:
+		return 0, &NoRoom{Own: true, All: all, Limit: limit}
+	default:
+		free := g.free()
+		if free < leastFree {
+			return 0, &NoRoom{Free: free}
+		}
+		if kind == App {
+			return 0, &NoRoom{Free: free, App: true}
+		}
+		for j := range g.jobs {
+			if j.kind != App && !j.ended {
+				return 0, &NoRoom{Free: free, Busy: true}
+			}
+		}
+		own = g.small()
+		limit = all + own
+		if len(g.jobs) > 0 {
+			limit = max(limit, g.limit)
+		}
 	}
 	g.limit, g.scarce = limit, scarce
 	if g.cg != nil {
-		g.cg.setLimit(limit)
+		g.cg.setLimit(g.cg.run, limit)
 	}
-	return nil
+	return own, nil
 }
 
 // Inside names the first process in the sandbox, before the command starts.
@@ -212,7 +305,8 @@ func (j *Job) End() *Stop {
 	j.ended = true
 	if j.stop == nil && j.dir != "" && cgroupNumber(j.dir+"/memory.events", "oom_kill") > 0 {
 		// The kernel was faster.
-		j.stop = &Stop{Used: g.limit, All: g.limit, Limit: g.limit, After: time.Since(j.began), Scarce: g.scarce}
+		limit := cmp.Or(j.max, g.limit)
+		j.stop = &Stop{Used: limit, All: limit, Limit: limit, After: time.Since(j.began), Scarce: g.scarce, Small: j.max > 0}
 	}
 	g.forget()
 	return j.stop
@@ -281,8 +375,14 @@ func (g *Group) look() time.Duration {
 	from := time.Now()
 	all, each := g.measure()
 	took := time.Since(from)
-	stopping := false
+	stopping, left := false, g.limit-all
 	for j := range g.jobs {
+		if j.stop == nil && j.max > 0 {
+			used := each(j)
+			if left = min(left, j.max-used); used >= j.max {
+				j.stop = &Stop{Used: used, All: used, Limit: j.max, After: time.Since(j.began), Scarce: true, Small: true}
+			}
+		}
 		if j.stop != nil {
 			// It is on its way out, so it does not count for the others.
 			stopping = true
@@ -309,7 +409,7 @@ func (g *Group) look() time.Duration {
 	if stopping {
 		return lookSoon
 	}
-	pause := time.Duration(float64(g.limit-all) / fastest * float64(time.Second))
+	pause := time.Duration(float64(left) / fastest * float64(time.Second))
 	return max(min(max(pause, lookSoon), lookLate), 3*took)
 }
 
