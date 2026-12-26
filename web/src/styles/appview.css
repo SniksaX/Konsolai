@@ -59,28 +59,68 @@
   border-radius: 8px;
 }
 
+/* It cannot be missed that the next click is for Konsolai. */
+.app-view__stage--picking .app-view__frame {
+  outline: 3px solid var(--accent);
+}
+
+.app-view__mode,
+.app-view__built {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.app-view__mode {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 8px 8px 8px 16px;
+  color: var(--bg);
+  background: var(--accent);
+  border-radius: 8px;
+  font-weight: 600;
+  transform: translateX(-50%);
+}
+
+.app-view__built {
+  padding: 6px 6px 6px 12px;
+  background: var(--panel-2);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+}
+
+.app-view__built span {
+  flex: 1;
+  min-width: 180px;
+}
+
 /* The app would take the pointer from a handle that is dragged over it. */
 body:has(.resize-handle:active) .app-view__frame {
   pointer-events: none;
 }
 
-.app-view__sheet {
-  position: absolute;
-  inset: 0;
-}
-
-/* A finger does not come near before it touches. */
-@media (hover: none) {
-  .app-view__sheet {
-    display: none;
-  }
-}
-
-.app-view__glass {
+.app-view__glass,
+.app-view__shown {
   position: absolute;
   inset: 2px;
   overflow: hidden;
+}
+
+.app-view__glass {
   cursor: crosshair;
+  touch-action: none;
+}
+
+/* The app has its clicks while the box shows what was picked. */
+.app-view__shown {
+  pointer-events: none;
 }
 
 .app-view__box {
@@ -88,6 +128,23 @@ body:has(.resize-handle:active) .app-view__frame {
   background: var(--accent-dim);
   outline: 2px solid var(--accent);
   opacity: 0.5;
+  pointer-events: none;
+}
+
+.app-view__name {
+  position: absolute;
+  display: flex;
+  gap: 8px;
+  max-width: 100%;
+  margin: 0;
+  padding: 2px 8px;
+  overflow: hidden;
+  color: var(--bg);
+  background: var(--accent);
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
   pointer-events: none;
 }
 
@@ -125,21 +182,65 @@ body:has(.resize-handle:active) .app-view__frame {
 
 .pick-card__line {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
   min-width: 0;
+}
+
+.pick-card__name {
+  color: var(--heading);
+  overflow-wrap: anywhere;
+}
+
+.pick-card__levels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 4px;
+  color: var(--muted);
+}
+
+.pick-card__levels button {
+  max-width: 200px;
+  padding: 2px 6px;
+  overflow: hidden;
+  color: var(--text-soft);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pick-card__levels button:hover {
+  color: var(--text);
+  background: var(--well);
+}
+
+.pick-card__levels button[aria-pressed="true"] {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.pick-card__details summary {
+  width: max-content;
+  max-width: 100%;
+  color: var(--muted);
+  cursor: pointer;
 }
 
 .pick-card__element,
 .pick-card__place,
+.pick-card__open,
 .pick-card__code {
   font-family: var(--mono);
 }
 
-.pick-card__text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.pick-card__element {
+  color: var(--muted);
 }
 
 .pick-card__place {
@@ -151,7 +252,8 @@ body:has(.resize-handle:active) .app-view__frame {
   color: var(--link);
   background: transparent;
   border: 0;
-  font: inherit;
+  font-size: inherit;
+  line-height: inherit;
   text-align: left;
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -159,6 +261,7 @@ body:has(.resize-handle:active) .app-view__frame {
 }
 
 .pick-card__code {
+  display: block;
   max-height: 60px;
   padding: 4px 8px;
   overflow: auto;
