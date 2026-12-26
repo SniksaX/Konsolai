@@ -315,7 +315,7 @@ func buildTrajectoryAt(msgs []store.Message, acts []store.ActionRow, calls []sto
 				appendEvent(ev)
 				continue
 			}
-			ev := trajectoryDetailEvent{ID: "m" + strconv.Itoa(m.Seq), Summary: m.Content, Detail: withPictures(m)}
+			ev := trajectoryDetailEvent{ID: "m" + strconv.Itoa(m.Seq), Summary: said(m.Content), Detail: withPictures(m)}
 			ev.Turn, ev.Step = turn, step
 			// A message's own time is its stored row time; a model call below
 			// replaces it with the provider call's start.
