@@ -127,7 +127,7 @@ func TestUndoCommand(t *testing.T) {
 					t.Errorf("exit code %d", code)
 				}
 			})
-			for _, want := range []string{"node_modules: changed since: 2 files now, 1 recorded", "never: already as it was before", "undo covers files changed by tools and files kept from sandboxed commands"} {
+			for _, want := range []string{"node_modules: changed since: 2 files now, 1 recorded", "never: already as it was before", "undo covers the project files that tools and commands changed"} {
 				if !strings.Contains(out, want) {
 					t.Errorf("%q is missing in\n%s", want, out)
 				}
