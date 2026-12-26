@@ -11,7 +11,7 @@ import type { LiveAgent } from "./agents.ts";
 import { displayCommandText, isWorkRowTool } from "./answerView.ts";
 import type { Picture } from "./pictures.ts";
 import { readAppStart, readStartApp } from "./apps.ts";
-import { readAccess, readPlace, readReview } from "./review.ts";
+import { readAccess, readMatters, readPlace, readReview } from "./review.ts";
 import { SHOW_PLAN_TOOL, answeredPlan, planResult, readShowPlan, withShownPlan } from "./shownPlan.ts";
 import type { PlanAnswer, ShownPlan } from "./shownPlan.ts";
 import type {
@@ -477,6 +477,7 @@ export function readQuestion(value: unknown): Question | null {
   const fallback = str(value["default"]).trim();
   // The facts of the questions that a card draws. Without them it shows the text.
   const review = kind === "keep_files" ? readReview(value["review"]) : null;
+  const matters = kind === "keep_files" ? readMatters(value["matters"]) : [];
   const access = kind === "host_command" ? readAccess(value["access"]) : null;
   const plan = kind === "show_plan" ? readShowPlan(value["plan"]) : null;
   const app = kind === "start_app" ? readStartApp(value["app"]) : null;
@@ -484,6 +485,7 @@ export function readQuestion(value: unknown): Question | null {
     ...withOptions,
     ...(fallback.length > 0 ? { default: fallback } : {}),
     ...(review !== null ? { review } : {}),
+    ...(matters.length > 0 ? { matters } : {}),
     ...(access !== null ? { access } : {}),
     ...(plan !== null ? { plan } : {}),
     ...(app !== null ? { app } : {}),
