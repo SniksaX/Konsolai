@@ -16,10 +16,13 @@ func ModelErrorLine(endpoint string, err error, trace bool) string {
 	if err == nil {
 		return "konsolai: unknown error"
 	}
+	host := EndpointHost(endpoint)
+	if use := useModelFrom(err); use != nil {
+		return use.line(host)
+	}
 	if trace {
 		return "konsolai: " + err.Error()
 	}
-	host := EndpointHost(endpoint)
 	if probe, ok := llm.AsProbe(err); ok {
 		return probeErrorLine(host, probe)
 	}
