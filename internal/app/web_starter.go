@@ -160,6 +160,7 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 			ReuseUserMessage: req.ReuseUserMessage,
 			BringBack:        req.BringBack,
 			StartApp:         req.StartApp,
+			StartAgain:       req.StartAgain,
 			Pictures:         req.Pictures,
 		}
 		if req.AfterStop != nil {
