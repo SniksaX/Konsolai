@@ -50,6 +50,19 @@ type ReasoningDelta struct {
 	Agent string `json:"agent,omitempty"`
 }
 
+// ModelRetry says that a model call failed on its way and is made again. What the
+// page and the terminal showed of that call counts for nothing (v1.0).
+type ModelRetry struct {
+	// Reason says in plain words what happened.
+	Reason string `json:"reason"`
+	// Attempt is the number of this extra try, from 1, and Of how many there are.
+	Attempt int   `json:"attempt"`
+	Of      int   `json:"of"`
+	WaitMS  int64 `json:"wait_ms"`
+	// Agent is the scout id when a child agent makes the call.
+	Agent string `json:"agent,omitempty"`
+}
+
 // Plan step statuses a PlanProgress carries (v0.8.3).
 const (
 	StepInProgress = "in_progress"
@@ -78,6 +91,7 @@ type PlanProgress struct {
 func (ModelStatus) eventType() string    { return "model_status" }
 func (ToolOutput) eventType() string     { return "tool_output" }
 func (ReasoningDelta) eventType() string { return "reasoning_delta" }
+func (ModelRetry) eventType() string     { return "model_retry" }
 func (PlanProgress) eventType() string   { return "plan_progress" }
 
 // LiveEventSink is the optional capability of a frontend that renders the live
