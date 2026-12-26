@@ -479,7 +479,7 @@ test("readTurnEnd reads failed turns readably", () => {
     durationMs: null,
     promptTokens: null,
     completionTokens: null,
-    start: null,
+    start: null, useModel: null,
   });
 
   // The shipped server reports exit 6 as status "refused" with no reason.
@@ -491,7 +491,7 @@ test("readTurnEnd reads failed turns readably", () => {
     durationMs: null,
     promptTokens: null,
     completionTokens: null,
-    start: null,
+    start: null, useModel: null,
   });
 });
 
