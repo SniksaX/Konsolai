@@ -84,6 +84,12 @@ func (r Retry) Why() string {
 		return "the connection to the provider dropped"
 	case errors.Is(r.Err, ErrIdleTimeout):
 		return "the model server stopped responding"
+	case errors.Is(r.Err, ErrReasoningTruncated):
+		var cut *cutError
+		if errors.As(r.Err, &cut) && cut.empty {
+			return "the model thought but wrote no answer"
+		}
+		return "the model's reasoning left no room for its answer"
 	case errors.As(r.Err, &he):
 		return "the model server is not available right now"
 	}
