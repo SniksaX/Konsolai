@@ -6,9 +6,9 @@ package web_test
 // covered after the WEB-18 server tracks merge; this file covers the shipped
 // surface:
 //
-//	item 1  every route behind cookie+Origin (CSRF)      TestSecurityEveryRouteRequiresCookieAndOrigin
-//	item 2  token exchange is the only cookie-less route  TestSecurityTokenExchangeIsTheOnlyCookieLessRoute
-//	item 3  cookie HttpOnly SameSite=Strict Path=/       TestSecurityCookieAttributes
+//	item 1  every route behind key+Origin (CSRF)         TestSecurityEveryRouteRequiresKeyAndOrigin
+//	item 2  only the page and the swap need no key        TestSecurityOnlyThePageNeedsNoKey
+//	item 3  a link gives one random key and no key     TestSecurityLinkGivesOneKey
 //	item 4  Host check resists DNS rebinding             TestSecurityHostCheckResistsDNSRebinding
 //	item 5  CSP + security headers on every response     TestSecurityHeadersOnEveryResponse
 //	item 6  API errors leak no secrets/SQL/paths         TestSecurityAPIErrorsDoNotLeakSecrets
@@ -20,13 +20,12 @@ package web_test
 //   - its Host is 127.0.0.1 or localhost (and, when the server has a fixed Port,
 //     the Host port is exactly that port); and
 //   - its Origin header, when present, is http://<one of those hosts>; and
-//   - it is the token exchange (GET /?token=<issued token>) or it carries a
-//     cookie value this server issued at an exchange.
-// A foreign Host or Origin is refused with 403 before any handler runs; a
-// missing/unissued cookie is refused with 401. The cookie is HttpOnly and
-// SameSite=Strict, so a cross-site browser request either omits it (401) or
-// carries a foreign Origin (403); the Origin check is the CSRF backstop for
-// non-cookie clients. Safe GET/HEAD requests use the same rule.
+//   - it asks for the page itself (/, /assets/, the icon), or swaps the token of
+//     a link (POST /api/key), or carries a key this server gave in keyHeader.
+// A foreign Host or Origin is refused with 403 before any handler runs; a missing
+// or unknown key is refused with 401. No cookie counts, whatever its value: a
+// browser would send it to every program on this host name. The Origin check
+// stays as a second guard. Safe GET/HEAD requests use the same rule.
 
 import (
 	"context"
@@ -65,8 +64,8 @@ const (
 	securityServerHost = "127.0.0.1:8080"
 	// securityToken is the token the recorder fixture accepts.
 	securityToken = "security-exchange-token"
-	// securityCookieName is the cookie the exchange issues.
-	securityCookieName = "konsolai_web"
+	// oldCookieName is the cookie of v0.9.0 and before.
+	oldCookieName = "konsolai_web"
 )
 
 // securityDeadline bounds every raw request (and SSE open) in this file.
@@ -101,7 +100,7 @@ type securityFixture struct {
 	t       *testing.T
 	srv     *web.Server
 	handler http.Handler
-	cookie  string
+	key     string
 }
 
 // securityStartTurn is the instant turn starter the recorder fixture uses; it
@@ -113,7 +112,7 @@ func securityStartTurn() web.StartTurn {
 	}
 }
 
-// newSecurityFixture builds one recorder-level server with an issued cookie.
+// newSecurityFixture builds one recorder-level server with a key.
 func newSecurityFixture(t *testing.T) *securityFixture {
 	t.Helper()
 	srv, err := web.New(web.Options{
@@ -127,26 +126,28 @@ func newSecurityFixture(t *testing.T) *securityFixture {
 		t.Fatalf("web.New: %v", err)
 	}
 	fixture := &securityFixture{t: t, srv: srv, handler: srv.Handler()}
-	fixture.cookie = fixture.exchange()
+	fixture.key = fixture.exchange()
 	return fixture
 }
 
-// exchange performs the real token exchange through the handler and returns the
-// issued cookie value.
+// exchange uses the next link through the handler and returns the key.
 func (f *securityFixture) exchange() string {
 	f.t.Helper()
-	resp := f.do(http.MethodGet, "/?token="+securityToken, nil, nil)
+	resp := f.swap(f.srv.Token(), nil)
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusFound {
-		f.t.Fatalf("token exchange: status %d, want 302", resp.StatusCode)
+	var body struct {
+		Key string `json:"key"`
 	}
-	for _, cookie := range resp.Cookies() {
-		if cookie.Name == securityCookieName {
-			return cookie.Value
-		}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || resp.StatusCode != http.StatusOK || body.Key == "" {
+		f.t.Fatalf("sign in: status %d, %v", resp.StatusCode, err)
 	}
-	f.t.Fatalf("token exchange issued no %s cookie", securityCookieName)
-	return ""
+	return body.Key
+}
+
+// swap sends the token of a link.
+func (f *securityFixture) swap(token string, mutate func(*http.Request)) *http.Response {
+	f.t.Helper()
+	return f.do(http.MethodPost, "/api/key", strings.NewReader(`{"token":"`+token+`"}`), mutate)
 }
 
 // do sends one recorder-level request through the full handler chain.
@@ -180,34 +181,19 @@ func (f *securityFixture) doOrigin(method, target string, body io.Reader, mutate
 	return rec.Result()
 }
 
-// withCookie adds the fixture's issued cookie to a request.
-func (f *securityFixture) withCookie(req *http.Request) {
-	req.AddCookie(&http.Cookie{Name: securityCookieName, Value: f.cookie})
+// withKey adds the fixture's key to a request.
+func (f *securityFixture) withKey(req *http.Request) {
+	req.Header.Set(keyHeader, f.key)
 }
 
-// securityValue is one typed request fragment, so a test can express "cookie,
+// securityValue is one typed request fragment, so a test can express "key,
 // foreign origin, foreign host" without repeating header code.
 type securityMutator func(*http.Request)
 
-func securityCookieValue(value string) securityMutator {
+func securityKeyValue(value string) securityMutator {
 	return func(req *http.Request) {
-		req.AddCookie(&http.Cookie{Name: securityCookieName, Value: value})
+		req.Header.Set(keyHeader, value)
 	}
-}
-
-func securityCookieFromJar(t *testing.T, browser *http.Client, base string) string {
-	t.Helper()
-	u, err := url.Parse(base)
-	if err != nil {
-		t.Fatalf("parse base: %v", err)
-	}
-	for _, cookie := range browser.Jar.Cookies(u) {
-		if cookie.Name == securityCookieName {
-			return cookie.Value
-		}
-	}
-	t.Fatalf("browser jar has no %s cookie for %s", securityCookieName, base)
-	return ""
 }
 
 // securityOrigin is the loopback Origin the page really sends for an unsafe
@@ -228,12 +214,12 @@ type rawSecurityRequest struct {
 	body        io.Reader
 	host        string
 	origin      string
-	cookie      string
+	key         string
 	lastEventID string
 	contentType string
 }
 
-// rawSecurityDo sends one bounded request without any cookie jar. Redirects are
+// rawSecurityDo sends one bounded request exactly as given. Redirects are
 // returned, not followed, so a 302 exchange is observable.
 func rawSecurityDo(t *testing.T, base string, spec rawSecurityRequest) *http.Response {
 	t.Helper()
@@ -251,8 +237,8 @@ func rawSecurityDo(t *testing.T, base string, spec rawSecurityRequest) *http.Res
 		// loopback Origin; the CSRF rule requires it.
 		req.Header.Set("Origin", "http://"+securityServerHost)
 	}
-	if spec.cookie != "" {
-		req.AddCookie(&http.Cookie{Name: securityCookieName, Value: spec.cookie})
+	if spec.key != "" {
+		req.Header.Set(keyHeader, spec.key)
 	}
 	if spec.lastEventID != "" {
 		req.Header.Set("Last-Event-ID", spec.lastEventID)
@@ -336,9 +322,6 @@ type securityRoute struct {
 // middleware, so this matrix stays valid before and after those merges.
 func securityRoutes() []securityRoute {
 	return []securityRoute{
-		{http.MethodGet, "/"},
-		{http.MethodGet, "/assets/app.js"},
-		{http.MethodGet, "/favicon.ico"},
 		{http.MethodGet, "/api/bootstrap"},
 		{http.MethodGet, "/api/status"},
 		{http.MethodGet, "/api/sessions"},
@@ -351,7 +334,7 @@ func securityRoutes() []securityRoute {
 		{http.MethodPost, "/api/turns/abc/answer"},
 		{http.MethodPost, "/api/turns/abc/cancel"},
 		{http.MethodPost, "/api/turns/active/cancel"},
-		// WEB-18 H track routes: never available cookie-less or cross-origin.
+		// WEB-18 H track routes: never available without a key or cross-origin.
 		{http.MethodGet, "/api/commands"},
 		{http.MethodPost, "/api/commands/run"},
 		{http.MethodPatch, "/api/sessions/missing"},
@@ -365,11 +348,11 @@ func securityRoutes() []securityRoute {
 	}
 }
 
-// TestSecurityEveryRouteRequiresCookieAndOrigin is Q2 item 1: every route,
-// including future WEB-18 routes, is behind the same cookie+Origin gate. A route
+// TestSecurityEveryRouteRequiresKeyAndOrigin is Q2 item 1: every route,
+// including future WEB-18 routes, is behind the same key+Origin gate. A route
 // registered outside the security middleware (or a handler that answers before
 // auth) fails this test.
-func TestSecurityEveryRouteRequiresCookieAndOrigin(t *testing.T) {
+func TestSecurityEveryRouteRequiresKeyAndOrigin(t *testing.T) {
 	fixture := newSecurityFixture(t)
 	allowedOrigin := "http://" + securityServerHost
 	for _, route := range securityRoutes() {
@@ -378,27 +361,27 @@ func TestSecurityEveryRouteRequiresCookieAndOrigin(t *testing.T) {
 			return strings.NewReader(`{"text":"hi"}`)
 		}
 
-		// 1. No cookie: 401 before any handler.
+		// 1. No key: 401 before any handler.
 		resp := fixture.do(route.method, route.target, body(), nil)
-		assertSecurityHeaders(t, resp, label+" no cookie")
+		assertSecurityHeaders(t, resp, label+" no key")
 		if resp.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("%s without cookie: status %d, want 401", label, resp.StatusCode)
+			t.Fatalf("%s without key: status %d, want 401", label, resp.StatusCode)
 		}
-		if got := decodeSecurityError(t, resp, label+" no cookie"); got.Error.Code != "unauthorized" {
-			t.Fatalf("%s without cookie: error code %q, want unauthorized", label, got.Error.Code)
+		if got := decodeSecurityError(t, resp, label+" no key"); got.Error.Code != "unauthorized" {
+			t.Fatalf("%s without key: error code %q, want unauthorized", label, got.Error.Code)
 		}
 		resp.Body.Close()
 
-		// 2. No cookie but a syntactically allowed Origin: still 401.
+		// 2. No key but a syntactically allowed Origin: still 401.
 		resp = fixture.do(route.method, route.target, body(), func(req *http.Request) {
 			req.Header.Set("Origin", allowedOrigin)
 		})
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("%s without cookie, allowed origin: status %d, want 401", label, resp.StatusCode)
+			t.Fatalf("%s without key, allowed origin: status %d, want 401", label, resp.StatusCode)
 		}
 
-		// 3. Foreign Host: 403 even before the cookie check.
+		// 3. Foreign Host: 403 even before the key check.
 		resp = fixture.do(route.method, route.target, body(), func(req *http.Request) {
 			req.Host = "evil.example:8080"
 		})
@@ -410,47 +393,47 @@ func TestSecurityEveryRouteRequiresCookieAndOrigin(t *testing.T) {
 		}
 		resp.Body.Close()
 
-		// 4. Issued cookie + foreign Origin: 403 (the CSRF backstop).
+		// 4. Issued key + foreign Origin: 403 (the CSRF backstop).
 		resp = fixture.do(route.method, route.target, body(), func(req *http.Request) {
-			fixture.withCookie(req)
+			fixture.withKey(req)
 			req.Header.Set("Origin", "http://evil.example")
 		})
 		if resp.StatusCode != http.StatusForbidden {
-			t.Fatalf("%s cookie+foreign origin: status %d, want 403", label, resp.StatusCode)
+			t.Fatalf("%s key+foreign origin: status %d, want 403", label, resp.StatusCode)
 		}
 		if got := decodeSecurityError(t, resp, label+" foreign origin"); got.Error.Code != "forbidden" {
-			t.Fatalf("%s cookie+foreign origin: error code %q, want forbidden", label, got.Error.Code)
+			t.Fatalf("%s key+foreign origin: error code %q, want forbidden", label, got.Error.Code)
 		}
 		resp.Body.Close()
 
-		// 5. Issued cookie with an https loopback Origin is refused too: the
+		// 5. Issued key with an https loopback Origin is refused too: the
 		// server is plain http, so scheme confusion must not pass the origin check.
 		resp = fixture.do(route.method, route.target, body(), func(req *http.Request) {
-			fixture.withCookie(req)
+			fixture.withKey(req)
 			req.Header.Set("Origin", "https://"+securityServerHost)
 		})
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusForbidden {
-			t.Fatalf("%s cookie+https origin: status %d, want 403", label, resp.StatusCode)
+			t.Fatalf("%s key+https origin: status %d, want 403", label, resp.StatusCode)
 		}
 
-		// 6. Issued cookie and the loopback Origin: the middleware lets the
+		// 6. Issued key and the loopback Origin: the middleware lets the
 		// request reach the handler (a route that is not registered yet answers
 		// 404, a wrong method 405; never 401/403).
 		resp = fixture.do(route.method, route.target, body(), func(req *http.Request) {
-			fixture.withCookie(req)
+			fixture.withKey(req)
 		})
-		assertSecurityHeaders(t, resp, label+" cookie")
+		assertSecurityHeaders(t, resp, label+" key")
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			t.Fatalf("%s with cookie: status %d, want handler answer", label, resp.StatusCode)
+			t.Fatalf("%s with key: status %d, want handler answer", label, resp.StatusCode)
 		}
 
-		// 7. Strict CSRF rule: a state-changing request with a valid cookie but
+		// 7. Strict CSRF rule: a state-changing request with a valid key but
 		// NO Origin header is refused by the middleware; GET/HEAD need no Origin
 		// and still reach the handler.
 		resp = fixture.doWithoutOrigin(route.method, route.target, body(), func(req *http.Request) {
-			fixture.withCookie(req)
+			fixture.withKey(req)
 		})
 		assertSecurityHeaders(t, resp, label+" no origin")
 		switch route.method {
@@ -460,7 +443,7 @@ func TestSecurityEveryRouteRequiresCookieAndOrigin(t *testing.T) {
 			}
 		default:
 			if resp.StatusCode != http.StatusForbidden {
-				t.Fatalf("%s %s with cookie and no Origin: status %d, want 403", label, route.method, resp.StatusCode)
+				t.Fatalf("%s %s with key and no Origin: status %d, want 403", label, route.method, resp.StatusCode)
 			}
 			got := decodeSecurityError(t, resp, label+" no origin")
 			if got.Error.Code != "forbidden" || got.Error.Message != "origin header is required" {
@@ -483,19 +466,19 @@ func TestSecurityEveryMethodFamilyStaysBehindTheMiddleware(t *testing.T) {
 			label := method + " " + target
 			resp := fixture.do(method, target, strings.NewReader("{}"), nil)
 			if resp.StatusCode != http.StatusUnauthorized {
-				t.Fatalf("%s without cookie: status %d, want 401", label, resp.StatusCode)
+				t.Fatalf("%s without key: status %d, want 401", label, resp.StatusCode)
 			}
 			resp.Body.Close()
 			resp = fixture.do(method, target, strings.NewReader("{}"), func(req *http.Request) {
-				fixture.withCookie(req)
+				fixture.withKey(req)
 				req.Header.Set("Origin", "http://evil.example")
 			})
 			if resp.StatusCode != http.StatusForbidden {
-				t.Fatalf("%s cookie+foreign origin: status %d, want 403", label, resp.StatusCode)
+				t.Fatalf("%s key+foreign origin: status %d, want 403", label, resp.StatusCode)
 			}
 			resp.Body.Close()
 			resp = fixture.do(method, target, strings.NewReader("{}"), func(req *http.Request) {
-				fixture.withCookie(req)
+				fixture.withKey(req)
 			})
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
@@ -505,179 +488,101 @@ func TestSecurityEveryMethodFamilyStaysBehindTheMiddleware(t *testing.T) {
 	}
 }
 
-// TestSecurityTokenExchangeIsTheOnlyCookieLessRoute is Q2 item 2: the exchange
-// GET is the only request accepted without a cookie, and only with the exact
-// token; the token itself is never a cookie value.
-func TestSecurityTokenExchangeIsTheOnlyCookieLessRoute(t *testing.T) {
+// TestSecurityOnlyThePageNeedsNoKey is Q2 item 2: without a key a browser gets the
+// page, which holds no data, and can swap the token of a link. Nothing else counts
+// as a key: no cookie, no token in an address, no key of another server.
+func TestSecurityOnlyThePageNeedsNoKey(t *testing.T) {
 	fixture := newSecurityFixture(t)
-
-	// Every documented route is refused without a cookie.
-	for _, route := range securityRoutes() {
-		resp := fixture.do(route.method, route.target, strings.NewReader("{}"), nil)
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("%s %s without cookie: status %d, want 401", route.method, route.target, resp.StatusCode)
-		}
-	}
-
-	// A token query on any other path is not an exchange.
-	for _, target := range []string{
-		"/api/bootstrap?token=" + securityToken,
-		"/favicon.ico?token=" + securityToken,
-		"/assets/app.js?token=" + securityToken,
-		"/?x=1&token=" + securityToken,
-	} {
+	for _, target := range []string{"/", "/assets/app.js", "/favicon.ico", "/favicon.svg"} {
 		resp := fixture.do(http.MethodGet, target, nil, nil)
-		want := http.StatusUnauthorized
-		if target == "/?x=1&token="+securityToken {
-			want = http.StatusFound
+		assertSecurityHeaders(t, resp, target)
+		raw, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusOK || strings.Contains(string(raw), fixture.key) || strings.Contains(string(raw), fixture.srv.Token()) {
+			t.Fatalf("%s without a key: status %d", target, resp.StatusCode)
 		}
-		resp.Body.Close()
-		if resp.StatusCode != want {
-			t.Fatalf("%s: status %d, want %d", target, resp.StatusCode, want)
-		}
-	}
-
-	// The exchange is GET only: a body/other method with a valid token is not an
-	// exchange and leaves the request unauthenticated.
-	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodHead} {
-		resp := fixture.do(method, "/?token="+securityToken, strings.NewReader("{}"), nil)
-		resp.Body.Close()
+		// Only reading is open.
+		resp = fixture.do(http.MethodPost, target, strings.NewReader("{}"), nil)
 		if resp.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("%s /?token=: status %d, want 401", method, resp.StatusCode)
-		}
-		if cookie := resp.Cookies(); len(cookie) > 0 {
-			t.Fatalf("%s /?token= issued a cookie: %+v", method, cookie)
+			t.Fatalf("POST %s without a key: status %d, want 401", target, resp.StatusCode)
 		}
 	}
-
-	// The exchange is behind the Origin check too: a foreign origin gets 403 and
-	// no cookie, even with the valid token.
-	for _, origin := range []string{"http://evil.example", "https://127.0.0.1:8080", "null"} {
-		resp := fixture.do(http.MethodGet, "/?token="+securityToken, nil, func(req *http.Request) {
-			req.Header.Set("Origin", origin)
-		})
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusForbidden || len(resp.Cookies()) != 0 {
-			t.Fatalf("exchange origin %q: status %d cookies %+v, want 403 with no cookie", origin, resp.StatusCode, resp.Cookies())
-		}
-	}
-
-	// A wrong token is 401 with no cookie and no redirect.
-	resp := fixture.do(http.MethodGet, "/?token=wrong", nil, nil)
-	assertSecurityHeaders(t, resp, "wrong token")
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("wrong token: status %d, want 401", resp.StatusCode)
-	}
-	if got := decodeSecurityError(t, resp, "wrong token"); got.Error.Code != "unauthorized" {
-		t.Fatalf("wrong token: code %q", got.Error.Code)
-	}
-	if cookies := resp.Cookies(); len(cookies) > 0 {
-		t.Fatalf("wrong token issued a cookie: %+v", cookies)
-	}
-	resp.Body.Close()
-
-	// An empty token query is not an exchange (the page's first request needs a
-	// real token).
-	resp = fixture.do(http.MethodGet, "/?token=", nil, nil)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("empty token: status %d, want 401", resp.StatusCode)
-	}
-
-	// The token is not a cookie: presenting the (valid) token as the cookie value
-	// must not authenticate.
-	for _, forged := range []string{
-		securityToken,
-		strings.Repeat("a", 64),
-		strings.Repeat("0", 32),
-	} {
-		resp = fixture.do(http.MethodGet, "/api/bootstrap", nil, securityCookieValue(forged))
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("forged cookie %q: status %d, want 401", forged, resp.StatusCode)
-		}
-	}
-
-	// A cookie the server issued is the only accepted value: a second server
-	// (another process run) must refuse this server's cookie.
+	routes := append(securityRoutes(), securityRoute{http.MethodGet, "/api/key"}, securityRoute{http.MethodGet, "/not-a-route"}, securityRoute{http.MethodGet, "/api/sessions/missing/pictures/ab"},
+		securityRoute{http.MethodGet, "/api/sessions/missing/file?path=a"}, securityRoute{http.MethodGet, "/api/files/read?path=a"}, securityRoute{http.MethodGet, "/api/apps"})
 	other := newSecurityFixture(t)
-	resp = other.do(http.MethodGet, "/api/bootstrap", nil, securityCookieValue(fixture.cookie))
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("cookie replayed to another server instance: status %d, want 401", resp.StatusCode)
+	for _, route := range routes {
+		for name, mutate := range map[string]securityMutator{
+			"nothing":              nil,
+			"a cookie":             func(r *http.Request) { r.AddCookie(&http.Cookie{Name: oldCookieName, Value: fixture.key}) },
+			"a cookie of the name": func(r *http.Request) { r.AddCookie(&http.Cookie{Name: keyHeader, Value: fixture.key}) },
+			"the token":            securityKeyValue(fixture.srv.Token()),
+			"a made-up key":        securityKeyValue(strings.Repeat("a", 64)),
+			"key of another":       securityKeyValue(other.key),
+			"the key as password":  func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+fixture.key) },
+		} {
+			resp := fixture.do(route.method, route.target, strings.NewReader("{}"), mutate)
+			if resp.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("%s %s with %s: status %d, want 401", route.method, route.target, name, resp.StatusCode)
+			}
+		}
+	}
+	// Neither the key nor the token of a link counts in an address.
+	for _, value := range []string{fixture.srv.Token(), fixture.key} {
+		for _, target := range []string{"/api/bootstrap?token=", "/api/bootstrap?key=", "/api/bootstrap?" + keyHeader + "="} {
+			if resp := fixture.do(http.MethodGet, target+value, nil, nil); resp.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("%s...: status %d, want 401", target, resp.StatusCode)
+			}
+		}
+	}
+	// A page opened with a token in its query is only the page: nobody is signed in.
+	resp := fixture.do(http.MethodGet, "/?token="+fixture.srv.Token(), nil, nil)
+	if resp.StatusCode != http.StatusOK || len(resp.Cookies()) != 0 {
+		t.Fatalf("the page with a token: status %d, cookies %v", resp.StatusCode, resp.Cookies())
 	}
 }
 
-// TestSecurityCookieAttributes is Q2 item 3: the issued cookie is HttpOnly,
-// SameSite=Strict, Path=/ and carries a random value (never the token).
-func TestSecurityCookieAttributes(t *testing.T) {
-	fixture := newSecurityFixture(t)
-	resp := fixture.do(http.MethodGet, "/?token="+securityToken, nil, nil)
-	defer resp.Body.Close()
-	assertSecurityHeaders(t, resp, "token exchange")
-	if resp.StatusCode != http.StatusFound {
-		t.Fatalf("exchange: status %d, want 302", resp.StatusCode)
+// TestSecurityLinkGivesOneKey is Q2 item 3: a link works once, for a random key in
+// the body of the answer, and never sets a cookie.
+func TestSecurityLinkGivesOneKey(t *testing.T) {
+	var next []string
+	srv, err := web.New(web.Options{Token: securityToken, LinkUsed: func(token string) { next = append(next, token) }})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := resp.Header.Get("Location"); got != "/" {
-		t.Fatalf("exchange Location %q, want /", got)
-	}
-	cookies := resp.Cookies()
-	if len(cookies) != 1 {
-		t.Fatalf("exchange issued %d cookies, want exactly 1: %+v", len(cookies), cookies)
-	}
-	cookie := cookies[0]
-	if cookie.Name != securityCookieName {
-		t.Fatalf("cookie name %q, want %q", cookie.Name, securityCookieName)
-	}
-	if !cookie.HttpOnly {
-		t.Fatal("cookie is not HttpOnly")
-	}
-	if cookie.SameSite != http.SameSiteStrictMode {
-		t.Fatalf("cookie SameSite %v, want Strict", cookie.SameSite)
-	}
-	if cookie.Path != "/" {
-		t.Fatalf("cookie Path %q, want /", cookie.Path)
-	}
-	if cookie.Secure {
-		t.Fatal("cookie is Secure on a plain http loopback server")
-	}
-	if cookie.Domain != "" {
-		t.Fatalf("cookie Domain %q, want host-only", cookie.Domain)
-	}
-	if len(cookie.Value) != 64 {
-		t.Fatalf("cookie value length %d, want 64 hex chars", len(cookie.Value))
-	}
-	if cookie.Value == securityToken {
-		t.Fatal("cookie value equals the exchange token")
-	}
-	for _, r := range cookie.Value {
-		if !strings.ContainsRune("0123456789abcdef", r) {
-			t.Fatalf("cookie value %q is not lowercase hex", cookie.Value)
+	fixture := &securityFixture{t: t, srv: srv, handler: srv.Handler()}
+	for name, resp := range map[string]*http.Response{
+		"wrong token": fixture.swap("wrong", nil),
+		"no token":    fixture.swap("", nil),
+		"no body":     fixture.do(http.MethodPost, "/api/key", nil, nil),
+		"other host":  fixture.swap(securityToken, func(r *http.Request) { r.Host = "evil.example:8080" }),
+		"other page":  fixture.swap(securityToken, func(r *http.Request) { r.Header.Set("Origin", "http://evil.example") }),
+		"null page":   fixture.swap(securityToken, func(r *http.Request) { r.Header.Set("Origin", "null") }),
+		"no origin":   fixture.doWithoutOrigin(http.MethodPost, "/api/key", strings.NewReader(`{"token":"`+securityToken+`"}`), nil),
+	} {
+		assertSecurityHeaders(t, resp, name)
+		if resp.StatusCode < 400 || resp.StatusCode >= 500 || len(resp.Cookies()) != 0 {
+			t.Fatalf("%s: status %d, cookies %v", name, resp.StatusCode, resp.Cookies())
 		}
 	}
-
-	// The exchange response carries no token/world-readable material in the body.
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatalf("read exchange body: %v", err)
+	if len(next) != 0 {
+		t.Fatal("a refused token used up the link")
 	}
-	if strings.Contains(string(body), securityToken) {
-		t.Fatalf("exchange body leaks the token: %s", body)
+	key := fixture.exchange()
+	if len(key) != 64 || strings.Trim(key, "0123456789abcdef") != "" || key == securityToken {
+		t.Fatalf("the key has %d characters", len(key))
 	}
-
-	// A second exchange issues a distinct cookie, and both keep working.
-	resp2 := fixture.do(http.MethodGet, "/?token="+securityToken, nil, nil)
-	second := resp2.Cookies()
-	resp2.Body.Close()
-	if len(second) != 1 || second[0].Value == cookie.Value {
-		t.Fatalf("second exchange cookie %+v is not distinct from the first", second)
+	if resp := fixture.swap(securityToken, nil); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("the same link again: status %d, want 401", resp.StatusCode)
 	}
-	for _, value := range []string{cookie.Value, second[0].Value} {
-		check := fixture.do(http.MethodGet, "/api/bootstrap", nil, securityCookieValue(value))
-		check.Body.Close()
-		if check.StatusCode != http.StatusOK {
-			t.Fatalf("issued cookie %q refused: status %d", value, check.StatusCode)
+	if len(next) != 1 || next[0] != srv.Token() || next[0] == securityToken || next[0] == key {
+		t.Fatal("no new link was announced")
+	}
+	second := fixture.exchange()
+	if second == key {
+		t.Fatal("two links gave the same key")
+	}
+	for _, value := range []string{key, second} {
+		if resp := fixture.do(http.MethodGet, "/api/bootstrap", nil, securityKeyValue(value)); resp.StatusCode != http.StatusOK {
+			t.Fatalf("a key was refused: status %d", resp.StatusCode)
 		}
 	}
 }
@@ -708,7 +613,7 @@ func TestSecurityHostCheckResistsDNSRebinding(t *testing.T) {
 		} {
 			resp := fixture.do(route.method, route.target, strings.NewReader("{}"), func(req *http.Request) {
 				req.Host = host
-				fixture.withCookie(req)
+				fixture.withKey(req)
 			})
 			if resp.StatusCode != http.StatusForbidden {
 				t.Fatalf("%s %s with foreign host %q: status %d, want 403", route.method, route.target, host, resp.StatusCode)
@@ -720,25 +625,12 @@ func TestSecurityHostCheckResistsDNSRebinding(t *testing.T) {
 		}
 	}
 
-	// The token exchange is behind the same Host check: a rebinding page cannot
-	// even exchange its own token-less request.
-	resp := fixture.do(http.MethodGet, "/?token="+securityToken, nil, func(req *http.Request) {
-		req.Host = "evil.example:8080"
-	})
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("exchange with foreign host: status %d, want 403", resp.StatusCode)
-	}
-	if cookies := resp.Cookies(); len(cookies) > 0 {
-		t.Fatalf("foreign-host exchange issued a cookie: %+v", cookies)
-	}
-
 	// Both documented loopback names are accepted, including when the request is
 	// addressed by the other name.
 	for _, host := range []string{"127.0.0.1:8080", "localhost:8080"} {
-		resp = fixture.do(http.MethodGet, "/api/bootstrap", nil, func(req *http.Request) {
+		resp := fixture.do(http.MethodGet, "/api/bootstrap", nil, func(req *http.Request) {
 			req.Host = host
-			fixture.withCookie(req)
+			fixture.withKey(req)
 		})
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
@@ -747,25 +639,25 @@ func TestSecurityHostCheckResistsDNSRebinding(t *testing.T) {
 	}
 
 	// A real listener refuses the foreign Host on page, asset, API, SSE and
-	// favicon alike, and refuses the exchange before issuing a cookie.
+	// favicon alike, and refuses the swap before it gives a key.
 	real := startApprovalServer(t)
 	foreignHost := "evil.example:8080"
 	for _, target := range []string{"/", "/assets/app.js", "/favicon.ico", "/api/bootstrap", "/events", "/api/turns/active"} {
 		resp := rawSecurityDo(t, real.base, rawSecurityRequest{
 			method: http.MethodGet, target: target, host: foreignHost,
-			cookie: securityCookieFromJar(t, real.browser, real.base),
+			key: keyOf(real.browser),
 		})
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusForbidden {
 			t.Fatalf("real server GET %s foreign host: status %d, want 403", target, resp.StatusCode)
 		}
 	}
-	resp = rawSecurityDo(t, real.base, rawSecurityRequest{
-		method: http.MethodGet, target: "/?token=" + real.srv.Token(), host: foreignHost,
+	resp := rawSecurityDo(t, real.base, rawSecurityRequest{
+		method: http.MethodPost, target: "/api/key", body: strings.NewReader(`{"token":"` + real.srv.Token() + `"}`), host: foreignHost,
 	})
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusForbidden || len(resp.Cookies()) != 0 {
-		t.Fatalf("real exchange foreign host: status %d cookies %+v, want 403 with no cookie", resp.StatusCode, resp.Cookies())
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("real swap with a foreign host: status %d, want 403", resp.StatusCode)
 	}
 
 	// The real listener also accepts the localhost alias on the same port.
@@ -775,7 +667,7 @@ func TestSecurityHostCheckResistsDNSRebinding(t *testing.T) {
 	}
 	resp = rawSecurityDo(t, real.base, rawSecurityRequest{
 		method: http.MethodGet, target: "/api/bootstrap", host: "localhost:" + u.Port(),
-		cookie: securityCookieFromJar(t, real.browser, real.base),
+		key: keyOf(real.browser),
 	})
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -797,26 +689,21 @@ func TestSecurityHostPortMustMatchWhenFixed(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := srv.Handler()
-	exchange := func() *http.Response {
-		req := httptest.NewRequest(http.MethodGet, "/?token="+securityToken, nil)
+	fixture := &securityFixture{t: t, srv: srv, handler: handler}
+	key := ""
+	resp := fixture.swap(securityToken, func(req *http.Request) {
 		req.Host = "127.0.0.1:43210"
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, req)
-		return rec.Result()
+		req.Header.Set("Origin", "http://127.0.0.1:43210")
+	})
+	var body map[string]string
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("sign in with the matching port: status %d, %v", resp.StatusCode, err)
 	}
-	resp := exchange()
-	if resp.StatusCode != http.StatusFound {
-		t.Fatalf("exchange with matching port: status %d, want 302", resp.StatusCode)
-	}
-	cookies := resp.Cookies()
-	if len(cookies) != 1 {
-		t.Fatalf("exchange cookies: %+v", cookies)
-	}
-	cookie := cookies[0].Value
+	key = body["key"]
 	get := func(host string) int {
 		req := httptest.NewRequest(http.MethodGet, "/api/bootstrap", nil)
 		req.Host = host
-		req.AddCookie(&http.Cookie{Name: securityCookieName, Value: cookie})
+		req.Header.Set(keyHeader, key)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		return rec.Code
@@ -847,14 +734,14 @@ func TestSecurityHeadersOnEveryResponse(t *testing.T) {
 	}
 	closeBody := func(resp *http.Response) { resp.Body.Close() }
 
-	// 302 exchange (cookie-less).
-	resp := fixture.do(http.MethodGet, "/?token="+securityToken, nil, nil)
-	check(resp, "302 token exchange")
+	// The swap of a link, without a key.
+	resp := fixture.swap(fixture.srv.Token(), nil)
+	check(resp, "200 key")
 	closeBody(resp)
 
 	// 401 unauthorized.
 	resp = fixture.do(http.MethodGet, "/api/bootstrap", nil, nil)
-	check(resp, "401 no cookie")
+	check(resp, "401 no key")
 	closeBody(resp)
 
 	// 403 foreign host and 403 foreign origin.
@@ -862,7 +749,7 @@ func TestSecurityHeadersOnEveryResponse(t *testing.T) {
 	check(resp, "403 foreign host")
 	closeBody(resp)
 	resp = fixture.do(http.MethodGet, "/api/bootstrap", nil, func(req *http.Request) {
-		fixture.withCookie(req)
+		fixture.withKey(req)
 		req.Header.Set("Origin", "http://evil.example")
 	})
 	check(resp, "403 foreign origin")
@@ -871,7 +758,7 @@ func TestSecurityHeadersOnEveryResponse(t *testing.T) {
 	// 200 page, asset, APIs, 404s, 405, 400, 204 favicon and idle active turn.
 	ok := func(method, target string) *http.Response {
 		return fixture.do(method, target, strings.NewReader("{}"), func(req *http.Request) {
-			fixture.withCookie(req)
+			fixture.withKey(req)
 			req.Header.Set("Origin", "http://"+securityServerHost)
 		})
 	}
@@ -903,7 +790,7 @@ func TestSecurityHeadersOnEveryResponse(t *testing.T) {
 	// same headers.
 	leaky := newSecurityLeakFixture(t, leakySessionsOptions(t, "leak probe"))
 	resp = leaky.do(http.MethodPost, "/api/turns", strings.NewReader(`{"text":"hi"}`), func(req *http.Request) {
-		leaky.withCookie(req)
+		leaky.withKey(req)
 	})
 	check(resp, "500 session store")
 	if resp.StatusCode != http.StatusInternalServerError {
@@ -921,7 +808,7 @@ func TestSecurityHeadersOnEveryResponse(t *testing.T) {
 	}
 	resp = rawSecurityDo(t, busy.base, rawSecurityRequest{
 		method: http.MethodPost, target: "/api/turns", body: strings.NewReader(`{"text":"second"}`),
-		cookie: securityCookieFromJar(t, busy.browser, busy.base), contentType: "application/json",
+		key: keyOf(busy.browser), contentType: "application/json",
 	})
 	check(resp, "409 busy")
 	closeBody(resp)
@@ -932,7 +819,7 @@ func TestSecurityHeadersOnEveryResponse(t *testing.T) {
 	turnID := realServer.postTurn("hello", "")
 	resp = rawSecurityDo(t, realServer.base, rawSecurityRequest{
 		method: http.MethodGet, target: "/events?turn=" + url.QueryEscape(turnID),
-		cookie: securityCookieFromJar(t, realServer.browser, realServer.base),
+		key: keyOf(realServer.browser),
 	})
 	check(resp, "200 SSE")
 	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
@@ -943,7 +830,7 @@ func TestSecurityHeadersOnEveryResponse(t *testing.T) {
 
 	// An allowed Origin on an unsafe request must not turn CORS on.
 	resp = fixture.do(http.MethodPost, "/api/turns", strings.NewReader(`{"text":"hi"}`), func(req *http.Request) {
-		fixture.withCookie(req)
+		fixture.withKey(req)
 		req.Header.Set("Origin", "http://"+securityServerHost)
 	})
 	check(resp, "201 accepted origin still no CORS")
@@ -1030,7 +917,7 @@ func newSecurityLeakFixture(t *testing.T, opts web.Options) *securityFixture {
 		t.Fatalf("web.New: %v", err)
 	}
 	fixture := &securityFixture{t: t, srv: srv, handler: srv.Handler()}
-	fixture.cookie = fixture.exchange()
+	fixture.key = fixture.exchange()
 	return fixture
 }
 
@@ -1069,7 +956,7 @@ func TestSecurityAPIErrorsDoNotLeakSecrets(t *testing.T) {
 		opts.LogWriter = &log
 		fixture := newSecurityLeakFixture(t, opts)
 		resp := fixture.do(http.MethodPost, "/api/turns", strings.NewReader(`{"text":"hi"}`), func(req *http.Request) {
-			fixture.withCookie(req)
+			fixture.withKey(req)
 		})
 		label := "session create cause"
 		if resp.StatusCode != http.StatusInternalServerError {
@@ -1095,7 +982,7 @@ func TestSecurityAPIErrorsDoNotLeakSecrets(t *testing.T) {
 	opts := leakySessionsOptions(t, "list")
 	opts.Sessions = leakySessions{Service: session.NewMemory(session.MemoryOptions{}), listErr: fmt.Errorf("%s [list]", securityLeak)}
 	fixture := newSecurityLeakFixture(t, opts)
-	resp := fixture.do(http.MethodGet, "/api/sessions", nil, func(req *http.Request) { fixture.withCookie(req) })
+	resp := fixture.do(http.MethodGet, "/api/sessions", nil, func(req *http.Request) { fixture.withKey(req) })
 	raw, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusInternalServerError {
@@ -1120,7 +1007,7 @@ func TestSecurityAPIErrorsDoNotLeakSecrets(t *testing.T) {
 		{http.MethodPost, "/api/turns", `{"text":"hi","session_id":"missing"}`},
 	} {
 		resp := fixture.do(spec.method, spec.target, strings.NewReader(spec.body), func(req *http.Request) {
-			fixture.withCookie(req)
+			fixture.withKey(req)
 			req.Header.Set("Content-Type", "application/json")
 		})
 		label := spec.method + " " + spec.target
@@ -1153,7 +1040,7 @@ func TestSecurityAPIErrorsDoNotLeakSecrets(t *testing.T) {
 		changesErr:  fmt.Errorf("%s [changes]", securityLeak),
 	}
 	fixture = newSecurityLeakFixture(t, opts)
-	resp = fixture.do(http.MethodGet, "/api/sessions/"+sessionID, nil, func(req *http.Request) { fixture.withCookie(req) })
+	resp = fixture.do(http.MethodGet, "/api/sessions/"+sessionID, nil, func(req *http.Request) { fixture.withKey(req) })
 	raw, _ = io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -1177,7 +1064,7 @@ func TestSecurityAPIErrorsDoNotLeakSecrets(t *testing.T) {
 		{"invalid answer json", http.MethodPost, "/api/turns/abc/answer", `{"question_id": "` + securityLeak, nil, http.StatusBadRequest},
 	} {
 		resp := fixture.do(spec.method, spec.target, strings.NewReader(spec.body), func(req *http.Request) {
-			fixture.withCookie(req)
+			fixture.withKey(req)
 			req.Header.Set("Content-Type", "application/json")
 		})
 		raw, _ := io.ReadAll(resp.Body)
@@ -1208,7 +1095,7 @@ func TestSecurityCraftedIDsAreRejectedPlainly(t *testing.T) {
 	} {
 		resp := rawSecurityDo(t, server.base, rawSecurityRequest{
 			method: spec.method, target: spec.target, body: strings.NewReader(spec.body),
-			cookie: securityCookieFromJar(t, server.browser, server.base), contentType: "application/json",
+			key: keyOf(server.browser), contentType: "application/json",
 		})
 		raw, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
@@ -1282,7 +1169,7 @@ func TestSecurityBodyCapsOnMutatingRoutes(t *testing.T) {
 	server := startApprovalServerDecision(t, approvalAnswerDecision, testsupport.ContentMessage("never seen"))
 	resp := rawSecurityDo(t, server.base, rawSecurityRequest{
 		method: http.MethodPost, target: "/api/turns", body: oversized(),
-		cookie: securityCookieFromJar(t, server.browser, server.base), contentType: "application/json",
+		key: keyOf(server.browser), contentType: "application/json",
 	})
 	raw, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
@@ -1301,7 +1188,7 @@ func TestSecurityBodyCapsOnMutatingRoutes(t *testing.T) {
 	question := questionFrame.question(t)
 	resp = rawSecurityDo(t, questionServer.base, rawSecurityRequest{
 		method: http.MethodPost, target: "/api/turns/" + url.PathEscape(turnID) + "/answer",
-		body: oversized(), cookie: securityCookieFromJar(t, questionServer.browser, questionServer.base),
+		body: oversized(), key: keyOf(questionServer.browser),
 		contentType: "application/json",
 	})
 	raw, _ = io.ReadAll(resp.Body)
@@ -1337,7 +1224,7 @@ func TestSecurityBodyCapsOnMutatingRoutes(t *testing.T) {
 			}
 			resp := rawSecurityDo(t, controlled.base, rawSecurityRequest{
 				method: http.MethodPost, target: target, body: oversized(),
-				cookie: securityCookieFromJar(t, controlled.browser, controlled.base),
+				key: keyOf(controlled.browser),
 			})
 			resp.Body.Close()
 			if resp.StatusCode != http.StatusNoContent {
@@ -1356,7 +1243,7 @@ func TestSecurityBodyCapsOnMutatingRoutes(t *testing.T) {
 	// them; a huge GET body must not change the answer.
 	resp = rawSecurityDo(t, server.base, rawSecurityRequest{
 		method: http.MethodGet, target: "/api/bootstrap", body: oversized(),
-		cookie: securityCookieFromJar(t, server.browser, server.base),
+		key: keyOf(server.browser),
 	})
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -1394,7 +1281,7 @@ func TestSecurityTurnControlIsProcessLocal(t *testing.T) {
 	resp := rawSecurityDo(t, processA.base, rawSecurityRequest{
 		method: http.MethodPost, target: "/api/turns",
 		body:        strings.NewReader(`{"text":"second","session_id":"` + firstTurn.SessionID + `"}`),
-		cookie:      securityCookieFromJar(t, processA.browser, processA.base),
+		key:         keyOf(processA.browser),
 		contentType: "application/json",
 	})
 	raw, _ := io.ReadAll(resp.Body)
@@ -1416,7 +1303,7 @@ func TestSecurityTurnControlIsProcessLocal(t *testing.T) {
 	} {
 		resp := rawSecurityDo(t, processA.base, rawSecurityRequest{
 			method: spec.method, target: spec.target, body: strings.NewReader(spec.body),
-			cookie: securityCookieFromJar(t, processA.browser, processA.base), contentType: "application/json",
+			key: keyOf(processA.browser), contentType: "application/json",
 		})
 		resp.Body.Close()
 		if resp.StatusCode != spec.want {
@@ -1433,7 +1320,7 @@ func TestSecurityTurnControlIsProcessLocal(t *testing.T) {
 	assertTurnEnd(t, tail, 0, "finished")
 	resp = rawSecurityDo(t, finished.base, rawSecurityRequest{
 		method: http.MethodPost, target: "/api/turns/" + url.PathEscape(finishedID) + "/cancel",
-		cookie: securityCookieFromJar(t, finished.browser, finished.base),
+		key: keyOf(finished.browser),
 	})
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
@@ -1441,8 +1328,8 @@ func TestSecurityTurnControlIsProcessLocal(t *testing.T) {
 	}
 	resp = rawSecurityDo(t, finished.base, rawSecurityRequest{
 		method: http.MethodPost, target: "/api/turns/" + url.PathEscape(finishedID) + "/answer",
-		body:   strings.NewReader(`{"question_id":"q","decision":"approve"}`),
-		cookie: securityCookieFromJar(t, finished.browser, finished.base), contentType: "application/json",
+		body: strings.NewReader(`{"question_id":"q","decision":"approve"}`),
+		key:  keyOf(finished.browser), contentType: "application/json",
 	})
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
@@ -1464,10 +1351,10 @@ func TestSecurityTurnControlIsProcessLocal(t *testing.T) {
 	httptestB := httptest.NewServer(processB.Handler())
 	t.Cleanup(httptestB.Close)
 	t.Cleanup(processB.Shutdown)
-	cookieB := securityExchangeCookie(t, processB, httptestB.URL)
+	keyB := useLink(t, httptestB.URL, processB.Token())
 	for _, target := range []string{"/api/turns/" + url.PathEscape(turnA) + "/cancel", "/api/turns/active/cancel"} {
 		resp := rawSecurityDo(t, httptestB.URL, rawSecurityRequest{
-			method: http.MethodPost, target: target, cookie: cookieB,
+			method: http.MethodPost, target: target, key: keyB,
 		})
 		resp.Body.Close()
 		if target == "/api/turns/active/cancel" {
@@ -1484,14 +1371,14 @@ func TestSecurityTurnControlIsProcessLocal(t *testing.T) {
 	}
 	resp = rawSecurityDo(t, httptestB.URL, rawSecurityRequest{
 		method: http.MethodPost, target: "/api/turns/" + url.PathEscape(turnA) + "/answer",
-		body: strings.NewReader(`{"question_id":"q","decision":"approve"}`), cookie: cookieB, contentType: "application/json",
+		body: strings.NewReader(`{"question_id":"q","decision":"approve"}`), key: keyB, contentType: "application/json",
 	})
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("process B answer A's turn: status %d, want 400", resp.StatusCode)
 	}
 	resp = rawSecurityDo(t, httptestB.URL, rawSecurityRequest{
-		method: http.MethodGet, target: "/events?turn=" + url.PathEscape(turnA), cookie: cookieB,
+		method: http.MethodGet, target: "/events?turn=" + url.PathEscape(turnA), key: keyB,
 	})
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNoContent {
@@ -1512,46 +1399,31 @@ func securityControlStart() web.StartTurn {
 	}
 }
 
-// securityExchangeCookie performs the exchange against a real listener and
-// returns the issued cookie value.
-func securityExchangeCookie(t *testing.T, srv *web.Server, base string) string {
-	t.Helper()
-	resp := rawSecurityDo(t, base, rawSecurityRequest{method: http.MethodGet, target: "/?token=" + srv.Token()})
-	defer resp.Body.Close()
-	for _, cookie := range resp.Cookies() {
-		if cookie.Name == securityCookieName {
-			return cookie.Value
-		}
-	}
-	t.Fatalf("exchange issued no %s cookie", securityCookieName)
-	return ""
-}
-
-// TestSecuritySSEStreamBounds is Q2 item 11: the stream needs the cookie, unknown
+// TestSecuritySSEStreamBounds is Q2 item 11: the stream needs the key, unknown
 // targets are a bodyless 204, a Last-Event-ID past the ring is clamped instead of
 // hanging or replaying, an evicted id gets one context_reset, and Origin is
 // checked before the stream opens.
 func TestSecuritySSEStreamBounds(t *testing.T) {
 	server := startApprovalServerDecision(t, approvalAnswerDecision, testsupport.ContentMessage("a stored answer"))
-	cookie := securityCookieFromJar(t, server.browser, server.base)
+	key := keyOf(server.browser)
 
-	// No cookie: 401 JSON.
+	// No key: 401 JSON.
 	resp := rawSecurityDo(t, server.base, rawSecurityRequest{method: http.MethodGet, target: "/events"})
-	assertSecurityHeaders(t, resp, "SSE no cookie")
+	assertSecurityHeaders(t, resp, "SSE no key")
 	raw, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("SSE without cookie: status %d, want 401", resp.StatusCode)
+		t.Fatalf("SSE without key: status %d, want 401", resp.StatusCode)
 	}
-	assertNoLeak(t, raw, "SSE no cookie")
+	assertNoLeak(t, raw, "SSE no key")
 
 	// Foreign Origin and foreign Host are refused before a stream opens.
-	resp = rawSecurityDo(t, server.base, rawSecurityRequest{method: http.MethodGet, target: "/events", cookie: cookie, origin: "http://evil.example"})
+	resp = rawSecurityDo(t, server.base, rawSecurityRequest{method: http.MethodGet, target: "/events", key: key, origin: "http://evil.example"})
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("SSE foreign origin: status %d, want 403", resp.StatusCode)
 	}
-	resp = rawSecurityDo(t, server.base, rawSecurityRequest{method: http.MethodGet, target: "/events", cookie: cookie, host: "evil.example:8080"})
+	resp = rawSecurityDo(t, server.base, rawSecurityRequest{method: http.MethodGet, target: "/events", key: key, host: "evil.example:8080"})
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("SSE foreign host: status %d, want 403", resp.StatusCode)
@@ -1559,7 +1431,7 @@ func TestSecuritySSEStreamBounds(t *testing.T) {
 
 	// Unknown targets are a bodyless 204 (no replay of some other turn).
 	for _, target := range []string{"/events?turn=unknown", "/events?session=unknown"} {
-		resp := rawSecurityDo(t, server.base, rawSecurityRequest{method: http.MethodGet, target: target, cookie: cookie})
+		resp := rawSecurityDo(t, server.base, rawSecurityRequest{method: http.MethodGet, target: target, key: key})
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusNoContent {
@@ -1571,7 +1443,7 @@ func TestSecuritySSEStreamBounds(t *testing.T) {
 	}
 
 	// POST /events is refused.
-	resp = rawSecurityDo(t, server.base, rawSecurityRequest{method: http.MethodPost, target: "/events", body: strings.NewReader("{}"), cookie: cookie})
+	resp = rawSecurityDo(t, server.base, rawSecurityRequest{method: http.MethodPost, target: "/events", body: strings.NewReader("{}"), key: key})
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("POST /events: status %d, want 405", resp.StatusCode)
@@ -1591,7 +1463,7 @@ func TestSecuritySSEStreamBounds(t *testing.T) {
 	// EOF (the finished stream closes) instead of a hang or a full replay.
 	resp = rawSecurityDo(t, server.base, rawSecurityRequest{
 		method: http.MethodGet, target: "/events?turn=" + url.PathEscape(turnID),
-		cookie: cookie, lastEventID: "18446744073709551615",
+		key: key, lastEventID: "18446744073709551615",
 	})
 	raw, err := io.ReadAll(resp.Body)
 	resp.Body.Close()
@@ -1609,7 +1481,7 @@ func TestSecuritySSEStreamBounds(t *testing.T) {
 	// an id past the ring (200, no frames, clean close), never crash or replay.
 	resp = rawSecurityDo(t, server.base, rawSecurityRequest{
 		method: http.MethodGet, target: "/events?turn=" + url.PathEscape(turnID),
-		cookie: cookie, lastEventID: "99999999999999999999999999999999",
+		key: key, lastEventID: "99999999999999999999999999999999",
 	})
 	raw, _ = io.ReadAll(resp.Body)
 	resp.Body.Close()
@@ -1623,7 +1495,7 @@ func TestSecuritySSEStreamBounds(t *testing.T) {
 	// A non-numeric Last-Event-ID is treated as no id as well.
 	resp = rawSecurityDo(t, server.base, rawSecurityRequest{
 		method: http.MethodGet, target: "/events?turn=" + url.PathEscape(turnID),
-		cookie: cookie, lastEventID: "not-a-number",
+		key: key, lastEventID: "not-a-number",
 	})
 	raw, _ = io.ReadAll(resp.Body)
 	resp.Body.Close()
@@ -2084,7 +1956,7 @@ func TestSecurityPostgresCleanupCannotCloseLiveOrForeignSessions(t *testing.T) {
 // WEB-18 H: page command API and session history security (Q2 items 8, 9).
 // Commands may only run Data-class neutral commands, never a shell/tool/model
 // turn or an interactive/TerminalOnly command; delete/rename/clear can only be
-// reached by their own method with the cookie, never by GET and never by the
+// reached by their own method with the key, never by GET and never by the
 // model; every new error is a fixed generic message with no store leak.
 // ---------------------------------------------------------------------------
 
@@ -2118,7 +1990,7 @@ func securityDoJSON(t *testing.T, site *approvalServer, method, target string, b
 	t.Helper()
 	spec := rawSecurityRequest{
 		method: method, target: target,
-		cookie: securityCookieFromJar(t, site.browser, site.base),
+		key: keyOf(site.browser),
 	}
 	if body != "" {
 		spec.body = strings.NewReader(body)
@@ -2388,7 +2260,7 @@ func TestSecurityCommandAPIIsIdleOnlyAndLeakFree(t *testing.T) {
 }
 
 // TestSecuritySessionHistoryRoutes is Q2 item 9: delete/rename/clear only on
-// their own method and cookie, clear metadata never mutates, GET can never
+// their own method and key, clear metadata never mutates, GET can never
 // delete, the owning turn blocks only its own session, facts survive a session
 // delete, and every error is a fixed generic message with no store leak.
 func TestSecuritySessionHistoryRoutes(t *testing.T) {
