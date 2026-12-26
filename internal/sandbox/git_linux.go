@@ -109,6 +109,9 @@ func (l *layer) RunGit(ctx context.Context, c GitCommand) (Outcome, GitResult, e
 	if gone {
 		return Outcome{}, nil, ErrLayerGone
 	}
+	if l.turn.SealGit {
+		return Outcome{}, nil, errors.New("sandbox: .git cannot be changed here")
+	}
 	git := systemTool("git")
 	if git == "" {
 		return Outcome{}, nil, needsHost("git is not installed in a system folder")
