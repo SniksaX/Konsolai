@@ -18,6 +18,10 @@ const FlowTool = "turn_flow"
 // in the message box. No tool has this name.
 const ChoiceTool = "session_choice"
 
+// QuestionTool names the action row that holds one question to the user: its
+// kind, its words and the answer. No tool has this name, and no view shows it.
+const QuestionTool = "question"
+
 // StoppedMeta is the meta of a command that was running when its turn was
 // stopped. It has no exit code.
 const StoppedMeta = "stopped"
@@ -25,7 +29,7 @@ const StoppedMeta = "stopped"
 // WithoutFlow leaves out the rows that no tool wrote, for a view of what a turn
 // did.
 func WithoutFlow(rows []ActionRow) []ActionRow {
-	return slices.DeleteFunc(slices.Clone(rows), func(r ActionRow) bool { return r.Tool == FlowTool || r.Tool == ChoiceTool })
+	return slices.DeleteFunc(slices.Clone(rows), func(r ActionRow) bool { return r.Tool == FlowTool || r.Tool == ChoiceTool || r.Tool == QuestionTool })
 }
 
 // LastArgs returns the arguments of the newest action row of one tool, nil when
