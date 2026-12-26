@@ -370,6 +370,9 @@ const keepGroupLines = 10
 func keepFilesBlock(q interaction.Question, most int) (text string, cut bool) {
 	var b strings.Builder
 	b.WriteString("? " + q.Title + "\n")
+	for _, f := range q.Matters {
+		fmt.Fprintf(&b, "  %-8s %s  +%d -%d  (%s)\n", f.Kind, f.Path, f.Added, f.Removed, f.Matters)
+	}
 	for n, group := range q.Options {
 		fmt.Fprintf(&b, "  %d) %s\n", n+1, group)
 	}
@@ -447,6 +450,9 @@ func (i *Interactor) askKeepFiles(ctx context.Context, q interaction.Question) (
 	if cut {
 		prompt = keepFilesPromptMore
 	}
+	if q.Diff != "" {
+		fmt.Fprint(out, ColorDiff(strings.TrimSuffix(q.Diff, "\n"))+"\n\n")
+	}
 	fmt.Fprint(out, short)
 	for attempt := 0; attempt < 3; attempt++ {
 		line, err := read(prompt)
@@ -483,13 +489,24 @@ func (i *Interactor) AskQuestion(ctx context.Context, q interaction.Question) (i
 			p.about = &q
 			defer func() { p.about = nil }()
 		}
+		start := time.Now()
 		d, _, err := p.ConfirmHostCommand(q.Title, q.Detail)
 		if err != nil {
+			i.Note(q, start, interaction.Answer{}, err)
 			return interaction.Answer{}, err
 		}
+		i.Note(q, start, planAnswer(d), nil)
 		return planAnswer(d), nil
 	}
 	return i.Ask(ctx, q)
+}
+
+// OnAsked implements interaction.Watched.
+func (i *Interactor) OnAsked(fn func(interaction.Asked)) { i.policy().OnAsked(fn) }
+
+// Note reports a question of the terminal that did not go through Ask.
+func (i *Interactor) Note(q interaction.Question, start time.Time, a interaction.Answer, err error) {
+	i.policy().Note(q, start, a, err)
 }
 
 // ConfirmRunWritten implements agent's question before running a file that was
@@ -506,14 +523,17 @@ func (i *Interactor) ConfirmRunWritten(summary, preview string) (interaction.Dec
 // agent.Run; the prompt bytes are the historical Prompter ones and the answer
 // is the neutral decision the core branches on.
 func (i *Interactor) Confirm(summary, preview string) (interaction.Decision, string, error) {
-	d, reason, err := i.askPlan(summary, preview, false)
-	return neutralDecision(d), reason, err
+	return i.askPlan(interaction.ConfirmActionQuestion(summary, preview))
+}
+
+// ConfirmPlan asks the same as Confirm. It is a question of another kind.
+func (i *Interactor) ConfirmPlan(summary, preview string) (interaction.Decision, string, error) {
+	return i.askPlan(interaction.PlanApprovalQuestion(summary, preview))
 }
 
 // ConfirmForced implements agent.Confirmer's forced variant.
 func (i *Interactor) ConfirmForced(summary, preview string) (interaction.Decision, string, error) {
-	d, reason, err := i.askPlan(summary, preview, true)
-	return neutralDecision(d), reason, err
+	return i.askPlan(interaction.OutsidePlanQuestion(summary, preview))
 }
 
 // ConfirmSensitive implements agent's never-auto-approvable code-running
@@ -540,15 +560,22 @@ func neutralDecision(d Decision) interaction.Decision {
 	}
 }
 
-func (i *Interactor) askPlan(summary, preview string, forced bool) (Decision, string, error) {
+func (i *Interactor) askPlan(q interaction.Question) (interaction.Decision, string, error) {
 	if i.autoApprove() {
-		return Approve, "", nil
+		return interaction.Approve, "", nil
 	}
 	p := i.prompter()
-	if forced {
-		return p.ConfirmForced(summary, preview)
+	ask := p.Confirm
+	if q.Kind == interaction.OutsidePlan {
+		ask = p.ConfirmForced
 	}
-	return p.Confirm(summary, preview)
+	silent := p.autoApprove || p.approveAll && q.Kind != interaction.OutsidePlan
+	start := time.Now()
+	d, reason, err := ask(q.Title, q.Detail)
+	if !silent {
+		i.Note(q, start, planAnswer(d), err)
+	}
+	return neutralDecision(d), reason, err
 }
 
 // AskRemote answers the remote-model question as a bool for the config hook.
