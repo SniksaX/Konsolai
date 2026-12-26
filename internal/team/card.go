@@ -46,8 +46,19 @@ type Limits struct {
 	Tries int `yaml:"tries"`
 }
 
-// leadName is the name of the lead in the state and the texts.
-const leadName = "lead"
+// LeadName is the name of the lead in the state and the texts.
+const LeadName = "lead"
+
+const leadName = LeadName
+
+// Names are those of the lead and the workers.
+func (c Card) Names() []string {
+	var out []string
+	for _, m := range c.members() {
+		out = append(out, m.Name)
+	}
+	return out
+}
 
 // maxWorkers bounds the user's own limit.
 const maxWorkers = 8
