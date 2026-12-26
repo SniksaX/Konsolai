@@ -136,17 +136,20 @@ func (l *layer) mounts() (list []overlay, lock *os.File, err error) {
 			return nil, nil, err
 		}
 	}
-	if from.lastingTurn() || l.above != nil {
+	// The lent downloads came through commands with network, and so did shared.
+	gomod.lower = append(gomod.lower, l.packages(sharedGomod)...)
+	cache.lower = append(cache.lower, l.packages(sharedCache)...)
+	if from.lastingTurn() || l.above != nil || l.turn.Downloads {
 		if lock, err = l.lockShared(unix.LOCK_SH); err != nil {
 			return nil, nil, err
 		}
-		if from == l && l.above == nil {
+		if from == l && l.above == nil && l.lastingTurn() {
 			gomod.lower = append(gomod.lower, up(l.netGomod.dir))
 		}
 		if from.own != "" {
 			cache.lower = append(cache.lower, up(from.own))
 		}
-		if from == l && l.above == nil {
+		if from == l && l.above == nil && l.lastingTurn() {
 			cache.lower = append(cache.lower, up(l.netCache.dir))
 		}
 		// Without the lock another Konsolai is writing: this command works
