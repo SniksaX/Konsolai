@@ -2,9 +2,6 @@ package web
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,7 +32,6 @@ const (
 	Version      = "v1"
 	maxBodyBytes = 1 << 20
 	maxSSE       = 8
-	cookieName   = "konsolai_web"
 	headerPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 	// DefaultMaxTurns is the per-process cap on active turns when the entry
@@ -153,6 +149,9 @@ type Options struct {
 	// statusRefresh overrides the 30 s cache window in tests.
 	statusRefresh time.Duration
 
+	// LinkUsed gets the token of the next link when one was used.
+	LinkUsed func(token string)
+
 	// LogWriter receives the server's error log (session creation failures and
 	// recovered turn panics). Nil writes to os.Stderr; tests pass a buffer.
 	LogWriter io.Writer
@@ -219,7 +218,6 @@ type Options struct {
 // Server is the local web adapter.
 type Server struct {
 	opts      Options
-	token     string
 	dist      fs.FS
 	statusSrc *statusSource // guarded by mu
 	models    []Model       // guarded by mu; the setup screen replaces it
@@ -234,11 +232,10 @@ type Server struct {
 	recent   []*liveTurn
 	maxTurns int
 
-	// cookieMu guards cookies, the values this process issued at the token
-	// exchange. A request is authenticated only with one of them, so a local
-	// process cannot forge a long cookie and skip the exchange.
-	cookieMu sync.Mutex
-	cookies  map[string]struct{}
+	// keyMu guards the token of the next link and the keys that this process gave.
+	keyMu sync.Mutex
+	token string
+	keys  map[string]struct{}
 
 	// opened are the folders the user opened with POST /api/workspaces/open.
 	openedMu sync.Mutex
@@ -256,11 +253,7 @@ func New(opts Options) (*Server, error) {
 	}
 	tok := strings.TrimSpace(opts.Token)
 	if tok == "" {
-		var b [32]byte
-		if _, err := rand.Read(b[:]); err != nil {
-			return nil, err
-		}
-		tok = hex.EncodeToString(b[:])
+		tok = newSecret()
 	}
 	dist := opts.Dist
 	if dist == nil {
@@ -278,22 +271,19 @@ func New(opts Options) (*Server, error) {
 	if opts.MaxTurns == 0 {
 		opts.MaxTurns = DefaultMaxTurns
 	}
-	s := &Server{opts: opts, token: tok, dist: dist, cookies: map[string]struct{}{},
+	s := &Server{opts: opts, token: tok, dist: dist, keys: map[string]struct{}{},
 		turns: map[string]*liveTurn{}, maxTurns: opts.MaxTurns, models: opts.Models}
 	s.statusSrc = newStatusSource(opts.StatusProbe, opts.statusRefresh)
 	s.handlers = s.security(s.routes())
 	return s, nil
 }
 
-// Token is the exchange token (never logged by the server).
-func (s *Server) Token() string { return s.token }
-
 // Handler is the full middleware/handler chain.
 func (s *Server) Handler() http.Handler { return s.traceHTTP(s.handlers) }
 
 // traceHTTP logs one line per HTTP request: method, path (query stripped),
-// status and duration. It never logs headers or the query string, so the
-// ?token= exchange value cannot enter the trace.
+// status and duration. It never logs headers, bodies or the query string, so no
+// key and no token of a link can enter the trace.
 func (s *Server) traceHTTP(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !trace.Enabled() {
@@ -392,6 +382,9 @@ func (s *Server) security(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
+		// No other page may load anything from here or keep hold of this window.
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		if !s.allowedHost(r) {
 			writeError(w, http.StatusForbidden, "forbidden", "host is not allowed")
 			return
@@ -400,31 +393,16 @@ func (s *Server) security(next http.Handler) http.Handler {
 			writeError(w, http.StatusForbidden, "forbidden", "origin is not allowed")
 			return
 		}
-		// First exchange: GET /?token=... sets the cookie.
-		if r.URL.Path == "/" && r.Method == http.MethodGet && r.URL.Query().Get("token") != "" {
-			got := r.URL.Query().Get("token")
-			if subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) != 1 {
-				writeError(w, http.StatusUnauthorized, "unauthorized", "invalid token")
-				return
-			}
-			cookie := s.newCookie()
-			http.SetCookie(w, cookie)
-			http.Redirect(w, r, "/", http.StatusFound)
-			return
-		}
 		if strings.Contains(r.URL.Path, "..") {
 			writeError(w, http.StatusNotFound, "not_found", "not found")
 			return
 		}
-		if !s.authorized(r) {
-			writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid session")
+		if !open(r) && !s.authorized(r) {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid key")
 			return
 		}
-		// CSRF: a cookie alone does not prove a state-changing request came from
-		// the page. A real browser sends the same-origin Origin header on every
-		// POST/PUT/PATCH/DELETE, so a request without it is refused before the
-		// handler. The token exchange and every GET (including SSE) stay
-		// cookie-gated only.
+		// A browser sends the Origin with every request that changes something, so
+		// one without it does not come from the page.
 		if !isSafeMethod(r.Method) && r.Header.Get("Origin") == "" {
 			writeError(w, http.StatusForbidden, "forbidden", "origin header is required")
 			return
@@ -440,27 +418,6 @@ func (s *Server) security(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) newCookie() *http.Cookie {
-	var b [32]byte
-	_, _ = rand.Read(b[:])
-	value := hex.EncodeToString(b[:])
-	s.cookieMu.Lock()
-	s.cookies[value] = struct{}{}
-	s.cookieMu.Unlock()
-	return &http.Cookie{Name: cookieName, Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode}
-}
-
-func (s *Server) authorized(r *http.Request) bool {
-	c, err := r.Cookie(cookieName)
-	if err != nil || len(c.Value) < 32 {
-		return false
-	}
-	s.cookieMu.Lock()
-	_, ok := s.cookies[c.Value]
-	s.cookieMu.Unlock()
-	return ok
-}
-
 // extraRoutes lets a feature file register its handlers without editing this
 // function (parallel tracks on disjoint files). It is package-level and only
 // appended at init time.
@@ -471,6 +428,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/", s.index)
 	mux.HandleFunc("/assets/", s.asset)
 	mux.HandleFunc("/favicon.ico", s.favicon)
+	mux.HandleFunc(keyPath, s.giveKey)
 	mux.HandleFunc("/api/bootstrap", s.bootstrap)
 	mux.HandleFunc("/api/status", s.status)
 	mux.HandleFunc("/api/sessions", s.sessions)
