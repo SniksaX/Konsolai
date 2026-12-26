@@ -99,6 +99,7 @@ func (r *Runner) scoutClientFactory(main *llm.Client) func() (*llm.Client, error
 		m := prof.Models[name]
 		c := llm.New(m.Endpoint, m.Model)
 		applyModelOptions(c, prof, name)
+		r.limitSpending(c, name)
 		c.SetIdleTimeout(time.Duration(prof.LLM.IdleTimeoutSeconds) * time.Second)
 		c.SetThinkKwargs(m.ThinkingKwargs)
 		if m.Context > 0 {
@@ -441,6 +442,7 @@ func (r *Runner) storedAgentClient(name string) (*llm.Client, error) {
 	}
 	c := llm.New(m.Endpoint, m.Model)
 	applyModelOptions(c, prof, name)
+	r.limitSpending(c, name)
 	c.SetIdleTimeout(time.Duration(prof.LLM.IdleTimeoutSeconds) * time.Second)
 	c.SetThinkKwargs(m.ThinkingKwargs)
 	if m.Context > 0 {
