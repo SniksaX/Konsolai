@@ -198,6 +198,8 @@ At the limit Konsolai itself stops the command or app that uses the most, with a
 - **With systemd** (your user session runs it, and Konsolai runs in it) every command gets a control group. The kernel counts all its memory, also of processes that detached themselves, slows a fast program down near the limit and is the last wall a little above it. The commands use no swap. At most 512 processes run in one sandbox command, and 1024 in a command or app on the machine. Nothing is installed and no file is left behind.
 - **Without systemd**, for example over some SSH logins and in containers, Konsolai adds up the memory of the processes itself, twice a second and more often near the limit. This is weaker: nothing slows a program down, so one that takes memory very fast can pass the limit for a moment, and a process that detaches itself very quickly, or files in shared memory that no process has open, can escape the count. The number of processes is limited only in the sandbox, from Linux 5.14.
 
+If the system still runs out of memory, the kernel takes a command of the model before your other programs. Every command has that priority before it starts, so what it starts at once has it too.
+
 On macOS there is no memory limit. Commands that you type yourself (`!cmd`, `/cmd`), MCP servers and `export_doc` do not count.
 
 ## Starting an app
@@ -207,6 +209,7 @@ On macOS there is no memory limit. Commands that you type yourself (`!cmd`, `/cm
 - You are asked every time, also with `--yes`, `approve: all_safe` or `a`. The question shows the whole command, the folder, the port, and the app that it replaces. The button Start it on the page asks the same question, with the command that the turn named.
 - It starts only what is in your project. While changes of the turn wait, it waits too. When you did not keep all of them, the app is not offered.
 - It is only for keeping a program running. A command that installs packages or writes files that run code later is refused there; such a command has its own question.
+- "Runs" is only said of an app that answers on its port. Until then the model is told that it was started and has not answered yet, and while changes wait, that it has not started.
 - There is one app for each project. A port that another program uses is refused.
 - The app gets the same environment as other commands of the model: without your keys. Its last 64 KB of output are kept in memory only, with secrets masked.
 - It counts for the [memory limit](#memory-limit). When that stops it, Start again on the page or `/apps start` starts the same command in the same folder, after the same question.
