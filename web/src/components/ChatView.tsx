@@ -21,6 +21,8 @@ import { createLiveState } from "../live";
 import type { LiveActivity as ReducerActivity } from "../live";
 import type { AgentFlow } from "../home";
 import { waitingText } from "../review";
+import { startedOf } from "../apps";
+import type { AppInfo } from "../apps";
 import { turnEnd } from "../turnEnd";
 import type { PageUndo } from "../turnEnd";
 import { shouldRenderAnsweredQuestion, shouldRenderPlanCard, shouldRenderQuestion } from "../approval";
@@ -37,6 +39,7 @@ import type { ComposerDraft, ComposerFolder } from "./Composer";
 import { Home } from "./Home";
 import { PictureDialog } from "./Pictures";
 import type { Picked } from "../pick";
+import type { PickLevels } from "./PickCard";
 import type { Picture, ShownPicture } from "../pictures";
 import { AnsweredQuestionCard, PlanApprovedCard, PlanCard, QuestionCard, questionUsesPlan } from "./QuestionCards";
 import type { AnsweredQuestionView } from "./QuestionCards";
@@ -176,7 +179,10 @@ export interface ChatViewProps {
   readonly appBar?: React.ReactNode;
   /** The element of the running app that goes with the next message. */
   readonly picked?: Picked | null;
+  readonly pickLevels?: PickLevels | null;
   readonly onRemovePick?: () => void;
+  /** The app of the project now, for the line under the answer whose turn started it. */
+  readonly app?: AppInfo | null;
   /** Opens the question about the work of a "Keep nothing" again. */
   readonly onBringBack?: () => void;
   /** Why that work could not come back. */
@@ -319,7 +325,9 @@ export function ChatView({
   onStart,
   appBar = null,
   picked = null,
+  pickLevels = null,
   onRemovePick,
+  app = null,
   onBringBack,
   bringError = "",
   chat = false,
@@ -389,9 +397,7 @@ export function ChatView({
     return <div className="chat chat--empty" />;
   }
 
-  const copyValue = (value: string): void => {
-    void copyText(value);
-  };
+  const copyValue = copyText;
   // 0.7.1 A18: muted notices (MCP root outside the project, router lines) are
   // one line inside the running turn's Work card, never a card of their own.
   const allNotices = safeArray(notices).filter(
@@ -485,6 +491,7 @@ export function ChatView({
       owner={sessionId}
       takesPictures={turnViews === undefined}
       picked={turnViews === undefined ? picked : null}
+      pickLevels={turnViews === undefined ? pickLevels : null}
       {...(onRemovePick !== undefined ? { onRemovePick } : {})}
       onStop={onStop}
       chat={chat}
@@ -586,6 +593,7 @@ export function ChatView({
             {...(onOpenFile !== undefined ? { onOpenFile } : {})}
             {...(onStopAgent !== undefined ? { onStopAgent } : {})}
             {...(onRenameAgent !== undefined ? { onRenameAgent } : {})}
+            started={startedOf(turns, index, app, sessionId)}
             end={
               turn.running || turn.broughtBack === true
                 ? null
