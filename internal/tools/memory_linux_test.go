@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SniksaX/Konsolai/internal/limits"
 	"github.com/SniksaX/Konsolai/internal/safety"
@@ -88,10 +91,93 @@ func TestMemoryLimitOnTheMachine(t *testing.T) {
 }
 
 func TestTooLittleMemoryToStart(t *testing.T) {
-	m := newMemoryShell(t, limits.New(limits.Options{NoSystemd: true, Reserve: 1 << 50}), nil)
+	free := int64(400 << 20)
+	g := limits.New(limits.Options{NoSystemd: true, Free: func() int64 { return free }})
+	m := newMemoryShell(t, g, nil)
 	r, err := m.run("echo ran", "")
-	if err != nil || !r.IsError || r.ExitCode != nil || !strings.HasPrefix(r.Output, "Not started: ") || !strings.Contains(m.out.String(), "Close some programs") {
+	if err != nil || !r.IsError || r.ExitCode != nil || !strings.HasPrefix(r.Output, "Not started: ") || !strings.Contains(m.out.String(), "Closing programs") {
 		t.Errorf("%+v, %v, the user sees %q", r, err, m.out.String())
+	}
+	free = 600 << 20
+	if r, err := m.run("echo ran", ""); err != nil || r.Output != "exit_code: 0\nran\n" {
+		t.Errorf("a small command: %+v, %v", r, err)
+	}
+}
+
+// On a computer that is low on memory a command waits for its turn. That takes
+// nothing from its own time, and the user reads why.
+func TestCommandWaitsForItsTurn(t *testing.T) {
+	free := int64(100 << 30)
+	g := limits.New(limits.Options{NoSystemd: true, Free: func() int64 { return free }})
+	other := exec.Command("sleep", "0.7")
+	j, err := g.Start(context.Background(), other, limits.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	free = 600 << 20
+	done := make(chan struct{})
+	go func() { _ = other.Wait(); j.End(); close(done) }()
+	m := newMemoryShell(t, g, nil)
+	a, err := m.tool.Prepare(`{"cmd": "sleep 0.6; echo ran"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.(*shellAction).timeout = time.Second
+	if r, err := a.Run(context.Background()); err != nil || r.Output != "exit_code: 0\nran\n" {
+		t.Errorf("%+v, %v", r, err)
+	}
+	<-done
+	if !strings.Contains(m.out.String(), limits.Waiting) {
+		t.Errorf("the user sees %q", m.out.String())
+	}
+	// Stop ends the wait.
+	if j, err = g.Start(context.Background(), exec.Command("true"), limits.Host); err != nil {
+		t.Fatal(err)
+	}
+	defer j.End()
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	stopped, stop := context.WithCancel(context.Background())
+	time.AfterFunc(100*time.Millisecond, stop)
+	if _, err := a.Run(stopped); !errors.Is(err, context.Canceled) {
+		t.Errorf("after Stop: %v", err)
+	}
+	a.(*shellAction).timeout = 100 * time.Millisecond
+	if r, err := a.Run(ctx); err != nil || !strings.HasPrefix(r.Output, "Not started: ") || !strings.Contains(r.Output, "one at a time") {
+		t.Errorf("no turn in time: %+v, %v", r, err)
+	}
+}
+
+// smallStop stands for a sandbox on a computer that is low on memory.
+type smallStop struct{ emptyLayer }
+
+func (smallStop) Run(context.Context, sandbox.Command) (sandbox.Outcome, error) {
+	return sandbox.Outcome{ExitCode: -1}, &limits.Stop{Used: 256 << 20, All: 256 << 20, Limit: 256 << 20, Small: true}
+}
+
+// Stops at the small limit do not count for the two stops of a script.
+func TestSmallStopsDoNotCount(t *testing.T) {
+	m := newMemoryShell(t, nil, staging.New(staging.Options{Open: func() (sandbox.Layer, error) { return smallStop{}, nil }}))
+	if err := os.WriteFile(filepath.Join(m.dir, "a.ts"), []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		r, err := m.run("bun a.ts", "")
+		if err != nil || r.Meta != "stopped at 256 MB" || !strings.Contains(r.Output, "low on memory") || strings.Contains(r.Output, "endless loop") {
+			t.Fatalf("%+v, %v", r, err)
+		}
+	}
+	// One of them between two usual stops changes nothing either.
+	stops := staging.New(staging.Options{Open: func() (sandbox.Layer, error) { return stopLayer{}, nil }})
+	small := m.tool.box
+	for _, box := range []*staging.Box{stops, small, stops} {
+		m.tool.box = box
+		if _, err := m.run("bun a.ts", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := m.run("bun a.ts", ""); err == nil {
+		t.Error("the third run after two usual stops was not refused")
 	}
 }
 
