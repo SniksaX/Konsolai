@@ -153,3 +153,42 @@ func TestStartAppIsOffered(t *testing.T) {
 		})
 	}
 }
+
+// "/apps start" is a turn of the REPL: it asks and starts the app that ended,
+// and the session stays open.
+func TestStartAgain(t *testing.T) {
+	b, _ := newAppTurn(t)
+	b.at(pick(interaction.ChoiceApprove, ""))
+	b.run()
+	r := &Runner{}
+	b.setup(r)
+	press := func(id string) {
+		t.Helper()
+		before := b.request
+		defer func() { b.request = before }()
+		b.request = func(q *Request) {
+			before(q)
+			q.Text, q.Intent, q.StartApp, q.StartAgain, q.KeepOpen = "", "", true, id, true
+		}
+		b.bodies, b.user.asked = nil, nil
+		b.run()
+	}
+	spec := apps.Spec{Project: t.TempDir(), Folder: ".", Command: "exit 3"}
+	other, err := r.Apps.Start(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if press(other.ID); b.res.ExitCode != 1 || b.user.kinds() != "" {
+		t.Errorf("an app of another project: exit %d, asked %s", b.res.ExitCode, b.user.kinds())
+	}
+	spec.Project = b.dir
+	first, err := r.Apps.Start(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	press(first.ID)
+	app, _ := r.Apps.Of(spec.Project)
+	if b.res.ExitCode != 0 || b.user.kinds() != "start_app" || b.user.asked[0].App.Command != "exit 3" || app.ID == first.ID || app.Folder != "." || len(b.bodies) != 0 {
+		t.Errorf("exit %d %s, asked %+v, app %+v", b.res.ExitCode, b.res.Reason, b.user.asked, app)
+	}
+}
