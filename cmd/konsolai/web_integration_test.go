@@ -4,7 +4,6 @@ import (
 	"context"
 	"io"
 	"net/http"
-	"net/http/cookiejar"
 	"net/url"
 	"strings"
 	"testing"
@@ -17,7 +16,7 @@ import (
 func TestWebServeIntegration(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	urlCh := make(chan string, 1)
+	urlCh := make(chan string, 2)
 	errCh := make(chan error, 1)
 	go func() {
 		_, err := web.Serve(ctx, web.RunOptions{
@@ -44,14 +43,10 @@ func TestWebServeIntegration(t *testing.T) {
 		t.Fatal("timeout waiting for URL")
 	}
 	u, err := url.Parse(tokenURL)
-	if err != nil || u.Query().Get("token") == "" {
+	if err != nil || !strings.HasPrefix(u.Fragment, "token=") || u.RawQuery != "" {
 		t.Fatalf("token URL %q: %v", tokenURL, err)
 	}
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := &http.Client{Jar: jar}
+	client := &http.Client{}
 	resp, err := client.Get(tokenURL)
 	if err != nil {
 		t.Fatal(err)
@@ -73,8 +68,7 @@ func TestWebServeIntegration(t *testing.T) {
 	if asset.StatusCode != 200 || !strings.Contains(asset.Header.Get("Content-Type"), "javascript") {
 		t.Fatalf("asset status=%d type=%q", asset.StatusCode, asset.Header.Get("Content-Type"))
 	}
-	noCookie := &http.Client{}
-	r, err := noCookie.Get("http://" + u.Host + "/api/bootstrap")
+	r, err := client.Get("http://" + u.Host + "/api/bootstrap")
 	if err != nil {
 		t.Fatal(err)
 	}
