@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/SniksaX/Konsolai/internal/limits"
 )
 
 const (
@@ -33,6 +35,8 @@ type Options struct {
 	Dir string
 	// Home is the user's real home folder. "" asks the system.
 	Home string
+	// Limits is the memory limit of the commands. nil is that of the process.
+	Limits *limits.Group
 }
 
 type engine struct {
@@ -47,6 +51,7 @@ type engine struct {
 	watchEvery time.Duration
 	// bwrapPath replaces the lookup in tests.
 	bwrapPath string
+	limits    *limits.Group
 
 	once   sync.Once
 	status Status
@@ -68,7 +73,10 @@ func New(o Options) Engine { return newEngine(o) }
 func newEngine(o Options) *engine {
 	e := &engine{base: o.Dir, home: o.Home, uid: os.Getuid(), gid: os.Getgid(),
 		methods: []string{methodOverlay, methodUnshare}, maxBytes: defaultMaxBytes, minFree: defaultMinFree,
-		watchEvery: defaultWatchEvery}
+		watchEvery: defaultWatchEvery, limits: o.Limits}
+	if e.limits == nil {
+		e.limits = limits.Shared()
+	}
 	if e.home == "" {
 		e.home, _ = os.UserHomeDir()
 	}
@@ -120,7 +128,7 @@ func (e *engine) probe(ctx context.Context) Status {
 	if err != nil {
 		return no("bubblewrap does not start: "+firstLine(help, err), "reinstall the bubblewrap package")
 	}
-	for _, opt := range []string{"--json-status-fd", "--block-fd", "--seccomp", "--cap-drop"} {
+	for _, opt := range []string{"--args", "--json-status-fd", "--block-fd", "--seccomp", "--cap-drop"} {
 		if !bytes.Contains(help, []byte(opt)) {
 			return no("this bubblewrap is too old: it lacks "+opt, "install a newer bubblewrap")
 		}
@@ -266,6 +274,7 @@ func (e *engine) selfTest(ctx context.Context, method, dir string) error {
 	}
 	defer l.Close()
 	l.extraRO = []mount{{ro, "/box/ro"}}
+	l.probe = true
 	var out bytes.Buffer
 	const attack = `mount -o remount,bind,rw /box/ro; echo bad > /box/ro/f; echo staged > f
 while read -r k v; do case $k in CapEff:) echo "cap=$v";; Seccomp_filters:) echo "filters=$v";; esac; done < /proc/self/status
