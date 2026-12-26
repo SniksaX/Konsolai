@@ -285,7 +285,7 @@ test("add a picture is one button of the message box, and a sent picture stands 
   for (const session of [{ ...ENDED, messages }, DRAFT] as SessionDetail[]) {
     const { all, page } = parts({ session });
     assert.equal(count(all, 'aria-label="Add a picture"'), 1);
-    assert.equal(count(page, 'src="/api/sessions/s1/pictures/ab12"'), session === DRAFT ? 0 : 1);
+    assert.equal(count(page, 'alt="header.png"'), session === DRAFT ? 0 : 1);
     assert.equal(count(all, "<img"), session === DRAFT ? 0 : 1);
   }
 });
