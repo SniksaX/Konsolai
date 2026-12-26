@@ -14,7 +14,8 @@ import type {
 } from "../types";
 import { copyText } from "../clipboard";
 import type { CommandRun } from "../commands";
-import type { CommandInfo } from "../types";
+import type { CommandInfo, UseModel } from "../types";
+import { readUseModel } from "../useModel";
 import { cx } from "../format";
 import { createLiveState } from "../live";
 import type { LiveActivity as ReducerActivity } from "../live";
@@ -137,6 +138,8 @@ export interface ChatViewProps {
   readonly draft?: ComposerDraft;
   /** 0.7.1 A2: retry a failed turn with the same request. */
   readonly onRetry?: (text: string) => void;
+  /** Saves the model that the server offers and sends the message again. */
+  readonly onUseModel?: (use: UseModel, text: string) => void;
   /** Where a new session works, only on Home. */
   readonly folder?: ComposerFolder;
   /** There is no session yet, so Home shows what to try. */
@@ -296,6 +299,7 @@ export function ChatView({
   now,
   draft,
   onRetry,
+  onUseModel,
   folder,
   starters = false,
   mentionWorkspace,
@@ -568,6 +572,7 @@ export function ChatView({
             linkProps={linkProps}
             {...(onOpenAgent !== undefined ? { onOpenAgent } : {})}
             {...(onRetry !== undefined ? { onRetry } : {})}
+            {...(turn.last && !turnActive && onUseModel !== undefined ? { onUseModel, useModel: live?.outcome?.useModel ?? readUseModel(session.use_model) } : {})}
             {...(onOpenMention !== undefined ? { onOpenMention } : {})}
             onOpenPicture={(picture: ShownPicture) => setOpened({ picture, session: sessionId })}
             {...(onOpenFile !== undefined ? { onOpenFile } : {})}
