@@ -157,22 +157,22 @@ func TestFilesBootstrapCapability(t *testing.T) {
 }
 
 // TestFilesRoutesRequireAuthAndMethods covers the shared security envelope:
-// cookie auth, the method-specific routes and the plain JSON 405/404 answers.
+// key auth, the method-specific routes and the plain JSON 405/404 answers.
 func TestFilesRoutesRequireAuthAndMethods(t *testing.T) {
 	site := startApprovalServer(t)
 	sessionID := newFilesTestSession(t, site)
 	writeProjectFile(t, site, "a.txt", []byte("hello"))
 
-	// No cookie: the same 401 as every API route.
-	noCookie := &http.Client{}
-	resp, err := noCookie.Get(site.base + "/api/sessions/" + sessionID + "/file?path=a.txt")
+	// No key: the same 401 as every API route.
+	noKey := &http.Client{}
+	resp, err := noKey.Get(site.base + "/api/sessions/" + sessionID + "/file?path=a.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
 	io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("cookie-less file read status %d, want 401", resp.StatusCode)
+		t.Fatalf("key-less file read status %d, want 401", resp.StatusCode)
 	}
 
 	// Unknown session.
@@ -213,9 +213,8 @@ func TestFilesRoutesRequireAuthAndMethods(t *testing.T) {
 	}
 
 	// The resolve route requires the same CSRF Origin as every POST: a client
-	// with the cookie but no Origin is refused.
-	jar := site.browser.Jar
-	noOrigin := &http.Client{Jar: jar}
+	// with the key but no Origin is refused.
+	noOrigin := &http.Client{Transport: sameOriginTransport{base: http.DefaultTransport, key: keyOf(site.browser)}}
 	body, _ := json.Marshal(map[string]any{"paths": []string{"a.txt"}})
 	postReq, err := http.NewRequest(http.MethodPost, site.base+"/api/sessions/"+sessionID+"/files/resolve", bytes.NewReader(body))
 	if err != nil {
