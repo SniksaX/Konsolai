@@ -16,6 +16,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/scout"
 	"github.com/SniksaX/Konsolai/internal/session"
+	_ "github.com/SniksaX/Konsolai/internal/testsupport/gitenv" // git stays in the folders of the tests
 )
 
 // addCode puts bytes of code into the project. The test model has a window of
