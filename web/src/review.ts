@@ -73,6 +73,7 @@ function readFile(item: Record<string, unknown>): ReviewFile | null {
       test: item["test"] === true,
       approved: item["approved"] === true,
       runs_later: item["runs_later"] === true,
+      matters: text(item["matters"]),
       why: text(item["why"]),
       scripts: text(item["scripts"]),
       hidden: text(item["hidden"]),
@@ -187,6 +188,11 @@ function readCheck(value: unknown): ReviewCheck | null {
   };
 }
 
+/** readMatters reads the files of a question with groups that come first. */
+export function readMatters(value: unknown): readonly ReviewFile[] {
+  return list(value, readFile) ?? [];
+}
+
 export function readReview(value: unknown): Review | null {
   if (!isRecord(value)) {
     return null;
@@ -268,7 +274,7 @@ function upTo(lines: readonly string[], most: number): string[] {
   return lines.length <= most ? [...lines] : [...lines.slice(0, most), `and ${lines.length - most} more`];
 }
 
-/** fileWords says what kind of change a file is, and what to know about it. */
+/** fileWords says what kind of change a file is, and what to know about it. Its matters stand before these words. */
 export function fileWords(file: ReviewFile): string {
   const words: string[] = [file.kind];
   const [approved, hidden, why, files] = [file.approved === true, file.hidden ?? "", file.why ?? "", file.files ?? 0];
@@ -286,7 +292,7 @@ export function fileWords(file: ReviewFile): string {
   } else if (!approved && why.length > 0) {
     words.push(why, "it needs a yes of its own");
   }
-  if (file.runs_later === true && why.length === 0 && files === 0) {
+  if (file.runs_later === true && why.length === 0 && files === 0 && !(file.matters ?? "").startsWith("can run code later")) {
     words.push("runs or steers something later");
   }
   if ((file.deleted ?? 0) > 0) {
@@ -298,6 +304,8 @@ export function fileWords(file: ReviewFile): string {
 /** One line of a card: a name, words, and at the right lines or a number of files. */
 export interface FactRow {
   readonly name: string;
+  /** Why to look at it first, or "". It has the color of a warning. */
+  readonly matters: string;
   readonly text: string;
   readonly added: number;
   readonly removed: number;
@@ -308,12 +316,13 @@ export interface FactRow {
 }
 
 function row(name: string, words: string, more: Partial<FactRow> = {}): FactRow {
-  return { name, text: words, added: 0, removed: 0, files: 0, kind: "changed", own: false, ...more };
+  return { name, matters: "", text: words, added: 0, removed: 0, files: 0, kind: "changed", own: false, ...more };
 }
 
 function fileRow(file: ReviewFile): FactRow {
-  const own = file.runs_later === true || (file.why ?? "").length > 0 || (file.hidden ?? "").length > 0 || (file.files ?? 0) > 0;
-  return row(file.path, fileWords(file), { added: file.added, removed: file.removed, files: file.files ?? 0, kind: file.kind, own });
+  const matters = file.matters ?? "";
+  const own = file.runs_later === true || matters.length > 0 || (file.why ?? "").length > 0 || (file.hidden ?? "").length > 0 || (file.files ?? 0) > 0;
+  return row(file.path, fileWords(file), { matters, added: file.added, removed: file.removed, files: file.files ?? 0, kind: file.kind, own });
 }
 
 /** One folder of build output: a line of the question, and its files on the Changes page. */
@@ -335,8 +344,8 @@ export function builtFacts(built: readonly ReviewBuilt[] | undefined): readonly 
 }
 
 /** fileRows are the files of a question. A diff that no fact names gets a row too, so nothing is lost. */
-export function fileRows(question: Pick<Question, "review" | "diff">): readonly FactRow[] {
-  const rows = (question.review?.files ?? []).map(fileRow);
+export function fileRows(question: Pick<Question, "review" | "matters" | "diff">): readonly FactRow[] {
+  const rows = (question.review?.files ?? question.matters ?? []).map(fileRow);
   // The files of build output have one line for their folder.
   const built = builtFacts(question.review?.built).flatMap((item) => item.paths);
   const names = new Set([...rows.map((item) => item.name), ...built].map(plainName));
