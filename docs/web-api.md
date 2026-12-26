@@ -259,6 +259,7 @@ event: turn_ended
 data: {"version":1,"type":"turn_ended","data":{"status":"finished|aborted|failed|refused|done_with_warnings","exit_code":0,"reason":"the model server stopped responding"}}
 ```
 `reason` is omitted for a finished turn (and for `refused`/exit 6, whose status already says it). It never contains a URL, a connection string, SQL, a credential or a home path; a workspace root is shown as `.`; unknown failures are flattened to one short line. Examples: `canceled by user`, `aborted`, `the model server is unreachable`, `the model server stopped responding`, `the model call timed out`, `the model returned no answer`, `the model proposed no plan`, `step limit reached (40 steps)`, `checks failed: bun test (exit 1)`, `model stopped without finishing`, `the remote model was declined`, `the session store failed`, `internal error`.
+`"use_model":{"entry","model","wrong"}` is added to a failed turn whose saved model id (`wrong`, of the model `entry` in the config) is not on the server, when the server offers exactly one model. `model` is its full id; `PATCH /api/config/models/{entry}` with `{"model":"<id>"}` saves it. The session detail has the same `use_model` until the config has another id, the next turn ends or the server restarts.
 
 Exit codes (also the process exit of a one-shot turn; a web turn carries the same number in `turn_ended`/`stream_closed`):
 
