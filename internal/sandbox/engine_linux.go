@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -116,7 +117,7 @@ func (e *engine) probe(ctx context.Context) Status {
 		e.tools.bwrap = systemTool("bwrap")
 	}
 	if e.tools.bwrap == "" {
-		return no("bubblewrap is not installed", "install the bubblewrap package")
+		return no("bubblewrap is not installed", "install the bubblewrap package, then start Konsolai again")
 	}
 	if e.tools.bash == "" {
 		return no("bash is not installed in a system folder", "install bash")
@@ -161,14 +162,28 @@ func (e *engine) probe(ctx context.Context) Status {
 		}
 		return Status{State: Active, Method: m, Desktop: !e.tools.closeDesktop}
 	}
+	if sysctl("kernel/apparmor_restrict_unprivileged_userns") == "1" {
+		program, _ := os.Executable()
+		return no("AppArmor on this system blocks bubblewrap", appArmorFix(program))
+	}
 	return no(strings.Join(failed, "; "), usernsFix())
+}
+
+// plainPath is a path that needs no quotes in a shell or in an AppArmor rule.
+var plainPath = regexp.MustCompile(`^/[A-Za-z0-9_./+-]+$`)
+
+// appArmorFix is one command that lets only this program, and what it starts,
+// make a sandbox. The rule stays after a reboot and an update of Konsolai.
+func appArmorFix(program string) string {
+	const run = "run this, then start Konsolai again: "
+	if !plainPath.MatchString(program) {
+		return run + "sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0"
+	}
+	return run + `printf 'abi <abi/4.0>,\nprofile konsolai ` + program + ` flags=(unconfined) { userns, }\n' | sudo tee /etc/apparmor.d/konsolai && sudo apparmor_parser -r /etc/apparmor.d/konsolai`
 }
 
 // usernsFix names the setting that most likely blocks the box.
 func usernsFix() string {
-	if sysctl("kernel/apparmor_restrict_unprivileged_userns") == "1" {
-		return "AppArmor blocks user namespaces (Ubuntu 23.10 and later): sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0"
-	}
 	if sysctl("kernel/unprivileged_userns_clone") == "0" {
 		return "user namespaces are off: sudo sysctl kernel.unprivileged_userns_clone=1"
 	}
