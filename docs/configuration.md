@@ -127,6 +127,12 @@ konsolai /set rerank off
 
 `/set model id <name> <id>` changes one model's server id; like the endpoint command it writes through the YAML node writer, so comments survive. `/set model` prints name, roles, host, id, context, and status. The current main and fast rows are marked. `/set model discover` lists ids on each endpoint that are not configured yet, each with the `/set model add` line. Embed and rerank URLs are optional. The client appends `/embed` and `/rerank`. With `rag.enabled` false there is no ingestion, no recall tool, and no warning. `/status` prints `not configured` for a role that is off.
 
+## When the connection drops
+
+A model call that fails on its way is made again: up to `llm.retries` times (default `3`), with waits that grow from `llm.retry_wait_ms` (default `2000`), so about 2, 5 and 15 seconds. This counts for a connection that drops before or in the middle of an answer, and for a server that answers 502, 503 or 504. Half an answer is thrown away, and half a tool call never runs. Text that a pipe or a plain terminal already printed cannot be taken back; a line on stderr says that it does not count. A server that stays silent for `llm.idle_timeout_seconds` gets one extra try, and one that refuses the connection gets one at once. `0` means no extra try.
+
+When all tries fail, the work so far stays. In an act or build turn with changes, the last question says that the connection dropped and offers to go on. Otherwise the message says it, and "Go on" on the page or `continue` in the terminal goes on from there.
+
 ## Cloud models
 
 A model is remote when its endpoint host resolves outside loopback and the private address ranges. Remote models are supported: `/set model` and `/status` mark a remote endpoint, the welcome models box marks a remote row, and the footer marks the model that served the last call when that model is remote. `/doctor` prints one line per remote model with its host, whether a key is present (never the value), and a warning for plain HTTP. The privacy keys below gate all of it.
@@ -190,7 +196,9 @@ What leaves the machine is the prompts and the file contents a turn attaches, pl
 
 A model entry can name the environment variable that holds its bearer key: `api_key_env`. The key is read at call time; when the variable is unset the client falls back to `~/.config/konsolai/secrets` (mode `0600`, directory `0700`, never in the repository or in `config.yaml`). `/set key <model>` reads a key with hidden input and writes that file. `/set` refuses keys as plain arguments.
 
-A model also accepts `max_tokens_field` (`max_tokens` or `max_completion_tokens`), `send_temperature` (default true; some providers reject the field), `context` (the window; `0` means the server reports it), and optional `price_in` / `price_out` in USD per million tokens.
+A model also accepts `max_tokens_field` (`max_tokens` or `max_completion_tokens`), `send_temperature` (default true; some providers reject the field), `context` (the size of the context window in tokens, at least 4096; see below), and optional `price_in` / `price_out` in USD per million tokens.
+
+`context` is how much text a model can work with. While it is not set, or `0`, Konsolai takes the number that the server reports, then the one of the provider's preset, found by the address of the endpoint. If nobody says it, Konsolai works with 32,768 tokens and says so once in the session, in `/doctor` and in the model settings, because long work can stop there. `/set model context <name> <tokens>` stores the number, and `default` in place of it unsets it. `/set model` shows the number and where it comes from.
 
 `price_cached` is the price of the input tokens that the provider served from its cache, also in USD per million. While it is not set (absent or `null`), these tokens cost `price_in`; `0` means they are free. `/set model price_in|price_out|price_cached <name> <usd>` stores a price, and `/set model price_cached <name> off` unsets it.
 
