@@ -243,12 +243,16 @@ func TestProvider(t *testing.T) {
 	if n := len(b.model.calls("")); n != 0 {
 		t.Errorf("%d calls reached the provider", n)
 	}
-	m, _ := b.opts.Model("test", "")
 	if err := team.mayPay("api", "models.example"); err == nil {
 		t.Error("a call without the yes must be stopped in the client too")
 	}
-	m.Price = event.Pricing{Remote: true}
-	if err := team.hook("api", m); err == nil {
-		t.Error("a model without a price must be refused")
+	was := b.opts.Model
+	team.o.Model = func(name, effort string) (Model, error) {
+		m, err := was(name, effort)
+		m.Price = event.Pricing{Remote: true}
+		return m, err
+	}
+	if err := team.checkMembers(card("api")); err == nil || !strings.Contains(err.Error(), "is not known") {
+		t.Errorf("a model without a price must be refused, and got %v", err)
 	}
 }
