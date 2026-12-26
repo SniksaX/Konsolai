@@ -116,8 +116,9 @@ type pending struct {
 type verdict struct {
 	write        *pending
 	held, refuse string
-	// show is Held.Show.
+	// show is Held.Show, and late Held.Late.
 	show string
+	late bool
 }
 
 // prepare reads both versions of a path and decides. It writes nothing.
@@ -188,19 +189,32 @@ func (l *layer) prepare(root *os.Root, rel string, r KeepRequest) verdict {
 	if never {
 		return verdict{refuse: reason}
 	}
-	show := ""
-	if reason == "" {
-		reason = hidden
-		if kind == upFile && safety.DependencyFolder(rel) == "" && l.leftOnline(rel) {
-			_, reason, show = l.readLock(rel, old.data, p.After)
+	show, late := "", false
+	if kind == upFile && safety.IsPackageLock(path.Base(rel)) && safety.DependencyFolder(rel) == "" && l.leftOnline(rel) {
+		// What it lists says more than its diff, which is mostly too long.
+		if _, hidden, show = l.readLock(rel, old.data, p.After); reason != "" && show != "" {
+			show = p.Diff + "\n" + show
 		}
 	}
+	switch {
+	case reason == "":
+		reason = hidden
+	case hidden != "":
+		reason += "; " + hidden // so nobody takes it for a normal diff
+	default:
+		late = !safety.GitHook(rel)
+	}
 	if reason != "" && !r.known[rel] {
-		if r.Approved[rel] != p.Approval {
-			return verdict{write: p, held: reason, show: show}
+		if !r.agreed(rel, p.Approval) {
+			return verdict{write: p, held: reason, show: show, late: late}
 		}
 	}
 	return verdict{write: p}
+}
+
+// agreed reports whether the user said yes to this version of a held file.
+func (r KeepRequest) agreed(rel, approval string) bool {
+	return r.Approved[rel] == approval || r.Shown[rel] == approval
 }
 
 // umask reads the mask of this process. Asking the kernel with umask(2) would
@@ -308,7 +322,7 @@ func (l *layer) copyOut(ctx context.Context, rels []string, r KeepRequest, rep *
 				settled = append(settled, rel)
 			}
 		case v.held != "":
-			rep.Held = append(rep.Held, Held{Change: v.write.Change, Reason: v.held, Show: v.show})
+			rep.Held = append(rep.Held, Held{Change: v.write.Change, Reason: v.held, Show: v.show, Late: v.late})
 		case v.write != nil:
 			if err := commit(root, v.write, r.Record); err != nil {
 				rep.Refused = append(rep.Refused, Refusal{rel, err.Error()})
