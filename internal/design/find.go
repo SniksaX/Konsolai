@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -16,6 +17,7 @@ import (
 // can write anything here: it only helps to find a place in the project.
 type Pick struct {
 	Tag        string   `json:"tag"`
+	Name       string   `json:"name"`
 	Text       string   `json:"text"`
 	Selector   string   `json:"selector"`
 	Components []string `json:"components"`
@@ -38,12 +40,14 @@ type Clue struct {
 const (
 	mostClues  = 60
 	mostScript = 20 << 20
+	// mostFolders is where a file is looked for that is not where its address says.
+	mostFolders = 500
 )
 
 // Find follows the clues to the first line in the project, and returns what the
 // user sees and what can go with a message. Without a line it has no File.
 func (v *View) Find(ctx context.Context, p Pick) Picked {
-	out := Picked{Element: p.Tag, Text: p.Text, Selector: p.Selector, Components: p.Components}
+	out := Picked{Element: p.Tag, Name: p.Name, Text: p.Text, Selector: p.Selector, Components: p.Components}
 	for _, c := range p.Clues[:min(len(p.Clues), mostClues)] {
 		var file string
 		line := c.Line
@@ -97,7 +101,8 @@ func (v *View) findTag(c Clue) (file string, line int, ok bool) {
 	}
 	want := tags[*c.Tag]
 	// An app of one page serves its index for every path.
-	for _, name := range append(v.urlFiles(u.Path), filepath.Join(v.folder, "index.html")) {
+	names := append(v.urlFiles(u.Path), filepath.Join(v.folder, "index.html"))
+	for _, name := range append(append(names, v.below(u.Path)...), v.below("index.html")...) {
 		file, ok := v.files.path(name)
 		if !ok {
 			continue
@@ -145,14 +150,10 @@ func (v *View) findScript(ctx context.Context, c Clue) (file string, line int, o
 		if !filepath.IsAbs(source) {
 			source = path.Join(path.Dir(u.Path), source)
 		}
-		for _, name := range append(v.urlFiles(source), source) {
-			if file, ok := v.files.path(name); ok {
-				return file, p.line, true
-			}
-		}
-		return "", 0, false
+		file, ok := v.sourceFile(source, p.text)
+		return file, p.line, ok
 	}
-	for _, name := range v.urlFiles(u.Path) {
+	for _, name := range append(v.urlFiles(u.Path), v.below(u.Path)...) {
 		if file, ok := v.files.path(name); ok {
 			if b, err := os.ReadFile(file); err == nil && bytes.Equal(b, script) {
 				return file, c.Line, true
@@ -160,6 +161,72 @@ func (v *View) findScript(ctx context.Context, c Clue) (file string, line int, o
 		}
 	}
 	return "", 0, false
+}
+
+// sourceFile is the file of a source. The app can serve a folder below the
+// project, such as web/, and two folders can have a file of that name: then the
+// text in the source map says which one it is.
+func (v *View) sourceFile(source, text string) (string, bool) {
+	var direct string
+	var others []string
+	for i, names := range [][]string{append(v.urlFiles(source), source), v.below(source)} {
+		for _, name := range names {
+			file, ok := v.files.path(name)
+			if !ok {
+				continue
+			}
+			if b, err := os.ReadFile(file); err == nil && text != "" && string(b) == text {
+				return file, true
+			}
+			if i == 0 && direct == "" {
+				direct = file
+			} else if i > 0 && !slices.Contains(others, file) {
+				others = append(others, file)
+			}
+		}
+	}
+	switch {
+	case direct != "":
+		return direct, true
+	case len(others) == 1:
+		return others[0], true
+	}
+	// Of several files nothing says which one it is.
+	return "", false
+}
+
+// below are the files of that name in the folders of the project.
+func (v *View) below(urlPath string) (list []string) {
+	clean := path.Clean("/" + urlPath)
+	left := mostFolders
+	var walk func(dir string, deep int)
+	walk = func(dir string, deep int) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			name := e.Name()
+			if left <= 0 || !e.IsDir() || name == "node_modules" || strings.HasPrefix(name, ".") {
+				continue
+			}
+			left--
+			next := filepath.Join(dir, name)
+			if file := filepath.Join(next, clean); isFile(file) {
+				list = append(list, file)
+			}
+			if deep > 1 {
+				walk(next, deep-1)
+			}
+		}
+	}
+	walk(v.files.Root, 3)
+	return list
+}
+
+func isFile(name string) bool {
+	info, err := os.Stat(name)
+	return err == nil && info.Mode().IsRegular()
 }
 
 func (v *View) fetch(ctx context.Context, urlPath, query string) ([]byte, bool) {
