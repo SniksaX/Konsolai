@@ -11,9 +11,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/staging"
 	"github.com/SniksaX/Konsolai/internal/tools"
@@ -37,6 +39,10 @@ type Model struct {
 	// computer, which needs no yes.
 	Provider string
 	Price    event.Pricing
+	// Policy is asked before each call, after the team's own limits, and OnUsage
+	// hears what each call used. Both can be nil.
+	Policy  func() error
+	OnUsage func(llm.Usage)
 }
 
 // Options is what a run needs from its caller.
@@ -53,12 +59,27 @@ type Options struct {
 	Provider func(name string) string
 	// Ask puts a question to the user. who is the member it is about.
 	Ask func(ctx context.Context, who string, q interaction.Question) (interaction.Answer, error)
-	// Tools are more tools, such as those of MCP servers, and Reach is what the
+	// Tools are the settings of Konsolai's own tools. Files lists the project, and
+	// WebCache is nil for none.
+	Tools    tools.Options
+	Files    tools.FileLister
+	WebCache tools.WebCache
+	// Guard makes a guard with the user's rules, or is nil for the usual one.
+	Guard func() (*safety.Guard, error)
+	// MoreTools are other tools, such as those of MCP servers, and Reach is what the
 	// user's settings say about them. A tool that is not in Reach acts outside.
-	Tools []tools.Tool
-	Reach map[string]Reach
+	MoreTools []tools.Tool
+	Reach     map[string]Reach
 	// Sink gets the events of a member, or is nil.
 	Sink func(member string) event.Sink
+	// Say hears that a round of a task begins or that the task leaves it, or is nil.
+	// It runs with the state locked and must not call the team.
+	Say func(starts bool, k Task)
+	// Recorder also gets the messages, actions and kept files of the lead, or is nil.
+	Recorder agent.Recorder
+	// Configure sets how a member's model is called, or is nil. It must not change
+	// what the team set: the tools, the box and who is asked.
+	Configure func(m Member, cfg *agent.Config)
 	// MaxSteps, WorkLimit and CheckLimit bound one round of a worker and one check.
 	MaxSteps              int
 	WorkLimit, CheckLimit time.Duration
@@ -93,6 +114,12 @@ type Team struct {
 	start  files
 	// asking lets one question of a worker stand at a time.
 	asking sync.Mutex
+	// packN and packMark are the last copy of the lead's packages, and packUse counts
+	// who uses one. hosts are those the user let a web worker open.
+	packN    int
+	packMark string
+	packUse  map[string]int
+	hosts    map[string]bool
 	// warned says that the lead was told once what is still open.
 	warned bool
 }
@@ -148,7 +175,7 @@ func open(ctx context.Context, o Options, s *State) (*Team, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &Team{o: o, st: s, lock: lock, live: map[string]*round{}, news: make(chan struct{}), next: map[string]float64{}, last: map[string]float64{}}
+	t := &Team{o: o, st: s, lock: lock, live: map[string]*round{}, news: make(chan struct{}), next: map[string]float64{}, last: map[string]float64{}, packUse: map[string]int{}, hosts: map[string]bool{}}
 	fail := func(err error) (*Team, error) {
 		lock.Close()
 		return nil, err
@@ -159,6 +186,10 @@ func open(ctx context.Context, o Options, s *State) (*Team, error) {
 	if t.start, err = t.repo.files(ctx, t.repo.head(ctx, startLine)); err != nil {
 		return fail(err)
 	}
+	if err := t.checkTools(s.Card); err != nil {
+		return fail(err)
+	}
+	t.openPackages()
 	if s.Spent == nil {
 		s.Spent = map[string]float64{}
 	}
@@ -180,7 +211,7 @@ func (t *Team) Begin(ctx context.Context) error {
 	t.mu.Lock()
 	card, approved := t.st.Card, slices.Clone(t.st.Approved)
 	t.mu.Unlock()
-	for _, m := range append([]Member{{Name: leadName, Model: card.Lead.Model}}, card.Workers...) {
+	for _, m := range card.members() {
 		p := t.o.Provider(m.Model)
 		if p == "" || slices.Contains(approved, p) {
 			continue
@@ -195,7 +226,7 @@ func (t *Team) Begin(ctx context.Context) error {
 
 func (t *Team) askProvider(ctx context.Context, card Card, provider string) error {
 	var who []string
-	for _, m := range append([]Member{{Name: leadName, Model: card.Lead.Model}}, card.Workers...) {
+	for _, m := range card.members() {
 		if t.o.Provider(m.Model) == provider {
 			who = append(who, m.Name+" ("+m.Model+")")
 		}
@@ -301,12 +332,19 @@ func (t *Team) launch(k *Task) {
 	ctx, stop := context.WithCancelCause(context.Background())
 	r := &round{stop: stop}
 	t.live[k.ID] = r
+	t.say(true, *k)
 	t.all.Add(1)
 	go func() {
 		defer t.all.Done()
 		defer stop(nil)
 		t.work(ctx, k.ID, r)
 	}()
+}
+
+func (t *Team) say(starts bool, k Task) {
+	if t.o.Say != nil {
+		t.o.Say(starts, k)
+	}
 }
 
 // Go starts the tasks that can start, also those that were paused.
@@ -423,10 +461,20 @@ func (t *Team) hook(member string, m Model) error {
 	if _, ok := m.Price.Cost(1, 0, 1); !ok && m.Provider != "" {
 		return fmt.Errorf("team: the price of the model of %s is not known, so the money limit cannot hold", member)
 	}
-	m.Client.SetPolicy(func() error { return t.mayPay(member, m.Provider) })
+	m.Client.SetPolicy(func() error {
+		if m.Policy != nil {
+			if err := m.Policy(); err != nil {
+				return err
+			}
+		}
+		return t.mayPay(member, m.Provider)
+	})
 	m.Client.SetUsageHook(func(u llm.Usage) {
 		cost, _ := m.Price.Cost(u.PromptTokens, u.CachedTokens, u.CompletionTokens)
 		t.paid(member, cost)
+		if m.OnUsage != nil {
+			m.OnUsage(u)
+		}
 	})
 	return nil
 }
