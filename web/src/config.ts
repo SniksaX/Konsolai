@@ -223,6 +223,7 @@ export function readConfigModel(value: unknown): ConfigModel | null {
     price_cached: typeof record["price_cached"] === "number" ? (readNumber(record["price_cached"]) ?? undefined) : undefined,
     vision: readBool(record["vision"]) ?? undefined,
     context: typeof record["context"] === "number" ? (readNumber(record["context"]) ?? undefined) : undefined,
+    provider_context: typeof record["provider_context"] === "number" ? (readNumber(record["provider_context"]) ?? undefined) : undefined,
   };
 }
 
@@ -280,6 +281,15 @@ export function probeStatusText(value: unknown): string {
   const latency = typeof record["latency_ms"] === "number" ? readNumber(record["latency_ms"]) : null;
   const label = status.length > 0 ? status : "unknown";
   return latency !== null && latency >= 0 ? `${label} · ${latency} ms` : label;
+}
+
+/**
+ * reportedContext reads from a probe what the server says about the context
+ * window: its size, 0 when it does not say it, null when it was not asked.
+ */
+export function reportedContext(value: unknown): number | null {
+  const size = isRecord(value) && typeof value["context"] === "number" ? readNumber(value["context"]) : null;
+  return size !== null && size >= 0 ? size : null;
 }
 
 /** patchModelLocally applies roles/key changes to the local model list. */
@@ -341,6 +351,7 @@ export async function saveModelAndReload(
     price_cached: model.price_cached ?? null,
     // null: the server decides by the model again.
     vision: model.vision ?? null,
+    ...(model.context !== undefined ? { context: model.context } : {}),
   });
   return reloadModels(client);
 }
