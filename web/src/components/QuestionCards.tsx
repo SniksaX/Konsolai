@@ -152,6 +152,7 @@ function RowText({ row }: { readonly row: FactRow | FileGroup }): React.ReactEle
     <>
       <span className="fact__name">
         <code>{row.name}</code>
+        {"matters" in row && row.matters.length > 0 ? <span className="fact__matters">{row.matters}</span> : null}
         {row.text.length > 0 ? <span className="fact__text">{row.text}</span> : null}
       </span>
       <Lines added={row.added} removed={row.removed} files={"files" in row ? row.files : 0} />
@@ -160,7 +161,7 @@ function RowText({ row }: { readonly row: FactRow | FileGroup }): React.ReactEle
 }
 
 function builtRow({ name, text }: BuiltFacts): FactRow {
-  return { name, text, added: 0, removed: 0, files: 0, kind: "new", own: true };
+  return { name, matters: "", text, added: 0, removed: 0, files: 0, kind: "new", own: true };
 }
 
 /** Files whose diffs are the question: each one opens in place. A diff without a row gets one, so nothing is lost. */
@@ -515,6 +516,7 @@ function KeepFilesCard({ question, answering, onAnswer }: { readonly question: Q
         </div>
       }
     >
+      <DiffRows label="Look at these first" rows={fileRows({ matters: safe.matters ?? [], diff: safe.diff ?? "" })} diffs={splitDiffs(safe.diff ?? "")} />
       <ul className="clarify-options">
         {groups.map((group, index) => (
           <li key={`${index}-${group}`}>
