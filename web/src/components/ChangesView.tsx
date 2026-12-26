@@ -59,6 +59,8 @@ export interface ChangesViewProps {
 interface FileCard {
   readonly key: string;
   readonly path: string;
+  /** Why to look at it first. Only the files of a question have it. */
+  readonly matters?: string;
   readonly words: string;
   readonly added: number;
   readonly removed: number;
@@ -84,6 +86,7 @@ function questionCards(question: Question): readonly FileCard[] {
     return {
       key: `${question.question_id}-${index}-${row.name}`,
       path: row.name,
+      matters: row.matters,
       words: row.text,
       added: row.added,
       removed: row.removed,
@@ -709,6 +712,7 @@ function ChangesPage({
                 }}
               >
                 <span className="chg-file__path">{card.path}</span>
+                {(card.matters ?? "").length > 0 ? <span className="chg-file__words fact__matters">{card.matters}</span> : null}
                 <span className="chg-file__words change-file__summary">{card.words}</span>
                 {card.live ? <span className="tag tag--live">live</span> : null}
                 {card.truncated ? <span className="badge badge--warn">truncated</span> : null}
