@@ -112,3 +112,20 @@ func (c *serviceHintConfirmer) WatchCheck(ctx context.Context, command string) b
 // CanAnswer implements agent.CanAsk: a one-shot run without a terminal has
 // nobody to answer.
 func (c *serviceHintConfirmer) CanAnswer() bool { return c.tty || hasTerminal() }
+
+// OnAsked implements interaction.Watched.
+func (c *serviceHintConfirmer) OnAsked(fn func(interaction.Asked)) {
+	if w, ok := c.Confirmer.(interaction.Watched); ok {
+		w.OnAsked(fn)
+	}
+}
+
+// ConfirmPlan passes on the question about a plan.
+func (c *serviceHintConfirmer) ConfirmPlan(summary, preview string) (interaction.Decision, string, error) {
+	if ask, ok := c.Confirmer.(interface {
+		ConfirmPlan(summary, preview string) (interaction.Decision, string, error)
+	}); ok {
+		return ask.ConfirmPlan(summary, preview)
+	}
+	return c.Confirmer.Confirm(summary, preview)
+}
