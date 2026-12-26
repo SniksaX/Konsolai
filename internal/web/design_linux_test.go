@@ -115,6 +115,15 @@ func TestAppIsShownBesideTheChat(t *testing.T) {
 	if status, _ := post("/api/apps/"+first.ID+"/pick", `{"tag":"p"}`); status != http.StatusNotFound {
 		t.Errorf("a pick in an app that is not shown: %d", status)
 	}
+	if _, body := post("/api/apps/"+first.ID+"/view", ""); strings.Contains(body, "dev") {
+		t.Errorf("an app without a script has a dev version: %s", body)
+	}
+	if err := os.WriteFile(filepath.Join(first.Project, "package.json"), []byte(`{"scripts":{"dev":"vite"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, body := post("/api/apps/"+first.ID+"/view", ""); !strings.Contains(body, `"dev":"npm run dev"`) {
+		t.Errorf("the dev version is not named: %s", body)
+	}
 	at := show(first)
 	if again := show(first); again != at {
 		t.Errorf("the second time at %s, not %s", again, at)
