@@ -1,0 +1,209 @@
+/* The running app beside the chat, and the element picked in it. */
+
+.right-panel.app-view {
+  gap: 8px;
+  padding: 12px 12px 12px 4px;
+  overflow: hidden;
+}
+
+.app-view[hidden] {
+  display: none;
+}
+
+.app-view__head,
+.app-view__end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.app-view__pick,
+.app-view__end {
+  flex: none;
+}
+
+.app-view__pick[aria-pressed="true"] {
+  color: var(--bg);
+  background: var(--accent);
+}
+
+/* Beside the button, so the app does not move when a note comes or goes. */
+.app-view__note {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.app-view__stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* The border is never left out: it says where the app begins. Behind a page
+   without a colour of its own is white, as in a tab. */
+.app-view__frame {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  color-scheme: light;
+  background: Canvas;
+  border: 2px solid var(--accent);
+  border-radius: 8px;
+}
+
+/* The app would take the pointer from a handle that is dragged over it. */
+body:has(.resize-handle:active) .app-view__frame {
+  pointer-events: none;
+}
+
+.app-view__sheet {
+  position: absolute;
+  inset: 0;
+}
+
+/* A finger does not come near before it touches. */
+@media (hover: none) {
+  .app-view__sheet {
+    display: none;
+  }
+}
+
+.app-view__glass {
+  position: absolute;
+  inset: 2px;
+  overflow: hidden;
+  cursor: crosshair;
+}
+
+.app-view__box {
+  position: absolute;
+  background: var(--accent-dim);
+  outline: 2px solid var(--accent);
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.pick-card {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 12px;
+  background: var(--panel-2);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+}
+
+/* A border keeps the room above the card inside the message box. */
+.pick-card--box {
+  margin: 0 14px 4px;
+  padding-right: 44px;
+}
+
+.composer:has(> .pick-card--box) {
+  padding-top: 12px;
+}
+
+.message--user .pick-card {
+  margin: 0 0 8px;
+}
+
+.pick-card p {
+  margin: 0;
+}
+
+.pick-card__line {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pick-card__element,
+.pick-card__place,
+.pick-card__code {
+  font-family: var(--mono);
+}
+
+.pick-card__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pick-card__place {
+  overflow-wrap: anywhere;
+}
+
+.pick-card__open {
+  padding: 0;
+  color: var(--link);
+  background: transparent;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.pick-card__code {
+  max-height: 60px;
+  padding: 4px 8px;
+  overflow: auto;
+  color: var(--heading);
+  background: var(--well);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+
+.pick-card__more {
+  max-height: 60px;
+  overflow: auto;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.pick-card__remove {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: var(--text-soft);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.pick-card__remove:hover {
+  color: var(--text);
+  background: var(--well);
+}
+
+@media (max-width: 900px) {
+  /* In place of the chat, below the header. */
+  .right-panel.app-view {
+    position: absolute;
+    inset: 0;
+    z-index: 15;
+    padding: 12px;
+    overflow: hidden;
+    background: var(--panel);
+  }
+}
