@@ -11,7 +11,8 @@ import (
 
 // CheckCommandPaths resolves path words against dir. A mutating segment must
 // stay inside the write roots. A read-only segment may read anywhere the user
-// can, except the sensitive denylist, which the file tools already enforce.
+// can, except the sensitive denylist, which the file tools already enforce. The
+// text of a here-document that only goes to a file names no path.
 func (g *Guard) CheckCommandPaths(cmd, dir string) error {
 	if g == nil {
 		return nil
@@ -19,7 +20,7 @@ func (g *Guard) CheckCommandPaths(cmd, dir string) error {
 	if dir == "" {
 		dir = g.Base()
 	}
-	for _, seg := range SplitSegments(cmd) {
+	for _, seg := range SplitSegments(withoutWrittenText(cmd)) {
 		if IsReadOnlyCommand(seg) {
 			if err := g.checkReadSegment(seg, dir); err != nil {
 				return err
