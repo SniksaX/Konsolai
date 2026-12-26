@@ -1,0 +1,290 @@
+package turn
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/SniksaX/Konsolai/internal/agent"
+	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/intent"
+	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/memory"
+	"github.com/SniksaX/Konsolai/internal/safety"
+	"github.com/SniksaX/Konsolai/internal/scout"
+	"github.com/SniksaX/Konsolai/internal/team"
+	"github.com/SniksaX/Konsolai/internal/tools"
+)
+
+// TeamRun is a turn that a team does. Its run lies on disk, see TeamRunDir: when one
+// of this card is not over, the turn goes on with it.
+type TeamRun struct{ Card team.Card }
+
+// TeamRunsDir holds the runs of the teams in one project.
+func TeamRunsDir(project string) string {
+	sum := sha256.Sum256([]byte(project))
+	return filepath.Join(teamsDir(), hex.EncodeToString(sum[:8]))
+}
+
+// TeamRunDir is the run of one card in a project. There is one at a time.
+func TeamRunDir(project, card string) string { return filepath.Join(TeamRunsDir(project), card) }
+
+func teamsDir() string { return filepath.Join(memory.StateDir(), "teams") }
+
+// teamTurn is what a team needs of the turn it runs in.
+type teamTurn struct {
+	guard     *safety.Guard
+	files     tools.FileLister
+	rec       agent.Recorder
+	mem       *memory.Guard
+	sessionID string
+	cwd       string
+	asker     agent.Confirmer
+	dec       intent.Decision
+	lang      string
+	stored    string
+}
+
+// teamCannot says why no team can work in this turn, or "".
+func (r *Runner) teamCannot(req Request, tt teamTurn) string {
+	switch {
+	case !r.Profile.Agent.Team:
+		return "teams are off; /set team on offers them"
+	case r.Sandbox == nil || r.Profile.SandboxOff():
+		return "a team needs the sandbox, and it is off"
+	case req.Yes && !req.Attended, !agent.CanAsk(tt.asker):
+		return "a team asks at the end, and nobody can answer here"
+	}
+	return ""
+}
+
+// runTeam lets a team do the turn. The lead is the agent of this turn: its messages,
+// its actions and the files that the user keeps are stored like those of any other.
+func (r *Runner) runTeam(ctx context.Context, req Request, tt teamTurn) (int, string, int, bool) {
+	fail := func(err error) (int, string, int, bool) {
+		r.lastReason = strings.TrimPrefix(err.Error(), "team: ")
+		fmt.Fprintln(r.errw(), "konsolai:", r.lastReason)
+		if config.IsRemoteRefusal(err) {
+			return 6, "", 0, false
+		}
+		return 1, "", 0, false
+	}
+	if why := r.teamCannot(req, tt); why != "" {
+		return fail(errors.New(why))
+	}
+	card, project := req.Team.Card, tt.guard.Root()
+	dir := TeamRunDir(project, card.Name)
+	var lead agent.Config
+	o := r.teamOptions(ctx, req, tt, dir, &lead)
+	t, err := team.Reopen(ctx, o)
+	if errors.Is(err, os.ErrNotExist) {
+		t, err = team.New(ctx, o, card)
+	} else if err == nil && t.Snapshot().Closed {
+		// Konsolai ended before it could throw it away.
+		t.Close()
+		if err = team.Drop(dir); err == nil {
+			t, err = team.New(ctx, o, card)
+		}
+	} else if err == nil {
+		r.say(event.LevelInfo, "the team "+card.Name+" goes on with the run that it did not finish; its members are those of then, the limits are those of the card now")
+		if err = t.Follow(card); err != nil {
+			t.Close()
+		}
+	}
+	if err != nil {
+		return fail(err)
+	}
+	if s, ok := r.Sink.(interface{ TryFirst(on bool) }); ok {
+		s.TryFirst(true)
+	}
+	err = t.Run(ctx, req.Text, req.AfterStop)
+	t.Close()
+	st := t.Snapshot()
+	r.say(event.LevelMuted, teamMoney(st))
+	if st.Closed || len(st.Tasks) == 0 && len(st.Spent) == 0 {
+		if derr := team.Drop(dir); derr != nil {
+			r.warnLine("the files of this team run could not be removed: " + derr.Error())
+		}
+	} else {
+		r.say(event.LevelInfo, fmt.Sprintf(`the run of the team %s is not over: "/team %s <job>" goes on with it, "/team drop %s" throws it away`, card.Name, card.Name, card.Name))
+	}
+	if lead.Client == nil {
+		return fail(err) // it did not get as far as the lead
+	}
+	recordFlow(ctx, lead, tt.dec, err)
+	r.lastOutcome, r.lastStart = lead.Stats.Outcome, startOf(lead, err)
+	if errors.Is(err, team.ErrMoney) {
+		r.lastReason = err.Error()
+		fmt.Fprintln(r.errw(), "konsolai: stopped:", r.lastReason)
+		return 4, "", 0, false
+	}
+	code, answer, _, _ := r.afterRun(ctx, lead, err, tt.mem, tt.sessionID, tt.cwd, req.Trace)
+	return code, answer, 0, false // the lead's talk is not in the window of the main model
+}
+
+func (r *Runner) say(level, text string) {
+	if r.Sink != nil {
+		r.Sink.Emit(event.Notice{Level: level, Text: text})
+	}
+}
+
+// teamMoney is what a run used so far.
+func teamMoney(st *team.State) string {
+	sum, each := 0.0, []string{}
+	for _, name := range st.Card.Names() {
+		sum += st.Spent[name]
+		each = append(each, fmt.Sprintf("%s $%.2f", name, st.Spent[name]))
+	}
+	return fmt.Sprintf("team %s: $%.2f of $%.2f (%s)", st.Card.Name, sum, st.Card.Limits.Money, strings.Join(each, ", "))
+}
+
+// teamOptions gives a team the settings of this turn. lead becomes the configuration
+// of the lead when it starts.
+func (r *Runner) teamOptions(ctx context.Context, req Request, tt teamTurn, dir string, lead *agent.Config) team.Options {
+	prof := r.Profile
+	asker, _ := tt.asker.(agent.QuestionAsker)
+	calls := r.agentCallTrace(ctx)
+	sink := func(member string) event.Sink {
+		if r.Sink == nil || member == team.LeadName {
+			return r.Sink
+		}
+		return scout.Sink(r.Sink, member)
+	}
+	hide := append(r.hidden(), teamsDir())
+	return team.Options{
+		Dir: dir, Project: tt.guard.Root(), Engine: r.Sandbox, Hide: hide,
+		Model: r.teamModel,
+		Provider: func(name string) string {
+			if m, ok := prof.Models[name]; ok && m.Remote() {
+				return config.URLHost(m.Endpoint)
+			}
+			return ""
+		},
+		Ask: func(ctx context.Context, who string, q interaction.Question) (interaction.Answer, error) {
+			if who != team.LeadName && !strings.HasPrefix(q.Title, who+" ") {
+				q.Title = who + " asks: " + q.Title
+			}
+			return asker.AskQuestion(ctx, q)
+		},
+		Tools: tools.Options{
+			DisplayLines: prof.DisplayLines(), ShellDefaultTimeout: prof.ShellDefaultTimeout(), ShellMaxTimeout: prof.ShellMaxTimeout(),
+			ShellWaitDelay: prof.ShellWaitDelay(), DisableWeb: !prof.WebOn(), Search: tools.NewSearch(prof),
+			ExtraSensitive: prof.Safety.ExtraSensitivePaths, Config: r.Config,
+		},
+		Files: tt.files, WebCache: memory.NewWebCache(tt.mem),
+		Guard: func() (*safety.Guard, error) {
+			g, err := safety.NewAt(tt.guard.Root(), tt.cwd)
+			if err == nil {
+				g.SetExtraDeny(prof.Safety.ExtraReadDeny, prof.Safety.ExtraCommandDeny)
+			}
+			return g, err
+		},
+		Sink: sink, Say: r.sayWorker(), Recorder: tt.rec,
+		Configure: func(m team.Member, cfg *agent.Config) {
+			r.configureMember(m, cfg, tt.dec)
+			if m.Name != team.LeadName {
+				out := sink(m.Name)
+				cfg.CallTrace = func(call llm.CallTrace) {
+					if out != nil {
+						out.Emit(modelCallEvent(call))
+					}
+					if calls != nil {
+						calls(m.Name, call)
+					}
+				}
+				return
+			}
+			cfg.Prompt += "\n" + tt.lang
+			cfg.MaxSteps *= 2 // giving out, waiting and joining are steps too
+			cfg.HideStats, cfg.Plain, cfg.Trace = !prof.ShowStatsLine(), req.Plain, req.Trace
+			cfg.SessionID, cfg.StoredTask, cfg.CallTrace = tt.sessionID, tt.stored, r.callTrace()
+			cfg.Git, cfg.CanUndo = isGit(tt.guard.Root()), tt.mem.Store() != nil
+			r.Serving = cfg.Serving
+			*lead = *cfg
+			lead.Recorder = tt.rec // that of the team saves the copy too, which is gone at the end
+		},
+		WorkLimit: buildWorkLimit, CheckLimit: checkLimit,
+	}
+}
+
+// configureMember sets how the model of a member is called, as a build turn on it
+// would. The effort changes the thinking, and max doubles the steps.
+func (r *Runner) configureMember(m team.Member, cfg *agent.Config, dec intent.Decision) {
+	prof, plan := r.Profile, effortPlanFor(m.Effort, r.Profile)
+	dec.Intent = intent.Intent(cfg.Intent)
+	cfg.ThinkingPolicy = policyFor(dec, prof, plan.think)
+	cfg.ThinkingMaxTokens, cfg.PlanThink = prof.ThinkingMaxTokens(), prof.PlanThink()
+	cfg.MaxSteps = prof.MaxStepsFor("build") * plan.stepsFactor
+	cfg.Temperature, cfg.TopP = prof.TemperatureFor(cfg.Intent), prof.LLM.TopP
+	cfg.TokenCap, cfg.ToolChoiceMode = prof.TokenCap(cfg.Intent), prof.ChatToolChoiceFor(m.Model)
+	cfg.ElideTrigger, cfg.ElideTarget = prof.ElideTrigger(), prof.ElideTarget()
+	cfg.IdenticalRejects = prof.IdenticalRejectLimit()
+	cfg.AnswerPanel, cfg.JSONMaxLines = prof.AnswerPanelOn(), prof.JSONMaxLines()
+	model := prof.Models[m.Model]
+	cfg.Serving = agent.Model{Name: m.Model, ID: model.Model, Role: "main", Remote: model.Remote()}
+}
+
+// teamModel makes the model of a member. The team asks the user about its provider
+// and holds its money.
+func (r *Runner) teamModel(name, effort string) (team.Model, error) {
+	if _, ok := ParseEffort(effort); effort != "" && !ok {
+		return team.Model{}, fmt.Errorf("effort must be low, medium or max, got %q", effort)
+	}
+	policy := r.Profile.RemoteCallPolicyTeam(name)
+	if err := policy(); err != nil {
+		return team.Model{}, err
+	}
+	c, err := r.freshClient(name)
+	if err != nil {
+		return team.Model{}, err
+	}
+	m := r.Profile.Models[name]
+	out := team.Model{Client: c, Price: ModelPricing(m), Policy: policy}
+	if m.Remote() {
+		out.Provider = config.URLHost(m.Endpoint)
+		out.OnUsage = func(u llm.Usage) {
+			if n := u.PromptTokens + u.CompletionTokens; r.Runtime != nil {
+				r.Runtime.Remote().NoteTokens(n)
+			} else {
+				config.NoteRemoteUsage(n)
+			}
+		}
+	}
+	return out, nil
+}
+
+// sayWorker shows a working task like a sub-agent.
+func (r *Runner) sayWorker() func(starts bool, k team.Task) {
+	var mu sync.Mutex
+	since := map[string]time.Time{}
+	return func(starts bool, k team.Task) {
+		if r.Sink == nil {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		name := k.Worker + ": " + k.ID
+		if starts {
+			since[k.ID] = time.Now()
+			r.Sink.Emit(event.AgentStarted{Agent: k.Worker, Name: name, Task: k.Goal, StartedAt: time.Now().UTC().Format(time.RFC3339Nano)})
+			return
+		}
+		status := event.AgentDone
+		switch k.Status {
+		case team.Failed:
+			status = event.AgentFailed
+		case team.Stopped, team.Paused:
+			status = event.AgentStopped
+		}
+		r.Sink.Emit(event.AgentEnded{Agent: k.Worker, Name: name, Status: status, Error: k.Why, DurationMS: time.Since(since[k.ID]).Milliseconds()})
+	}
+}
