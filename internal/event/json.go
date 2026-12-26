@@ -75,6 +75,7 @@ func Unmarshal(data []byte) (Event, error) {
 		"reasoning_delta": func(b []byte) (Event, error) {
 			return decodeInto[ReasoningDelta](b, "reasoning_delta")
 		},
+		"model_retry": func(b []byte) (Event, error) { return decodeInto[ModelRetry](b, "model_retry") },
 		"plan_progress": func(b []byte) (Event, error) {
 			return decodeInto[PlanProgress](b, "plan_progress")
 		},
