@@ -11,6 +11,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/apps"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/limits"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/safety"
@@ -148,6 +149,11 @@ func (cfg Config) startApp(ctx context.Context, state *runState, st *Stats, rec 
 		row.IsError, row.Meta, row.Place = true, "not started", ""
 		row.Output = "The app was not started: " + err.Error() + "."
 		said = "the app was not started: " + err.Error()
+		var room *limits.NoRoom
+		if errors.As(err, &room) {
+			row.Meta = limits.NotStartedMeta + "too little free memory"
+			row.Output, said = "The app was not started. "+room.Model(), room.Error()
+		}
 	default:
 		row.ExitCode, row.IsError = app.ExitCode, app.ExitCode != nil && *app.ExitCode != 0
 		row.Meta, row.Output, said = appResult(app)
@@ -176,6 +182,9 @@ func (cfg Config) startApp(ctx context.Context, state *runState, st *Stats, rec 
 // appResult says how a start went: short, for the model and for the user.
 func appResult(a apps.App) (meta, text, said string) {
 	switch {
+	case a.Stop != nil:
+		meta = limits.StoppedMeta + limits.Size(min(a.Stop.Limit, a.Stop.Used))
+		return meta, a.Stop.Model() + " The app does not run.", a.StoppedText()
 	case a.State == apps.Ended:
 		meta = fmt.Sprintf("exit %d", *a.ExitCode)
 		text = fmt.Sprintf("The app ended with exit code %d, so it does not run.", *a.ExitCode)
