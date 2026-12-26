@@ -155,6 +155,33 @@ func TestCommandsBehaveAsBefore(t *testing.T) {
 	})
 }
 
+// A process that the command starts at once has the priority too, also when the
+// computer is busy. Before, it could be faster than Konsolai.
+func TestPriorityBeforeTheCommand(t *testing.T) {
+	ways(t, 0, func(t *testing.T, g *Group) {
+		for _, kind := range []Kind{Host, App} {
+			for range 10 {
+				cmd := command("cat /proc/self/oom_score_adj; ps -o args= $$; echo $0")
+				cmd.Args[0] = "named"
+				var out bytes.Buffer
+				cmd.Stdout, cmd.Stderr = &out, &out
+				j, err := g.Start(context.Background(), cmd, kind)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(cmd.Args) != 3 || cmd.Args[0] != "named" || filepath.Base(cmd.Path) != "bash" {
+					t.Fatalf("the caller's command changed: %q %q", cmd.Path, cmd.Args)
+				}
+				_ = cmd.Wait()
+				_ = j.End()
+				if got := out.String(); !strings.HasPrefix(got, strconv.Itoa(oomScore)+"\nnamed -c ") || !strings.HasSuffix(got, "\nnamed\n") {
+					t.Fatalf("priority or name: %q", got)
+				}
+			}
+		}
+	})
+}
+
 func field(s string, i int) string {
 	if f := strings.Fields(s); i < len(f) {
 		return f[i]
