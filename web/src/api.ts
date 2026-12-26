@@ -1,5 +1,5 @@
 // Typed client for docs/web-api.md (v1). Every request is same-origin and
-// carries the HttpOnly session cookie set by the first token exchange.
+// carries the key of this page (key.ts).
 
 import type {
   ActiveTurn,
@@ -27,6 +27,7 @@ import type {
 import { createDeduper, decideActiveReconnect, decideReconnect, isTerminalType, reconnectDelayMs } from "./stream";
 import type { ActiveProbe, StreamEnd } from "./stream";
 import { logUnknownFrameType, readActiveTurn } from "./live";
+import { apiFetch } from "./key";
 import { mentionsURL } from "./mention";
 import type { Picture } from "./pictures";
 import { readUndoAnswer } from "./undo";
@@ -433,8 +434,7 @@ export class ApiClient implements WebClient {
   }
 
   async activeTurn(): Promise<ActiveTurn | null> {
-    const response = await fetch("/api/turns/active", {
-      credentials: "same-origin",
+    const response = await apiFetch("/api/turns/active", {
       headers: { Accept: "application/json" },
     });
     if (response.status === 204) {
@@ -456,7 +456,7 @@ export class ApiClient implements WebClient {
     // F5: an idle server answers 204 with an empty body; the page treats that
     // as the documented idle list instead of throwing on empty JSON.
     const path = "/api/turns/active";
-    const response = await fetch(path, { credentials: "same-origin", headers: { Accept: "application/json" } });
+    const response = await apiFetch(path, { headers: { Accept: "application/json" } });
     if (!response.ok) {
       throw await errorFrom(response, "GET", path);
     }
@@ -873,8 +873,7 @@ export class ApiClient implements WebClient {
           if (lastEventId.length > 0) {
             headers["Last-Event-ID"] = lastEventId;
           }
-          const response = await fetch(url.toString(), {
-            credentials: "same-origin",
+          const response = await apiFetch(url.pathname + url.search, {
             headers,
             signal: controller.signal,
           });
@@ -886,7 +885,7 @@ export class ApiClient implements WebClient {
           }
           if (!response.ok) {
             const error = await errorFrom(response, "GET", url.pathname + url.search);
-            // A missing adapter (404/501) and a refused cookie (401/403) do
+            // A missing adapter (404/501) and a refused key (401/403) do
             // not heal by reconnecting; tell the UI and stop.
             if (error.status === 401 || error.status === 403 || error.status === 404 || error.status === 501) {
               handlers.onError(error);
@@ -988,8 +987,7 @@ export class ApiClient implements WebClient {
     }
     let response: Response;
     try {
-      response = await fetch(path, {
-        credentials: "same-origin",
+      response = await apiFetch(path, {
         ...init,
         headers: { ...headers, ...init?.headers },
       });
