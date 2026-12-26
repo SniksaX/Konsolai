@@ -36,6 +36,7 @@ import { Composer } from "./Composer";
 import type { ComposerDraft, ComposerFolder } from "./Composer";
 import { Home } from "./Home";
 import { PictureDialog } from "./Pictures";
+import type { Picked } from "../pick";
 import type { Picture, ShownPicture } from "../pictures";
 import { AnsweredQuestionCard, PlanApprovedCard, PlanCard, QuestionCard, questionUsesPlan } from "./QuestionCards";
 import type { AnsweredQuestionView } from "./QuestionCards";
@@ -173,6 +174,9 @@ export interface ChatViewProps {
   readonly onStart?: () => void;
   /** The app of the project, over the message box. */
   readonly appBar?: React.ReactNode;
+  /** The element of the running app that goes with the next message. */
+  readonly picked?: Picked | null;
+  readonly onRemovePick?: () => void;
   /** Opens the question about the work of a "Keep nothing" again. */
   readonly onBringBack?: () => void;
   /** Why that work could not come back. */
@@ -314,6 +318,8 @@ export function ChatView({
   onUndo,
   onStart,
   appBar = null,
+  picked = null,
+  onRemovePick,
   onBringBack,
   bringError = "",
   chat = false,
@@ -478,6 +484,8 @@ export function ChatView({
       }}
       owner={sessionId}
       takesPictures={turnViews === undefined}
+      picked={turnViews === undefined ? picked : null}
+      {...(onRemovePick !== undefined ? { onRemovePick } : {})}
       onStop={onStop}
       chat={chat}
       {...(isHome ? { placeholder: placeholderFor({ home: true, chat, active: false, disabled: false }), autoFocus: true, ...(folder !== undefined ? { folder } : {}) } : {})}
