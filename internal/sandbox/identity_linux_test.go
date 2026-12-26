@@ -1,10 +1,13 @@
 package sandbox
 
 import (
+	"errors"
+	"fmt"
 	"os"
-	"os/exec"
 	"os/user"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -48,11 +51,15 @@ func TestOptionsAreNotOnTheCommandLine(t *testing.T) {
 	onEachParallel(t, func(t *testing.T, e *engine) {
 		b := newBox(t, e, nil)
 		b.reopen(Turn{GitName: "Ada Example", GitEmail: "ada@example.com"})
-		seen := make(chan string, 1)
+		type programs struct {
+			list string
+			err  error
+		}
+		seen := make(chan programs, 1)
 		out := writerFunc(func(p []byte) (int, error) {
-			list, _ := exec.Command("ps", "-eo", "args").Output()
+			list, err := commandLines()
 			select {
-			case seen <- string(list):
+			case seen <- programs{list, err}:
 			default:
 			}
 			return len(p), nil
@@ -60,7 +67,11 @@ func TestOptionsAreNotOnTheCommandLine(t *testing.T) {
 		if _, err := b.l.Run(t.Context(), Command{Line: "echo ready; sleep 0.5", Out: out}); err != nil {
 			t.Fatal(err)
 		}
-		list := <-seen
+		found := <-seen
+		if found.err != nil {
+			t.Fatal(found.err)
+		}
+		list := found.list
 		if !strings.Contains(list, "bwrap --args 6 --") {
 			t.Fatal("the list has no box")
 		}
@@ -71,6 +82,30 @@ func TestOptionsAreNotOnTheCommandLine(t *testing.T) {
 			}
 		}
 	})
+}
+
+// commandLines is the command line of every program, one on each line.
+func commandLines() (string, error) {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return "", err
+	}
+	var list strings.Builder
+	for _, e := range entries {
+		if _, err := strconv.Atoi(e.Name()); err != nil {
+			continue
+		}
+		line, err := os.ReadFile("/proc/" + e.Name() + "/cmdline")
+		switch {
+		case errors.Is(err, os.ErrNotExist), errors.Is(err, syscall.ESRCH):
+			// It ended meanwhile.
+		case err != nil:
+			return "", err
+		default:
+			fmt.Fprintln(&list, strings.ReplaceAll(strings.TrimRight(string(line), "\x00"), "\x00", " "))
+		}
+	}
+	return list.String(), nil
 }
 
 type writerFunc func([]byte) (int, error)
