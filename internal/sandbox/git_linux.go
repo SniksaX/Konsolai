@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -116,6 +117,9 @@ func (l *layer) RunGit(ctx context.Context, c GitCommand) (Outcome, GitResult, e
 	if err != nil {
 		return Outcome{}, nil, err
 	}
+	if err := privateWord(cmp.Or(c.Dir, l.turn.Project), c.Args); err != nil {
+		return Outcome{}, nil, err
+	}
 	if fi, err := os.Lstat(filepath.Join(l.turn.Project, ".git")); err != nil || !fi.IsDir() {
 		return Outcome{}, nil, needsHost("the project root has no .git folder")
 	}
@@ -124,7 +128,10 @@ func (l *layer) RunGit(ctx context.Context, c GitCommand) (Outcome, GitResult, e
 		return Outcome{}, nil, err
 	}
 	g := &gitResult{main: l, sub: sub}
+	clean := &addressCleaner{out: c.Out}
+	c.Out = clean
 	out, err := g.run(ctx, line, c)
+	clean.flush()
 	if err != nil {
 		_ = g.Close()
 		return out, nil, err
