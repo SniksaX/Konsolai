@@ -193,6 +193,10 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 		end.exitCode = 130
 		end.status = event.StatusAborted
 	}
+	if end.status == event.StatusFailed && res.UseModel != nil {
+		end.useModel, end.reason = res.UseModel, reasonWrongModel
+	}
+	s.keepUseModel(lt.session, end.useModel)
 	if end.reason == "" && strings.TrimSpace(res.Reason) != "" {
 		end.reason = sanitizeReason(res.Reason)
 	}
@@ -481,6 +485,8 @@ type turnEnd struct {
 	completionTokens int
 	// start is how the user can start the app of the turn.
 	start *tools.StartCommand
+	// useModel is the model that would have served it.
+	useModel *turn.UseModel
 }
 
 // turnTokenTotals sums the recorded prompt/completion tokens over the newest
@@ -527,6 +533,8 @@ type turnEndedData struct {
 	BringBack bool `json:"bring_back,omitempty"`
 	// Start is how the user can start the app of the turn.
 	Start *tools.StartCommand `json:"start,omitempty"`
+	// UseModel is the one model that the server offers instead of the saved one.
+	UseModel *turn.UseModel `json:"use_model,omitempty"`
 	// WEB-33: the footer values. duration_ms is the turn WALL time without the
 	// time it waited for the user; the token fields are sums over the turn's
 	// provider calls.
@@ -541,7 +549,7 @@ type turnEndedData struct {
 func (lt *liveTurn) publishEnded(end *turnEnd, fallback *answerFallbackJSON) {
 	data := turnEndedData{Status: end.status, ExitCode: end.exitCode, Reason: end.reason,
 		DurationMS: end.durationMS, PromptTokens: end.promptTokens, CompletionTokens: end.completionTokens,
-		StartedAt: frameTime(), BringBack: turn.HasHeld(lt.session), Start: end.start}
+		StartedAt: frameTime(), BringBack: turn.HasHeld(lt.session), Start: end.start, UseModel: end.useModel}
 	if fallback != nil {
 		data.FallbackSummary = fallback.Text
 		data.Generated = fallback.Generated
