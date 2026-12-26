@@ -22,8 +22,7 @@ import (
 var ErrNothingChanged = errors.New("The plan was approved, but nothing was changed")
 
 // PlanWatch finds out whether a turn with an approved plan changed anything. It
-// compares the files themselves, because a command outside the sandbox or an
-// MCP tool leaves no record. A nil one watches nothing.
+// compares the files themselves, because an MCP tool leaves no record. A nil one watches nothing.
 type PlanWatch struct {
 	mu sync.Mutex
 	// root is set once a plan that names files was approved in this turn.
