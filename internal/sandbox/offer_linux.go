@@ -104,9 +104,9 @@ func (l *layer) Preview(ctx context.Context) (Preview, error) {
 		case v.refuse != "":
 			refuse(e.Path, v.refuse)
 		case v.write != nil:
-			h := Held{Change: v.write.Change, Reason: v.held, Show: v.show, Install: e.Install, Other: e.Other}
+			h := Held{Change: v.write.Change, Reason: v.held, Show: v.show, Late: v.late, Install: e.Install, Other: e.Other}
 			if safety.DependencyFolder(e.Path) != "" && (e.Install || e.Other) {
-				h.Reason = "" // Packages says it all
+				h.Reason, h.Late = "", false // Packages says it all
 			}
 			p.Offers = append(p.Offers, h)
 		}
