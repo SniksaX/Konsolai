@@ -247,6 +247,10 @@ func Run(ctx context.Context, cfg Config) int {
 		return st.yes
 	}})
 	env.Interactor = interactor
+	if cfg.Runner != nil {
+		cfg.Runner.AlsoAsks = interactor
+		notePrivatePrompt(cfg.Runner, interactor)
+	}
 	if cfg.Runner != nil && cfg.Runner.OpenConfirm == nil {
 		cfg.Runner.OpenConfirm = func(bool) (agent.Confirmer, func(), error) {
 			return newServiceHintConfirmer(interactor, editorRead), func() {}, nil
@@ -322,6 +326,8 @@ func Run(ctx context.Context, cfg Config) int {
 		}
 	}
 	defer func() { _ = rd.Close() }()
+	env.Apps.OnLimit(func(a apps.App) { fmt.Fprintln(ui.BackgroundWriter(errw), p.Warn(limitNote(a))) })
+	defer env.Apps.OnLimit(nil)
 	defer turn.DropAllHeld()
 	// leaves asks once before changes that can still come back are lost.
 	asked := false
@@ -570,6 +576,11 @@ func startHint(start *tools.StartCommand, running *apps.Manager) string {
 		}
 	}
 	return "to start it: " + sandbox.Visible(start.Command)
+}
+
+// limitNote tells about an app that the memory limit stopped.
+func limitNote(a apps.App) string {
+	return a.StoppedText() + ` "/apps start" starts it again`
 }
 
 // What is said before leaving ends changes that could still come back.
