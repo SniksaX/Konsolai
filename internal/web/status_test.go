@@ -43,7 +43,7 @@ func statusTestServer(t *testing.T, opts Options) *Server {
 // statusClient wraps the exchanged browser with a deadline, so a handler that
 // blocks on a probe fails the test instead of hanging the package.
 func statusClient(c *http.Client) *http.Client {
-	return &http.Client{Jar: c.Jar, Timeout: 5 * time.Second}
+	return &http.Client{Transport: c.Transport, Timeout: 5 * time.Second}
 }
 
 // statusFetch reads GET /api/status; it is safe to call outside the test
@@ -131,7 +131,7 @@ func TestStatusSecurityAndMethod(t *testing.T) {
 		t.Fatalf("nosniff %q", got)
 	}
 
-	// A non-GET method with a valid cookie is a 405, not a 404 or a probe.
+	// A non-GET method with a valid key is a 405, not a 404 or a probe.
 	resp = do(t, base, c, http.MethodPost, "/api/status", nil)
 	body, _ = io.ReadAll(resp.Body)
 	resp.Body.Close()
@@ -147,13 +147,13 @@ func TestStatusSecurityAndMethod(t *testing.T) {
 		t.Fatalf("POST error %s", body)
 	}
 
-	// The cookie is required like every other API path.
+	// The key is required like every other API path.
 	req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
 	req.Host = testHost
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("no cookie: %d %s", rec.Code, rec.Body)
+		t.Fatalf("no key: %d %s", rec.Code, rec.Body)
 	}
 	var unauthorized struct {
 		Error struct {
@@ -161,7 +161,7 @@ func TestStatusSecurityAndMethod(t *testing.T) {
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &unauthorized); err != nil || unauthorized.Error.Code != "unauthorized" {
-		t.Fatalf("no cookie body %s", rec.Body)
+		t.Fatalf("no key body %s", rec.Body)
 	}
 
 	// Host and Origin checks run before the handler.
@@ -175,7 +175,7 @@ func TestStatusSecurityAndMethod(t *testing.T) {
 	req = httptest.NewRequest(http.MethodGet, "/api/status", nil)
 	req.Host = testHost
 	req.Header.Set("Origin", "http://evil.example")
-	req.AddCookie(&http.Cookie{Name: cookieName, Value: strings.Repeat("a", 64)})
+	req.Header.Set(keyHeader, strings.Repeat("a", 64))
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
