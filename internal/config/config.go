@@ -170,6 +170,7 @@ type Agent struct {
 	Approve          string        `yaml:"approve"`
 	Flow             string        `yaml:"flow"`
 	flowSet          bool          // Flow is from the user, not the default
+	Team             bool          `yaml:"team"`
 	Plan             PlanGate      `yaml:"plan"`
 	IdenticalRejects int           `yaml:"identical_rejects"`
 }
@@ -948,6 +949,10 @@ func nonzero(n, fallback int) int {
 	}
 	return fallback
 }
+
+// TeamCardsDir holds the user's team cards. It is never beside a config.yaml that
+// lies in a project.
+func TeamCardsDir() string { return filepath.Join(configDir(), "teams") }
 
 func DefaultPath() string {
 	return filepath.Join(configDir(), "config.yaml")
