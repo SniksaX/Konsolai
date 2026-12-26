@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
+	"github.com/SniksaX/Konsolai/internal/apps"
 	"github.com/SniksaX/Konsolai/internal/intent"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/repo"
@@ -91,18 +93,28 @@ func StoredStart(ctx context.Context, svc session.Service, sessionID string) (st
 func (r *Runner) runStartApp(ctx context.Context, req Request, cwd string) Result {
 	res := Result{SessionID: req.SessionID}
 	mem := r.mem()
-	defer func() { endPrecreatedSession(ctx, mem, req.SessionID, res.ExitCode) }()
+	if !req.KeepOpen {
+		defer func() { endPrecreatedSession(ctx, mem, req.SessionID, res.ExitCode) }()
+	}
 	fail := func(reason string) Result {
 		res.ExitCode, res.Reason = 1, reason
 		return res
 	}
 	start, ok := StoredStart(ctx, mem.Service(), req.SessionID)
-	if !ok || r.Apps == nil {
-		return fail("there is nothing to start")
-	}
+	stored := start
+	button := ok
 	sg, err := safety.NewAt(repo.Root(cwd), cwd)
 	if err != nil {
 		return fail(err.Error())
+	}
+	if req.StartAgain != "" {
+		var spec apps.Spec
+		spec, ok = r.Apps.Again(req.StartAgain)
+		ok = ok && spec.Project == sg.Root()
+		start = tools.StartCommand{Command: spec.Command, Port: spec.Port, Cwd: filepath.Join(spec.Project, spec.Folder)}
+	}
+	if !ok || r.Apps == nil {
+		return fail("there is nothing to start")
 	}
 	sg.SetExtraDeny(r.Profile.Safety.ExtraReadDeny, r.Profile.Safety.ExtraCommandDeny)
 	conf, closeConf, err := r.confirm(ctx, false)
@@ -110,14 +122,18 @@ func (r *Runner) runStartApp(ctx context.Context, req Request, cwd string) Resul
 		return fail(err.Error())
 	}
 	defer closeConf()
+	rec := memory.NewRecorder(mem, req.SessionID, cwd)
+	r.asked.to(rec)
 	RecordSessionOwner(ctx, mem, req.SessionID)
 	defer startSessionHeartbeat(context.WithoutCancel(ctx), mem, req.SessionID)()
 	reg := tools.NewRegistry(sg, io.Discard, nil, nil, nil, tools.Options{StartApps: true, ExtraSensitive: r.Profile.Safety.ExtraSensitivePaths, Config: r.Config})
 	err = agent.StartApp(ctx, agent.Config{
 		Tools: reg.Named(tools.StartAppName), Confirmer: conf, Guard: sg, Apps: r.Apps,
-		Recorder: memory.NewRecorder(mem, req.SessionID, cwd), Sink: r.Sink, Out: r.out(), Err: r.errw(), SessionID: req.SessionID,
+		Recorder: rec, Sink: r.Sink, Out: r.out(), Err: r.errw(), SessionID: req.SessionID,
 	}, start)
-	res.Start = &start
+	if button {
+		res.Start = &stored
+	}
 	switch {
 	case err == nil:
 	case ctx.Err() != nil || errors.Is(err, context.Canceled):
