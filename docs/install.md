@@ -61,23 +61,26 @@ Now run `konsolai /doctor` until it says `database  reachable`; a new database n
 
 ## Update
 
-Download the new file as in the README and install it over the old one, then start Konsolai again. Your config file and your keys stay.
-
-A new version can change the database at its first start, and an older version cannot always use it after that. So first stop every Konsolai and make a copy inside Postgres. It takes one command, and your config file stays as it is:
+A new version can change the database at its first start, and settings that you save with it can be unknown to an older version, which then does not start. So before you update, stop every Konsolai and copy both:
 
 ```sh
+cp -p ~/.config/konsolai/config.yaml ~/.config/konsolai/config.before.yaml
 docker exec konsolai-db createdb -U postgres -T konsolai konsolai_before
 ```
 
+Then download the new file as in the README, install it over the old one and start Konsolai. Your config, keys and sessions stay. `konsolai /config path` says where the config is when it is not there. Without a database, leave out the second line.
+
 If you started the database with `docker compose` from the source folder, write `docker compose exec db` in place of `docker exec konsolai-db`. With a Postgres of your own, run `createdb -T <database> <copy>`.
 
-To go back, install the old version and let it use the copy:
+To go back, stop every Konsolai, install the old version, put the config back and let the two databases change names:
 
 ```sh
-konsolai /set database "postgres://postgres@127.0.0.1:55434/konsolai_before?sslmode=disable"
+cp -p ~/.config/konsolai/config.before.yaml ~/.config/konsolai/config.yaml
+docker exec konsolai-db psql -U postgres -c 'ALTER DATABASE konsolai RENAME TO konsolai_after' \
+  -c 'ALTER DATABASE konsolai_before RENAME TO konsolai'
 ```
 
-What you did after the update is not in the copy. The copy is in the same Postgres, so it does not help when that is lost. A dump with `pg_dump` has all sessions, but Postgres cannot restore the search index from it (`memory_chunks`): the text for the search has to be collected again.
+Without a copy of the config, delete the line that the old version names as `unknown key`, and start again until it names none. What you did after the update is not in the copy; it stays in `konsolai_after`. The copy is in the same Postgres, so it does not help when that is lost. A dump with `pg_dump` has all sessions, but Postgres cannot restore the search index from it (`memory_chunks`): the text for the search has to be collected again.
 
 What each release changes is in its notes, in [docs/releases](releases).
 
