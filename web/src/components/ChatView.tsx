@@ -142,6 +142,8 @@ export interface ChatViewProps {
   readonly draft?: ComposerDraft;
   /** 0.7.1 A2: retry a failed turn with the same request. */
   readonly onRetry?: (text: string) => void;
+  /** Goes on with a turn that failed because of the connection; worked: it had taken steps. */
+  readonly onGoOn?: (text: string, worked: boolean) => void;
   /** Saves the model that the server offers and sends the message again. */
   readonly onUseModel?: (use: UseModel, text: string) => void;
   /** Where a new session works, only on Home. */
@@ -309,6 +311,7 @@ export function ChatView({
   now,
   draft,
   onRetry,
+  onGoOn,
   onUseModel,
   folder,
   starters = false,
@@ -587,6 +590,7 @@ export function ChatView({
             linkProps={linkProps}
             {...(onOpenAgent !== undefined ? { onOpenAgent } : {})}
             {...(onRetry !== undefined ? { onRetry } : {})}
+            {...(turn.last && !turnActive && onGoOn !== undefined && (live?.outcome?.goOn ?? session.go_on) === true ? { onGoOn } : {})}
             {...(turn.last && !turnActive && onUseModel !== undefined ? { onUseModel, useModel: live?.outcome?.useModel ?? readUseModel(session.use_model) } : {})}
             {...(onOpenMention !== undefined ? { onOpenMention } : {})}
             onOpenPicture={(picture: ShownPicture) => setOpened({ picture, session: sessionId })}
