@@ -183,7 +183,7 @@ func (cfg Config) startApp(ctx context.Context, state *runState, st *Stats, rec 
 func appResult(a apps.App) (meta, text, said string) {
 	switch {
 	case a.Stop != nil:
-		meta = limits.StoppedMeta + limits.Size(min(a.Stop.Limit, a.Stop.Used))
+		meta = limits.StoppedMeta + limits.Size(a.Stop.At())
 		return meta, a.Stop.Model() + " The app does not run.", a.StoppedText()
 	case a.State == apps.Ended:
 		meta = fmt.Sprintf("exit %d", *a.ExitCode)
