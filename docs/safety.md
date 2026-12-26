@@ -209,10 +209,11 @@ On macOS there is no memory limit. Commands that you type yourself (`!cmd`, `/cm
 - You are asked every time, also with `--yes`, `approve: all_safe` or `a`. The question shows the whole command, the folder, the port, and the app that it replaces. The button Start it on the page asks the same question, with the command that the turn named.
 - It starts only what is in your project. While changes of the turn wait, it waits too. When you did not keep all of them, the app is not offered.
 - It is only for keeping a program running. A command that installs packages or writes files that run code later is refused there; such a command has its own question.
-- "Runs" is only said of an app that answers on its port. Until then the model is told that it was started and has not answered yet, and while changes wait, that it has not started.
+- "Runs" is only said of an app that answers on its port. Until then the model is told that it was started and has not answered yet, and while changes wait, that it has not started and that Konsolai shows the user how the start goes.
 - There is one app for each project. A port that another program uses is refused.
 - The app gets the same environment as other commands of the model: without your keys. Its last 64 KB of output are kept in memory only, with secrets masked.
 - It counts for the [memory limit](#memory-limit). When that stops it, Start again on the page or `/apps start` starts the same command in the same folder, after the same question.
+- Start the dev version on the page runs the script `dev`, `start:dev` or `develop` from the `package.json` of the app, after the same question. It takes the place of the running app.
 - Show app on the page puts it in a closed frame, see [web.md](web.md#security-model). An element that you pick there goes to the model only with a message that you send, as data of the app.
 - It ends with `/apps stop`, with Stop on the page, and with Konsolai: `/exit`, Ctrl+C, a closed terminal, SIGTERM. Two cases stay open: after `kill -9` of Konsolai it keeps running, and a program that puts itself in the background in a session of its own is not followed.
 
