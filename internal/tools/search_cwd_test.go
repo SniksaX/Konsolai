@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/SniksaX/Konsolai/internal/safety"
+	_ "github.com/SniksaX/Konsolai/internal/testsupport/gitenv" // git stays in the folders of the tests
 )
 
 // TestSearchFromSubdir reproduces search missing repo files when cwd is a
