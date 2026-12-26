@@ -113,6 +113,7 @@ func (r *Runner) runChat(ctx context.Context, client *llm.Client, req Request, d
 		Pricing:           r.turnPricing(true),
 		StoredTask:        c.storedText,
 		Pictures:          req.Pictures,
+		Pick:              req.pick,
 		CallTrace:         r.callTrace(),
 		MaxSteps:          c.plan.steps(r.Profile, "lookup"),
 		ExploreBudget:     r.Profile.ExploreBudgetFor("lookup", ""),
