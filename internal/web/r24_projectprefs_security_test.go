@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,7 +15,7 @@ import (
 )
 
 // The WEB-24 F4 security pass: GET /api/project-prefs and both PUT routes are
-// human-only, behind the cookie/Host/Origin middleware, a GET mutates nothing,
+// human-only, behind the key/Host/Origin middleware, a GET mutates nothing,
 // validation refusals are plain and leak no path or secret, rows stay inside the
 // configured profile, and a preference never renames a folder on disk.
 const (
@@ -44,7 +43,7 @@ var r24PrefsRawClient = &http.Client{CheckRedirect: func(*http.Request, []*http.
 	return http.ErrUseLastResponse
 }}
 
-// r24PrefsDo sends one request carrying the issued cookie, with the given
+// r24PrefsDo sends one request carrying the key, with the given
 // Origin header (empty for none) and an optional Host override.
 func r24PrefsDo(t *testing.T, server *approvalServer, method, target string, body []byte, originHeader, host string) (int, []byte) {
 	t.Helper()
@@ -65,13 +64,7 @@ func r24PrefsDo(t *testing.T, server *approvalServer, method, target string, bod
 	if host != "" {
 		req.Host = host
 	}
-	base, err := url.Parse(server.base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, cookie := range server.browser.Jar.Cookies(base) {
-		req.AddCookie(cookie)
-	}
+	req.Header.Set(keyHeader, keyOf(server.browser))
 	resp, err := r24PrefsRawClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -179,15 +172,15 @@ func TestR24ProjectPrefsSecurity(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Cookie for GET; authenticated GET twice changes nothing.
-	noCookie := &http.Client{}
-	resp, err := noCookie.Get(server.base + "/api/project-prefs")
+	// Key for GET; authenticated GET twice changes nothing.
+	noKey := &http.Client{}
+	resp, err := noKey.Get(server.base + "/api/project-prefs")
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("cookie-less GET prefs: %d", resp.StatusCode)
+		t.Fatalf("key-less GET prefs: %d", resp.StatusCode)
 	}
 	first := r24PrefsGet(t, server)
 	second := r24PrefsGet(t, server)
@@ -200,7 +193,7 @@ func TestR24ProjectPrefsSecurity(t *testing.T) {
 		t.Fatalf("GET mutated prefs: %+v", first.Projects)
 	}
 
-	// A mutation needs the cookie AND the matching loopback Origin.
+	// A mutation needs the key AND the matching loopback Origin.
 	body := map[string]any{"path": folder, "label": "shop"}
 	raw, _ := json.Marshal(body)
 	if status, raw := r24PrefsDo(t, server, http.MethodPut, "/api/project-prefs", raw, "", ""); status != http.StatusForbidden {
