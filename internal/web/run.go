@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/apps"
+	"github.com/SniksaX/Konsolai/internal/trace"
 )
 
 // RunOptions configures Serve. NoOpen disables the browser launch.
@@ -47,6 +48,11 @@ func Serve(ctx context.Context, ro RunOptions, out func(string)) (string, error)
 	// One startup cleanup for every entry point: close the sessions a dead
 	// process left active before the first request can read them.
 	srv.ReapDeadSessions(ctx)
+	// Without them the page works, and only cannot show an app.
+	if err := srv.openAppPorts(); err != nil {
+		trace.Warn("web", "no address for apps", "error", err)
+	}
+	defer srv.closeAppPorts()
 	url := link(host, srv.Token())
 	if out != nil {
 		out(url)
