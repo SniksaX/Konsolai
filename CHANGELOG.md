@@ -38,6 +38,8 @@
 - A memory limit for everything the model starts: commands in the sandbox and on the machine, installs, the last check and started apps share half of the RAM, and always leave 2 GB of the free memory to your other programs. At the limit Konsolai stops the one that uses the most, before the system runs out of memory: "Stopped at 7.0 GB of memory after 48 s. Your computer was protected." The model is told why, and the same script does not run a third time until a file changed. With systemd the kernel helps, and the number of processes is limited too; without it a weaker way is used, and `/status` and `/doctor` say so. An app that was stopped shows the reason, with Start again on the page and `/apps start` in the terminal. When the PC is low on memory, commands still run, one at a time with 256 MB each, but no app starts; with less than 512 MB of free memory nothing does. Details in docs/safety.md.
 - `safety.memory_limit`, such as `4GB` (default empty: half of the RAM), also `/set memory_limit` and the settings page.
 - When the saved model id is not on the server and the server offers exactly one model, the error on the web page has the button "Use this model": it saves the full id and sends the message again. The terminal shows the matching command, `/set model id <name> <id>`.
+- "Context window" in the model settings of the page, and `/set model context <name> <tokens>`. The page, `/set model` and `/doctor` say how large the window is and whether that comes from the settings, the server or the provider.
+- "Go on" after a lost connection: when a turn failed only because the connection to the model dropped, one button on the page, or `continue` in the terminal, goes on from the work so far.
 
 ### Changed
 - Web page: the message box says "remote" or "this machine" next to the model, its menu has every model of the settings, and every answer comes from the model in the box. When that model fails or was removed from the settings, the turn stops and says so; no other model takes over. A new main model in Settings counts for new sessions; a session keeps its own.
@@ -67,6 +69,7 @@
 - Web page: Copy and Regenerate stand below the message or the answer, not on it. They show when you point at it or reach them with Tab, and always on a touch screen. Your own messages have them too.
 - A turn may start 4 sub-agents (`agents.max_per_turn`, it was 3), and a sub-agent may spend 100000 tokens (`agents.token_budget`, it was 20000, which was gone after about three steps).
 - Web page: the sub-agents of one call are one step, "2 sub-agents read the code". A click opens their own view, where you stop and rename them.
+- A model call whose connection drops gets three extra tries, with waits of about 2, 5 and 15 seconds, where it had one before. The default of `llm.retries` is 3, a value in your config stays, and `0` means no extra try.
 
 ### Removed
 - Web page: the button Changes in the head of an open file. The tab above it does the same.
@@ -149,6 +152,8 @@
 - The model said that it had started your app while the app still waited for your yes to the changes, and that an app runs which had not answered yet. It is now told what is true, so that the answer can say it.
 - The model is told to give a command that may hang, such as an endless loop that it wants to reproduce, 20 seconds. The general limits are the same.
 - `eval/fetch-corpus.sh` works only on the corpus, also when Git's own variables, such as `GIT_DIR`, are set. Before, it could change another repository.
+- A model without `context`, on a server that does not report one, worked with 32,768 tokens and nothing said so. Konsolai now takes the size of the provider's preset, found by the address. For an unknown provider it keeps 32,768 and says it once in the session, in `/doctor` and in the model settings.
+- An answer that broke off in the middle ended the turn with `unexpected EOF`. The half answer is now thrown away and the call is made again; half a tool call never runs. A stream that closes without its end is no longer taken for a whole answer.
 
 ## v0.9.0
 
