@@ -159,14 +159,14 @@ func lendingText(command string, l tools.Lending, facts *interaction.Access) (de
 	}
 	for _, f := range l.Files {
 		lent := interaction.ReviewFile{Path: sandbox.ShownName(f.Path), Kind: changeKind(f.Change)}
-		lent.Added, lent.Removed = diffCount(f.Diff)
+		lent.Added, lent.Removed = sandbox.DiffCount(f.Diff)
 		fmt.Fprintf(&b, "  %-8s %s  +%d -%d", lent.Kind, lent.Path, lent.Added, lent.Removed)
 		switch {
 		case f.Hidden:
 			lent.Hidden = "it is long, and a command with network that you allowed wrote it"
 			b.WriteString("  (not shown: " + lent.Hidden + ")")
 		default:
-			diffs.WriteString(withHeader(sandbox.Held{Change: f.Change}))
+			diffs.WriteString(sandbox.Held{Change: f.Change}.Headed())
 		}
 		b.WriteString("\n")
 		if f.Scripts != "" {
