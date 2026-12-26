@@ -1,0 +1,281 @@
+package team
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/redact"
+)
+
+// Status is where a task stands.
+type Status string
+
+const (
+	// Waiting: a task it needs is not joined yet, or its worker has another one.
+	// Its worker sleeps, without any model call.
+	Waiting Status = "waiting"
+	Working Status = "working"
+	// Paused: the user stopped the turn, or Konsolai was closed. It goes on where
+	// it was.
+	Paused Status = "paused"
+	// Done: the worker is finished, and the lead has not joined it yet.
+	Done    Status = "done"
+	Joined  Status = "joined"
+	Failed  Status = "failed"
+	Stopped Status = "stopped"
+	// Blocked: a task it needs will never be joined.
+	Blocked Status = "blocked"
+)
+
+// ended reports a task whose files will not be joined any more.
+func (s Status) ended() bool { return s == Failed || s == Stopped || s == Blocked }
+
+// Section is one part of the agreement, such as the API or the names.
+type Section struct {
+	Name string `json:"name"`
+	Text string `json:"text"`
+	// For are the workers it is about. None means all.
+	For []string `json:"for,omitempty"`
+}
+
+// Agreement is what the lead writes before the first task: names, the API, the
+// data and who owns which files.
+type Agreement struct {
+	Version  int       `json:"version"`
+	Sections []Section `json:"sections"`
+	// Owners says which worker owns a file or a folder.
+	Owners map[string]string `json:"owners,omitempty"`
+	// Check is the command that must pass after each join, or "".
+	Check string `json:"check,omitempty"`
+}
+
+// text is the agreement as a worker reads it.
+func (a Agreement) text(worker string) string {
+	var b strings.Builder
+	for _, s := range a.Sections {
+		if s.about(worker) {
+			fmt.Fprintf(&b, "## %s\n%s\n", s.Name, strings.TrimSpace(s.Text))
+		}
+	}
+	if len(a.Owners) > 0 {
+		b.WriteString("## Who owns which files\n")
+		paths := make([]string, 0, len(a.Owners))
+		for p := range a.Owners {
+			paths = append(paths, p)
+		}
+		slices.Sort(paths)
+		for _, p := range paths {
+			fmt.Fprintf(&b, "%s: %s\n", p, a.Owners[p])
+		}
+	}
+	if a.Check != "" {
+		fmt.Fprintf(&b, "## The check\nAfter each join this must pass: %s\n", a.Check)
+	}
+	return b.String()
+}
+
+func (s Section) about(worker string) bool { return len(s.For) == 0 || slices.Contains(s.For, worker) }
+
+// owner is the worker whose file this is, or "". The longest path counts.
+func (a Agreement) owner(rel string) string {
+	best, who := -1, ""
+	for p, w := range a.Owners {
+		p = strings.TrimSuffix(p, "/")
+		if (rel == p || strings.HasPrefix(rel, p+"/")) && len(p) > best {
+			best, who = len(p), w
+		}
+	}
+	return who
+}
+
+// Task is one part of the job.
+type Task struct {
+	ID     string   `json:"id"`
+	Worker string   `json:"worker"`
+	Goal   string   `json:"goal"`
+	Needs  []string `json:"needs,omitempty"`
+	Status Status   `json:"status"`
+	// Tries counts the rounds that failed or came back.
+	Tries int `json:"tries,omitempty"`
+	// Why is the reason of a task that ended, waits or came back.
+	Why string `json:"why,omitempty"`
+	// Report is the worker's own summary, Files what it changed, and Left what
+	// cannot be joined.
+	Report string   `json:"report,omitempty"`
+	Files  []string `json:"files,omitempty"`
+	Left   []string `json:"left,omitempty"`
+	// Base is the commit of what was joined when the worker's copy was made.
+	// Started says that there is a copy; Base can still be "", when nothing was
+	// joined then.
+	Base    string `json:"base,omitempty"`
+	Started bool   `json:"started,omitempty"`
+	// Next is what the worker is told when its next round starts.
+	Next string `json:"next,omitempty"`
+	// Conflicts are files that came back with two versions in them.
+	Conflicts []string `json:"conflicts,omitempty"`
+}
+
+// News is something the lead has to know.
+type News struct {
+	Task string `json:"task,omitempty"`
+	Text string `json:"text"`
+}
+
+// State is all that a run has to remember. Together with the private repository
+// and the talks it is enough to go on after a restart. It is one file here; what of
+// it belongs into the database is in docs/design/teams.md.
+type State struct {
+	Project   string             `json:"project"`
+	Card      Card               `json:"card"`
+	Approved  []string           `json:"approved_providers,omitempty"`
+	Agreement Agreement          `json:"agreement"`
+	Tasks     []*Task            `json:"tasks,omitempty"`
+	News      []News             `json:"news,omitempty"`
+	Spent     map[string]float64 `json:"spent,omitempty"`
+	// Strangers are the members that saw text of a stranger, also through a report
+	// or a file of another member. StrangeFiles says so of the joined files.
+	Strangers    map[string]bool `json:"strangers,omitempty"`
+	StrangeFiles bool            `json:"strange_files,omitempty"`
+	// Seen is the version of the agreement that a worker was last given.
+	Seen map[string]int `json:"seen,omitempty"`
+	// Outside are the calls that the user allowed to act outside. Each is written
+	// before it runs.
+	Outside []string `json:"outside,omitempty"`
+	// Checked says that the check ran once on what was there before the first join.
+	Checked bool `json:"checked,omitempty"`
+	// Green says that the check passed once on the joined files. From then on it
+	// must pass after every join.
+	Green bool `json:"green,omitempty"`
+	// Closed is set when the run is over.
+	Closed bool `json:"closed,omitempty"`
+}
+
+func (s *State) task(id string) *Task {
+	for _, t := range s.Tasks {
+		if t.ID == id {
+			return t
+		}
+	}
+	return nil
+}
+
+// circle returns the tasks that wait for each other, or nil.
+func circle(tasks []*Task) []string {
+	needs := map[string][]string{}
+	for _, t := range tasks {
+		needs[t.ID] = t.Needs
+	}
+	state := map[string]int{} // 1 on the way, 2 done
+	var way []string
+	var walk func(id string) []string
+	walk = func(id string) []string {
+		switch state[id] {
+		case 1:
+			return append(slices.Clone(way[slices.Index(way, id):]), id)
+		case 2:
+			return nil
+		}
+		state[id] = 1
+		way = append(way, id)
+		for _, n := range needs[id] {
+			if c := walk(n); c != nil {
+				return c
+			}
+		}
+		way = way[:len(way)-1]
+		state[id] = 2
+		return nil
+	}
+	for _, t := range tasks {
+		if c := walk(t.ID); c != nil {
+			return c
+		}
+	}
+	return nil
+}
+
+// writeState replaces the file in one step, so a crash leaves the old or the new
+// one.
+func writeState(dir string, s *State) error {
+	b, err := json.MarshalIndent(s, "", " ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, "state-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(b)
+	err = errors.Join(err, tmp.Sync(), tmp.Close())
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), filepath.Join(dir, "state.json"))
+}
+
+func readState(dir string) (*State, error) {
+	b, err := os.ReadFile(filepath.Join(dir, "state.json"))
+	if err != nil {
+		return nil, err
+	}
+	s := &State{}
+	return s, json.Unmarshal(b, s)
+}
+
+// talk is the conversation of one member on disk, one message a line. A cut last
+// line, after a crash, is left out.
+func talkFile(dir, member string) string { return filepath.Join(dir, "talk-"+member+".jsonl") }
+
+func addTalk(dir, member string, m llm.Message) error {
+	if m.Role == llm.RoleSystem {
+		return nil // the loop makes it again
+	}
+	// Masked like every stored conversation.
+	m.Content, m.ReasoningContent = redact.String(m.Content), ""
+	m.ToolCalls = slices.Clone(m.ToolCalls)
+	for i := range m.ToolCalls {
+		m.ToolCalls[i].Function.Arguments = redact.Arguments(m.ToolCalls[i].Function.Arguments)
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(talkFile(dir, member), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(append(b, '\n'))
+	return errors.Join(err, f.Close())
+}
+
+func readTalk(dir, member string) []llm.Message {
+	f, err := os.Open(talkFile(dir, member))
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var out []llm.Message
+	in := bufio.NewReader(f)
+	for {
+		line, err := in.ReadBytes('\n')
+		if err != nil {
+			break // the end, or a line that was not written to its end
+		}
+		var m llm.Message
+		if json.Unmarshal(line, &m) == nil {
+			out = append(out, m)
+		}
+	}
+	// A call without its answer is no valid conversation.
+	return append(out, llm.MissingToolReplies(out)...)
+}
+
+func dollars(v float64) string { return fmt.Sprintf("$%.2f", v) }
