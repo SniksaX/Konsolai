@@ -172,8 +172,8 @@ export interface WebClient {
   /** Stops an app, or forgets one that ended. */
   stopApp?(id: string): Promise<void>;
   appOutput?(id: string): Promise<unknown>;
-  /** Asks to start the app that the last turn built, as a turn. */
-  startApp?(sessionId: string): Promise<TurnCreated>;
+  /** Asks to start the app that the last turn built, as a turn; with again, the app with that id that ended. */
+  startApp?(sessionId: string, again?: string): Promise<TurnCreated>;
   /** v0.8 R3: partial session update (title and/or approval mode). */
   patchSession?(id: string, patch: SessionPatch): Promise<unknown>;
   /** v0.8 R5: workspace picker routes. */
@@ -507,8 +507,9 @@ export class ApiClient implements WebClient {
     return this.request<unknown>(`/api/apps/${encodeURIComponent(id)}/output`);
   }
 
-  async startApp(sessionId: string): Promise<TurnCreated> {
-    return this.request<TurnCreated>(`/api/sessions/${encodeURIComponent(sessionId)}/start-app`, { method: "POST" });
+  async startApp(sessionId: string, again?: string): Promise<TurnCreated> {
+    const query = again === undefined ? "" : `?again=${encodeURIComponent(again)}`;
+    return this.request<TurnCreated>(`/api/sessions/${encodeURIComponent(sessionId)}/start-app${query}`, { method: "POST" });
   }
 
   async undoTurn(sessionId: string, request: UndoRequest = {}): Promise<UndoAnswer> {
