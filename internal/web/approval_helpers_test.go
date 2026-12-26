@@ -9,7 +9,6 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -180,17 +179,26 @@ func approvalProfile(endpoint string) config.Profile {
 	return prof
 }
 
-// sameOriginTransport adds the loopback Origin header to every state-changing
+// keyHeader carries the key of the page.
+const keyHeader = "X-Konsolai-Key"
+
+// sameOriginTransport adds the key of the page, if it has one, to every request
+// and the loopback Origin header to every state-changing
 // request, exactly like a same-origin browser fetch: the server requires it for
 // CSRF, and the real page never posts without it. GET/HEAD stay untouched, so
 // SSE and asset reads are unaffected.
 type sameOriginTransport struct {
 	base   http.RoundTripper
 	origin string
+	key    string
 }
 
 func (t sameOriginTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("Origin") == "" {
+	if t.key != "" && r.Header.Get(keyHeader) == "" {
+		r = r.Clone(r.Context())
+		r.Header.Set(keyHeader, t.key)
+	}
+	if t.origin != "" && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("Origin") == "" {
 		r = r.Clone(r.Context())
 		r.Header.Set("Origin", t.origin)
 	}
@@ -207,36 +215,38 @@ func withLoopbackOrigin(client *http.Client, rawURL string) {
 	client.Transport = sameOriginTransport{base: http.DefaultTransport, origin: u.Scheme + "://" + u.Host}
 }
 
-// approvalExchange walks the real token exchange: GET /?token=... sets the
-// HttpOnly cookie and redirects, and every later request carries it.
+// useLink swaps the token of a link for the key that every later request sends.
+func useLink(t *testing.T, base, token string) string {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, base+"/api/key", strings.NewReader(`{"token":"`+token+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Origin", base)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var body struct {
+		Key string `json:"key"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || resp.StatusCode != http.StatusOK || body.Key == "" || len(resp.Cookies()) != 0 {
+		t.Fatalf("sign in: %d, %v, cookies %v", resp.StatusCode, err, resp.Cookies())
+	}
+	return body.Key
+}
+
+// keyOf is the key that a test browser sends.
+func keyOf(browser *http.Client) string { return browser.Transport.(sameOriginTransport).key }
+
+// approvalExchange is a browser that used the next link of srv.
 func approvalExchange(t *testing.T, srv *web.Server, rawURL string) *http.Client {
 	t.Helper()
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatal(err)
+	return &http.Client{
+		Transport:     sameOriginTransport{base: http.DefaultTransport, origin: rawURL, key: useLink(t, rawURL, srv.Token())},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	browser := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}}
-	resp, err := browser.Get(rawURL + "/?token=" + srv.Token())
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusFound {
-		t.Fatalf("token exchange: status %d", resp.StatusCode)
-	}
-	cookies := resp.Cookies()
-	if len(cookies) != 1 || cookies[0].Name != "konsolai_web" {
-		t.Fatalf("token exchange: cookie %+v", cookies)
-	}
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jar.SetCookies(u, cookies)
-	withLoopbackOrigin(browser, rawURL)
-	return browser
 }
 
 // postTurn POSTs one turn and returns its id.
@@ -653,7 +663,7 @@ func (s *approvalStream) collectUntilClosed() []approvalFrame {
 	}
 }
 
-// getRaw GETs one path with the browser cookie and returns the status and body.
+// getRaw GETs one path with the key and returns the status and body.
 func (a *approvalServer) getRaw(target string) (int, []byte) {
 	a.t.Helper()
 	resp, err := a.browser.Get(a.base + target)
