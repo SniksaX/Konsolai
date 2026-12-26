@@ -359,6 +359,7 @@ func outlineLines(abs, rel string) (string, int) {
 	if err != nil {
 		return "", 0
 	}
+	b, _ = safety.ModelView(abs, b)
 	var out strings.Builder
 	fmt.Fprintf(&out, "%s\n", rel)
 	n := 0
