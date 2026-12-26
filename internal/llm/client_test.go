@@ -472,11 +472,13 @@ func TestCompleteSSETruncated(t *testing.T) {
 }
 
 func TestCompleteSSEIdleTimeout(t *testing.T) {
+	var n atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/models") {
 			http.NotFound(w, r)
 			return
 		}
+		n.Add(1)
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
 		if f, ok := w.(http.Flusher); ok {
@@ -486,10 +488,13 @@ func TestCompleteSSEIdleTimeout(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	c := New(srv.URL+"/v1", "main-model")
-	c.retryWait = time.Hour
+	c.retryWait = time.Millisecond
 	_, _, err := c.Complete(context.Background(), nil, nil, ChatOptions{IdleTimeout: 150 * time.Millisecond})
 	if !errors.Is(err, ErrIdleTimeout) {
 		t.Fatalf("got %v", err)
+	}
+	if n.Load() != 2 { // a silence gets one extra try, however many a dropped connection gets
+		t.Fatalf("%d calls, want 2", n.Load())
 	}
 }
 
@@ -518,32 +523,6 @@ func TestCompleteRetry503ThenSuccess(t *testing.T) {
 	}
 	if n.Load() != 2 {
 		t.Fatalf("requests %d", n.Load())
-	}
-}
-
-func TestCompleteNoRetryAfterPartialData(t *testing.T) {
-	var n atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/models") {
-			http.NotFound(w, r)
-			return
-		}
-		n.Add(1)
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"hel\"}}]}\n\n")
-	}))
-	t.Cleanup(srv.Close)
-	c := New(srv.URL+"/v1", "main-model")
-	c.retryWait = time.Millisecond
-	msg, _, err := c.Complete(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, ChatOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if msg.Content != "hel" {
-		t.Fatalf("%q", msg.Content)
-	}
-	if n.Load() != 1 {
-		t.Fatalf("retried: %d", n.Load())
 	}
 }
 

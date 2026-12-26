@@ -277,6 +277,20 @@ test("a failed turn whose model is not on the server offers the one that is", ()
   hasNone(render(turnProps(stored(), undefined, T0, { useModel: use, onUseModel: nothing })), ["Use this model"]);
 });
 
+test("a turn whose connection dropped has one button, and it goes on from there", () => {
+  const session = { ...stored({ flow: { flow: "try_first", outcome: "not finished" } }), status: "failed", last_reason: "The connection to the provider dropped and did not come back. The work so far stays." } as SessionDetail;
+  const asked: unknown[] = [];
+  const props = turnProps(session, undefined, T0, { onRetry: nothing, end: null, onGoOn: (text, worked) => asked.push([text, worked]) });
+  probe(TurnView, props, (elements) => {
+    const button = elements.find((element) => element.type === "button" && element.props["children"] === "Go on");
+    assert.ok(button !== undefined);
+    call(button, "onClick");
+  });
+  assert.deepEqual(asked, [[props.turn.userText, true]]);
+  hasAll(render(props), ["Turn failed", "The connection to the provider dropped", "The work so far stays", "Go on"]);
+  hasNone(render(props), ["Retry"]);
+});
+
 test("06 kept: the end says it with Undo, and the answer has only Copy and Regenerate", () => {
   const html = render(turnProps(stored(), undefined, T0));
   hasAll(html, ["6 steps in a sealed copy\n14 s", "Added vitest and wrote 3 tests.", "Kept in your project", "Undo"]);

@@ -260,6 +260,10 @@
   color: var(--muted);
 }
 
+.sx-note--warn {
+  color: var(--warn);
+}
+
 .sx-key-row__control {
   display: flex;
   flex-direction: column;
@@ -616,6 +620,11 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 12px;
+}
+
+.sx-model-card__grid > p {
+  grid-column: 1 / -1;
+  margin: 0;
 }
 
 .sx-model-card__prices {

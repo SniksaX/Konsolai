@@ -49,8 +49,8 @@ llm:
     act: 0.2   # act sampling temperature
     build: 0.3   # build sampling temperature
   top_p: 0   # nucleus sampling; 0 omits the field
-  retries: 1   # extra attempts after a retriable model error
-  retry_wait_ms: 2000   # pause before a model retry
+  retries: 3   # extra tries after a dropped connection or an unavailable model server
+  retry_wait_ms: 2000   # pause before the first extra try; later ones wait longer
   remote_probe_timeout_ms: 3000   # timeout for one remote model probe
   tool_choice_mode: named   # how a forced tool is requested: named, required or auto
   reasoning_effort: default   # default built-in reasoning_effort: default, none, minimal, low, medium or high

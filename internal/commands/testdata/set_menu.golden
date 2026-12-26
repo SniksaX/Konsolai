@@ -21,7 +21,7 @@ llm
   llm.temperature.act          0.2
   llm.temperature.build        0.3
   llm.top_p                    0
-  llm.retries                  1
+  llm.retries                  3
   llm.retry_wait_ms            2000
   llm.remote_probe_timeout_ms  3000
   llm.tool_choice_mode         named

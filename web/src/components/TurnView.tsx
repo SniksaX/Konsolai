@@ -637,6 +637,8 @@ export interface TurnViewProps {
   readonly onStopAgent?: ((agentId: string) => void) | undefined;
   readonly onRenameAgent?: ((agentId: string, name: string) => void) | undefined;
   readonly onRetry?: ((text: string) => void) | undefined;
+  /** Set when only the connection to the model failed: one button goes on from there. */
+  readonly onGoOn?: ((text: string, worked: boolean) => void) | undefined;
   /** The model that would have served the failed turn, and what saves it and sends the message again. */
   readonly useModel?: UseModel | null | undefined;
   readonly onUseModel?: ((use: UseModel, text: string) => void) | undefined;
@@ -732,7 +734,11 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
               Use this model
             </button>
           ) : null}
-          {turn.last && onRetry !== undefined && turn.userText.length > 0 ? (
+          {turn.last && props.onGoOn !== undefined && turn.userText.length > 0 ? (
+            <button type="button" className="button button--primary button--small" onClick={() => props.onGoOn?.(turn.userText, turn.work.rows.length > 0)}>
+              Go on
+            </button>
+          ) : turn.last && onRetry !== undefined && turn.userText.length > 0 ? (
             <button type="button" className="button button--ghost button--small" onClick={() => onRetry(turn.userText)}>
               Retry
             </button>

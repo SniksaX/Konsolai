@@ -153,3 +153,32 @@ func TestSetModelVision(t *testing.T) {
 		t.Fatalf("unknown model: code %d", code)
 	}
 }
+
+func TestSetModelContext(t *testing.T) {
+	env, path, errs := agentsEnv(t)
+	for _, step := range []struct {
+		value string
+		code  int
+		want  int
+	}{{"128000", 0, 128000}, {"64,000", 0, 64000}, {"100", 2, 64000}, {"-1", 2, 64000}, {"big", 2, 64000}, {"default", 0, 0}} {
+		if code := runSet(context.Background(), env, []string{"model", "context", "main", step.value}); code != step.code {
+			t.Fatalf("%s: code %d, err %q", step.value, code, errs())
+		}
+		f, err := config.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := f.Resolve("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.Models["main"].Context; got != step.want || env.Profile.Models["main"].Context != step.want {
+			t.Fatalf("%s: saved %d, now %d", step.value, got, env.Profile.Models["main"].Context)
+		}
+	}
+	for _, args := range [][]string{{"model", "context", "nope", "8192"}, {"model", "context", "main"}} {
+		if code := runSet(context.Background(), env, args); code != 2 {
+			t.Fatalf("%v: code %d", args, code)
+		}
+	}
+}

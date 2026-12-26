@@ -125,6 +125,7 @@ import {
 import {
   configKeyValue,
   probeStatusText,
+  reportedContext,
   readAbout,
   readConfigModels,
   readConfigResponse,
@@ -507,6 +508,7 @@ export function App(): React.ReactElement {
   const [modelsData, setModelsData] = React.useState<ConfigModelsResponse | null>(null);
   const [modelBusy, setModelBusy] = React.useState<string | null>(null);
   const [modelProbe, setModelProbe] = React.useState<Readonly<Record<string, string>>>({});
+  const [modelContext, setModelContext] = React.useState<Readonly<Record<string, number>>>({});
   const [secretsData, setSecretsData] = React.useState<SecretsResponse | null>(null);
   const [profilesData, setProfilesData] = React.useState<ProfileInfo | null>(null);
   const [aboutData, setAboutData] = React.useState<AboutResponse | null>(null);
@@ -1111,6 +1113,10 @@ export function App(): React.ReactElement {
         .probeModel(name)
         .then((raw) => {
           setModelProbe((previous) => ({ ...previous, [name]: probeStatusText(raw) }));
+          const reported = reportedContext(raw);
+          if (reported !== null) {
+            setModelContext((previous) => ({ ...previous, [name]: reported }));
+          }
         })
         .catch((error: unknown) => {
           setConfigError(describeError(error));
@@ -1738,6 +1744,16 @@ export function App(): React.ReactElement {
       return;
     }
     sendAgain(text);
+  };
+
+  // goOnTurn goes on with a turn whose connection dropped. Without a step there is
+  // nothing to go on from, and the message is sent again.
+  const goOnTurn = (text: string, worked: boolean): void => {
+    if (worked) {
+      sendTurnRef.current("continue", boxModelRef.current);
+      return;
+    }
+    retryTurn(text);
   };
 
   // useOfferedModel saves the id that the server offers and sends the message again.
@@ -3227,6 +3243,7 @@ export function App(): React.ReactElement {
                     ? {}
                     : {
                         onRetry: retryTurn,
+                        onGoOn: goOnTurn,
                         ...(client?.updateModel !== undefined ? { onUseModel: useOfferedModel } : {}),
                       })}
                   onStop={stopTurn}
@@ -3382,6 +3399,7 @@ export function App(): React.ReactElement {
           models={modelsData}
           modelBusy={modelBusy}
           modelProbe={modelProbe}
+          modelContext={modelContext}
           secrets={secretsData}
           profiles={profilesData}
           about={aboutData}

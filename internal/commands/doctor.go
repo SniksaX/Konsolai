@@ -19,6 +19,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/configsvc"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/ui/theme"
 	"golang.org/x/term"
 )
@@ -60,9 +61,13 @@ func doctorChecks(ctx context.Context, env *Env) []doctorCheck {
 	timeout := env.Profile.ProbeTimeout()
 	file, mode := checkConfigFile(env)
 	out := []doctorCheck{file, mode}
-	out = append(out, checkModels(ctx, env, "main endpoint", "main", env.Profile.MainEndpoint(), "roles.main", timeout))
+	main := checkModels(ctx, env, "main endpoint", "main", env.Profile.MainEndpoint(), "roles.main", timeout)
+	out = append(out, main)
+	out = append(out, checkWindow(ctx, env, "main", main, timeout)...)
 	if env.Profile.FastOn() {
-		out = append(out, checkModels(ctx, env, "fast endpoint", "fast", env.Profile.FastEndpoint(), "roles.fast", timeout))
+		fast := checkModels(ctx, env, "fast endpoint", "fast", env.Profile.FastEndpoint(), "roles.fast", timeout)
+		out = append(out, fast)
+		out = append(out, checkWindow(ctx, env, "fast", fast, timeout)...)
 	}
 	out = append(out, checkRemoteModels(env)...)
 	out = append(out, mcpChecks(ctx, env)...)
@@ -164,6 +169,38 @@ func checkModels(ctx context.Context, env *Env, name, role, endpoint, fix string
 	default:
 		return doctorCheck{mark: "✗", name: name, detail: "unreachable", fix: fix}
 	}
+}
+
+// checkWindow says how large the context window of a role's model is and who
+// says so. endpoint is the check of its server: while that cannot be reached,
+// only the settings and the provider can say it.
+func checkWindow(ctx context.Context, env *Env, role string, endpoint doctorCheck, timeout time.Duration) []doctorCheck {
+	entry := roleModelName(env.Profile, role)
+	m, ok := env.Profile.Models[entry]
+	if !ok {
+		return nil
+	}
+	c := llm.New(m.Endpoint, m.Model)
+	if role == "fast" {
+		c = llm.NewFast(m.Endpoint, m.Model)
+	}
+	c.SetAPIKey(env.Profile.APIKeyResolver(entry))
+	c.SetProbeTimeout(timeout)
+	c.SetRemoteProbeTimeout(env.Profile.RemoteProbeTimeout())
+	c.SetProviderWindow(m.ProviderWindow())
+	c.PinContext(m.Context)
+	if _, err := c.ResolveModel(ctx); err != nil {
+		return nil // the check of the server says why
+	}
+	n, from := c.Window()
+	out := doctorCheck{mark: "✓", name: role + " context window", detail: turn.Tokens(n) + " tokens, from the " + string(from)}
+	if from == llm.WindowGuessed {
+		if endpoint.mark == "✗" {
+			return nil
+		}
+		out = doctorCheck{mark: "!", name: out.name, detail: "not known, so " + turn.Tokens(n) + " tokens are used", fix: "/set model context " + entry + " <tokens>"}
+	}
+	return []doctorCheck{out}
 }
 
 func checkKind(ctx context.Context, name, endpoint, kind, fix string, timeout time.Duration) doctorCheck {

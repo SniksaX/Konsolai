@@ -55,6 +55,9 @@ func (s *sink) Emit(e event.Event) {
 	case event.ModelCall:
 		typed.Agent = s.id
 		s.emit(typed)
+	case event.ModelRetry:
+		typed.Agent = s.id
+		s.emit(typed)
 	case event.ReasoningDelta:
 		// Already masked as a stream where the scout's loop built it.
 		typed.Agent = s.id

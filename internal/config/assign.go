@@ -213,7 +213,7 @@ func (k Key) EnvOverride() (string, bool) {
 func FriendlyTable() string {
 	type row struct{ name, values, keys string }
 	rows := []row{
-		{"model", "main <name> | fast <name>|off | add <name> <endpoint> [id] | remove <name> | discover", "models, roles.main, roles.fast"},
+		{"model", "main <name> | fast <name>|off | add <name> <endpoint> [id] | remove <name> | context <name> <tokens> | discover", "models, roles.main, roles.fast"},
 		{"embed", "<url>|off", "roles.embed"},
 		{"rerank", "<url>|off", "roles.rerank"},
 		{"database", "<url>|off", "database.url"},
@@ -298,7 +298,7 @@ func CompleteSet(parts []string, partial string, haveSpace bool) []string {
 		return filterPrefix([]string{"on", "off", "auto", "plan_step", "until_plan"}, partial)
 	case "model":
 		if len(parts) == 1 || (len(parts) == 2 && !haveSpace) {
-			return filterPrefix([]string{"main", "fast", "add", "remove", "discover"}, partial)
+			return filterPrefix([]string{"main", "fast", "add", "remove", "context", "discover"}, partial)
 		}
 		return nil
 	case "steps":

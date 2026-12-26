@@ -628,6 +628,7 @@ func applyModelOptions(c *llm.Client, prof config.Profile, name string) {
 	}
 	c.SetAPIKey(prof.APIKeyResolver(name))
 	c.SetModelName(name)
+	c.SetProviderWindow(m.ProviderWindow())
 	c.SetMaxTokensField(m.TokensField())
 	c.SetSendTemperature(m.SendsTemperature())
 	c.SetThinkingMode(m.ChatThinking())

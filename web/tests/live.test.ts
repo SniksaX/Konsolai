@@ -98,6 +98,7 @@ test("reduceLive: every known frame type is accepted", () => {
     agent_spawn: { agent: "a1", task: "t1", depends_on: [] },
     agent_wait: { agent: "a1", task: "t2", on: "t1" },
     reasoning_delta: { delta: "thinking about it" },
+    model_retry: { reason: "the connection to the provider dropped", attempt: 1, of: 3, wait_ms: 2000 },
     plan_progress: { step: 1, status: "in_progress" },
     question: QUESTION,
     question_ended: { question_id: "q0" },
@@ -479,7 +480,7 @@ test("readTurnEnd reads failed turns readably", () => {
     durationMs: null,
     promptTokens: null,
     completionTokens: null,
-    start: null, useModel: null,
+    start: null, useModel: null, goOn: false,
   });
 
   // The shipped server reports exit 6 as status "refused" with no reason.
@@ -491,7 +492,7 @@ test("readTurnEnd reads failed turns readably", () => {
     durationMs: null,
     promptTokens: null,
     completionTokens: null,
-    start: null, useModel: null,
+    start: null, useModel: null, goOn: false,
   });
 });
 
@@ -1068,4 +1069,35 @@ test("a last question that only the snapshot has is the last question too", () =
   const active = { turn_id: "t1", session_id: "s1", started_at: new Date(NOW).toISOString(), pending_question: STOPPED, last_event_id: 3 };
   const state = healPendingQuestion(attachActiveTurn({ ...active, pending_question: null } as never, NOW), active);
   assert.equal(state.review?.question.question_id, "stop-1");
+});
+
+test("a dropped connection takes the half answer away, and the line about it goes when the next one comes", () => {
+  const frames = (...list: [string, Record<string, unknown>][]) =>
+    list.reduce((state, [type, data], index) => reduceLive(state, { id: String(index + 1), type: type as never, data }, { now: 1000 }), createLiveState());
+  const start: [string, Record<string, unknown>][] = [
+    ["reasoning_delta", { delta: "first call" }],
+    ["tool_started", { id: "t1", tool: "read_file", args: "a", summary: "a" }],
+    ["reasoning_delta", { delta: "half a thought" }],
+    ["text_delta", { text: "half an ans" }],
+    ["model_retry", { reason: "the connection to the provider dropped", attempt: 1, of: 3, wait_ms: 2000 }],
+  ];
+  const cut = frames(...start);
+  assert.equal(cut.streamText, "");
+  assert.equal(cut.reasoning, "first call");
+  assert.equal(cut.trajectory.some((event) => event.id === "live-answer"), false);
+  assert.deepEqual(cut.notices.map((notice) => notice.text), ["The connection to the provider dropped. Trying again (1 of 3)."]);
+  const again = frames(...start, ["model_retry", { reason: "the connection to the provider dropped", attempt: 2, of: 3, wait_ms: 5000 }]);
+  assert.deepEqual(again.notices.map((notice) => notice.text), ["The connection to the provider dropped. Trying again (2 of 3)."]);
+  const whole = frames(...start, ["reasoning_delta", { delta: "a thought" }], ["text_delta", { text: "the answer" }]);
+  assert.equal(whole.streamText, "the answer");
+  assert.equal(whole.reasoning, "first call\n\na thought");
+  assert.deepEqual(whole.notices, []);
+  // The extra try of a sub-agent is not about this answer.
+  const other = frames(["text_delta", { text: "mine" }], ["model_retry", { agent: "a1", reason: "the connection to the provider dropped", attempt: 1, of: 3, wait_ms: 1 }]);
+  assert.equal(other.streamText, "mine");
+  const ended = frames(...start, ["text_delta", { text: "half again" }], ["turn_ended", { status: "failed", exit_code: 1, reason: "x", go_on: true }]);
+  assert.equal(ended.streamText, "");
+  assert.equal(ended.trajectory.some((event) => event.id === "live-answer"), false);
+  assert.equal(ended.outcome?.goOn, true);
+  assert.deepEqual(ended.notices, []);
 });

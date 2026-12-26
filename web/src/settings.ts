@@ -450,6 +450,8 @@ export interface ModelFieldDraft {
   readonly price_out: string;
   /** undefined: not set. */
   readonly vision: boolean | undefined;
+  /** The context window in tokens, "" when it is not set. */
+  readonly context: string;
 }
 
 /** modelFieldDraft builds the editable model draft of one card. */
@@ -462,6 +464,45 @@ export function modelFieldDraft(model: Partial<ConfigModel> | null | undefined):
     price_cached: price(model?.price_cached),
     price_out: price(model?.price_out),
     vision: model?.vision,
+    context: model?.context === undefined || model.context === 0 ? "" : String(model.context),
+  };
+}
+
+/** The smallest window that the server takes, and what Konsolai works with when nobody knows it. */
+const MIN_CONTEXT = 4096;
+const GUESSED_CONTEXT = 32768;
+
+const tokens = (size: number): string => size.toLocaleString("en-US");
+
+/** contextOf reads the field of the context window: "" is 0, not set. */
+function contextOf(text: string): number | null {
+  const clean = text.replace(/[,\s]/g, "");
+  return clean.length === 0 ? 0 : /^\d+$/.test(clean) && Number(clean) >= MIN_CONTEXT ? Number(clean) : null;
+}
+
+/** contextProblem checks the field of the context window. */
+export function contextProblem(text: string): string | null {
+  return contextOf(text) !== null ? null : `The context window is a number of tokens from ${tokens(MIN_CONTEXT)}`;
+}
+
+/**
+ * contextNote says which window counts while the field is empty. reported is what
+ * the server said to the last test: 0 when it does not say it, null before one.
+ */
+export function contextNote(model: Partial<ConfigModel>, reported: number | null): { readonly text: string; readonly guess: boolean } {
+  if (reported !== null && reported > 0) {
+    return { text: `Not set: the server says ${tokens(reported)} tokens.`, guess: false };
+  }
+  const provider = model.provider_context ?? 0;
+  if (provider > 0) {
+    return { text: `Not set: ${tokens(provider)} tokens, as this provider has, unless its server says something else.`, guess: false };
+  }
+  return {
+    text:
+      reported === 0
+        ? `Not set, and the server does not say it: Konsolai works with ${tokens(GUESSED_CONTEXT)} tokens, and long work can stop there.`
+        : `Not set. If the server does not say it, Konsolai works with ${tokens(GUESSED_CONTEXT)} tokens, and long work can stop there.`,
+    guess: true,
   };
 }
 
@@ -486,6 +527,7 @@ export function modelFromDraft(model: ConfigModel, draft: ModelFieldDraft): Conf
     price_cached: price(draft.price_cached, model.price_cached, undefined),
     price_out: price(draft.price_out, model.price_out, model.price_out === undefined ? undefined : 0),
     vision: draft.vision,
+    context: model.context === undefined && draft.context.trim().length === 0 ? undefined : (contextOf(draft.context) ?? model.context),
   };
 }
 

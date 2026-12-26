@@ -20,12 +20,12 @@ func (c *Client) Learn(turn *Client) {
 		return
 	}
 	turn.mu.Lock()
-	window, ready, perChar, model := turn.contextWindow, turn.windowReady, turn.tokensPerChar, turn.model
+	window, ready, perChar, model, from := turn.contextWindow, turn.windowReady, turn.tokensPerChar, turn.model, turn.windowFrom
 	turn.mu.Unlock()
-	if !ready {
+	if !ready || from == windowNotAsked {
 		return
 	}
 	c.mu.Lock()
-	c.contextWindow, c.windowReady, c.tokensPerChar, c.model = window, true, perChar, model
+	c.contextWindow, c.windowReady, c.tokensPerChar, c.model, c.windowFrom = window, true, perChar, model, from
 	c.mu.Unlock()
 }

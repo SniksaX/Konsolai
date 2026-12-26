@@ -44,10 +44,10 @@ func (r *Runner) RunTurn(ctx context.Context, req Request) (ended Result) {
 	// by the running turn only; agents run with their own state.
 	r.runMu.Lock()
 	defer r.runMu.Unlock()
-	r.useModel = nil
+	r.useModel, r.goOn = nil, false
 	defer func() {
 		if ended.ExitCode != 0 {
-			ended.UseModel = r.useModel
+			ended.UseModel, ended.GoOn = r.useModel, r.goOn
 		}
 	}()
 	// One immutable profile per turn: the service snapshot is copied and the
@@ -332,14 +332,14 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 				dec, routeErr = DecideIntentFloorWithError(ctx, routeClient, req.Intent, routed, req.New, routerCands, inRepo, r.Profile.Router.ActionVerbs, r.Profile.Router.Targets, prevCtx, mcpRouterLines(r.Profile))
 			}
 		}
-		if routeErr != nil && llm.IsDeadHostError(routeErr) {
-			// The router host is dead: the answer call would hit the same host, so
-			// stop here instead of adding a second provider call sequence (B4).
+		if routeErr != nil && (llm.IsDeadHostError(routeErr) || llm.IsDropped(routeErr)) {
+			// The router host is dead, or its connection drops again and again: the
+			// answer call would hit the same host, so stop here instead of adding a second provider call sequence (B4).
 			endpoint := r.Profile.MainEndpoint()
 			if routeClient != nil {
 				endpoint = routeClient.Endpoint()
 			}
-			fmt.Fprintln(r.errw(), ModelErrorLine(endpoint, routeErr, req.Trace))
+			r.modelFailed(endpoint, routeErr, req.Trace)
 			// The frontend may have pre-created the session (the web page does), so
 			// close it with the failed status the normal end path would write.
 			endPrecreatedSession(ctx, mem, req.SessionID, 1)
@@ -471,6 +471,8 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	r.setStatSession(sessionID)
 	r.setRemoteSession(sessionID)
+	r.sayWindowGuess(client, sessionID)
+	defer func() { r.sayWindowGuess(client, sessionID) }() // a remote server can be asked only by the first call
 	if !req.ReuseUserMessage {
 		r.savePictures(sessionID, req.Pictures)
 	}
@@ -1466,19 +1468,32 @@ func streamAnswer(ctx context.Context, client *llm.Client, call answerCall) (str
 	// terminal and headless ordered event lists are unchanged.
 	var progress func(llm.Progress)
 	var onReasoning func(string)
+	flushReasoning := func() {}
+	var emitter *event.ModelStatusEmitter
 	if event.WantsLiveEvents(sink) {
-		emitter, liveProgress := agent.TrackModelStatus(sink, nil)
-		if emitter != nil {
-			emitter.Start()
-			defer emitter.Stop()
-		}
-		progress = liveProgress
-		var flushReasoning func()
+		emitter, progress = agent.TrackModelStatus(sink, nil)
+		emitter.Start()
+		defer emitter.Stop()
 		onReasoning, flushReasoning = agent.TrackReasoning(sink, nil)
 		defer flushReasoning()
 	}
 	busy("thinking")
 	first := true
+	onRetry := func(rt llm.Retry) {
+		// The new answer starts from nothing.
+		filter = llm.ThinkFilter{}
+		collected.Reset()
+		if g, ok := outw.(*answerGate); ok && !g.released {
+			g.hold.Reset()
+		}
+		flushReasoning()
+		if sink != nil {
+			sink.Emit(agent.RetryEvent(rt))
+			first = true
+			busy("thinking")
+		}
+		emitter.Start()
+	}
 	var consider streamConsiderer
 	if c, ok := outw.(streamConsiderer); ok {
 		consider = c
@@ -1511,6 +1526,7 @@ func streamAnswer(ctx context.Context, client *llm.Client, call answerCall) (str
 		ReasoningRetryTokens: call.retryTokens,
 		Trace:                call.trace,
 		OnReasoning:          onReasoning,
+		OnRetry:              onRetry,
 		OnProgress: func(p llm.Progress) {
 			busySet(agent.ProgressLabel("thinking", p))
 			if progress != nil {
@@ -1550,6 +1566,9 @@ func streamAnswer(ctx context.Context, client *llm.Client, call answerCall) (str
 	}
 	if err != nil {
 		busyStop()
+		if llm.IsDropped(err) {
+			return "", nil, usage, err // half an answer is none
+		}
 		return collected.String(), nil, usage, err
 	}
 	out := strings.TrimLeft(collected.String(), "\r\n")

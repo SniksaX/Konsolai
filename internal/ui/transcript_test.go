@@ -309,6 +309,25 @@ func TestTranscriptThinkingLine(t *testing.T) {
 	}
 }
 
+func TestTranscriptModelRetry(t *testing.T) {
+	sink, scr, _ := trSink(t, 120)
+	sink.Emit(event.TextDelta{Text: "half an ans"})
+	sink.Emit(event.ModelRetry{Reason: "the connection to the provider dropped", Attempt: 1, Of: 3, WaitMS: 2000})
+	sink.Emit(event.ModelRetry{Reason: "other", Agent: "a1", Attempt: 1, Of: 3})
+	sink.Emit(event.TextDelta{Text: "whole"})
+	sink.Emit(event.AnswerEnded{Text: "whole", Kind: event.AnswerStream})
+	sink.Emit(event.TurnEnded{})
+	text := strings.Join(strings.Fields(strings.Join(scr.rows, " ")), " ")
+	for _, want := range []string{"half an ans the connection to the provider dropped, so the answer above does not count; trying again in 2s (1 of 3)", "whole"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "other") {
+		t.Errorf("the try of a sub-agent is shown\n%s", text)
+	}
+}
+
 // The steps of an approved plan stand above the live line and are redrawn in
 // place. They are printed once, in their last state. Done ones fold when there
 // are more than 5.

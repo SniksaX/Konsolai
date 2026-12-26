@@ -117,6 +117,15 @@ func (s *EventSink) Emit(e event.Event) {
 			_, _ = s.rend.Write([]byte(ev.Text))
 			s.print = true
 		}
+	case event.ModelRetry:
+		if ev.Agent != "" {
+			break // a sub-agent tries again by itself
+		}
+		if s.rend != nil {
+			_ = s.rend.Flush()
+		}
+		aboveSpinner(func() { fmt.Fprintln(s.errw, Current().Warn(retryLine(ev, s.print))) })
+		s.rend, s.rows, s.print = nil, nil, false
 	case event.AnswerEnded:
 		s.answerEnded(ev)
 	case event.ToolStarted:
@@ -139,6 +148,16 @@ func (s *EventSink) Emit(e event.Event) {
 		// The turn owns its exit line; the event carries the status for other
 		// frontends.
 	}
+}
+
+// retryLine says that a model call is made again. shown is that a part of the
+// failed answer is on the screen, which cannot be taken back.
+func retryLine(ev event.ModelRetry, shown bool) string {
+	line := ev.Reason
+	if shown {
+		line += ", so the answer above does not count"
+	}
+	return fmt.Sprintf("%s; trying again in %s (%d of %d)", line, (time.Duration(ev.WaitMS) * time.Millisecond).Round(time.Second), ev.Attempt, ev.Of)
 }
 
 func (s *EventSink) busyEvent(ev event.Busy) {

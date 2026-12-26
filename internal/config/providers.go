@@ -1,6 +1,9 @@
 package config
 
-import "strings"
+import (
+	"net/url"
+	"strings"
+)
 
 // ProviderPreset is the endpoint and request quirks for one API-key provider.
 // The endpoints come from each provider's OpenAI-compatible docs and are not
@@ -46,6 +49,38 @@ func Provider(name string) (ProviderPreset, bool) {
 		}
 	}
 	return ProviderPreset{}, false
+}
+
+// MinContext is the smallest context window that can be set: with less, no work
+// fits next to an answer.
+const MinContext = 4096
+
+// ValidContext reports a window that can be set. 0 leaves it to the server.
+func ValidContext(n int) bool { return n == 0 || n >= MinContext }
+
+// ProviderAt looks up the provider that an endpoint belongs to by its host.
+func ProviderAt(endpoint string) (ProviderPreset, bool) {
+	host := func(raw string) string {
+		u, err := url.Parse(strings.TrimSpace(raw))
+		if err != nil {
+			return ""
+		}
+		return strings.ToLower(u.Hostname())
+	}
+	at := host(endpoint)
+	for _, p := range providerPresets {
+		if at != "" && host(p.Endpoint) == at {
+			return p, true
+		}
+	}
+	return ProviderPreset{}, false
+}
+
+// ProviderWindow is the context window of the provider that serves this model,
+// or 0 when the provider is unknown.
+func (m Model) ProviderWindow() int {
+	p, _ := ProviderAt(m.Endpoint)
+	return p.Context
 }
 
 // ApplyProvider folds a preset into a model entry.

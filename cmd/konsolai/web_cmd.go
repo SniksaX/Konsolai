@@ -233,7 +233,15 @@ func runWebCommand(args []string) int {
 			applyModelOptions(c, profile, name)
 			c.SetProbeTimeout(profile.ProbeTimeout())
 			c.SetRemoteProbeTimeout(profile.RemoteProbeTimeout())
-			return c.Probe(ctx)
+			res := c.Probe(ctx)
+			if res.Kind == llm.ProbeOK {
+				if _, err := c.ResolveModel(ctx); err == nil {
+					if n, from := c.Window(); from == llm.WindowFromServer {
+						res.Context = n
+					}
+				}
+			}
+			return res
 		},
 	})
 	_, err = web.Serve(ctx, web.RunOptions{

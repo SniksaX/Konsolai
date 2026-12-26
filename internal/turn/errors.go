@@ -20,6 +20,13 @@ func ModelErrorLine(endpoint string, err error, trace bool) string {
 	if use := useModelFrom(err); use != nil {
 		return use.line(host)
 	}
+	if llm.IsDropped(err) {
+		line := "konsolai: the connection to the provider dropped and did not come back (" + host + "). The work so far stays. Send \"continue\" to go on."
+		if trace {
+			line += " (" + err.Error() + ")"
+		}
+		return line
+	}
 	if trace {
 		return "konsolai: " + err.Error()
 	}

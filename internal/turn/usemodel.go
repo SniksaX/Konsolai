@@ -50,5 +50,5 @@ func (u UseModel) line(host string) string {
 // would help.
 func (r *Runner) modelFailed(endpoint string, err error, trace bool) {
 	fmt.Fprintln(r.errw(), ModelErrorLine(endpoint, err, trace))
-	r.useModel = useModelFrom(err)
+	r.useModel, r.goOn = useModelFrom(err), llm.ConnectionFailed(err)
 }
