@@ -14,6 +14,7 @@ import { createLiveState, setOptimisticUser } from "../src/live";
 import { PICK_TEXT_NEEDED } from "../src/pick";
 import type { Picked } from "../src/pick";
 import type { AppInfo } from "../src/apps";
+import { PickCard } from "../src/components/PickCard";
 import type { Bootstrap, SessionDetail } from "../src/types";
 import { call, probe } from "./probe";
 import type { AnyElement } from "./probe";
@@ -31,10 +32,13 @@ const props = (more: Partial<Props> = {}): Props => ({
 const labelled = (all: AnyElement[], label: string): AnyElement | undefined => all.find((element) => element.props["aria-label"] === label);
 const clean = (html: string): string => html.replaceAll("<!-- -->", "");
 
-test("the pick stands above the text with its file, its line, the code and all else that is sent", () => {
-  const html = clean(renderToString(<Composer {...props({ picked: PICK })} />));
+test("the pick stands above the text with a short name and its line; all else that is sent is one click away", () => {
+  const html = clean(renderToString(<Composer {...props({ picked: { ...PICK, name: "Save button", text: "Save now or later" } })} />));
+  const short = html.slice(html.indexOf("Picked element"), html.indexOf("<details"));
+  assert.ok(short.includes(">Save button<") && short.includes("src/App.tsx:12") && !short.includes("Save now"), short);
+  assert.doesNotMatch(html, /<details[^>]*open/);
   assert.ok(html.indexOf("Picked element") < html.indexOf("<textarea"));
-  for (const part of ["&lt;button&gt;", ">Save<", "src/App.tsx:12", "&lt;button onClick={save}&gt;Save&lt;/button&gt;", "in Card · #root &gt; button"]) {
+  for (const part of ["&lt;button&gt;", "Text: Save now or later", "src/App.tsx:12", "&lt;button onClick={save}&gt;Save&lt;/button&gt;", "in Card · #root &gt; button"]) {
     assert.ok(html.includes(part), part);
   }
   assert.doesNotMatch(clean(renderToString(<Composer {...props()} />)), /Picked element/);
@@ -90,15 +94,39 @@ test("without an address there is no frame and nothing to pick", () => {
   assert.match(clean(renderToString(<AppView app={APP} hidden alone show={never} find={never} onPicked={nothing} onClose={nothing} />)), /<aside[^>]*hidden=""/);
 });
 
+test("a click on a name around the element picks that one", () => {
+  const chosen: number[] = [];
+  const levels = { names: ["Dashboard", "Views", "Sidebar"], up: 0, onChoose: (up: number) => void chosen.push(up) };
+  const html = probe(PickCard, { picked: PICK, levels, onRemove: nothing }, (all) => {
+    const buttons = all.filter((element) => element.type === "button" && element.props["aria-pressed"] !== undefined);
+    assert.deepEqual(buttons.map((element) => [element.props["children"], element.props["aria-pressed"]]), [["Sidebar", false], ["Views", false], ["Dashboard", true]]);
+    call(buttons[0], "onClick");
+  });
+  assert.deepEqual(chosen, [2]);
+  assert.ok(html.indexOf(">Sidebar<") < html.indexOf(">Views<"));
+  assert.doesNotMatch(clean(renderToString(<PickCard picked={PICK} />)), /pick-card__levels/, "a sent pick stays as it is");
+});
+
+test("nothing lies over the app but the glass of pick mode, and one click ends that", () => {
+  const source = readFileSync("src/components/AppView.tsx", "utf8");
+  assert.doesNotMatch(source, /sheet"/);
+  // Every layer of the stage comes from here: the box that was picked lets clicks through.
+  const stage = source.slice(source.indexOf("onLoad={loaded}"));
+  assert.deepEqual([...stage.matchAll(/\{(.*) \? \(\n\s+<(?:div className="|>)/g)].map((match) => match[1]), ["shown !== null && !picking", "picking", "box !== null"]);
+  assert.match(source, /onPointerUp=[\s\S]{0,300}stopPicking\(\);\s+void take\(/, "it ends before the app is asked");
+  const css = readFileSync("src/styles/appview.css", "utf8");
+  assert.match(css, /\.app-view__shown \{\s*pointer-events: none;/);
+  assert.match(css, /\.app-view__stage--picking \.app-view__frame \{\s*outline: 3px solid var\(--accent\);/);
+  assert.match(source, /Pick mode is on\. Click one element\. Esc ends it\./);
+});
+
 test("the frame is closed, and its border is never left out", () => {
   const source = readFileSync("src/components/AppView.tsx", "utf8");
   assert.equal(source.match(/<iframe/g)?.length, 1);
   assert.match(source, /sandbox="allow-scripts allow-same-origin allow-forms"\n/);
   assert.match(source, /referrerPolicy="no-referrer"/);
   assert.match(source, /event\.isTrusted/);
-  // The app cannot take the cursor from the message box: a sheet tells whether the pointer is over it.
-  assert.match(source, /\{over \|\| picking \|\| origin === null \? null : <div className="app-view__sheet"/);
-  assert.match(source, /addEventListener\("blur", left, true\)/);
+  assert.match(source, /guardFocus\(\(\) => frame\.current\)/);
   const css = readFileSync("src/styles/appview.css", "utf8");
   assert.match(css, /body:has\(\.resize-handle:active\) \.app-view__frame \{\s*pointer-events: none;/);
   assert.match(css, /\.app-view__frame \{[^}]*border: 2px solid var\(--accent\);/);
