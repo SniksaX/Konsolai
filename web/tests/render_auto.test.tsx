@@ -129,7 +129,7 @@ test("Start it stands beside Undo and Commit, and names the command", () => {
   assert.doesNotMatch(plain(React.createElement(EndLine, { end })), /Start it/);
 });
 
-const APP: AppInfo = { id: "a1", sessionId: "s1", project: "/w/shop", command: "npm run dev", url: "http://localhost:3000", state: "running", exitCode: null };
+const APP: AppInfo = { id: "a1", sessionId: "s1", project: "/w/shop", command: "npm run dev", url: "http://localhost:3000", state: "running", exitCode: null, reason: "" };
 const bar = (more: Partial<AppInfo> = {}): string => plain(React.createElement(AppBar, { app: { ...APP, ...more }, onOutput: nothing, onStop: () => Promise.resolve() }));
 
 test("the bar of the app: a link only on this machine, and each state", () => {
@@ -139,6 +139,18 @@ test("the bar of the app: a link only on this machine, and each state", () => {
   assert.equal(read(bar({ state: "starting", url: "" })), "Your app is starting Show output Stop");
   assert.equal(read(bar({ url: "" })), "Your app runs, but its address is not known Show output Stop");
   assert.equal(read(bar({ state: "ended", exitCode: 1 })), "Your app ended with exit code 1 Show output Close");
+});
+
+test("an app that the memory limit stopped can start again", () => {
+  const app: AppInfo = { ...APP, url: "", state: "ended", exitCode: 137, reason: "Stopped at 7.0 GB of memory after 48 s. Your computer was protected." };
+  const text = "Your app was stopped at 7.0 GB of memory after 48 s. Your computer was protected.";
+  let asked = 0;
+  const props = { app, onOutput: nothing, onStop: () => Promise.resolve(), onAgain: () => { asked += 1; } };
+  assert.equal(read(plain(React.createElement(AppBar, props))), `${text} Start again Show output Close`);
+  probe(AppBar, props, (all) => call(all.find((element) => element.props["children"] === "Start again"), "onClick"));
+  assert.equal(asked, 1);
+  assert.equal(read(bar(app)), `${text} Show output Close`, "not while a turn runs");
+  assert.doesNotMatch(plain(React.createElement(AppBar, { ...props, app: { ...app, reason: "" } })), /Start again/);
 });
 
 test("Show output and Stop call the page, and the output opens in a dialog", () => {
