@@ -71,7 +71,7 @@ export function networkError(method: string, path: string, cause: unknown): ApiE
 /** describeApiError is the one-line text of a failed request for the page. */
 export function describeApiError(error: unknown): string {
   if (error instanceof ApiError) {
-    if (error.code === "network") {
+    if (error.code === "network" || error.code === "pick_changed") {
       return error.message;
     }
     const where = error.method.length > 0 && error.path.length > 0 ? `${error.method} ${error.path}` : "";
@@ -173,6 +173,10 @@ export interface WebClient {
   /** Stops an app, or forgets one that ended. */
   stopApp?(id: string): Promise<void>;
   appOutput?(id: string): Promise<unknown>;
+  /** Gives a running app its address in the page. */
+  showApp?(id: string): Promise<unknown>;
+  /** Finds the line of an element of a shown app. */
+  pickElement?(id: string, clues: Readonly<Record<string, unknown>>): Promise<unknown>;
   /** Asks to start the app that the last turn built, as a turn; with again, the app with that id that ended. */
   startApp?(sessionId: string, again?: string): Promise<TurnCreated>;
   /** v0.8 R3: partial session update (title and/or approval mode). */
@@ -247,6 +251,7 @@ function isErrorCode(value: unknown): value is ApiErrorCode {
     value === "bad_request" ||
     value === "conflict" ||
     value === "no_vision" ||
+    value === "pick_changed" ||
     value === "internal"
   );
 }
@@ -505,6 +510,14 @@ export class ApiClient implements WebClient {
 
   async appOutput(id: string): Promise<unknown> {
     return this.request<unknown>(`/api/apps/${encodeURIComponent(id)}/output`);
+  }
+
+  async showApp(id: string): Promise<unknown> {
+    return this.request<unknown>(`/api/apps/${encodeURIComponent(id)}/view`, { method: "POST" });
+  }
+
+  async pickElement(id: string, clues: Readonly<Record<string, unknown>>): Promise<unknown> {
+    return this.request<unknown>(`/api/apps/${encodeURIComponent(id)}/pick`, { method: "POST", body: JSON.stringify(clues) });
   }
 
   async startApp(sessionId: string, again?: string): Promise<TurnCreated> {
