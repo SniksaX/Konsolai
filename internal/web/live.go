@@ -196,6 +196,7 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	if end.status == event.StatusFailed && res.UseModel != nil {
 		end.useModel, end.reason = res.UseModel, reasonWrongModel
 	}
+	end.goOn = end.status == event.StatusFailed && res.GoOn
 	s.keepUseModel(lt.session, end.useModel)
 	if end.reason == "" && strings.TrimSpace(res.Reason) != "" {
 		end.reason = sanitizeReason(res.Reason)
@@ -371,6 +372,9 @@ var reasonURL = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://\S+`)
 
 const (
 	reasonRemoteDeclined = "the remote model was declined"
+	reasonDropped        = "The connection to the provider dropped and did not come back. The work so far stays."
+	reasonSilent         = "the model server stopped responding"
+	reasonUnreachable    = "the model server is unreachable"
 	reasonStayedHere     = "nothing was sent to the remote model, as you chose"
 )
 
@@ -401,6 +405,13 @@ func turnReason(exitCode int, cancelled bool, captured string) string {
 	return classifyTurnError(captured)
 }
 
+// canGoOn tells from the stored reason of the last turn that only the connection
+// to the model failed, for a page that was loaded after it. A turn that ends in
+// another way replaces or clears the reason.
+func canGoOn(reason string) bool {
+	return reason == reasonDropped || reason == reasonSilent || reason == reasonUnreachable
+}
+
 // classifyTurnError maps the core's last error line to one short stable phrase.
 // Anything unrecognized is sanitized and truncated: a reason never carries a
 // URL, SQL, a connection string or a credential.
@@ -415,16 +426,18 @@ func classifyTurnError(captured string) string {
 	}
 	lower := strings.ToLower(line)
 	switch {
+	case strings.Contains(lower, "connection to the provider dropped"):
+		return reasonDropped
 	case strings.Contains(lower, "nothing was sent to"):
 		return reasonStayedHere
 	case strings.Contains(lower, "remote use declined"), strings.Contains(lower, "remote confirmation"),
 		strings.Contains(lower, "remote use refused"), strings.Contains(lower, "allow_remote is false"):
 		return reasonRemoteDeclined
 	case strings.Contains(lower, "stopped responding"), strings.Contains(lower, "idle timeout"):
-		return "the model server stopped responding"
+		return reasonSilent
 	case strings.Contains(lower, "cannot reach the model server"), strings.Contains(lower, "connection refused"),
 		strings.Contains(lower, "connection reset"), strings.Contains(lower, "no such host"):
-		return "the model server is unreachable"
+		return reasonUnreachable
 	case strings.Contains(lower, "timed out"), strings.Contains(lower, "timeout"), strings.Contains(lower, "deadline exceeded"):
 		return "the model call timed out"
 	case strings.Contains(lower, "no answer"):
@@ -487,6 +500,8 @@ type turnEnd struct {
 	start *tools.StartCommand
 	// useModel is the model that would have served it.
 	useModel *turn.UseModel
+	// goOn says that only the connection to the model failed.
+	goOn bool
 }
 
 // turnTokenTotals sums the recorded prompt/completion tokens over the newest
@@ -535,6 +550,9 @@ type turnEndedData struct {
 	Start *tools.StartCommand `json:"start,omitempty"`
 	// UseModel is the one model that the server offers instead of the saved one.
 	UseModel *turn.UseModel `json:"use_model,omitempty"`
+	// GoOn says that only the connection to the model failed, and that the same
+	// work can go on.
+	GoOn bool `json:"go_on,omitempty"`
 	// WEB-33: the footer values. duration_ms is the turn WALL time without the
 	// time it waited for the user; the token fields are sums over the turn's
 	// provider calls.
@@ -549,7 +567,7 @@ type turnEndedData struct {
 func (lt *liveTurn) publishEnded(end *turnEnd, fallback *answerFallbackJSON) {
 	data := turnEndedData{Status: end.status, ExitCode: end.exitCode, Reason: end.reason,
 		DurationMS: end.durationMS, PromptTokens: end.promptTokens, CompletionTokens: end.completionTokens,
-		StartedAt: frameTime(), BringBack: turn.HasHeld(lt.session), Start: end.start, UseModel: end.useModel}
+		StartedAt: frameTime(), BringBack: turn.HasHeld(lt.session), Start: end.start, UseModel: end.useModel, GoOn: end.goOn}
 	if fallback != nil {
 		data.FallbackSummary = fallback.Text
 		data.Generated = fallback.Generated
