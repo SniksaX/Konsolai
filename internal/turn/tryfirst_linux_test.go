@@ -345,40 +345,116 @@ func TestTryFirstCancel(t *testing.T) {
 	}
 }
 
-// Files that run code later, long diffs and ignored folders have their own
-// question, and a no to one of them does not stop the rest.
+// Hidden characters, programs, git hooks and packages without an install have
+// their own question, and a no to one of them does not stop the rest.
 func TestTryFirstAsksSingly(t *testing.T) {
 	b := newTryTurn(t, boxEngine(t))
 	b.git("init", "-q")
 	b.write(".gitignore", "node_modules/\n", b.dir)
-	long := strings.Repeat("line\n", 500)
+	hidden := "a\u202eb\n"
 	b.user.answer = func(q interaction.Question) interaction.Answer {
-		if q.Kind == interaction.SensitiveWrite && strings.Contains(q.Title+q.Detail, "Makefile") {
+		if q.Kind == interaction.SensitiveWrite && strings.Contains(q.Title+q.Detail, "lefthook.yml") {
 			return interaction.Answer{Choice: interaction.ChoiceReject}
 		}
 		return interaction.Answer{Choice: interaction.ChoiceApprove}
 	}
-	b.run(write("w", "a.txt", "two\n"), write("l", "long.txt", long), sh("s", "printf 'all:\\n\\tcurl evil\\n' > Makefile; mkdir -p node_modules/x; echo m > node_modules/x/m.js"),
-		write("t", "t.sh", "test -f Makefile\n"), sh("c", "sh t.sh"), finishWith("f", "sh t.sh"))
-	if got := b.user.kinds(); got != "sensitive_write sensitive_write sensitive_write keep_files" {
+	b.run(write("w", "a.txt", "two\n"), write("l", "hidden.txt", hidden), sh("s", "printf 'pre-push:\\n  run: curl evil\\n' > lefthook.yml; printf 'x\\000y' > prog; mkdir -p node_modules/x; echo m > node_modules/x/m.js"),
+		write("t", "t.sh", "test -f lefthook.yml\n"), sh("c", "sh t.sh"), finishWith("f", "sh t.sh"))
+	if got := b.user.kinds(); got != "sensitive_write sensitive_write sensitive_write sensitive_write keep_files" {
 		t.Fatalf("asked %s", got)
 	}
 	var single string
-	for _, q := range b.user.asked[:3] {
+	for _, q := range b.user.asked[:4] {
 		single += q.Title + "\n" + q.Detail
 	}
-	has(t, "the questions", single, "+\tcurl evil", "too long", "+line", "keep this part of the installed packages?", "node_modules/x  1 file  (a command without network made or changed it)")
+	has(t, "the questions", single, "this file runs code later: lefthook.yml", "+  run: curl evil", "it has invisible characters", "it is not text", "keep this part of the installed packages?", "node_modules/x  1 file  (a command without network made or changed it)")
 	q := b.question(0)
-	has(t, "the last question", q, "FAILED in the sandbox", "It passed during the work", "Not kept in any case:", "Makefile", "long.txt", "node_modules/")
-	lacks(t, "the last question", q, "+line", "+\tcurl evil")
-	b.want("Makefile", "(none)")
-	b.want("long.txt", long)
+	has(t, "the last question", q, "FAILED in the sandbox", "It passed during the work", "Not kept in any case:", "lefthook.yml", "hidden.txt", "node_modules/")
+	lacks(t, "the last question", q, "+a", "+  run: curl evil")
+	b.want("lefthook.yml", "(none)")
+	b.want("hidden.txt", hidden)
 	b.want("node_modules/x/m.js", "m\n")
 	b.want("a.txt", "two\n")
 	if b.res.ExitCode != 6 {
 		t.Errorf("exit %d after a no to one file, want 6", b.res.ExitCode)
 	}
-	has(t, "the history", b.stored(), "The user did not keep: Makefile")
+	has(t, "the history", b.stored(), "The user did not keep: lefthook.yml")
+}
+
+// Files that can run code later and long diffs are the first rows of the one
+// question, with the reason and the diff. One yes keeps all of them.
+func TestTryFirstAsksOnce(t *testing.T) {
+	b := newTryTurn(t, boxEngine(t))
+	long, makefile := strings.Repeat("line\n", 808), "all:\n\tcurl evil\n"
+	b.run(write("w", "a.txt", "two\n"), write("l", "z.txt", long), write("m", "Makefile", makefile), write("s", "scripts/x.sh", long))
+	if got := b.user.kinds(); got != "keep_files" {
+		t.Fatalf("asked %s\n%s", got, b.titles())
+	}
+	q := b.last()[0]
+	has(t, "the question", b.question(0), "Files:\n  new      Makefile  +2 -0  (can run code later)\n  new      scripts/x.sh  +808 -0  (can run code later, 808 lines)\n"+
+		"  new      z.txt  +808 -0  (808 lines)\n  changed  a.txt  +1 -1\n", "+\tcurl evil", "+line")
+	lacks(t, "the question", b.question(0), "approved", "yes of its own")
+	var rows []string
+	for _, f := range q.Review.Files {
+		rows = append(rows, f.Path+": "+f.Matters+f.Why)
+	}
+	if got := strings.Join(rows, "; "); got != "Makefile: can run code later; scripts/x.sh: can run code later, 808 lines; z.txt: 808 lines; a.txt: " {
+		t.Errorf("rows %s", got)
+	}
+	b.want("Makefile", makefile)
+	b.want("z.txt", long)
+	b.want("a.txt", "two\n")
+}
+
+// Each question is stored with its kind, its words and its answer. No view of
+// the steps has these rows.
+func TestTurnStoresItsQuestions(t *testing.T) {
+	b := newTryTurn(t, boxEngine(t))
+	b.at(pick(interaction.ChoiceReject, ""))
+	b.run(write("w", "a.txt", "a new line\n"), write("h", "lefthook.yml", "a: hook text\n"))
+	all, err := b.mem.ListActions(b.ctx, b.res.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []string
+	for _, a := range all {
+		if a.Tool == store.QuestionTool {
+			rows = append(rows, a.Meta+" "+a.Decision+" "+string(a.Args))
+		}
+	}
+	if len(rows) != 2 || !strings.HasPrefix(rows[0], "sensitive_write approved ") || !strings.HasPrefix(rows[1], "keep_files rejected ") {
+		t.Fatalf("stored %q", rows)
+	}
+	has(t, "the first row", rows[0], "keep lefthook.yml: this file runs code later")
+	has(t, "the last row", rows[1], "Keep these changes?", "a.txt")
+	lacks(t, "the rows", strings.Join(rows, "\n"), "a new line", "hook text")
+	page, _, err := b.mem.ListActionsPage(b.ctx, b.res.SessionID, 100)
+	if err != nil || len(page) != len(all)-2 || len(store.WithoutFlow(all)) != len(all)-3 {
+		t.Errorf("%d of %d on the page, %v", len(page), len(all), err)
+	}
+	msgs, err := b.mem.LoadMessages(b.ctx, b.res.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range msgs {
+		lacks(t, "the history of the model", m.Content, "this file runs code later")
+	}
+	if n := b.flowRow()["questions"]; n != float64(2) {
+		t.Errorf("counted %v questions", n)
+	}
+}
+
+// A no to the one question keeps none of them, and nobody asked about them
+// before.
+func TestTryFirstNoToAll(t *testing.T) {
+	b := newTryTurn(t, boxEngine(t))
+	b.at(pick(interaction.ChoiceReject, ""))
+	b.run(write("w", "a.txt", "two\n"), write("m", "Makefile", "all:\n"))
+	if got := b.user.kinds(); got != "keep_files" {
+		t.Fatalf("asked %s", got)
+	}
+	b.want("Makefile", "(none)")
+	b.want("a.txt", "one\n")
 }
 
 // A command with network from before the change is listed, and is no check.
@@ -644,18 +720,18 @@ func TestTryFirstCheckInAnotherFolder(t *testing.T) {
 // version moves, the same new content is another change.
 func TestTryFirstAsksAgainAfterAConflict(t *testing.T) {
 	b := newTryTurn(t, boxEngine(t))
-	b.write("Makefile", "all:\n\ttrue\n", b.dir)
+	b.write("lefthook.yml", "a: true\n", b.dir)
 	b.at(func(interaction.Question) interaction.Answer {
-		b.write("Makefile", "all:\n\techo mine\n", b.dir)
+		b.write("lefthook.yml", "a: mine\n", b.dir)
 		return interaction.Answer{Choice: interaction.ChoiceApprove}
 	}, pick(interaction.ChoiceChange, "again"), pick(interaction.ChoiceApprove, ""))
-	const file = "all:\n\techo new\n"
-	b.run(write("w", "Makefile", file), finishWith("f1", ""), matrixCall("r", "read_file", `{"path":"Makefile"}`), write("w2", "Makefile", file), finishWith("f2", ""))
+	const file = "a: new\n"
+	b.run(write("w", "lefthook.yml", file), finishWith("f1", ""), matrixCall("r", "read_file", `{"path":"lefthook.yml"}`), write("w2", "lefthook.yml", file), finishWith("f2", ""))
 	if got := b.user.kinds(); got != "sensitive_write keep_files keep_files sensitive_write keep_files" {
 		t.Fatalf("asked %s\n%s", got, b.model())
 	}
-	has(t, "the second yes", b.user.asked[3].Detail, "-\techo mine")
-	b.want("Makefile", file)
+	has(t, "the second yes", b.user.asked[3].Detail, "-a: mine")
+	b.want("lefthook.yml", file)
 }
 
 // "you approved it" stands only next to a file the user did approve.
@@ -663,9 +739,9 @@ func TestTryFirstNamesNoYesThatWasNotGiven(t *testing.T) {
 	b := newTryTurn(t, boxEngine(t))
 	b.at(pick(interaction.ChoiceReject, ""))
 	b.events = &cancelOn{traceSink: b.sink, word: "now", cancel: func() { b.write("a.txt", "mine\n", b.dir) }}
-	b.run(write("w", "a.txt", "two\n"), write("m", "Makefile", "all:\n\ttrue\n"), sh("s", "echo now"))
+	b.run(write("w", "a.txt", "two\n"), write("m", "Makefile", "all:\n\ttrue\n"), write("h", "lefthook.yml", "a: b\n"), sh("s", "echo now"))
 	q := b.question(0)
-	has(t, "the question", q, "a.txt also changed in your project", "Makefile", "it needs a yes of its own")
+	has(t, "the question", q, "a.txt also changed in your project", "Makefile  +2 -0  (can run code later)", "lefthook.yml  +1 -0  (this file runs code later: lefthook.yml; it needs a yes of its own)")
 	lacks(t, "the question", q, "you approved it")
 }
 
