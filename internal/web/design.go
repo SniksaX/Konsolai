@@ -1,104 +1,254 @@
 package web
 
 import (
-	_ "embed"
 	"errors"
-	"html/template"
+	"net"
 	"net/http"
-	"strings"
+	"path/filepath"
+	"strconv"
 	"sync"
+	"time"
 
 	"github.com/SniksaX/Konsolai/internal/apps"
 	"github.com/SniksaX/Konsolai/internal/design"
+	"github.com/SniksaX/Konsolai/internal/repo"
 )
 
-// A proof, see docs/design/app-picker.md: GET /design/{app} shows a running app
-// in a frame, and POST /api/design/{app}/pick finds the line of the element
-// that the user clicked.
+// The running app beside the chat, see docs/design/app-picker.md.
+//
+// The policy of the page is fixed when the page loads, and it names every
+// address that a frame may show. So Serve opens a few ports of its own first,
+// and an app gets one of them when the user wants to see it.
 
-//go:embed design.js
-var designScript []byte
+// mostShown is how many apps can be shown at once.
+const mostShown = 4
 
-//go:embed design.css
-var designStyle []byte
-
-var designPage = template.Must(template.New("").Parse(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Konsolai: your app</title><link rel="stylesheet" href="/design.css"></head>
-<body data-app="{{.ID}}" data-view="{{.Origin}}">
-<header><button id="pick" type="button" aria-pressed="false">Pick an element</button><output id="result">Press the button, then click something in your app.</output></header>
-<main><iframe id="view" title="Your app" src="{{.Origin}}/" sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer"></iframe><div id="glass" hidden><div id="box" hidden></div></div></main>
-<script src="/design.js"></script></body></html>
-`))
-
-type designViews struct {
-	mu   sync.Mutex
-	list map[string]*design.View
-}
-
-// ShowDesignProof adds the routes of the proof to the servers made after it.
-// Only cmd/designproof calls it, so "konsolai web" does not have them.
-func ShowDesignProof() {
+func init() {
 	extraRoutes = append(extraRoutes, func(s *Server, mux *http.ServeMux) {
-		views := &designViews{list: map[string]*design.View{}}
-		mux.HandleFunc("GET /design/{app}", func(w http.ResponseWriter, r *http.Request) { views.page(s, w, r) })
-		mux.HandleFunc("POST /api/design/{app}/pick", views.pick)
-		asset := func(kind string, body []byte) http.HandlerFunc {
-			return func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", kind)
-				_, _ = w.Write(body)
-			}
-		}
-		mux.HandleFunc("GET /design.js", asset("text/javascript; charset=utf-8", designScript))
-		mux.HandleFunc("GET /design.css", asset("text/css; charset=utf-8", designStyle))
+		mux.HandleFunc("POST /api/apps/{id}/view", s.showApp)
+		mux.HandleFunc("/api/apps/{id}/view", fileMethodNotAllowed)
+		mux.HandleFunc("POST /api/apps/{id}/pick", s.pickElement)
+		mux.HandleFunc("/api/apps/{id}/pick", fileMethodNotAllowed)
 	})
 }
 
-func (d *designViews) page(s *Server, w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("app")
-	var app apps.App
-	for _, a := range s.opts.Apps.List() {
-		if a.ID == id && a.State == apps.Running {
-			app = a
-		}
-	}
-	if app.URL == "" {
-		writeError(w, http.StatusNotFound, "not_found", "app not found")
-		return
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if old := d.list[id]; old != nil {
-		old.Close()
-	}
-	view, err := design.Open(design.Options{App: app.URL, Root: app.Project, Folder: app.Folder, Page: "http://" + r.Host, Cookie: cookieName})
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "app", err.Error())
-		return
-	}
-	d.list[id] = view
-	// The frame can go nowhere else, also not by itself.
-	w.Header().Set("Content-Security-Policy", headerPolicy+"; frame-src "+view.Origin())
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = designPage.Execute(w, struct{ ID, Origin string }{id, view.Origin()})
+// appPort is one address for an app.
+type appPort struct {
+	port    int
+	servers []*http.Server
+
+	mu   sync.Mutex
+	app  apps.App
+	view *design.View
 }
 
-func (d *designViews) pick(w http.ResponseWriter, r *http.Request) {
-	d.mu.Lock()
-	view := d.list[r.PathValue("app")]
-	d.mu.Unlock()
-	if view == nil {
-		writeError(w, http.StatusNotFound, "not_found", "app not found")
+// openAppPorts starts to serve the addresses. They answer nothing until an app
+// has one.
+func (s *Server) openAppPorts() error {
+	for range mostShown {
+		listeners, port, err := listenLocal()
+		if err != nil {
+			s.closeAppPorts()
+			return err
+		}
+		p := &appPort{port: port}
+		for _, l := range listeners {
+			server := &http.Server{Handler: s.appHandler(p), ReadHeaderTimeout: 5 * time.Second}
+			p.servers = append(p.servers, server)
+			go func() { _ = server.Serve(l) }()
+		}
+		s.appPorts = append(s.appPorts, p)
+	}
+	return nil
+}
+
+func (s *Server) closeAppPorts() {
+	for _, p := range s.appPorts {
+		for _, server := range p.servers {
+			_ = server.Close()
+		}
+	}
+}
+
+// listenLocal takes a free port at 127.0.0.1, and the same one at ::1, which
+// "localhost" can also mean: nobody else may answer there.
+func listenLocal() ([]net.Listener, int, error) {
+	var err error
+	for range 10 {
+		var first, second net.Listener
+		if first, err = net.Listen("tcp4", "127.0.0.1:0"); err != nil {
+			return nil, 0, err
+		}
+		port := first.Addr().(*net.TCPAddr).Port
+		if second, err = net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(port))); err == nil {
+			return []net.Listener{first, second}, port, nil
+		}
+		if !hasIPv6() {
+			return []net.Listener{first}, port, nil
+		}
+		first.Close()
+	}
+	return nil, 0, err
+}
+
+func hasIPv6() bool {
+	l, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		return false
+	}
+	l.Close()
+	return true
+}
+
+// framePolicy is the rule of the page about frames: nothing but the addresses
+// for apps, at the host name of the page.
+func (s *Server) framePolicy(r *http.Request) string {
+	if len(s.appPorts) == 0 {
+		return ""
+	}
+	name, _, _ := net.SplitHostPort(r.Host)
+	rule := "; frame-src"
+	for _, p := range s.appPorts {
+		rule += " " + design.Origin(name, p.port)
+	}
+	return rule
+}
+
+// running is the app as it is now, if it runs and answers.
+func (s *Server) running(id string) (apps.App, bool) {
+	for _, app := range s.opts.Apps.List() {
+		if app.ID == id && app.State == apps.Running && app.URL != "" {
+			return app, true
+		}
+	}
+	return apps.App{}, false
+}
+
+// current is the view of the port while its app runs. After that another program
+// can have the port of the app, so nothing is passed on any more.
+func (s *Server) current(p *appPort) (apps.App, *design.View) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.view == nil {
+		return apps.App{}, nil
+	}
+	if app, ok := s.running(p.app.ID); !ok || app.URL != p.app.URL {
+		p.app, p.view = apps.App{}, nil
+	}
+	return p.app, p.view
+}
+
+func (s *Server) appHandler(p *appPort) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, view := s.current(p); view != nil {
+			view.ServeHTTP(w, r)
+			return
+		}
+		http.Error(w, "No app is shown here.", http.StatusNotFound)
+	})
+}
+
+// showApp gives a running app its address in the page.
+func (s *Server) showApp(w http.ResponseWriter, r *http.Request) {
+	app, ok := s.running(r.PathValue("id"))
+	if !ok {
+		writeError(w, http.StatusNotFound, "not_found", "this app does not run")
 		return
 	}
+	if len(s.appPorts) == 0 {
+		writeError(w, http.StatusNotImplemented, "internal", "this server cannot show an app")
+		return
+	}
+	name, _, _ := net.SplitHostPort(r.Host)
+	s.showMu.Lock()
+	defer s.showMu.Unlock()
+	var free *appPort
+	for _, p := range s.appPorts {
+		at, view := s.current(p)
+		if view != nil && at.ID == app.ID {
+			writeJSON(w, http.StatusOK, map[string]any{"url": design.Origin(name, p.port)})
+			return
+		}
+		if view == nil && free == nil {
+			free = p
+		}
+	}
+	if free == nil {
+		writeError(w, http.StatusConflict, "conflict", "four apps are shown already; stop one of them first")
+		return
+	}
+	view, err := design.New(design.Options{App: app.URL, Root: app.Project, Folder: app.Folder, Port: free.port, Page: s.opts.Port, Refused: s.filePathRefused})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	free.mu.Lock()
+	free.app, free.view = app, view
+	free.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"url": design.Origin(name, free.port)})
+}
+
+// pickElement finds the line of the element that the user clicked. It stores
+// nothing and sends nothing.
+func (s *Server) pickElement(w http.ResponseWriter, r *http.Request) {
 	var p design.Pick
 	if err := decodeJSONBody(r, &p); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid body")
 		return
 	}
-	place, err := view.Find(r.Context(), p)
-	if errors.Is(err, design.ErrNoPlace) {
-		writeJSON(w, http.StatusOK, map[string]any{"tag": p.Tag, "text": p.Text, "selector": p.Selector, "place": nil, "why": err.Error()})
-		return
+	for _, port := range s.appPorts {
+		if app, view := s.current(port); view != nil && app.ID == r.PathValue("id") {
+			writeJSON(w, http.StatusOK, view.Find(r.Context(), p))
+			return
+		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"tag": p.Tag, "text": p.Text, "selector": p.Selector, "components": strings.Join(p.Components, " < "), "place": place})
+	writeError(w, http.StatusNotFound, "not_found", "this app is not shown")
+}
+
+// said is a message without the picked element.
+func said(message string) string {
+	text, _, _ := design.Split(message)
+	return text
+}
+
+// fromFolder is a file of the project as seen from a folder in it.
+func fromFolder(root, folder, file string) (string, error) {
+	real, err := filepath.EvalSymlinks(folder)
+	if err != nil {
+		return "", err
+	}
+	short, err := filepath.Rel(real, filepath.Join(root, filepath.FromSlash(file)))
+	return filepath.ToSlash(short), err
+}
+
+// takePick adds the picked element to the message, after it read the line
+// again. It reports false when it wrote the answer.
+func (s *Server) takePick(w http.ResponseWriter, r *http.Request, req *TurnRequest) bool {
+	if req.Pick == nil {
+		return true
+	}
+	folder := s.turnFolder(r.Context(), *req)
+	if folder == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "a chat has no app to pick from")
+		return false
+	}
+	files, err := design.NewProject(repo.Root(folder), s.filePathRefused)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "the folder of the project is gone")
+		return false
+	}
+	picked, err := files.Check(*req.Pick)
+	if errors.Is(err, design.ErrChanged) {
+		writeError(w, http.StatusConflict, "pick_changed", "The picked line changed, or its file is gone. Pick the element again.")
+		return false
+	}
+	if picked.File != "" {
+		// The model works in the folder of the session, which can be below the root.
+		if picked.File, err = fromFolder(files.Root, folder, picked.File); err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", "the folder of the project is gone")
+			return false
+		}
+	}
+	req.Text += picked.Block()
+	return true
 }
