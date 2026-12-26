@@ -28,7 +28,8 @@ type Member struct {
 	Role   string `yaml:"role,omitempty"`
 	Model  string `yaml:"model"`
 	Effort string `yaml:"effort,omitempty"`
-	// Tools are names. A worker without any has those of the files and the shell.
+	// Tools are names. A worker without any has those of the files and the shell. One
+	// with web_fetch or web_search has only these and does not see the project.
 	Tools []string `yaml:"tools,omitempty"`
 	// Money is the most that this member may use, in dollars. 0 has no limit of
 	// its own.
@@ -92,7 +93,7 @@ func (c Card) check(settings map[string]Reach) error {
 		return bad("%d workers, and limits.workers is %d", len(c.Workers), c.Limits.Workers)
 	}
 	seen := map[string]bool{}
-	for _, m := range append([]Member{{Name: leadName, Model: c.Lead.Model, Tools: c.Lead.Tools, Money: c.Lead.Money}}, c.Workers...) {
+	for _, m := range c.members() {
 		switch {
 		case !simpleName.MatchString(m.Name):
 			return bad("the name %q must be small letters, digits and -", m.Name)
@@ -102,8 +103,10 @@ func (c Card) check(settings map[string]Reach) error {
 			return bad("%s has no model", m.Name)
 		case !(m.Money >= 0):
 			return bad("the money of %s is below 0", m.Name)
-		case allThree(m.tools(), settings):
-			return bad("%s can see private data, reads what strangers write, and has a tool that acts outside. Give one of the three to another member", m.Name)
+		case bothSides(m.tools(), settings):
+			return bad("%s can see the project and reads what strangers write, such as web pages. Give web_fetch and web_search to a worker that has nothing else", m.Name)
+		case m.web(settings) && slices.ContainsFunc(m.tools(), func(t string) bool { r := reachOf(t, settings); return !r.Stranger || r.Kind != Reads }):
+			return bad("%s reads what strangers write, so it can have only tools for that", m.Name)
 		}
 		seen[m.Name] = true
 	}
@@ -120,6 +123,18 @@ func (m Member) tools() []string {
 		return workerTools
 	}
 	return m.Tools
+}
+
+// web reports a worker that reads what strangers write. It never sees the project.
+func (m Member) web(settings map[string]Reach) bool {
+	return slices.ContainsFunc(m.tools(), func(t string) bool { r := reachOf(t, settings); return r.Stranger && r.Kind == Reads })
+}
+
+// members are the lead and the workers.
+func (c Card) members() []Member {
+	lead := c.Lead
+	lead.Name = leadName
+	return append([]Member{lead}, c.Workers...)
 }
 
 func (c Card) member(name string) (Member, bool) {
@@ -151,7 +166,7 @@ func (c Card) asks(next Card, provider func(model string) string, approved map[s
 	more("workers", float64(c.Limits.Workers), float64(next.Limits.Workers))
 	more("tries", float64(c.Limits.Tries), float64(next.Limits.Tries))
 	hosts := map[string]bool{}
-	for _, m := range append([]Member{{Name: leadName, Model: next.Lead.Model, Tools: next.Lead.Tools, Money: next.Lead.Money}}, next.Workers...) {
+	for _, m := range next.members() {
 		if p := provider(m.Model); p != "" && !approved[p] && !hosts[p] {
 			hosts[p] = true
 			out = append(out, fmt.Sprintf("a new provider: %s, for %s", p, m.Name))
