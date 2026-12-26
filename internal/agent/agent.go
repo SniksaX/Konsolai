@@ -323,6 +323,9 @@ type Config struct {
 	// of a plan that the user is asked about at once, see StoppedPlan.
 	Auto, NewProject bool
 	PlanAgain        string
+	// Part says that the work is one part of a larger one: Run ends without the
+	// question about the changes, and the caller takes them from the Box.
+	Part bool
 	// WorkLimit ends a round of a try-first turn after this much time of the
 	// model and the tools.
 	WorkLimit time.Duration
