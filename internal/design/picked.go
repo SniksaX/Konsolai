@@ -15,7 +15,9 @@ import (
 // with the message. File, Line and Code are read from the project. The rest is
 // text of the app.
 type Picked struct {
-	Element    string   `json:"element"`
+	Element string `json:"element"`
+	// Name is a short name for the user, such as Sidebar.
+	Name       string   `json:"name,omitempty"`
 	Text       string   `json:"text,omitempty"`
 	Selector   string   `json:"selector,omitempty"`
 	Components []string `json:"components,omitempty"`
@@ -30,6 +32,7 @@ const (
 	mostText       = 200
 	mostComponents = 8
 	mostName       = 80
+	mostLabel      = 40
 	mostCode       = 200
 	mostFile       = 8 << 20
 )
@@ -42,6 +45,7 @@ func (p Picked) clean() Picked {
 	if !elementName.MatchString(p.Element) {
 		p.Element = "element"
 	}
+	p.Name = visible(p.Name, mostLabel)
 	p.Text, p.Selector = visible(p.Text, mostText), visible(p.Selector, mostText)
 	var names []string
 	for _, name := range p.Components[:min(len(p.Components), mostComponents)] {
