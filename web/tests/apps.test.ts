@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { appAddress, appOf, appWords, readAppOutput, readApps } from "../src/apps.ts";
+import { appAddress, appOf, appWords, readAppOutput, readApps, startedOf, startedWords } from "../src/apps.ts";
 import type { AppInfo } from "../src/apps.ts";
 import { buildConversation } from "../src/conversation.ts";
 import { beginStartApp, createLiveState, reduceLive } from "../src/live.ts";
@@ -50,6 +50,25 @@ test("the words of each state", () => {
   const reason = "Stopped at 7.0 GB of memory after 48 s. Your computer was protected.";
   assert.equal(readApps({ apps: [{ id: "a1", state: "ended", exit_code: 137, reason }] })[0]?.reason, reason);
   assert.equal(appWords(app({ state: "ended", exitCode: 137, reason })), "Your app was stopped at 7.0 GB of memory after 48 s. Your computer was protected.");
+});
+
+test("under an answer stands how the start went that came after it", () => {
+  const url = "http://localhost:3000";
+  assert.deepEqual(startedWords("ok", app({ url })), { text: "Your app started. It runs at", url, ok: true });
+  assert.equal(startedWords("ok", app({ state: "starting" })).text, "Your app is starting. No port has answered yet.");
+  assert.equal(startedWords("ok", app()).text, "Your app is starting. No port has answered yet.");
+  assert.equal(startedWords("ok", app({ state: "ended", exitCode: 1 })).text, "Your app started, and it has ended since.");
+  assert.equal(startedWords("ok", null).text, "Your app was started.");
+  assert.deepEqual(startedWords("error", null), { text: "Your app did not start.", url: "", ok: false });
+  assert.equal(startedWords("denied", app({ url })).text, "Your app was not started.");
+
+  const turn = (status: string | null, running = false) => ({ running, work: { rows: [{ running: false, status: "ok" }, ...(status === null ? [] : [{ app: true, running: status === "running", status }])] } });
+  const words = (turns: ReturnType<typeof turn>[], now: AppInfo | null = app({ url }), session = "s1") => turns.map((_, index) => startedOf(turns, index, now, session)?.text ?? null);
+  assert.deepEqual(words([turn("ok"), turn(null)]), ["Your app started. It runs at", null], "it stays after another turn");
+  assert.deepEqual(words([turn("ok"), turn("error"), turn("ok")]), ["Your app was started.", "Your app did not start.", "Your app started. It runs at"], "only the last start is the app of now");
+  assert.deepEqual(words([turn("ok", true)]), [null], "the turn still works");
+  assert.deepEqual(words([turn("running")]), [null]);
+  assert.deepEqual(words([turn("ok")], app({ url }), "s2"), ["Your app was started."], "another session started the app of now");
 });
 
 const BUILT = {
