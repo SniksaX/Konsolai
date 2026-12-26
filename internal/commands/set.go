@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -562,8 +563,19 @@ func setDatabase(env *Env, args []string, session bool) int {
 	return commitKey(env, k, raw, session, false)
 }
 
+// configURLPassword says whether an address holds a password. A port is none.
+// An address that cannot be read counts as one, because it could hide one.
 func configURLPassword(raw string) bool {
-	return strings.Contains(raw, "://") && strings.Contains(raw, "@") && strings.Contains(strings.Split(raw, "://")[1], ":") && strings.Index(raw, ":") < strings.Index(raw, "@")
+	if !strings.Contains(raw, "://") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return true
+	}
+	_, has := u.User.Password()
+	// A password with a "/" ends the host part early, so its @ is in the path.
+	return has || strings.Contains(u.Path, "@") || u.Query().Has("password")
 }
 
 func setModel(ctx context.Context, env *Env, args []string, session bool) int {
