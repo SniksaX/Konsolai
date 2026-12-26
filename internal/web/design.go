@@ -148,7 +148,8 @@ func (s *Server) appHandler(p *appPort) http.Handler {
 	})
 }
 
-// showApp gives a running app its address in the page.
+// showApp gives a running app its address in the page. With it goes the command
+// of its dev version, when it has one.
 func (s *Server) showApp(w http.ResponseWriter, r *http.Request) {
 	app, ok := s.running(r.PathValue("id"))
 	if !ok {
@@ -160,13 +161,20 @@ func (s *Server) showApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, _, _ := net.SplitHostPort(r.Host)
+	say := func(port int) {
+		answer := map[string]any{"url": design.Origin(name, port)}
+		if dev, ok := s.opts.Apps.Dev(app.ID); ok {
+			answer["dev"] = dev.Command
+		}
+		writeJSON(w, http.StatusOK, answer)
+	}
 	s.showMu.Lock()
 	defer s.showMu.Unlock()
 	var free *appPort
 	for _, p := range s.appPorts {
 		at, view := s.current(p)
 		if view != nil && at.ID == app.ID {
-			writeJSON(w, http.StatusOK, map[string]any{"url": design.Origin(name, p.port)})
+			say(p.port)
 			return
 		}
 		if view == nil && free == nil {
@@ -185,7 +193,7 @@ func (s *Server) showApp(w http.ResponseWriter, r *http.Request) {
 	free.mu.Lock()
 	free.app, free.view = app, view
 	free.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"url": design.Origin(name, free.port)})
+	say(free.port)
 }
 
 // pickElement finds the line of the element that the user clicked. It stores
