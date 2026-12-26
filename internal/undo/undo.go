@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/store"
@@ -182,7 +183,7 @@ func look(base string, r store.FileChangeRow, gone map[string]version) (version,
 		}
 	}
 	fi, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) { // a file can be in the place of its folder
 		return version{}, nil
 	}
 	if err != nil {
