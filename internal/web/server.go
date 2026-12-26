@@ -912,6 +912,9 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 	}
 	if reason := strings.TrimSpace(sess.LastReason); reason != "" {
 		detail["last_reason"] = reason
+		if canGoOn(reason) {
+			detail["go_on"] = true
+		}
 	}
 	// WEB-32b: when the last turn ended without a final assistant message, the
 	// recorded-data fallback summary keeps the conversation readable.
