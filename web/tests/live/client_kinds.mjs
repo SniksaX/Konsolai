@@ -5,7 +5,7 @@
 // unknown decision and a wrong question id are refused with the documented 400.
 //
 // The client source is real: web/src/api.ts is SSR-built by Vite here; this
-// script only shims window.location.origin/window.setTimeout/fetch(cookie) and
+// script only shims window.location.origin/window.setTimeout/fetch(key) and
 // the strict CSRF Origin header the page sends on non-GET requests.
 
 import { build } from "vite";
@@ -107,10 +107,13 @@ function endFrame(frames) {
 }
 
 async function exchangeToken() {
-  const exchange = await fetch(`${base}/?token=${token}`, { redirect: "manual" });
-  const cookies = exchange.headers.getSetCookie();
-  check(exchange.status === 302, `token exchange status ${exchange.status}`);
-  return cookies[0].split(";")[0];
+  const exchange = await fetch(`${base}/api/key`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: new URL(base).origin },
+    body: JSON.stringify({ token }),
+  });
+  check(exchange.status === 200 && exchange.headers.getSetCookie().length === 0, `sign in ${exchange.status}`);
+  return (await exchange.json()).key;
 }
 
 const CASES = [
@@ -133,7 +136,7 @@ const CASES = [
 ];
 
 async function main() {
-  const cookie = await exchangeToken();
+  const key = await exchangeToken();
   const { ApiClient } = await loadClient();
   const pageOrigin = new URL(base).origin;
   const realFetch = globalThis.fetch;
@@ -141,7 +144,7 @@ async function main() {
     const url = typeof input === "string" ? new URL(input, base).toString() : input;
     const method = (init.method ?? "GET").toUpperCase();
     const headers = new Headers(init.headers ?? {});
-    headers.set("Cookie", cookie);
+    headers.set("X-Konsolai-Key", key);
     if (method !== "GET" && method !== "HEAD") {
       headers.set("Origin", pageOrigin);
     }
