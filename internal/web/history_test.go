@@ -8,9 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/cookiejar"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -28,7 +26,7 @@ import (
 
 // The history adapter tests drive the real handlers through Server.Handler, so
 // they exercise the phase-2 route registration inside the production security
-// middleware (cookie, Host/Origin, CSP) exactly as the page does.
+// middleware (key, Host/Origin, CSP) exactly as the page does.
 
 const histTestToken = "hist-test-token"
 
@@ -59,36 +57,9 @@ func histStartSite(t *testing.T, svc session.Service, start StartTurn, cwd, prof
 	t.Cleanup(real.Close)
 	t.Cleanup(srv.Shutdown)
 
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	browser := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}}
-	resp, err := browser.Get(real.URL + "/?token=" + histTestToken)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusFound {
-		t.Fatalf("token exchange: %d", resp.StatusCode)
-	}
-	cookies := resp.Cookies()
-	if len(cookies) != 1 {
-		t.Fatalf("token exchange cookies %+v", cookies)
-	}
-	u, err := url.Parse(real.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jar.SetCookies(u, cookies)
-	// The CSRF rule requires the same-origin Origin header on state-changing
-	// requests; the real page sends it, so the test browser must too.
-	browser.Transport = originTransport{base: http.DefaultTransport, origin: u.Scheme + "://" + u.Host}
 	// Only one handler exists now; keep the alias so every request helper stays
 	// pointed at the shipped route table.
-	return &histSite{t: t, srv: srv, sessions: svc, real: real, history: real, browser: browser, cwd: cwd}
+	return &histSite{t: t, srv: srv, sessions: svc, real: real, history: real, browser: signedIn(t, real.URL, srv.Token()), cwd: cwd}
 }
 
 // do sends one authenticated request to one mounted server.
