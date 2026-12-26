@@ -179,7 +179,7 @@ func accessQuestion(q interaction.Question) drawn {
 }
 
 func fileRow(f interaction.ReviewFile) frow {
-	r := frow{name: f.Path, text: fileWords(f)}
+	r := frow{name: f.Path, text: fileWords(f), warn: f.Matters}
 	switch {
 	case f.Files > 0:
 		r.right = []seg{muted(count(f.Files, "file", "files"))}
