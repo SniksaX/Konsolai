@@ -419,7 +419,11 @@ func (a *shellAction) start(ctx context.Context, out io.Writer) (int, error) {
 	cmd.WaitDelay = a.waitDelay
 	cmd.Stdout = out
 	cmd.Stderr = out
-	job, runErr := a.limits.Start(cmd, limits.Host)
+	job, runErr := a.limits.Start(ctx, cmd, limits.Host)
+	var none *limits.NoRoom
+	if errors.As(runErr, &none) {
+		return -1, runErr // also when it waited for its turn until the time was over
+	}
 	if runErr == nil {
 		runErr = cmd.Wait()
 	}
