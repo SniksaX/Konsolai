@@ -10,7 +10,7 @@
 // The Go test (TestR24F12RealClient) asserts the MARK lines and the exit code.
 //
 // This script only shims window.location.origin/window.setTimeout/fetch with the
-// cookie jar and the loopback Origin the strict CSRF rule requires; the client
+// key and the loopback Origin the strict CSRF rule requires; the client
 // itself is the committed source, SSR-built by Vite here.
 
 import { build } from "vite";
@@ -66,12 +66,12 @@ async function buildEntry(entry, name) {
 
 const pageOrigin = new URL(base).origin;
 const realFetch = globalThis.fetch.bind(globalThis);
-let cookie = "";
-const cookieFetch = (input, init = {}) => {
+let key = "";
+const keyFetch = (input, init = {}) => {
   const url = new URL(String(input), pageOrigin).toString();
   const headers = new Headers(init.headers);
-  if (cookie.length > 0) {
-    headers.set("Cookie", cookie);
+  if (key.length > 0) {
+    headers.set("X-Konsolai-Key", key);
   }
   const method = (init.method ?? "GET").toUpperCase();
   if (method !== "GET" && method !== "HEAD") {
@@ -81,10 +81,13 @@ const cookieFetch = (input, init = {}) => {
 };
 
 async function exchangeToken() {
-  const exchange = await realFetch(`${base}/?token=${token}`, { redirect: "manual" });
-  const cookies = exchange.headers.getSetCookie();
-  check(exchange.status === 302 && cookies.length === 1, `token exchange ${exchange.status}`);
-  cookie = cookies[0].split(";")[0];
+  const exchange = await realFetch(`${base}/api/key`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: new URL(base).origin },
+    body: JSON.stringify({ token }),
+  });
+  check(exchange.status === 200 && exchange.headers.getSetCookie().length === 0, `sign in ${exchange.status}`);
+  key = (await exchange.json()).key;
 }
 
 const SUMMARY = "# Done\n\nAll **good**: `go test ./...` passes.\n\n- one\n- two\n";
@@ -98,7 +101,7 @@ const PLAN = {
 async function main() {
   await exchangeToken();
   globalThis.window = { location: { origin: pageOrigin }, setTimeout, clearTimeout };
-  globalThis.fetch = cookieFetch;
+  globalThis.fetch = keyFetch;
 
   const api = await buildEntry("src/api.ts", "api");
   const conversation = await buildEntry("src/conversation.ts", "conversation");
