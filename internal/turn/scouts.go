@@ -435,6 +435,12 @@ func (r *Runner) storedAgentClient(name string) (*llm.Client, error) {
 	if name == strings.TrimSpace(prof.Roles.Main) && r.Client != nil {
 		return r.Client.Child(), nil
 	}
+	return r.freshClient(name)
+}
+
+// freshClient is a client of its own for a configured model.
+func (r *Runner) freshClient(name string) (*llm.Client, error) {
+	prof := r.Profile
 	m, ok := prof.Models[name]
 	if !ok {
 		return nil, fmt.Errorf("unknown model %s", name)
