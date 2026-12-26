@@ -166,6 +166,21 @@ func TestDoctorAndStatusShowTheSandbox(t *testing.T) {
 			t.Errorf("%s:\n%s", name, s)
 		}
 	}
+	run("set", "memory_limit", "4GB")
+	for _, name := range []string{"doctor", "status"} {
+		if s := run(name); !strings.Contains(s, "4.0 GB for all commands and apps together") {
+			t.Errorf("%s after /set memory_limit 4GB:\n%s", name, s)
+		}
+	}
+	for _, bad := range []string{"off", "100MB"} {
+		if s := run("set", "memory_limit", bad); !strings.Contains(s, "safety.memory_limit must be") || svc.Snapshot().MemoryLimit() != 4<<30 {
+			t.Errorf("/set memory_limit %s: %s", bad, s)
+		}
+	}
+	run("set", "memory_limit", "auto")
+	if svc.Snapshot().MemoryLimit() != 0 {
+		t.Error("auto keeps the size")
+	}
 	run("set", "sandbox", "off")
 	for _, name := range []string{"doctor", "status"} {
 		if s := run(name); !strings.Contains(s, "no sandbox: safety.sandbox is off") {
