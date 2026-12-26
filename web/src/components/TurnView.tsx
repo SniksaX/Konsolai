@@ -11,6 +11,7 @@ import { stepsLine, turnTime, workingLine } from "../workSummary";
 import { shouldRenderPlanCard } from "../approval";
 import { mentionSegments } from "../mention";
 import type { LiveAgent } from "../agents";
+import { subAgentsWhy } from "../subAgents";
 import type { TodoView } from "../todo";
 import { AgentCallStep, AgentStep } from "./AgentsSection";
 import { TodoPanel } from "./TodoPanel";
@@ -690,7 +691,7 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
       {props.agent !== undefined ? (
         <ul className="work__row-list">
           <AgentStep agent={props.agent.run} turnRunning={props.agent.turnRunning} onOpen={props.onOpenAgent} onStop={props.onStopAgent} onRename={props.onRenameAgent} />
-          {props.agent.why !== undefined ? <li className="work__note">Why sub-agents: {props.agent.why}</li> : null}
+          {props.agent.why !== undefined ? <li className="work__note">Why sub-agents: {subAgentsWhy(props.agent.why)}</li> : null}
         </ul>
       ) : null}
       {turn.userSeq !== null || turn.userText.length > 0 ? (
