@@ -75,7 +75,7 @@ func (t *Team) after(ctx context.Context, id string, r *round, err error) (again
 		t.st.News = append(t.st.News, News{id, "done, and ready to join"})
 	case errors.Is(cause, errPaused):
 		k.Status, k.Next = Paused, cmp.Or(k.Next, pausedText)
-	case errors.Is(err, errMoney), errors.Is(err, errProvider):
+	case errors.Is(err, ErrMoney), errors.Is(err, errProvider):
 		t.end(k, Failed, err.Error())
 	default:
 		k.Why = redact.String(err.Error())
@@ -330,11 +330,24 @@ func (t *Team) sink(member string) event.Sink {
 
 // client is a new client for one round of a member, which pays from the team's money.
 func (t *Team) client(m Member) (Model, error) {
-	model, err := t.o.Model(m.Model, m.Effort)
+	model, err := t.model(m)
 	if err == nil {
-		err = t.hook(m.Name, model)
+		t.hook(m.Name, model)
 	}
 	return model, err
+}
+
+// model makes the model of a member. One with a provider and without a price could
+// not be limited, so it is refused.
+func (t *Team) model(m Member) (Model, error) {
+	model, err := t.o.Model(m.Model, m.Effort)
+	if err != nil {
+		return model, fmt.Errorf("team card: %s: %w", m.Name, err)
+	}
+	if _, ok := model.Price.Cost(1, 0, 1); !ok && model.Provider != "" {
+		return model, fmt.Errorf("team card: the price of %s, the model of %s, is not known, so the money limit cannot hold", m.Model, m.Name)
+	}
+	return model, nil
 }
 
 func (t *Team) guard() (*safety.Guard, error) {
@@ -367,14 +380,17 @@ func (t *Team) registry(guard *safety.Guard, box *staging.Box, m Member, own ...
 	return reg.Add(own...), nil
 }
 
-// checkTools says which member of a card has a tool that does not exist.
-func (t *Team) checkTools(c Card) error {
+// checkMembers says which member of a card has a tool or a model that cannot be used.
+func (t *Team) checkMembers(c Card) error {
 	guard, err := t.guard()
 	if err != nil {
 		return err
 	}
 	for _, m := range c.members() {
 		if _, err := t.registry(guard, nil, m); err != nil {
+			return err
+		}
+		if _, err := t.model(m); err != nil {
 			return err
 		}
 	}
