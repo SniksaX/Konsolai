@@ -3,6 +3,11 @@
 # commit is reused; anything else is replaced. The script never edits the lock.
 set -euo pipefail
 
+# Git hands its own variables to hooks and to what they start. With GIT_DIR set,
+# "git -C" below would work on that repository, not on the corpus.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+
 root="$(cd "$(dirname "$0")/.." && pwd)"
 lock="$root/eval/corpus.lock"
 dir="$root/eval/corpus"
