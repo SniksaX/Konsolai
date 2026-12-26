@@ -30,6 +30,9 @@ func (t *Team) Join(ctx context.Context, id string) (string, error) {
 	}
 	k, agreed, checked, green, strange := *p, t.st.Agreement, t.st.Checked, t.st.Green, t.st.Strangers[p.Worker]
 	t.mu.Unlock()
+	if k.Notes {
+		return "", fmt.Errorf("%s made notes. There is nothing to join", id)
+	}
 	if k.Status != Done {
 		return "", fmt.Errorf("%s is %s. Only a task that is done can be joined", id, k.Status)
 	}
@@ -168,7 +171,9 @@ func (t *Team) again(k *Task, why string) string {
 // check runs the project's check on these files in a copy of its own, without
 // network. An error says that it did not run or did not end; that is no red check.
 func (t *Team) check(ctx context.Context, fs files, line string) (ok bool, out string, err error) {
-	layer, err := t.o.Engine.Open(ctx, sandbox.Turn{Project: t.o.Project, Hide: append(slices.Clone(t.o.Hide), t.o.Dir), Throwaway: true, SealGit: true})
+	packages, done := t.lend()
+	defer done()
+	layer, err := t.o.Engine.Open(ctx, sandbox.Turn{Project: t.o.Project, Hide: append(slices.Clone(t.o.Hide), t.o.Dir), Throwaway: true, SealGit: true, Downloads: true, Packages: packages})
 	if err != nil {
 		return false, "", err
 	}
@@ -348,7 +353,7 @@ func (t *Team) give(s *State, orders []Order) error {
 		case strings.TrimSpace(o.Goal) == "":
 			return fmt.Errorf("%s has no goal", o.ID)
 		}
-		tasks = append(tasks, &Task{ID: o.ID, Worker: o.Worker, Goal: o.Goal, Needs: slices.Compact(slices.Sorted(slices.Values(o.Needs))), Status: Waiting})
+		tasks = append(tasks, &Task{ID: o.ID, Worker: o.Worker, Goal: o.Goal, Needs: slices.Compact(slices.Sorted(slices.Values(o.Needs))), Status: Waiting, Notes: m.web(t.o.Reach)})
 	}
 	for _, o := range orders {
 		if o.Instead == "" {
@@ -401,6 +406,8 @@ func (t *Team) Wait(ctx context.Context) (string, error) {
 					if len(k.Left) > 0 {
 						fmt.Fprintf(&b, "not shared: %s\n", strings.Join(k.Left, ", "))
 					}
+					b.WriteString(fence(k.Worker, k.Report) + "\n")
+				} else if k != nil && k.Notes && k.Status == Joined {
 					b.WriteString(fence(k.Worker, k.Report) + "\n")
 				}
 			}
