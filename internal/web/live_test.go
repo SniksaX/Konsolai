@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -42,16 +41,7 @@ func newTestServer(t *testing.T, start StartTurn) (*Server, *http.Client, string
 	h := httptest.NewServer(srv.Handler())
 	t.Cleanup(h.Close)
 	ts := h.URL
-	jar, _ := cookiejar.New(nil)
-	client := &http.Client{Jar: jar}
-	resp, err := client.Get(ts + "/?token=" + srv.Token())
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	u, _ := url.Parse(ts)
-	client.Transport = originTransport{base: http.DefaultTransport, origin: u.Scheme + "://" + u.Host}
-	return srv, client, ts
+	return srv, signedIn(t, ts, srv.Token()), ts
 }
 
 func doJSON(t *testing.T, client *http.Client, method, url string, body string, want int) map[string]any {
@@ -250,15 +240,15 @@ func TestWebCancelTurn(t *testing.T) {
 
 func TestWebSecurityOnTurnEndpoints(t *testing.T) {
 	_, client, base := newTestServer(t, starter(t))
-	noCookie := &http.Client{}
+	noKey := &http.Client{}
 	req, _ := http.NewRequest(http.MethodPost, base+"/api/turns", strings.NewReader(`{"text":"x"}`))
-	resp, err := noCookie.Do(req)
+	resp, err := noKey.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode != 401 {
-		t.Fatalf("no-cookie status %d", resp.StatusCode)
+		t.Fatalf("no key status %d", resp.StatusCode)
 	}
 	req, _ = http.NewRequest(http.MethodPost, base+"/api/turns", strings.NewReader(`{"text":"x"}`))
 	req.Header.Set("Origin", "http://evil.example")
