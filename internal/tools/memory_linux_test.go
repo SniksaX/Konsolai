@@ -37,7 +37,7 @@ func newMemoryShell(t *testing.T, g *limits.Group, box *staging.Box) *memoryShel
 	if err != nil {
 		t.Fatal(err)
 	}
-	tool, _ := NewRegistry(guard, &m.out, nil, nil, nil, Options{SessionID: t.Name(), Box: box, Scratch: NewScratch()}).Get("run_shell")
+	tool, _ := NewRegistry(guard, &m.out, nil, nil, nil, Options{SessionID: m.dir, Box: box, Scratch: NewScratch()}).Get("run_shell")
 	m.tool = tool.(*shellTool)
 	m.tool.limits = g
 	return m
@@ -137,6 +137,6 @@ func TestThirdRunIsRefused(t *testing.T) {
 	runs("bun s.ts", "scratch", true)
 
 	// Another session counts for itself.
-	m.tool.session = t.Name() + " 2"
+	m.tool.session = m.dir + " 2"
 	runs("bun a.ts", "", true)
 }
