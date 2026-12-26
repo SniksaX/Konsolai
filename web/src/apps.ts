@@ -18,6 +18,8 @@ export interface AppInfo {
   readonly url: string;
   readonly state: "starting" | "running" | "ended";
   readonly exitCode: number | null;
+  /** Why Konsolai ended the app itself, at the memory limit, or "". */
+  readonly reason: string;
 }
 
 function readPort(value: unknown): number {
@@ -42,6 +44,7 @@ export function readApps(value: unknown): readonly AppInfo[] {
       url: readText(row["url"]),
       state,
       exitCode: readNumber(row["exit_code"]),
+      reason: readText(row["reason"]),
     }];
   });
 }
@@ -115,6 +118,9 @@ export function appWords(app: AppInfo): string {
   }
   if (app.state === "running") {
     return app.url.length > 0 ? "Your app runs at" : "Your app runs, but its address is not known";
+  }
+  if (app.reason.length > 0) {
+    return `Your app was ${app.reason.charAt(0).toLowerCase()}${app.reason.slice(1)}`;
   }
   return app.exitCode === null ? "Your app ended" : `Your app ended with exit code ${app.exitCode}`;
 }
