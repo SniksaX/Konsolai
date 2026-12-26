@@ -60,6 +60,17 @@ func init() {
 			repl: "${1}:[REDACTED:urlpass]@",
 		},
 		{
+			// A token in place of the user has no colon behind it.
+			name: "urluser",
+			re:   regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[A-Za-z0-9_.%~-]{20,}@`),
+			repl: "${1}[REDACTED:urluser]@",
+		},
+		{
+			name: "authheader",
+			re:   regexp.MustCompile(`(?i)(authorization:\s*(?:basic|token)\s+)[A-Za-z0-9+/=._-]{8,}`),
+			repl: "${1}[REDACTED:authheader]",
+		},
+		{
 			name: "kv",
 			re:   regexp.MustCompile(`(?i)((?:[A-Za-z0-9_.-]*(?:KEYS?|TOKENS?|SECRETS?|PASSWORDS?|PASSWDS?|PASS|CREDENTIALS?|PRIVATE)[A-Za-z0-9_.-]*|auth(?:orization)?)(?:\s*=\s*|\s*:\s+))("[^"\n]*"|'[^'\n]*'|[^\s"',;)}\]]+)`),
 			repl: "${1}[REDACTED:kv]",
