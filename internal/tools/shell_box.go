@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/limits"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
@@ -60,6 +61,10 @@ const tryFirstDescription = " Commands run in a sandbox without network and with
 	"What they change, and what write_file and edit_file change, waits in the sandbox: every tool sees it, and the user decides about it when the turn ends. " +
 	"If a command cannot work without the network or without something outside the project, set \"needs\"; the user is asked every time. A command with network does not see what waits, except the files you name in \"files\": to add a dependency, name the manifest and the lock file that wait. " +
 	"Git commands that write work only before the first change, as a command of their own."
+
+// processRules say what a command can see of the machine.
+const processRules = " A command of only ps, pgrep, ss or lsof, also with | grep, looks at the user's machine. In every other command they see only the sandbox, and pkill, kill, killall and fuser always do: " +
+	"never say that you saw or stopped a program of the user or a started app with them. The user stops a started app with Stop on the page or /apps stop."
 
 const boxNeeds = `"needs":{"type":"string","enum":["network","host"],"description":"Only when the command cannot work without it. network: internet or localhost. host: files, services or keys outside the project. The user is asked, so never use it only to try."},"files":{"type":"array","items":{"type":"string"},"description":"Only with needs network: the changed files that wait in the sandbox and that this command must see or change, such as package.json and package-lock.json, or a folder for all below it. The user sees their diffs. An empty list says that it needs none."},`
 
@@ -414,11 +419,17 @@ func (a *shellAction) start(ctx context.Context, out io.Writer) (int, error) {
 	cmd.WaitDelay = a.waitDelay
 	cmd.Stdout = out
 	cmd.Stderr = out
-	runErr := cmd.Run()
+	job, runErr := a.limits.Start(cmd, limits.Host)
+	if runErr == nil {
+		runErr = cmd.Wait()
+	}
 	// F14: the call owns its process group. A child started with "&" must not
 	// outlive the call, so the leftover group is terminated and reaped here,
 	// before the result (and its captured output) is produced.
 	terminateProcessGroup(cmd)
+	if stop := job.End(); stop != nil && runErr != nil && ctx.Err() == nil {
+		return -1, stop
+	}
 	var ee *exec.ExitError
 	if runErr != nil && !errors.As(runErr, &ee) && ctx.Err() == nil {
 		return -1, runErr
@@ -476,6 +487,19 @@ func (a *shellAction) boxError(err error, code int, output string) (Result, erro
 		text += "\n" + output
 	}
 	return Result{Output: text, IsError: true, Meta: msg, ErrorLine: msg}, nil
+}
+
+// processNote says that a program for processes and ports saw only the sandbox.
+func (a *shellAction) processNote() string {
+	name := safety.AsksForProcesses(a.cmd)
+	if name == "" || a.place == withNetwork && (name == "ss" || name == "lsof" || name == "fuser") {
+		return "" // with network it sees the ports of the machine
+	}
+	note := "\nnote: " + name + " saw only this command's sandbox, not the user's machine or a started app. Do not say that it found or stopped anything there."
+	if _, looks := safety.HostCheck(name); looks && !a.box.BoxOnly {
+		note += " To look at the machine, run " + name + " as a command of its own."
+	}
+	return note
 }
 
 var offlineSigns = []string{
