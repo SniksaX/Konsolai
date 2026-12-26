@@ -49,6 +49,8 @@ import {
   priceProblem,
   probeChip,
   readErrorMessage,
+  contextNote,
+  contextProblem,
   readModelProbe,
   readOnlyReason,
   removeListItem,
@@ -84,6 +86,8 @@ export interface SettingsPageProps {
   readonly models: ConfigModelsResponse | null;
   readonly modelBusy: string | null;
   readonly modelProbe: Readonly<Record<string, string>>;
+  /** The context window that the server of a model reported to its last test, 0 when it does not say it. */
+  readonly modelContext?: Readonly<Record<string, number>>;
   readonly secrets: SecretsResponse | null;
   readonly profiles: ProfileInfo | null;
   readonly about: AboutResponse | null;
@@ -550,6 +554,7 @@ function ModelCard({
   model,
   busy,
   probe,
+  reported,
   error,
   deleting,
   onProbe,
@@ -561,6 +566,7 @@ function ModelCard({
   readonly model: ConfigModelsResponse["models"][number];
   readonly busy: boolean;
   readonly probe: string | undefined;
+  readonly reported: number | undefined;
   readonly error: string | null;
   readonly deleting: boolean;
   readonly onProbe: () => void;
@@ -575,9 +581,12 @@ function ModelCard({
   const chip = probeChip(probe);
   const next = modelFromDraft(model, draft);
   const problem = PRICES.map(({ field }) => priceProblem(draft[field])).find((text) => text !== null) ?? null;
+  const badContext = next.context === model.context && draft.context === String(model.context) ? null : contextProblem(draft.context);
+  const windowNote = contextNote(model, reported ?? null);
   const changed =
     problem === null &&
-    (["model", "endpoint", "price_in", "price_cached", "price_out", "vision"] as const).some((field) => next[field] !== model[field]);
+    badContext === null &&
+    (["model", "endpoint", "price_in", "price_cached", "price_out", "vision", "context"] as const).some((field) => next[field] !== model[field]);
   return (
     <li className="sx-model-card" data-model={name}>
       <div className="sx-model-card__head">
@@ -628,6 +637,27 @@ function ModelCard({
             }}
           />
         </label>
+        <label className="sx-field">
+          <span>Context window</span>
+          <input
+            type="text"
+            inputMode="numeric"
+            className="sx-input"
+            value={draft.context}
+            placeholder="tokens, not set"
+            aria-label={`Context window of ${name}`}
+            aria-invalid={badContext !== null}
+            onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+              const value = event.target.value;
+              setDraft((previous) => ({ ...previous, context: value }));
+            }}
+          />
+        </label>
+        {badContext !== null ? (
+          <p className="sx-row-error">{badContext}</p>
+        ) : draft.context.trim().length === 0 ? (
+          <p className={cx("sx-note", windowNote.guess ? "sx-note--warn" : "sx-note--muted")}>{windowNote.text}</p>
+        ) : null}
       </div>
       {model.remote ? (
         <div className="sx-model-card__prices" role="group" aria-label={`Prices of ${name}`}>
@@ -702,7 +732,7 @@ function ModelCard({
         <button
           type="button"
           className={cx("button", changed && "button--primary")}
-          disabled={busy || problem !== null}
+          disabled={busy || problem !== null || badContext !== null}
           onClick={() => {
             onSave(next);
           }}
@@ -764,6 +794,7 @@ function ModelsView({
             model={entry}
             busy={props.modelBusy === entry.name}
             probe={probe[entry.name]}
+            reported={props.modelContext?.[entry.name]}
             error={lastModelAttempt === entry.name ? readErrorMessage(props.configError) : null}
             deleting={deleting === entry.name}
             onProbe={() => {
