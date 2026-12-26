@@ -270,7 +270,7 @@ func (l *layer) oddPart(root *os.Root, classes *safety.WriteClassifier, rel stri
 	if v.write == nil || v.refuse != "" {
 		return "", nil, errAsk
 	}
-	return "", &Held{Change: v.write.Change, Reason: v.held, Show: v.show}, nil
+	return "", &Held{Change: v.write.Change, Reason: v.held, Show: v.show, Late: v.late}, nil
 }
 
 // isProgram reports a program or a library for Linux, macOS or Windows.
@@ -294,7 +294,7 @@ func (b *Built) approve(r KeepRequest, leave *leaving, rep *Report) bool {
 	files := len(b.Files)
 	held := false
 	for _, h := range b.Odd {
-		if h.Reason == "" || r.Approved[h.Path] == h.Approval {
+		if h.Reason == "" || r.agreed(h.Path, h.Approval) {
 			files++
 			continue
 		}
