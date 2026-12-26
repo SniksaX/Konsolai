@@ -103,6 +103,10 @@ type ReviewFile struct {
 	Approved bool `json:"approved,omitempty"`
 	// RunsLater says that it runs or steers something later.
 	RunsLater bool `json:"runs_later,omitempty"`
+	// Matters says in short words why the user should look at this file first,
+	// such as "can run code later, 808 lines", or is "". The same yes keeps it.
+	// These files come first.
+	Matters string `json:"matters,omitempty"`
 	// Why is the reason that it needs a yes of its own, or "". Without Approved
 	// that yes is still missing.
 	Why string `json:"why,omitempty"`
