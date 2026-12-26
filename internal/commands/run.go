@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/limits"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/store"
@@ -68,6 +69,7 @@ func runRun(ctx context.Context, env *Env, args []string) int {
 	if !env.Plain {
 		outw = ui.NewGutter(outw)
 	}
+	limits.Shared().SetMax(env.Profile.MemoryLimit())
 	reg := tools.NewRegistry(g, outw, nil, nil, nil, tools.Options{
 		ShellDefaultTimeout: env.Profile.ShellDefaultTimeout(),
 		ShellMaxTimeout:     env.Profile.ShellMaxTimeout(),
