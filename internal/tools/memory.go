@@ -48,7 +48,9 @@ func (a *shellAction) limited(err error, live io.Writer, output string, hidden i
 		r.Dropped = true
 		r.Output += " It would also have overwritten files that wait in the sandbox, so nothing it wrote was taken."
 	}
-	a.noteStop()
+	if !stop.Small {
+		a.noteStop()
+	}
 	r.Output += fmt.Sprintf("\nexit_code: %d\n%s", code, redact.String(output))
 	return r, true
 }
