@@ -12,6 +12,8 @@ import (
 type position struct {
 	source       string
 	line, column int
+	// text is the whole source, when the map has it.
+	text string
 }
 
 var reMap = regexp.MustCompile(`(?m)^//[#@] sourceMappingURL=(\S+)\s*$`)
@@ -40,6 +42,7 @@ func original(sourceMap []byte, line, column int) (p position, err error) {
 		Version  int      `json:"version"`
 		Root     string   `json:"sourceRoot"`
 		Sources  []string `json:"sources"`
+		Texts    []string `json:"sourcesContent"`
 		Mappings string   `json:"mappings"`
 	}
 	if err := json.Unmarshal(sourceMap, &m); err != nil {
@@ -69,7 +72,10 @@ func original(sourceMap []byte, line, column int) (p position, err error) {
 			}
 			source, from, fromColumn = source+v[1], from+v[2], fromColumn+v[3]
 			if n == line-1 && (at <= column-1 || !found) && source >= 0 && source < len(m.Sources) {
-				p, found = position{m.Root + m.Sources[source], from + 1, fromColumn + 1}, true
+				p, found = position{source: m.Root + m.Sources[source], line: from + 1, column: fromColumn + 1}, true
+				if source < len(m.Texts) {
+					p.text = m.Texts[source]
+				}
 			}
 		}
 	}
