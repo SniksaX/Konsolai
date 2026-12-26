@@ -35,7 +35,9 @@ import type {
   TrajectoryToolCall,
   TurnOutcome,
   TurnStats,
+  UseModel,
 } from "./types";
+import { readUseModel } from "./useModel.ts";
 
 /** One live tool line. */
 export interface LiveActivity {
@@ -943,6 +945,7 @@ export interface TurnEnd {
   readonly promptTokens: number | null;
   readonly completionTokens: number | null;
   readonly start: AppStart | null;
+  readonly useModel: UseModel | null;
 }
 
 export function readTurnEnd(value: unknown): TurnEnd {
@@ -974,6 +977,7 @@ export function readTurnEnd(value: unknown): TurnEnd {
     promptTokens: promptTokens === null ? null : Math.max(0, Math.trunc(promptTokens)),
     completionTokens: completionTokens === null ? null : Math.max(0, Math.trunc(completionTokens)),
     start: data !== null ? readAppStart(data["start"]) : null,
+    useModel: data !== null ? readUseModel(data["use_model"]) : null,
   };
 }
 
@@ -2126,6 +2130,7 @@ function applyFrame(
         ...(end.promptTokens !== null ? { promptTokens: end.promptTokens } : {}),
         ...(end.completionTokens !== null ? { completionTokens: end.completionTokens } : {}),
         ...(end.start !== null ? { start: end.start } : {}),
+        ...(end.useModel !== null ? { useModel: end.useModel } : {}),
       };
       const activity = state.activity.map((item) =>
         item.status === "running"
