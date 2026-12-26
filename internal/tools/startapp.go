@@ -21,6 +21,8 @@ const StartAppName = "start_app"
 type StartCommand struct {
 	Command string `json:"command"`
 	Port    int    `json:"port"`
+	// Cwd is the folder when an app starts again; finish names none.
+	Cwd string `json:"cwd,omitempty"`
 }
 
 type startAppTool struct{ shell *shellTool }
@@ -91,6 +93,7 @@ func StartAppCall(c StartCommand) string {
 	raw, _ := json.Marshal(struct {
 		Command string `json:"command"`
 		Port    int    `json:"port,omitempty"`
+		Cwd     string `json:"cwd,omitempty"`
 	}(c))
 	return string(raw)
 }
