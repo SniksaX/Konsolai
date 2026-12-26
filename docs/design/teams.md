@@ -128,7 +128,7 @@ All with a scripted model and the real sandbox, in `internal/team/*_linux_test.g
 | one fails, one is stopped, one passes its money limit | each ends with its reason, what needs them is blocked, the rest is joined |
 | Konsolai is killed (SIGKILL) at work and during a check, and started again | goes on, nothing is lost but the running step |
 | two providers in one team | works after a yes for each; without a yes no call is made |
-| 38 ways out of a copy | all fail; `.git` can be read and not changed, as in every turn today |
+| 36 tries to leave a copy, or to reach another copy, the private repository or `.git` | 35 fail; the last one reads `.git/config`, which every turn can do today; nothing could be changed |
 | notes instead of code, and a made-up tool that acts outside | works; the tool waits for the yes and shows the whole call |
 
 ## What a copy costs
