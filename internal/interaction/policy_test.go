@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"time"
 )
 
 type scriptTransport struct {
@@ -101,4 +102,27 @@ func TestNonInteractiveUsesPolicyRefusal(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Only a question that a person saw is reported.
+func TestPolicyReportsItsQuestions(t *testing.T) {
+	var got []Asked
+	tr := &scriptTransport{answer: Answer{Choice: ChoiceApprove}}
+	p := NewPolicy(func() bool { return true }, tr)
+	p.OnAsked(func(a Asked) { got = append(got, a) })
+	for _, kind := range []Kind{PlanApproval, CheckRunning, KeepFiles} {
+		if _, err := p.Ask(context.Background(), Question{Kind: kind, Title: "t"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(got) != 1 || got[0].Question.Kind != KeepFiles || got[0].Answer.Choice != ChoiceApprove || got[0].Start.IsZero() {
+		t.Fatalf("reported %+v", got)
+	}
+	p.OnAsked(nil)
+	if _, err := p.Ask(context.Background(), Question{Kind: KeepFiles}); err != nil || len(got) != 1 {
+		t.Fatalf("reported after the end: %+v, %v", got, err)
+	}
+	var none *Policy
+	none.OnAsked(nil)
+	none.Note(Question{}, time.Now(), Answer{}, nil)
 }
