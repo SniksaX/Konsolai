@@ -77,7 +77,7 @@ func (s *Server) regenerateInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"can_regenerate": true, "running": s.activeTurnView() != nil,
-		"last_user_message": point.LastUserText, "files_changed": point.FilesChanged,
+		"last_user_message": said(point.LastUserText), "files_changed": point.FilesChanged,
 	})
 }
 
