@@ -86,9 +86,10 @@ Host checks (`ps`, `ss`, `systemctl status` and similar) run outside without a q
 - **`.env` and package installs.** A command with network that only installs, updates or removes packages (see "Plain" above, also when install scripts of this turn could run in it) does not see `.env` and `.env.*`, at any depth. It finds an empty file there that it cannot change, and the question says so. A project whose install script needs a value from `.env` can therefore fail there. `.env.example`, `.env.sample` and `.env.template` stay visible, and so does `.npmrc`, which can hold a token, because the package manager needs it. A folder with such a name is not hidden, only the `.env` files in it. A key that you committed stays readable in `.git`, and one in a file with another name is not hidden.
 - MCP servers, `web_fetch`, `export_doc` and the file tools run outside it, under their own rules.
 - Disk use is limited: 2 GiB per turn, 4 GiB for the project's caches, and at least 1 GiB must stay free. A command over the limit is stopped, all unkept files of the turn are gone, and the caches can be emptied. It is checked while a command runs, when it ends and before the next one, so a very fast command can pass the limit for a moment.
+- **Settings of git.** `.git/config` can hold a token, so commands see a cleaned copy, see [Settings of git](#settings-of-git).
 - Memory and the number of processes are limited, see [Memory limit](#memory-limit). There is no hard limit on the CPU: with systemd the model's commands only give way to your other programs.
 - `/undo` does not cover `.git`, or what a command did over the network or outside your project. For project files that a command outside the sandbox changed see below.
-- **What a command can see of you.** Your login name, full name, home folder and the name of the computer are not in the environment, the user list, the process list or the host name of the sandbox: it says `user`, `/box/home` and `localhost`. The options of the sandbox, such as your git name and email, are not on a command line that other programs can read. Git gets your name and email only when it runs as a command of its own, so that a commit has the right author; any other command sees `user <user@localhost>`. What stays visible: the path of your project and of program folders in your home folder, which often contain your login name, and what is in the project itself, such as the authors in the git history, `.git/config`, and other names in `/etc/hosts`. A command that you allow outside the sandbox, and a look at the machine such as `ps`, sees all of it.
+- **What a command can see of you.** Your login name, full name, home folder and the name of the computer are not in the environment, the user list, the process list or the host name of the sandbox: it says `user`, `/box/home` and `localhost`. The options of the sandbox, such as your git name and email, are not on a command line that other programs can read. Git gets your name and email only when it runs as a command of its own, so that a commit has the right author; any other command sees `user <user@localhost>`. What stays visible: the path of your project and of program folders in your home folder, which often contain your login name, and what is in the project itself, such as the authors in the git history and other names in `/etc/hosts`. A command that you allow outside the sandbox, and a look at the machine such as `ps`, sees all of it.
 
 **Commands outside the sandbox**
 
@@ -172,6 +173,30 @@ If a file you would get has changed in your project meanwhile, nothing is copied
 The question shows the real text of the files, also what looks like a secret. That text is only shown: it is not stored, not logged and not sent to a model. The history keeps the names of the files and what became of them, so the next turn knows.
 
 **Stored questions.** Of each question that you saw in a turn, with every flow, Konsolai stores the kind, the title and the sentences, your answer and the time, masked like the history and at most 4 KB. Diffs, the content of files and the output of the check are left out. The command that a question named is stored, because it is part of the question. No page, statistic or model gets these rows (see [configuration.md](configuration.md#work-first-or-plan-first)).
+
+## Settings of git
+
+`.git/config` can hold a token: in the address of a remote, in a header (`http.*.extraheader`) or for a credential helper. A model must not get it, least of all a remote one.
+
+**What the model sees.** In place of the settings, commands in the sandbox, `read_file`, `search`, `outline`, `@` mentions and the project memory get a cleaned copy. It holds only `core.repositoryformatversion`, `bare`, `filemode`, `ignorecase`, `symlinks` and `extensions.*`. The file is not hidden, because a sha256 repository or a linked worktree cannot be read without it. `git status`, `log`, `diff` and a Go build that asks git for the version work as before.
+
+| File in a git folder | The model sees |
+| --- | --- |
+| `config`, `config.worktree` and copies such as `config.bak` | only the settings above |
+| `logs/`, `FETCH_HEAD`, `MERGE_MSG` and similar, `remotes/`, `branches/` | the text, with each address cut to its host: git writes the whole command `git pull https://user:token@...` into its history |
+| other text files, also hooks | the text, without the user, password and query of an address |
+| `HEAD`, `index`, `refs/`, `packed-refs`, `objects/`, `reftable/`, and the files of `lfs/` | as they are |
+
+This holds for every git folder in the project: its own, those of submodules and linked worktrees, clones inside the project and bare repositories. The file tools also clean such a file outside the project, for example that of the main folder of a linked worktree. The model cannot edit a file that it sees cleaned, and a changed copy of one is never kept.
+
+**Git that needs the real settings.** Plain git commands that run alone, such as `git commit`, get them in a sandbox where nothing but git runs. So do `git fetch`, `pull`, `push`, `ls-remote` and `submodule update`, `init` and `sync` with network, when each is a command of its own and names a remote of the project, not an address. The question then says that git uses the settings. Konsolai takes passwords out of the addresses that git prints, cleans what git wrote before the next command sees it, and refuses an argument that names a file of the table, such as `git commit -F .git/config`. A `pull` or `push` in a repository with an active hook, or with a setting that starts a program, asks to run outside the sandbox. Every other command with network finds no remote.
+
+**What this does not cover.**
+- What git stores as content. A token in a committed file, in `.gitmodules` or in the text of a commit is part of the project. `git submodule add https://user:token@...` writes it there.
+- `include.path`: a settings file that lies outside the git folder is an ordinary file.
+- The history of a repository with the `reftable` format. Its files are compressed; the output of a command is still searched for passwords.
+- Hooks: a token in one that is not part of an address.
+- A command outside the sandbox: one you allowed, or any on a system without a sandbox. It is refused when it names such a file, and known shapes of passwords are masked in its output, but it has your access and can get around both.
 
 ## Chats without a folder
 
@@ -262,7 +287,7 @@ These are never approved automatically, not even with `--yes`, `approve: all_saf
 
 Some writes can run code later: build and task files (`Makefile`, `justfile`, `pyproject.toml`, `build.rs`, CI workflows, hooks, `.envrc`), anything under a root `scripts/` directory, `package.json` changes to `scripts`, `bin`, `type` or `main`, and project-relative globs in `safety.extra_sensitive_paths` (case-insensitive). A new file under those paths counts too. The same rule applies to file tools, exports, plans listing such files, and the statically visible write targets of a shell line (redirections, `tee`, `sed -i`, `mv`/`cp`/`ln`/`install`/`truncate`, `dd of=`, and interpreter writes).
 
-- **Never writable:** git metadata (`.git`, a gitdir pointer, `commondir`, git config writes, `git init --template`, `git update-index --chmod`). The agent refuses with "this is git metadata; the user changes it themselves"; reads stay as today.
+- **Never writable:** git metadata (`.git`, a gitdir pointer, `commondir`, git config writes, `git init --template`, `git update-index --chmod`). The agent refuses with "this is git metadata; the user changes it themselves". What it sees of these files is in [Settings of git](#settings-of-git).
 - **Confirm separately:** a code-running write that goes to the project at once gets its own prompt naming the file and reason, after the plan/outside-plan decision. A turn that works in the sandbox first shows such a file in its last question instead (see [What to look at first](#work-first-ask-at-the-end)). Plan approval and `a` (approve all) do not cover it. The prompt shows the whole new file or the diff as it is, also text that looks like a secret, because code can hide there; characters you would not see are written as `<U+202E>`. That text is only shown: it is not stored, not logged and not sent to a model. With `--yes` or a non-interactive run it is refused and recorded as a tool error.
 - Safe writes (source, `go.mod`, README, tests, `.gitignore`, dependency-only `package.json`) keep the normal path. The install note for `npm/pip/go/cargo install` is shown in the preview without blocking.
 
