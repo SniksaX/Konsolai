@@ -213,6 +213,7 @@ On macOS there is no memory limit. Commands that you type yourself (`!cmd`, `/cm
 - There is one app for each project. A port that another program uses is refused.
 - The app gets the same environment as other commands of the model: without your keys. Its last 64 KB of output are kept in memory only, with secrets masked.
 - It counts for the [memory limit](#memory-limit). When that stops it, Start again on the page or `/apps start` starts the same command in the same folder, after the same question.
+- Show app on the page puts it in a closed frame, see [web.md](web.md#security-model). An element that you pick there goes to the model only with a message that you send, as data of the app.
 - It ends with `/apps stop`, with Stop on the page, and with Konsolai: `/exit`, Ctrl+C, a closed terminal, SIGTERM. Two cases stay open: after `kill -9` of Konsolai it keeps running, and a program that puts itself in the background in a session of its own is not followed.
 
 ## Pictures
