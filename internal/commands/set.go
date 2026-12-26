@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -563,9 +564,16 @@ func setDatabase(env *Env, args []string, session bool) int {
 	return commitKey(env, k, raw, session, false)
 }
 
+// passwordWord also finds sslpassword, the password of a client key.
+var passwordWord = regexp.MustCompile(`(?i)password\s*=`)
+
 // configURLPassword says whether an address holds a password. A port is none.
-// An address that cannot be read counts as one, because it could hide one.
+// An address that cannot be read counts as one, because it could hide one. The
+// form "host=... password=..." is an address too.
 func configURLPassword(raw string) bool {
+	if passwordWord.MatchString(raw) {
+		return true
+	}
 	if !strings.Contains(raw, "://") {
 		return false
 	}
