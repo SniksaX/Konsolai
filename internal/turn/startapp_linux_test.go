@@ -59,7 +59,7 @@ func TestStartAppAfterKeep(t *testing.T) {
 	if got := b.user.kinds(); b.res.ExitCode != 0 || got != "keep_files start_app" {
 		t.Fatalf("exit %d %s, asked %s\n%s", b.res.ExitCode, b.res.Reason, got, b.warnings())
 	}
-	has(t, "what the model was sent", b.model(), "The app has not started yet: it needs the changes", "not that you started it or that it runs")
+	has(t, "what the model was sent", b.model(), "The app has not started yet: it needs the changes", "Say nothing about the start there: Konsolai shows the user whether the app runs")
 	list, url := b.apps(), fmt.Sprintf("http://localhost:%d", start.Port)
 	if len(list) != 1 || list[0].State != apps.Running || list[0].URL != url || list[0].SessionID != b.res.SessionID {
 		t.Fatalf("apps %+v", list)

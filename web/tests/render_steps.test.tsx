@@ -391,3 +391,12 @@ test("Copy takes the text of the answer, and a generated one cannot be made agai
   hasNone(render({ ...props, turn: { ...props.turn, answerGenerated: true } }), ["Regenerate"]);
   hasAll(render({ ...props, regenerating: true }), ["Regenerating…"]);
 });
+
+test("the line of a started app stands under the answer that was written before it", () => {
+  const props = turnProps(stored(), undefined, T0, { started: { text: "Your app started. It runs at", url: "http://localhost:3000", ok: true } });
+  const html = render(props);
+  assert.ok(html.indexOf("Added vitest and wrote 3 tests.") < html.indexOf("Your app started. It runs at"));
+  assert.match(html, /<a href="http:\/\/localhost:3000"[^>]*>localhost:3000<\/a>/);
+  assert.ok(html.indexOf("Your app started") < html.indexOf("Kept in your project"));
+  assert.doesNotMatch(render(turnProps(stored(), undefined, T0)), /turn-end--started/);
+});

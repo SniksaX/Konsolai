@@ -9,6 +9,7 @@ import { rateLimitTotalMs, readTrajectoryRateLimits } from "./trajectory.ts";
 import { frameAgent, isAgentFrame, reduceAgents } from "./agents.ts";
 import type { LiveAgent } from "./agents.ts";
 import { displayCommandText, isWorkRowTool } from "./answerView.ts";
+import type { Picked } from "./pick.ts";
 import type { Picture } from "./pictures.ts";
 import { readAppStart, readStartApp } from "./apps.ts";
 import { readAccess, readMatters, readPlace, readReview } from "./review.ts";
@@ -159,6 +160,7 @@ export interface LiveState {
   readonly optimisticUser: string | null;
   /** The pictures sent with it, until the stored message is there. */
   readonly optimisticPictures?: readonly Picture[];
+  readonly optimisticPick?: Picked;
   /** The turn has no message of its own: it goes on with the work of the turn before. */
   readonly broughtBack?: boolean;
   /** It starts the app of the turn before, so what that turn kept still counts. */
@@ -1173,8 +1175,8 @@ export function beginStartApp(sessionId: string, before: LiveState, now = Date.n
   return { ...beginBringBack(sessionId, now), startsApp: true, review, kept, contextWindow, lastPromptTokens };
 }
 
-export function setOptimisticUser(state: LiveState, text: string | null, pictures: readonly Picture[] = []): LiveState {
-  return { ...state, optimisticUser: text, ...(pictures.length > 0 ? { optimisticPictures: pictures } : {}) };
+export function setOptimisticUser(state: LiveState, text: string | null, pictures: readonly Picture[] = [], pick: Picked | null = null): LiveState {
+  return { ...state, optimisticUser: text, ...(pictures.length > 0 ? { optimisticPictures: pictures } : {}), ...(pick !== null ? { optimisticPick: pick } : {}) };
 }
 
 /** markTurnId records the POST answer that names the running turn. */

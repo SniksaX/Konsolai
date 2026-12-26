@@ -24,6 +24,8 @@ import type { LiveState } from "./live.ts";
 import type { AgentStep, AgentTranscriptMessage, LiveAgent } from "./agents.ts";
 import type { FileChange, Message, SessionAction, SessionDetail, TurnFlow, TurnOutcome, TurnStatsDetail } from "./types.ts";
 import { previewText } from "./markdown.ts";
+import { readPicked } from "./pick.ts";
+import type { Picked } from "./pick.ts";
 import { storedPictures } from "./pictures.ts";
 import type { ShownPicture } from "./pictures.ts";
 import { isSuppressedFinishReplyText } from "./turnSummary.ts";
@@ -57,6 +59,8 @@ export interface TurnView {
   readonly userText: string;
   /** The pictures of the user message. */
   readonly pictures?: readonly ShownPicture[];
+  /** The element of the running app that went with it. */
+  readonly picked?: Picked | null;
   /** Built from the live state (running, or finished and not yet stored). */
   readonly live: boolean;
   readonly running: boolean;
@@ -97,6 +101,8 @@ interface StoredTurn {
   readonly userSeq: number | null;
   readonly userText: string;
   readonly pictures?: readonly ShownPicture[];
+  /** The element of the running app that went with it. */
+  readonly picked?: Picked | null;
   readonly messages: readonly Message[];
   readonly actions: readonly SessionAction[];
   readonly changes: readonly FileChange[];
@@ -213,6 +219,7 @@ function splitStoredTurns(session: SessionDetail): readonly StoredTurn[] {
       userSeq: from,
       userText: text(user.content),
       pictures: storedPictures(session.id, user.attachments),
+      picked: readPicked(user.picked),
       messages: messages.slice(index + 1, nextIndex ?? messages.length),
       actions: actions.filter((action) => inRange(seqOf(action), from, to)),
       changes: ownChanges,
@@ -334,6 +341,7 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
     userSeq: turn.userSeq,
     userText: turn.userText,
     pictures: turn.pictures ?? [],
+    picked: turn.picked ?? null,
     live: false,
     running: false,
     work,
@@ -454,6 +462,7 @@ function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: bool
     userSeq: base?.userSeq ?? null,
     userText: live.optimisticUser ?? base?.userText ?? "",
     pictures: live.optimisticPictures ?? base?.pictures ?? [],
+    picked: live.optimisticPick ?? base?.picked ?? null,
     live: true,
     running,
     reviewing,

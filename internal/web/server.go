@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/apps"
+	"github.com/SniksaX/Konsolai/internal/design"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
@@ -95,9 +96,14 @@ type TurnRequest struct {
 	StartApp bool `json:"-"`
 	// StartAgain is turn.Request.StartAgain.
 	StartAgain string `json:"-"`
+	// StartDev is turn.Request.StartDev.
+	StartDev string `json:"-"`
 	// Pictures belong to the message. The regenerate route names them without
 	// their bytes.
 	Pictures []llm.Picture `json:"-"`
+	// Pick is the element that the user picked in the running app. The server
+	// checks it and adds it to Text.
+	Pick *design.Picked `json:"pick,omitempty"`
 }
 
 // StartTurn runs one turn through the shared core runner. The server supplies
@@ -236,6 +242,10 @@ type Server struct {
 	keyMu sync.Mutex
 	token string
 	keys  map[string]struct{}
+
+	// appPorts are where the page shows running apps. showMu gives them out.
+	appPorts []*appPort
+	showMu   sync.Mutex
 
 	// opened are the folders the user opened with POST /api/workspaces/open.
 	openedMu sync.Mutex
@@ -378,13 +388,16 @@ func isSafeMethod(method string) bool {
 func (s *Server) security(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", headerPolicy)
+		h.Set("Content-Security-Policy", headerPolicy+s.framePolicy(r))
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
 		// No other page may load anything from here or keep hold of this window.
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		// An app beside the chat has the same host name. This keeps it in a process
+		// of its own.
+		h.Set("Origin-Agent-Cluster", "?1")
 		if !s.allowedHost(r) {
 			writeError(w, http.StatusForbidden, "forbidden", "host is not allowed")
 			return
@@ -736,6 +749,8 @@ type messageJSON struct {
 	CWD        string          `json:"cwd"`
 	// Attachments describes the pictures of a user message.
 	Attachments []pictures.Info `json:"attachments,omitempty"`
+	// Picked is the element that went with a user message. Content is without it.
+	Picked *design.Picked `json:"picked,omitempty"`
 	// A tool result is capped in the API view only; the stored row is untouched.
 	ContentTruncated bool `json:"content_truncated"`
 	ContentBytes     int  `json:"content_bytes"`
@@ -967,7 +982,7 @@ func (s *Server) trajectory(w http.ResponseWriter, r *http.Request, id string) {
 			kind, lane = "TOOL", "tools"
 		}
 		events = append(events, trajectoryEvent{ID: "m" + strconv.Itoa(m.Seq), Kind: kind, Lane: lane,
-			Summary: m.Content, Detail: withPictures(m)})
+			Summary: said(m.Content), Detail: withPictures(m)})
 	}
 	for _, a := range acts {
 		out := a.Output

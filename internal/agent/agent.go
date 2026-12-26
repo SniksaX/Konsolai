@@ -307,6 +307,9 @@ type Config struct {
 	Guard         *safety.Guard
 	// Pictures belong to the message that starts the turn.
 	Pictures []llm.Picture
+	// Pick is the block of the picked element that ends this message. It is text
+	// of the app, so nothing here decides by it.
+	Pick string
 	// Box is the turn's sandbox, the one run_shell uses. nil means commands run
 	// on the host.
 	Box *staging.Box
@@ -651,15 +654,15 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 	msgs, userIdx := c.msgs, c.userIdx
 	if c.state == nil {
 		msgs = []llm.Message{
-			{Role: llm.RoleSystem, Content: WithPictureRule(prompt, cfg.Pictures, cfg.History) + "\n\n" + systemContext},
+			{Role: llm.RoleSystem, Content: WithPickRule(WithPictureRule(prompt, cfg.Pictures, cfg.History), cfg.Pick, cfg.History) + "\n\n" + systemContext},
 		}
 		msgs = append(msgs, cfg.History...)
-		userMsg := llm.Message{Role: llm.RoleUser, Content: task, Pictures: cfg.Pictures}
+		userMsg := llm.Message{Role: llm.RoleUser, Content: task + cfg.Pick, Pictures: cfg.Pictures}
 		msgs = append(msgs, userMsg)
 		userIdx = len(msgs) - 1
 		storedUser := userMsg
 		if strings.TrimSpace(cfg.StoredTask) != "" {
-			storedUser.Content = cfg.StoredTask
+			storedUser.Content = cfg.StoredTask + cfg.Pick
 		}
 		_ = rec.Message(ctx, storedUser)
 	}
@@ -840,7 +843,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 		}
 		if errors.Is(err, llm.ErrTruncated) {
 			msgs = aggressiveTrim(msgs, userIdx)
-			userIdx = lastUserTask(msgs, task)
+			userIdx = lastUserTask(msgs, task+cfg.Pick)
 			est := cfg.Client.EstimatePromptTokens(msgs, stepSpecs)
 			window := cfg.Client.ContextWindow()
 			room := window - est - contextSafety
@@ -940,7 +943,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			busy.Stop()
 			if errors.Is(err, llm.ErrTruncated) {
 				msgs = aggressiveTrim(msgs, userIdx)
-				userIdx = lastUserTask(msgs, task)
+				userIdx = lastUserTask(msgs, task+cfg.Pick)
 				est := cfg.Client.EstimatePromptTokens(msgs, stepSpecs)
 				window := cfg.Client.ContextWindow()
 				room := window - est - contextSafety

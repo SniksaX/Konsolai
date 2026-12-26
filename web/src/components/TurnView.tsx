@@ -3,6 +3,8 @@ import type { ApprovalPolicy, UseModel } from "../types";
 import { cx } from "../format";
 import { answerHtmlFromMarkdown, plainText } from "../markdown";
 import type { FileLinkResolver } from "../markdown";
+import { appAddress } from "../apps";
+import type { Started } from "../apps";
 import { actionVerb } from "../answerView";
 import type { TurnAnswerView, WorkRow } from "../answerView";
 import { stepsLine, turnTime, workingLine } from "../workSummary";
@@ -14,7 +16,7 @@ import { AgentCallStep, AgentStep } from "./AgentsSection";
 import { TodoPanel } from "./TodoPanel";
 import { EndLine } from "./EndLine";
 import { ShownPlanLine, StoppedPlan } from "./ShownPlan";
-import { CodeBlock, CopyButton, MarkdownBlock } from "./CodeBlock";
+import { CodeBlock, CopyButton, MarkdownBlock, useCopied } from "./CodeBlock";
 import { CollapsibleText } from "./CollapsibleText";
 import { DiffBlock } from "./DiffBlock";
 import { ToolResult } from "./ToolResult";
@@ -26,9 +28,11 @@ import type { TurnEnd } from "../turnEnd";
 import { rateLimitSpanText } from "../trajectory";
 import type { StoredClarify, StoredPlan } from "../conversation";
 import type { TurnView as LeadTurn } from "../conversation";
+import type { Picked } from "../pick";
 import type { ShownPicture } from "../pictures";
+import { PickCard } from "./PickCard";
 import { PictureImage } from "./Pictures";
-import { IconChevron, IconClock, IconCopy, IconFolder, IconInfo, IconRegenerate } from "../icons";
+import { IconCheck, IconChevron, IconClock, IconCopy, IconFolder, IconInfo, IconRegenerate } from "../icons";
 import "../styles/steps.css";
 
 // Public re-exports kept for existing imports (ChatView re-exports too).
@@ -117,17 +121,18 @@ export function MessageActions({
 }: {
   readonly of: "answer" | "message";
   readonly text: string;
-  readonly onCopy: (value: string) => void;
+  readonly onCopy: (value: string) => Promise<boolean> | void;
   /** Only the last answer can be made again. */
   readonly onRegenerate?: (() => void) | undefined;
   readonly regenerating?: boolean;
   readonly regenerateUnavailable?: boolean;
 }): React.ReactElement {
+  const [copied, copy] = useCopied(() => onCopy(text));
   return (
     <div className={cx("message-actions", `message-actions--${of}`, regenerating && "message-actions--busy")}>
       {text.trim().length > 0 ? (
-        <button type="button" className="message-action" aria-label={`Copy ${of}`} onClick={() => onCopy(text)}>
-          <IconCopy /> Copy
+        <button type="button" className="message-action" aria-label={copied === "idle" ? `Copy ${of}` : copied === "copied" ? `Copy ${of}: Copied` : `Copy ${of}: Copy failed`} onClick={copy}>
+          {copied === "copied" ? <IconCheck /> : <IconCopy />} {copied === "copied" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy"}
         </button>
       ) : null}
       {onRegenerate !== undefined ? (
@@ -502,12 +507,16 @@ export function WorkCard({
 function UserBubble({
   text,
   pictures,
+  picked,
+  onOpenFile,
   onOpenPicture,
   onOpenMention,
   children,
 }: {
   readonly text: string;
   readonly pictures: readonly ShownPicture[];
+  readonly picked: Picked | null;
+  readonly onOpenFile: ((path: string, lineStart: number | null, lineEnd: number | null) => void) | undefined;
   readonly onOpenPicture: ((picture: ShownPicture) => void) | undefined;
   readonly onOpenMention?: (path: string) => void;
   /** Its buttons, below it. */
@@ -540,6 +549,12 @@ function UserBubble({
   return (
     <div className="message-block">
       <article className="message message--user">
+        {picked !== null ? (
+          <PickCard
+            picked={picked}
+            {...(onOpenFile !== undefined && picked.file?.startsWith("../") === false ? { onOpen: (file: string, line: number) => onOpenFile(file, line, line) } : {})}
+          />
+        ) : null}
         {pictures.length > 0 ? (
           <ul className="message__pictures" aria-label="Pictures">
             {pictures.map((picture, index) => (
@@ -556,6 +571,31 @@ function UserBubble({
         </div>
       </article>
       {children}
+    </div>
+  );
+}
+
+/** StartedLine says how the app of a turn started. */
+function StartedLine({ text, url, ok }: Started): React.ReactElement {
+  const address = appAddress(url);
+  return (
+    <div className="turn-end turn-end--started">
+      <Glyph name={ok ? "ok" : "bad"} />
+      <p className="turn-end__text" role="status">
+        {text}
+        {address === null ? null : (
+          <>
+            {" "}
+            {address.href === null ? (
+              address.text
+            ) : (
+              <a href={address.href} target="_blank" rel="noopener">
+                {address.text}
+              </a>
+            )}
+          </>
+        )}
+      </p>
     </div>
   );
 }
@@ -586,7 +626,7 @@ export interface TurnViewProps {
   readonly regenerating: boolean;
   readonly regenerateUnavailable: boolean;
   readonly onRegenerate: () => void;
-  readonly copyValue: (value: string) => void;
+  readonly copyValue: (value: string) => Promise<boolean> | void;
   readonly liveTurnCards: LiveTurnCards | null;
   readonly storedLeading: (plan: StoredPlan | null, clarify: StoredClarify | null) => React.ReactNode;
   readonly workNotes: readonly string[];
@@ -604,6 +644,8 @@ export interface TurnViewProps {
   /** Shows a picture of the user message large. */
   readonly onOpenPicture?: ((picture: ShownPicture) => void) | undefined;
   readonly onOpenFile?: OpenFile | undefined;
+  /** How the app started that the turn asked for. The answer was written before that. */
+  readonly started?: Started | null | undefined;
   /** What became of the turn's files, for the line under the answer. */
   readonly end?: TurnEnd | null | undefined;
   /** What an undo in this page did not take back. */
@@ -650,7 +692,7 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
         </ul>
       ) : null}
       {turn.userSeq !== null || turn.userText.length > 0 ? (
-        <UserBubble text={turn.userText} pictures={turn.pictures ?? []} onOpenPicture={props.onOpenPicture} {...(onOpenMention !== undefined ? { onOpenMention } : {})}>
+        <UserBubble text={turn.userText} pictures={turn.pictures ?? []} picked={turn.picked ?? null} onOpenFile={turn.live ? undefined : props.onOpenFile} onOpenPicture={props.onOpenPicture} {...(onOpenMention !== undefined ? { onOpenMention } : {})}>
           <MessageActions of="message" text={turn.userText} {...actions} />
         </UserBubble>
       ) : null}
@@ -718,6 +760,7 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
       ) : null}
       {turn.live ? liveTurnCards?.trailing : null}
       {stopped !== undefined ? <StoppedPlan plan={stopped.plan} /> : null}
+      {props.started !== undefined && props.started !== null ? <StartedLine {...props.started} /> : null}
       {turn.running ? null : end !== null ? (
         <EndLine end={end} undoNote={props.undoNote} onUndo={props.onUndo} onCommit={props.onCommit} onStart={props.onStart} onBringBack={props.onBringBack} bringError={props.bringError} />
       ) : turn.work.header.chip === "cancelled" && stopped === undefined ? (

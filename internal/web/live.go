@@ -1333,7 +1333,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 		}
 		req.Workspace = resolved
 	}
-	if !s.takePictures(w, r, &req) {
+	if !s.takePictures(w, r, &req) || !s.takePick(w, r, &req) {
 		return
 	}
 
@@ -1455,7 +1455,7 @@ func (s *Server) turnSessionID(w http.ResponseWriter, r *http.Request, req *Turn
 		req.Kind = sess.Kind
 		return req.SessionID, sess.CWD, 0, "", ""
 	}
-	title := session.AutoTitle(req.Text)
+	title := session.AutoTitle(said(req.Text))
 	// The intent and serving model are only known after the turn's router runs,
 	// so the pre-created row carries schema-valid placeholders; the turn writes
 	// the routed values back (turn.Request.UpdateRouting).

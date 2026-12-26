@@ -9,6 +9,9 @@ import { Dialog } from "./Dialog";
 export interface AppBarProps {
   readonly app: AppInfo;
   readonly onOutput: () => void;
+  /** Shows the app in this page or takes it away; undefined while that is not possible. */
+  readonly onShow?: () => void;
+  readonly shown?: boolean;
   /** Stops the app, or takes the bar of an ended one away. */
   readonly onStop: () => Promise<void>;
   /** Asks to start an app again that the memory limit stopped; undefined while that is not possible. */
@@ -16,7 +19,7 @@ export interface AppBarProps {
 }
 
 /** AppBar stands over the message box while an app of the project runs, and after it ended. */
-export function AppBar({ app, onOutput, onStop, onAgain }: AppBarProps): React.ReactElement {
+export function AppBar({ app, onOutput, onShow, shown = false, onStop, onAgain }: AppBarProps): React.ReactElement {
   const [stopping, setStopping] = React.useState(false);
   const ended = app.state === "ended";
   const address = ended ? null : appAddress(app.url);
@@ -43,6 +46,11 @@ export function AppBar({ app, onOutput, onStop, onAgain }: AppBarProps): React.R
         {ended && app.reason.length > 0 && onAgain !== undefined ? (
           <button type="button" className="button button--ghost" onClick={onAgain}>
             Start again
+          </button>
+        ) : null}
+        {onShow !== undefined && address !== null ? (
+          <button type="button" className="button button--ghost" aria-pressed={shown} onClick={onShow}>
+            {shown ? "Hide app" : "Show app"}
           </button>
         ) : null}
         <button type="button" className="button button--ghost" onClick={onOutput}>

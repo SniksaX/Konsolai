@@ -29,7 +29,7 @@ const broken: Pick<Storage, "getItem" | "setItem"> = {
 };
 
 test("v071 layout: widths start at the columns of the design", () => {
-  assert.deepEqual(readPanelWidths(null), { sidebar: 264, panel: 288 });
+  assert.deepEqual(readPanelWidths(null), { sidebar: 264, panel: 288, app: 640 });
   assert.equal(PANEL_LIMITS.sidebar.initial, 264);
   assert.equal(PANEL_LIMITS.panel.initial, 288);
 });
@@ -64,14 +64,14 @@ test("v071 layout: arrows step, Shift steps more, Home and End jump, other keys 
 
 test("v071 layout: widths persist, and bad or broken storage falls back", () => {
   const storage = memoryStorage();
-  writePanelWidths(storage, { sidebar: 340, panel: 400 });
-  assert.deepEqual(readPanelWidths(storage), { sidebar: 340, panel: 400 });
+  writePanelWidths(storage, { sidebar: 340, panel: 400, app: 900 });
+  assert.deepEqual(readPanelWidths(storage), { sidebar: 340, panel: 400, app: 900 });
   storage.values.set(PANEL_WIDTHS_KEY, JSON.stringify({ sidebar: 5000, panel: "wide" }));
-  assert.deepEqual(readPanelWidths(storage), { sidebar: PANEL_LIMITS.sidebar.max, panel: 288 });
+  assert.deepEqual(readPanelWidths(storage), { sidebar: PANEL_LIMITS.sidebar.max, panel: 288, app: 640 });
   storage.values.set(PANEL_WIDTHS_KEY, "{oops");
-  assert.deepEqual(readPanelWidths(storage), { sidebar: 264, panel: 288 });
-  assert.deepEqual(readPanelWidths(broken), { sidebar: 264, panel: 288 });
-  assert.doesNotThrow(() => writePanelWidths(broken, { sidebar: 300, panel: 300 }));
+  assert.deepEqual(readPanelWidths(storage), { sidebar: 264, panel: 288, app: 640 });
+  assert.deepEqual(readPanelWidths(broken), { sidebar: 264, panel: 288, app: 640 });
+  assert.doesNotThrow(() => writePanelWidths(broken, { sidebar: 300, panel: 300, app: 500 }));
 });
 
 async function styles(name: string): Promise<string> {

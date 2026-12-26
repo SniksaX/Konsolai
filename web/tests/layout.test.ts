@@ -84,14 +84,14 @@ test("Q3 the shell div only has the documented direct children", () => {
   // The header goes over the whole width. The line and the file panel stand
   // below it, beside the page.
   const order = [
-    '<main className="main"', "<TopBar", 'cx("main__body", fileOpen && "main__body--side")', '<div className="main__page">',
-    'side="panel"', "<RightPanel", "</main>",
+    '<main className="main"', "<TopBar", 'cx("main__body", sideOpen && "main__body--side")', '<div className="main__page">',
+    "side={sideKind}", "<AppView", "<RightPanel", "</main>",
   ];
   const places = order.map((part) => region.indexOf(part));
   assert.equal(places.includes(-1), false, `missing in the shell: ${order.filter((_, index) => places[index] === -1).join(", ")}`);
   assert.deepEqual(places, [...places].sort((a, b) => a - b));
   assert.equal(region.split("<RightPanel").length, 2, "there is one side column");
-  assert.equal(region.split('side="panel"').length, 2, "and one line");
+  assert.equal(region.split("side={sideKind}").length, 2, "and one line");
 });
 
 test("Q6 navigation closes the sidebar only in overlay layout", () => {

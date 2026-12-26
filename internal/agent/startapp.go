@@ -24,7 +24,7 @@ import (
 // every time, and only the entries that end the apps with the process offer it.
 
 const (
-	appLater  = "The app has not started yet: it needs the changes, so it starts after the user kept them. Go on with the work, and call finish when it is done. Say there that it starts after the changes are kept, not that you started it or that it runs."
+	appLater  = "The app has not started yet: it needs the changes, so it starts after the user kept them. Go on with the work, and call finish when it is done. Say nothing about the start there: Konsolai shows the user whether the app runs."
 	appNo     = "The user does not want the app to be started. Do not ask again in this turn."
 	appNobody = "The app was not started: nobody can answer here."
 )

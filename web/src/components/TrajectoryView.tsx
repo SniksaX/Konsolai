@@ -1,5 +1,6 @@
 import * as React from "react";
 import type { SessionDetail, TrajectoryEvent, TrajectoryResponse } from "../types";
+import { useSteady } from "../steady";
 import { cx, formatMs, formatTimestamp, formatTokens, laneLabel } from "../format";
 import { IconChat, IconRefresh } from "../icons";
 import {
@@ -443,27 +444,89 @@ function Filters({
   );
 }
 
+const NO_LANES: NonNullable<TrajectoryViewProps["agentLanes"]> = [];
+const NO_NAMES: NonNullable<TrajectoryViewProps["agentNames"]> = {};
+
+const FIRST_ROWS = 40;
+
+/** useAllRows: a long session has hundreds of rows. The page opens with the first ones, and the others come right after. */
+function useAllRows(): boolean {
+  const [all, setAll] = React.useState(false);
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => setAll(true), 50);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return all;
+}
+
+/** EventRow is one event of the list. A click changes two of the many rows, so the others stay. */
+const EventRow = React.memo(function EventRow({
+  event,
+  selected,
+  live,
+  now,
+  agentNames,
+  onSelect,
+}: {
+  readonly event: TrajectoryEvent;
+  readonly selected: boolean;
+  readonly live: boolean;
+  readonly now: number | null;
+  readonly agentNames: Readonly<Record<string, string>>;
+  readonly onSelect: (id: string) => void;
+}): React.ReactElement {
+  return (
+    <li>
+      <button
+        type="button"
+        className={cx("event-row", selected && "event-row--selected")}
+        onClick={() => onSelect(event.id)}
+        aria-pressed={selected}
+      >
+        <span className={cx("kind-tag", `kind-tag--${(eventKindLabel(event) === "MODEL" ? "assistant" : event.kind.toLowerCase())}`)}>
+          {eventKindLabel(event)}
+        </span>
+        <span className="event-row__body">
+          <span className="event-row__summary" title={event.description !== undefined ? event.summary : undefined}>
+            {event.description ?? event.summary}
+          </span>
+          <span className="event-row__meta">
+            {event.agent !== undefined ? `${agentNames[event.agent] || event.agent} · ` : ""}
+            {turnStepLabel(event)} · {laneLabel(event.lane)}
+            {hasDuration(event) ? ` · ${durationText(event, live, now)}` : ""}
+          </span>
+          {listResultText(event) !== null ? <span className="event-row__result">{listResultText(event)}</span> : null}
+        </span>
+        {/* A25: only a model call spends tokens; tool, input and no-call rows have no cell. */}
+        {rowClass(event) === "model" ? <span className="muted event-row__tokens">{tokenText(event)}</span> : null}
+      </button>
+    </li>
+  );
+});
+
 export function TrajectoryView({
-  trajectory,
+  trajectory: newest,
   session,
   loading,
   error,
-  live = false,
-  now = null,
+  live: runs = false,
+  now: newestTime = null,
   onRefresh,
   onBackToChat,
-  agentLanes = [],
-  agentNames = {},
+  agentLanes: newestLanes = NO_LANES,
+  agentNames = NO_NAMES,
   onOpenAgent,
   initialSelectedId = null,
   initialTab = "summary",
   initialFilters,
   initialZoom = 1,
 }: TrajectoryViewProps): React.ReactElement {
-  const response = readTrajectoryResponse(trajectory);
+  const [{ trajectory, live, now, agentLanes }, onMove] = useSteady({ trajectory: newest, live: runs, now: newestTime, agentLanes: newestLanes }, session?.id ?? "");
+  const allRows = useAllRows();
+  const response = React.useMemo(() => readTrajectoryResponse(trajectory), [trajectory]);
   // WEB-33 group 3c: the raw scout TOOL call/result rows become one Spawn event
   // per agent; the events the view renders carry no raw markup or JSON.
-  const spawnView = scoutSpawnView({ events: response.events, session, lanes: agentLanes, agentNames });
+  const spawnView = React.useMemo(() => scoutSpawnView({ events: response.events, session, lanes: agentLanes, agentNames }), [response, session, agentLanes, agentNames]);
   const spawns = spawnView.spawns;
   const events = spawnView.events;
   const hiddenEvents = response.events.length - events.length;
@@ -497,7 +560,7 @@ export function TrajectoryView({
   const sequenceMode = window.mode === "sequence";
   const lanes = laneRows(window.bars);
   return (
-    <div className="trajectory-page">
+    <div className="trajectory-page" onPointerMove={onMove}>
       <div className="trajectory">
         <div className="trajectory__main">
           <header className="trajectory__header">
@@ -574,32 +637,8 @@ export function TrajectoryView({
                 {spawns.map((spawn) => (
                   <SpawnEventRow key={spawn.id} spawn={spawn} onOpen={onOpenAgent} />
                 ))}
-                {filtered.map((event) => (
-              <li key={event.id}>
-                <button
-                  type="button"
-                  className={cx("event-row", selected?.id === event.id && "event-row--selected")}
-                  onClick={() => setSelectedId(event.id)}
-                  aria-pressed={selected?.id === event.id}
-                >
-                  <span className={cx("kind-tag", `kind-tag--${(eventKindLabel(event) === "MODEL" ? "assistant" : event.kind.toLowerCase())}`)}>
-                    {eventKindLabel(event)}
-                  </span>
-                  <span className="event-row__body">
-                    <span className="event-row__summary" title={event.description !== undefined ? event.summary : undefined}>
-                      {event.description ?? event.summary}
-                    </span>
-                    <span className="event-row__meta">
-                      {event.agent !== undefined ? `${agentNames[event.agent] || event.agent} · ` : ""}
-                      {turnStepLabel(event)} · {laneLabel(event.lane)}
-                      {hasDuration(event) ? ` · ${durationText(event, live, nowMs)}` : ""}
-                    </span>
-                    {listResultText(event) !== null ? <span className="event-row__result">{listResultText(event)}</span> : null}
-                  </span>
-                  {/* A25: only a model call spends tokens; tool, input and no-call rows have no cell. */}
-                  {rowClass(event) === "model" ? <span className="muted event-row__tokens">{tokenText(event)}</span> : null}
-                </button>
-              </li>
+                {(allRows ? filtered : filtered.slice(0, FIRST_ROWS)).map((event) => (
+                  <EventRow key={event.id} event={event} selected={selected?.id === event.id} live={live} now={live && hasDuration(event) ? nowMs : null} agentNames={agentNames} onSelect={setSelectedId} />
                 ))}
                 {filtered.length === 0 ? (
                   <li className="muted">No events match these filters</li>

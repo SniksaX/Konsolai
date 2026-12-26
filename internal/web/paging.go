@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/SniksaX/Konsolai/internal/design"
 	"github.com/SniksaX/Konsolai/internal/diff"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/limits"
@@ -137,6 +138,10 @@ func pageMessageRows(msgs []store.Message) []messageJSON {
 	out := make([]messageJSON, 0, len(msgs))
 	for _, m := range msgs {
 		content := m.Content
+		var picked *design.Picked
+		if m.Role == "user" {
+			content, _, picked = design.Split(content)
+		}
 		truncated, total := false, len(content)
 		if m.Role == "tool" {
 			content, truncated, total = capText("content", content, ToolContentCap)
@@ -148,7 +153,7 @@ func pageMessageRows(msgs []store.Message) []messageJSON {
 			calls = json.RawMessage("[]")
 		}
 		out = append(out, messageJSON{Seq: m.Seq, Role: m.Role, Content: content,
-			HTML: renderMarkdown(content), ToolCalls: calls, ToolCallID: m.ToolCallID, CWD: m.CWD, Attachments: m.Attachments,
+			HTML: renderMarkdown(content), ToolCalls: calls, ToolCallID: m.ToolCallID, CWD: m.CWD, Attachments: m.Attachments, Picked: picked,
 			ContentTruncated: truncated, ContentBytes: total})
 	}
 	return out

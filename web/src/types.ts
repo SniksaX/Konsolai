@@ -2,6 +2,8 @@
 // is the source of truth; the fixtures in ./fixtures mirror every endpoint and
 // event type and this file mirrors their JSON shape.
 
+import type { Picked } from "./pick.ts";
+
 export const API_VERSION = "v1" as const;
 
 export type HistoryMode = "saved" | "not-saved";
@@ -162,6 +164,8 @@ export interface Message {
   readonly content_bytes?: number;
   /** The pictures of a user message; absent without any. */
   readonly attachments?: readonly Attachment[];
+  /** The element of the running app that went with a user message, see readPicked. */
+  readonly picked?: unknown;
 }
 
 export interface TurnStatsDetail {
@@ -421,6 +425,8 @@ export interface TurnRequest {
   readonly workspace?: string;
   /** Only for a new session. A chat has no workspace. */
   readonly kind?: SessionKind;
+  /** The element that the user picked in the running app. The server reads its line again. */
+  readonly pick?: Picked;
 }
 
 export interface TurnCreated {
@@ -1116,7 +1122,7 @@ export interface StreamEnvelope {
 }
 
 /** "network": the request never reached the server (0.7.1 A11). */
-export type ApiErrorCode = "unauthorized" | "forbidden" | "busy" | "not_found" | "bad_request" | "conflict" | "internal" | "network" | "no_vision" | "model_gone";
+export type ApiErrorCode = "unauthorized" | "forbidden" | "busy" | "not_found" | "bad_request" | "conflict" | "internal" | "network" | "no_vision" | "pick_changed" | "model_gone";
 
 export interface ApiErrorBody {
   readonly error: {

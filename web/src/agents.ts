@@ -586,7 +586,7 @@ export interface AgentTurnOptions {
   readonly workspaceRoot?: string;
   readonly approvalMode?: TurnViewProps["approvalMode"];
   readonly linkProps?: LinkProps;
-  readonly onCopy?: (value: string) => void;
+  readonly onCopy?: TurnViewProps["copyValue"];
   /** The agent's own live state while it runs (null for a stored run). */
   readonly live?: LiveState | null;
 }

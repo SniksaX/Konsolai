@@ -131,6 +131,7 @@ Konsolai requires one OpenAI-compatible chat endpoint. Everything else is option
 - A short plan first when the work is new, big or has a real choice: build it, change something, or stop. `/set flow try_first` leaves it out.
 - Pictures in a message, on the page or as `@shot.png`, for models that can read them.
 - Start the app that was built: one question, then it runs on your machine until you stop it or Konsolai ends (`/apps`).
+- On the page, see the running app beside the chat and click the element you mean: its file and line go with your message.
 - Local models by default; cloud models with API keys behind one confirmation per host and process.
 - An MCP client for stdio and HTTP servers, with trust levels and plans that name the tools they call.
 - Separate confirmations for files that run code later and for running a file written earlier in the turn.

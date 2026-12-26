@@ -15,6 +15,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/configsvc"
 	"github.com/SniksaX/Konsolai/internal/corestate"
+	"github.com/SniksaX/Konsolai/internal/design"
 	"github.com/SniksaX/Konsolai/internal/embed"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/intent"
@@ -260,11 +261,17 @@ type Request struct {
 	// StartAgain is with StartApp the id of an app that ended: that one is asked
 	// about instead.
 	StartAgain string
+	// StartDev is with StartApp the id of an app whose dev version is asked about
+	// instead.
+	StartDev string
 	// Pictures belong to the message. With ReuseUserMessage they may come
 	// without their bytes.
 	Pictures []llm.Picture
 	held     *heldTurn
 	plan     planBefore
+	// pick is the block of the picked element, which Run takes off Text.
+	pick   string
+	picked *design.Picked
 }
 
 type Result struct {

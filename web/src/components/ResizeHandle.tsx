@@ -22,6 +22,7 @@ export interface ResizeHandleProps {
 const LABEL: Record<PanelSide, string> = {
   sidebar: "Resize the sessions sidebar",
   panel: "Resize the details panel",
+  app: "Resize the app view",
 };
 
 export function ResizeHandle({ side, width, room, onResize, onCommit }: ResizeHandleProps): React.ReactElement {

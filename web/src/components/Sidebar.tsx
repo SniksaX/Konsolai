@@ -8,6 +8,7 @@ import { Glyph } from "../glyphs";
 import "../styles/sidebar.css";
 import { BrandMark } from "../brand";
 import { chatDays, onSide } from "../side";
+import { useSteady } from "../steady";
 import { SideIcon, SideSwitch } from "./SideSwitch";
 import { TitleText } from "./TitleText";
 import {
@@ -74,6 +75,7 @@ export interface SidebarProps {
 
 const NO_TITLES: Readonly<Record<string, string>> = {};
 const NO_RUNNING: ReadonlySet<string> = new Set<string>();
+const NO_VIEWS: readonly RunningTurnView[] = [];
 const NONE_WAIT: Readonly<Record<SessionKind, number>> = { chat: 0, code: 0 };
 
 /** Both keys work everywhere; the row names the one of this system. */
@@ -271,7 +273,7 @@ function SessionRow({
  * Consumption and Settings.
  */
 export function Sidebar({
-  projects,
+  projects: newestProjects,
   side,
   waiting = NONE_WAIT,
   onSide: changeSide,
@@ -293,8 +295,8 @@ export function Sidebar({
   onRenameCommit,
   onRenameCancel,
   actionsBusy = false,
-  runningSessions = NO_RUNNING,
-  runningViews = [],
+  runningSessions: newestRunning = NO_RUNNING,
+  runningViews: newestViews = NO_VIEWS,
   onStopTurn,
   onRenameProject,
   onMoveProject,
@@ -306,6 +308,12 @@ export function Sidebar({
   liveTitles = NO_TITLES,
   today,
 }: SidebarProps): React.ReactElement {
+  // A turn that starts or ends moves the rows. While the mouse moves over them
+  // they stay; what the user does here counts at once.
+  const [{ projects, runningSessions, runningViews }, onMove] = useSteady(
+    { projects: newestProjects, runningSessions: newestRunning, runningViews: newestViews },
+    [side, search, selectedId, page, renameId, actionsBusy, [...collapsedProjects].join("\n")].join("\n"),
+  );
   const projectList = Array.isArray(projects) ? projects.filter((project) => project !== null && typeof project === "object") : [];
   const filtered = onSide(projectList, "code").filter((project) => (sessionsOf(project).length > 0 || search.length === 0));
   const live = nowRows({ projects: projectList, views: runningViews, runningIds: runningSessions, titles: liveTitles, search });
@@ -534,7 +542,7 @@ export function Sidebar({
   );
   const nothing = (!codeShown || now.length + filtered.length === 0) && (!chatsShown || chats.length + unlisted.length === 0);
   return (
-    <aside className="sidebar" aria-label="Sessions">
+    <aside className="sidebar" aria-label="Sessions" onPointerMove={onMove}>
       <div className="sb-brand">
         <a
           className="sb-brand__home"

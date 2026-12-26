@@ -488,6 +488,10 @@ button.work__header:hover {
   color: var(--muted);
 }
 
+.turn-end--started a {
+  color: var(--link);
+}
+
 .turn-end__note {
   flex: 1 0 100%;
   color: var(--text-soft);

@@ -107,11 +107,18 @@ func (r *Runner) runStartApp(ctx context.Context, req Request, cwd string) Resul
 	if err != nil {
 		return fail(err.Error())
 	}
-	if req.StartAgain != "" {
+	if req.StartAgain != "" || req.StartDev != "" {
 		var spec apps.Spec
-		spec, ok = r.Apps.Again(req.StartAgain)
+		if req.StartDev != "" {
+			spec, ok = r.Apps.Dev(req.StartDev)
+		} else {
+			spec, ok = r.Apps.Again(req.StartAgain)
+		}
 		ok = ok && spec.Project == sg.Root()
 		start = tools.StartCommand{Command: spec.Command, Port: spec.Port, Cwd: filepath.Join(spec.Project, spec.Folder)}
+		if here, err := filepath.EvalSymlinks(cwd); err == nil && here == start.Cwd {
+			start.Cwd = "" // the step then names no folder
+		}
 	}
 	if !ok || r.Apps == nil {
 		return fail("there is nothing to start")

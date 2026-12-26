@@ -161,6 +161,7 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 			BringBack:        req.BringBack,
 			StartApp:         req.StartApp,
 			StartAgain:       req.StartAgain,
+			StartDev:         req.StartDev,
 			Pictures:         req.Pictures,
 		}
 		if req.AfterStop != nil {

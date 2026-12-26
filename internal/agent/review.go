@@ -444,7 +444,7 @@ func (cfg Config) goOn(ctx context.Context, rec Recorder, c *carry, conflicts []
 	add(m, m)
 	if text != "" {
 		c.task += "\n\nThe user saw the result and now asks: " + text
-		add(llm.Message{Role: llm.RoleUser, Content: c.task}, llm.Message{Role: llm.RoleUser, Content: text})
+		add(llm.Message{Role: llm.RoleUser, Content: c.task + cfg.Pick}, llm.Message{Role: llm.RoleUser, Content: text})
 		c.userIdx = len(c.msgs) - 1
 	}
 	clear(c.state.seenRead)
@@ -462,9 +462,12 @@ func (cfg Config) resume(ctx context.Context, c *carry, task string) {
 	if len(cfg.Pictures) > 0 {
 		c.msgs = append(c.msgs, llm.Message{Role: llm.RoleSystem, Content: PictureRule})
 	}
-	c.msgs = append(c.msgs, llm.Message{Role: llm.RoleUser, Content: c.task, Pictures: cfg.Pictures})
+	if cfg.Pick != "" {
+		c.msgs = append(c.msgs, llm.Message{Role: llm.RoleSystem, Content: PickRule})
+	}
+	c.msgs = append(c.msgs, llm.Message{Role: llm.RoleUser, Content: c.task + cfg.Pick, Pictures: cfg.Pictures})
 	c.userIdx = len(c.msgs) - 1
-	_ = rec.Message(ctx, llm.Message{Role: llm.RoleUser, Content: cmp.Or(strings.TrimSpace(cfg.StoredTask), task), Pictures: cfg.Pictures})
+	_ = rec.Message(ctx, llm.Message{Role: llm.RoleUser, Content: cmp.Or(strings.TrimSpace(cfg.StoredTask), task) + cfg.Pick, Pictures: cfg.Pictures})
 	_ = rec.Message(ctx, llm.Outcome("brought back. The changes that the user did not keep wait in the sandbox again."))
 	cfg.goOn(ctx, rec, c, nil, "")
 }

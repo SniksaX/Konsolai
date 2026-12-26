@@ -28,6 +28,7 @@ import { createDeduper, decideActiveReconnect, decideReconnect, isTerminalType, 
 import type { ActiveProbe, StreamEnd } from "./stream";
 import { logUnknownFrameType, readActiveTurn } from "./live";
 import { apiFetch } from "./key";
+import { released } from "./pointerHold";
 import { mentionsURL } from "./mention";
 import type { Picture } from "./pictures";
 import { readUndoAnswer } from "./undo";
@@ -71,7 +72,7 @@ export function networkError(method: string, path: string, cause: unknown): ApiE
 /** describeApiError is the one-line text of a failed request for the page. */
 export function describeApiError(error: unknown): string {
   if (error instanceof ApiError) {
-    if (error.code === "network") {
+    if (error.code === "network" || error.code === "pick_changed") {
       return error.message;
     }
     const where = error.method.length > 0 && error.path.length > 0 ? `${error.method} ${error.path}` : "";
@@ -173,8 +174,12 @@ export interface WebClient {
   /** Stops an app, or forgets one that ended. */
   stopApp?(id: string): Promise<void>;
   appOutput?(id: string): Promise<unknown>;
-  /** Asks to start the app that the last turn built, as a turn; with again, the app with that id that ended. */
-  startApp?(sessionId: string, again?: string): Promise<TurnCreated>;
+  /** Gives a running app its address in the page. */
+  showApp?(id: string): Promise<unknown>;
+  /** Finds the line of an element of a shown app. */
+  pickElement?(id: string, clues: Readonly<Record<string, unknown>>): Promise<unknown>;
+  /** Asks to start the app that the last turn built, as a turn; with again, the app with that id that ended; with dev, the dev version of that app. */
+  startApp?(sessionId: string, other?: { readonly again?: string; readonly dev?: string }): Promise<TurnCreated>;
   /** v0.8 R3: partial session update (title and/or approval mode). */
   patchSession?(id: string, patch: SessionPatch): Promise<unknown>;
   /** v0.8 R5: workspace picker routes. */
@@ -247,6 +252,7 @@ function isErrorCode(value: unknown): value is ApiErrorCode {
     value === "bad_request" ||
     value === "conflict" ||
     value === "no_vision" ||
+    value === "pick_changed" ||
     value === "internal"
   );
 }
@@ -507,8 +513,17 @@ export class ApiClient implements WebClient {
     return this.request<unknown>(`/api/apps/${encodeURIComponent(id)}/output`);
   }
 
-  async startApp(sessionId: string, again?: string): Promise<TurnCreated> {
-    const query = again === undefined ? "" : `?again=${encodeURIComponent(again)}`;
+  async showApp(id: string): Promise<unknown> {
+    return this.request<unknown>(`/api/apps/${encodeURIComponent(id)}/view`, { method: "POST" });
+  }
+
+  async pickElement(id: string, clues: Readonly<Record<string, unknown>>): Promise<unknown> {
+    return this.request<unknown>(`/api/apps/${encodeURIComponent(id)}/pick`, { method: "POST", body: JSON.stringify(clues) });
+  }
+
+  async startApp(sessionId: string, other: { readonly again?: string; readonly dev?: string } = {}): Promise<TurnCreated> {
+    const parts = new URLSearchParams(other).toString();
+    const query = parts.length === 0 ? "" : `?${parts}`;
     return this.request<TurnCreated>(`/api/sessions/${encodeURIComponent(sessionId)}/start-app${query}`, { method: "POST" });
   }
 
@@ -992,6 +1007,7 @@ export class ApiClient implements WebClient {
         headers: { ...headers, ...init?.headers },
       });
     } catch (error) {
+      await released();
       throw networkError(method, path, error);
     }
     if (!response.ok) {
@@ -1002,11 +1018,14 @@ export class ApiClient implements WebClient {
 
   private async request<T>(path: string, init?: RequestInit): Promise<T> {
     const response = await this.send(path, init);
+    let answer: T;
     try {
-      return (await response.json()) as T;
+      answer = (await response.json()) as T;
     } catch {
       throw new ApiError("internal", "the server sent an unreadable answer", response.status, init?.method ?? "GET", path);
     }
+    await released();
+    return answer;
   }
 
   private async requestEmpty(path: string, init?: RequestInit): Promise<void> {

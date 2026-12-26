@@ -16,6 +16,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/design"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/intent"
 	"github.com/SniksaX/Konsolai/internal/limits"
@@ -92,6 +93,9 @@ func endPrecreatedSession(ctx context.Context, mem *memory.Guard, sessionID stri
 }
 
 func (r *Runner) runTurn(ctx context.Context, req Request) Result {
+	// Only the model reads the picked element. What decides about this turn, such
+	// as a folder that the user named, reads the words of the user.
+	req.Text, req.pick, req.picked = design.Split(req.Text)
 	req.Kind = r.kindOf(ctx, req)
 	cwd := req.Cwd
 	if req.isChat() {
@@ -153,7 +157,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	// An identity question is answered from the configured model facts: it makes
 	// no model call, so it needs no client and no remote confirmation.
-	if identityFloor(req.Text) && len(req.Pictures) == 0 {
+	if identityFloor(req.Text) && len(req.Pictures) == 0 && req.pick == "" {
 		mem := r.mem()
 		projectID := UpsertProject(ctx, mem, cwd)
 		return r.answerIdentityTurn(ctx, req, cwd, mem, projectID)
@@ -314,7 +318,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if !continued {
 		var routeErr error
 		routedBy := r.RouterSource
-		routed := llm.Message{Content: req.Text, Pictures: req.Pictures}.Text()
+		routed := llm.Message{Content: req.Text, Pictures: req.Pictures}.Text() + pickNote(req.picked)
 		dec, routeErr = DecideIntentFloorWithError(ctx, routeClient, req.Intent, routed, req.New, routerCands, inRepo, r.Profile.Router.ActionVerbs, r.Profile.Router.Targets, prevCtx, mcpRouterLines(r.Profile))
 		// The fast model is optional and only serves cheap steps: when it fails
 		// for any reason (dead host, timeout, 5xx, broken tool-call JSON, empty or
@@ -914,6 +918,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			NamedRoots:        extras,
 			StoredTask:        storedText,
 			Pictures:          req.Pictures,
+			Pick:              req.pick,
 			CallTrace:         r.callTrace(),
 			Box:               box,
 			Apps:              r.Apps,
@@ -1226,11 +1231,11 @@ func (r *Runner) runAnswerWithStored(ctx context.Context, main, client *llm.Clie
 	if rec == nil {
 		rec = agent.NopRecorder{}
 	}
-	system := llm.Message{Role: llm.RoleSystem, Content: agent.WithPictureRule(answerSystem(extra, snap), req.Pictures, history)}
-	user := llm.Message{Role: llm.RoleUser, Content: query, Pictures: req.Pictures}
+	system := llm.Message{Role: llm.RoleSystem, Content: agent.WithPickRule(agent.WithPictureRule(answerSystem(extra, snap), req.Pictures, history), req.pick, history)}
+	user := llm.Message{Role: llm.RoleUser, Content: query + req.pick, Pictures: req.Pictures}
 	storedUser := user
 	if strings.TrimSpace(storedText) != "" {
-		storedUser.Content = storedText
+		storedUser.Content = storedText + req.pick
 	}
 	msgs := []llm.Message{system}
 	msgs = append(msgs, SanitizeAnswerHistory(history)...)

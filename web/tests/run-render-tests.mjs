@@ -41,6 +41,7 @@ const entries = [
   ["render_usage.test.tsx", "tests/render_usage.test.tsx", "render_usage.test.mjs"],
   ["render_auto.test.tsx", "tests/render_auto.test.tsx", "render_auto.test.mjs"],
   ["render_one_place.test.tsx", "tests/render_one_place.test.tsx", "render_one_place.test.mjs"],
+  ["render_pick.test.tsx", "tests/render_pick.test.tsx", "render_pick.test.mjs"],
   ["render_plain_chat.test.tsx", "tests/render_plain_chat.test.tsx", "render_plain_chat.test.mjs"],
 ];
 
