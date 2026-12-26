@@ -63,7 +63,11 @@ type Runner struct {
 	lastStart *tools.StartCommand
 	// useModel is Result.UseModel of the running turn.
 	useModel *UseModel
-	Profile  config.Profile
+	// goOn is Result.GoOn of the running turn.
+	goOn bool
+	// windowSaid is the last session that sayWindowGuess spoke to.
+	windowSaid string
+	Profile    config.Profile
 	// Config is the process config service. When set, every turn starts from
 	// its immutable Snapshot(), so a file change during a turn cannot alter the
 	// profile that turn is using.
@@ -288,7 +292,10 @@ type Result struct {
 	Start *tools.StartCommand
 	// UseModel is set when the turn failed because the saved model id is not on
 	// the server and one other is.
-	UseModel     *UseModel
+	UseModel *UseModel
+	// GoOn is set when the turn failed because of the connection to the model:
+	// the work so far stays, and the same work can go on.
+	GoOn         bool
 	Answer       string
 	PromptTokens int
 	Window       int
@@ -400,6 +407,7 @@ func applyModelOptions(c *llm.Client, prof config.Profile, name string) {
 	}
 	c.SetAPIKey(prof.APIKeyResolver(name))
 	c.SetModelName(name)
+	c.SetProviderWindow(m.ProviderWindow())
 	c.SetMaxTokensField(m.TokensField())
 	c.SetSendTemperature(m.SendsTemperature())
 	c.SetRemoteProbeTimeout(prof.RemoteProbeTimeout())
