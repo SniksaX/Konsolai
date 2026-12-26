@@ -402,6 +402,12 @@ func (l *layer) options(c Command, overlays []overlay) []string {
 	for _, o := range l.folders {
 		mountAt(o)
 	}
+	if git := filepath.Join(l.turn.Project, ".git"); l.turn.SealGit {
+		// A link is left out: it can lead to a place that the box does not have.
+		if fi, err := os.Lstat(git); err == nil && fi.Mode()&os.ModeSymlink == 0 {
+			a = append(a, "--ro-bind", git, git)
+		}
+	}
 	hidden := l.hidden()
 	if c.NoEnvFiles {
 		hidden = append(hidden, l.envFiles(hidden)...)
