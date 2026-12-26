@@ -37,7 +37,7 @@ jobs:
           POSTGRES_PASSWORD: ktest
           POSTGRES_DB: konsolai_test
         ports:
-          - 5432:5432
+          - 127.0.0.1:5432:5432
         options: >-
           --health-cmd "pg_isready -U postgres -d konsolai_test"
           --health-interval 5s
@@ -171,7 +171,7 @@ jobs:
           POSTGRES_PASSWORD: ktest
           POSTGRES_DB: konsolai_test
         ports:
-          - 5432:5432
+          - 127.0.0.1:5432:5432
         options: >-
           --health-cmd "pg_isready -U postgres -d konsolai_test"
           --health-interval 5s
@@ -310,7 +310,7 @@ jobs:
           POSTGRES_PASSWORD: ktest
           POSTGRES_DB: konsolai_test
         ports:
-          - 5432:5432
+          - 127.0.0.1:5432:5432
         options: >-
           --health-cmd "pg_isready -U postgres -d konsolai_test"
           --health-interval 5s
