@@ -169,13 +169,13 @@ func TestStopAtAQuestion(t *testing.T) {
 			}
 			return interaction.Answer{Choice: interaction.ChoiceApprove}
 		}
-		b.run(write("w", "a.txt", "two\n"), sh("s", "printf 'all:\\n\\techo\\n' > Makefile"))
+		b.run(write("w", "a.txt", "two\n"), sh("s", "printf 'pre-push:\\n' > lefthook.yml"))
 		if got := b.user.kinds(); got != "sensitive_write keep_files sensitive_write" {
 			t.Fatalf("asked %s", got)
 		}
-		has(t, "the question", b.question(0), stoppedTitle, "Makefile")
+		has(t, "the question", b.question(0), stoppedTitle, "lefthook.yml")
 		b.want("a.txt", "two\n")
-		b.want("Makefile", "(none)")
+		b.want("lefthook.yml", "(none)")
 	})
 	t.Run("check", func(t *testing.T) {
 		b := newTryTurn(t, e)
