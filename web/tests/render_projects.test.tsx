@@ -53,7 +53,7 @@ const page = (props: Record<string, unknown> = {}): string =>
   draw(ProjectPage, {
     client: {}, open: { id: 1, folder: "" }, projects: [SHOP, NOTES], live: new Map(), stamp: 0, sidebarOpen: true, onOpenSidebar: nothing, onCreated: nothing, onOpenProject: nothing, onChanged: nothing,
     onDeleted: nothing, onOpenSession: nothing, onStart: nothing, onPickFolder: nothing, onMove: nothing, onClose: nothing,
-    initial: { project: SHOP, files: [{ id: 1, name: "a.md", use: "whole" }, { id: 2, name: "big.txt", use: "search" }, { id: 3, name: "plan.png", use: "ask" }], sessions: [CODE, CHAT], tokens: 2140 },
+    initial: { project: SHOP, files: [{ id: 1, name: "a.md", use: "whole" }, { id: 2, name: "big.txt", use: "search" }, { id: 3, name: "plan.png", use: "ask" }, { id: 4, name: "paper.pdf", use: "whole", pdf: true }], sessions: [CODE, CHAT], tokens: 2140 },
     ...props,
   });
 
@@ -69,6 +69,7 @@ test("project page: folder, sessions of both kinds, rules, files and the tokens"
   assert.match(text, /\|a\.md\|read whole\|/);
   assert.match(text, /\|big\.txt\|searched\|/);
   assert.match(text, /\|plan\.png\|shown when asked\|/);
+  assert.match(text, /\|paper\.pdf\|text of the PDF, read whole\|/);
   assert.match(text, /\|About 2,100 tokens go with each message\|/);
   assert.match(text, /\|Delete project\|/);
 });
