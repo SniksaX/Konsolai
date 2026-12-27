@@ -166,7 +166,7 @@ func (r *Runner) sayPictures(ctx context.Context, mem *memory.Guard, req Request
 		return func() {}
 	}
 	host := config.URLHost(m.Endpoint)
-	if asked, _, _ := config.Runtime().Remote().Snapshot(host); asked {
+	if asked, _, _ := config.Runtime().Remote().ChatSnapshot(r.chat(), host); asked {
 		return func() {}
 	}
 	found := len(req.Pictures) > 0
@@ -188,6 +188,7 @@ func (r *Runner) sayPictures(ctx context.Context, mem *memory.Guard, req Request
 	if !found {
 		return func() {}
 	}
+	r.session.pictures = host
 	return config.Runtime().Remote().SendsPictures(host)
 }
 
