@@ -3,12 +3,15 @@ package turn
 import (
 	"cmp"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/config"
@@ -51,6 +54,14 @@ type sharedTurn struct {
 	// tokens is what the shared files take in each further call, estimated.
 	tokens   int
 	estimate func(string) int
+	// called says that the model answered a call of this turn. next are the files
+	// that a tool read for the next call, and found those of an answered one.
+	called      bool
+	next, found []string
+	// whole and shown are the files that every call has: small ones and pictures.
+	whole, shown []string
+	// refused is the host that may not see the files, or "".
+	refused string
 }
 
 var sharedFence = regexp.MustCompile(`(?i)</?shared_files?\b[^>]*>`)
@@ -77,7 +88,7 @@ func (r *Runner) loadShared(ctx context.Context, mem *memory.Guard, sessionID st
 	s := &sharedTurn{svc: svc, project: project, cache: map[int64][]byte{}, estimate: func(text string) int {
 		return client.EstimatePromptTokens([]llm.Message{{Role: llm.RoleUser, Content: text}}, nil)
 	}}
-	if project.Files == 0 || !r.sharedMayGo(ctx, s, r.Profile.Roles.Main, ask) {
+	if project.Files == 0 {
 		return s
 	}
 	files, err := svc.SharedFiles(ctx, project.ID)
@@ -85,12 +96,55 @@ func (r *Runner) loadShared(ctx context.Context, mem *memory.Guard, sessionID st
 		mem.Fail(err)
 		return s
 	}
+	if len(files) == 0 || !r.sharedMayGo(ctx, s, r.Profile.Roles.Main, files, ask) {
+		return s
+	}
 	s.files = files
 	if err := s.compose(ctx, client, text); err != nil {
 		mem.Fail(err)
-		s.files, s.data, s.pictures, s.search = nil, nil, nil, nil
+		s.files, s.data, s.pictures, s.search, s.whole, s.shown = nil, nil, nil, nil, nil, nil
 	}
 	return s
+}
+
+// How a message uses a shared file.
+const (
+	SharedUseWhole  = "whole"  // every message has it
+	SharedUseSearch = "search" // the model searches it
+	SharedUseAsk    = "ask"    // a picture that goes with a message that names it
+	SharedUseNone   = "none"   // a picture, and the model reads none
+)
+
+// SharedUse says how the main model of cfg gets each file of a project, by name,
+// and estimates the tokens that go with every message: the rules and the small
+// files. It makes no request.
+func SharedUse(ctx context.Context, svc session.ProjectsService, project store.SharedProject, files []store.SharedFile, cfg config.Profile) (use map[string]string, tokens int, err error) {
+	client := llm.New(cfg.MainEndpoint(), cfg.MainModelID())
+	applyModelOptions(client, cfg, cfg.Roles.Main)
+	if n := cfg.Main().Context; n > 0 {
+		client.PinContext(n)
+	}
+	s := &sharedTurn{svc: svc, project: project, files: files, cache: map[int64][]byte{}}
+	if len(files) > 0 {
+		if err := s.compose(ctx, client, ""); err != nil {
+			return nil, 0, err
+		}
+	}
+	use = map[string]string{}
+	for _, f := range files {
+		switch {
+		case f.Kind == store.SharedPicture && client.ReadsPictures():
+			use[f.Name] = SharedUseAsk
+		case f.Kind == store.SharedPicture:
+			use[f.Name] = SharedUseNone
+		case slices.Contains(s.whole, f.Name):
+			use[f.Name] = SharedUseWhole
+		default:
+			use[f.Name] = SharedUseSearch
+		}
+	}
+	every := append([]llm.Message{{Role: llm.RoleSystem, Content: s.system(true, false)}}, s.data...)
+	return use, client.EstimatePromptTokens(every, nil), nil
 }
 
 // putIntoProject puts a new session into NextProject.
@@ -114,6 +168,9 @@ func (s *sharedTurn) compose(ctx context.Context, client *llm.Client, text strin
 	if window := client.ContextWindow(); window > 0 {
 		left = min(left, window/8*3) // three bytes a token is on the safe side
 	}
+	if err := s.loadSmall(ctx); err != nil {
+		return err
+	}
 	bySize := slices.Clone(s.files)
 	slices.SortStableFunc(bySize, func(a, b store.SharedFile) int { return cmp.Compare(a.Size, b.Size) })
 	whole := map[int64]bool{}
@@ -135,6 +192,7 @@ func (s *sharedTurn) compose(ctx context.Context, client *llm.Client, text strin
 			if err != nil {
 				return err
 			}
+			s.whole = append(s.whole, f.Name)
 			fmt.Fprintf(&b, "<shared_file name=%q>\n%s\n</shared_file>\n", f.Name, strings.TrimRight(cleanShared(string(content)), "\n"))
 		default:
 			large = append(large, fmt.Sprintf("%s (%d KB)", f.Name, f.Size>>10))
@@ -164,16 +222,38 @@ func (s *sharedTurn) compose(ctx context.Context, client *llm.Client, text strin
 			continue
 		}
 		content, err := s.content(ctx, f)
+		if errors.Is(err, store.ErrNoSharedFile) {
+			continue
+		}
 		if err != nil {
 			return err
 		}
 		if info, err := pictures.Check(f.Name, content); err == nil {
+			s.shown = append(s.shown, f.Name)
 			named.Pictures = append(named.Pictures, llm.Picture{Info: info, Data: content})
 		}
 	}
 	if len(named.Pictures) > 0 {
 		s.pictures = []llm.Message{named}
 	}
+	return nil
+}
+
+// loadSmall reads the files that can go whole. One that the user removed since
+// the list was made is not there any more.
+func (s *sharedTurn) loadSmall(ctx context.Context) error {
+	var gone []int64
+	for _, f := range s.files {
+		if f.Kind != store.SharedText || f.Size > sharedWhole {
+			continue
+		}
+		if _, err := s.content(ctx, f); errors.Is(err, store.ErrNoSharedFile) {
+			gone = append(gone, f.ID)
+		} else if err != nil {
+			return err
+		}
+	}
+	s.files = slices.DeleteFunc(slices.Clone(s.files), func(f store.SharedFile) bool { return slices.Contains(gone, f.ID) })
 	return nil
 }
 
@@ -227,6 +307,10 @@ func (s *sharedTurn) rules() string {
 // folder with the files for commands.
 func (s *sharedTurn) system(withTools, inBox bool) string {
 	out := s.rules()
+	if s != nil && s.refused != "" {
+		return out + "\n\nThe project has shared files, but the user did not let you read them. Never guess what is in them. " +
+			"When the answer would need them, say in one sentence that you did not read them."
+	}
 	if !s.hasFiles() {
 		return out
 	}
@@ -246,11 +330,16 @@ func (s *sharedTurn) tools() []tools.Tool {
 	if s == nil || len(s.search) == 0 {
 		return nil
 	}
-	return tools.SharedTools(tools.SharedText{Names: s.search, Load: s.load, Shown: func(text string) {
+	return tools.SharedTools(tools.SharedText{Names: s.search, Load: s.load, Shown: func(text string, names []string) {
 		n := s.estimate(text)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.tokens += n
+		for _, name := range names {
+			if !slices.Contains(s.next, name) && !slices.Contains(s.found, name) {
+				s.next = append(s.next, name)
+			}
+		}
 	}})
 }
 
@@ -293,6 +382,9 @@ func (s *sharedTurn) forBox() func(context.Context) ([]sandbox.SharedFile, error
 		var out []sandbox.SharedFile
 		for _, f := range s.files {
 			data, err := s.content(ctx, f)
+			if errors.Is(err, store.ErrNoSharedFile) {
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -302,18 +394,67 @@ func (s *sharedTurn) forBox() func(context.Context) ([]sandbox.SharedFile, error
 	}
 }
 
-// inCall is the part of the next call that shared files take, or nil.
+// inCall is the part that shared files took of the call that was just answered,
+// or nil.
 func (s *sharedTurn) inCall() *int {
 	if s == nil {
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.called = true
+	s.found, s.next = append(s.found, s.next...), nil
 	if s.tokens == 0 {
 		return nil
 	}
 	n := s.tokens
 	return &n
+}
+
+// SharedRow is the stored row of store.SharedTool.
+type SharedRow struct {
+	Project int64  `json:"project"`
+	Name    string `json:"name"`
+	// Read are the files that the model had in this turn.
+	Read []SharedRead `json:"read,omitempty"`
+	// Refused is the remote host that was not allowed to see the files.
+	Refused string `json:"refused,omitempty"`
+}
+
+// SharedRead is one file that the model read. How is SharedUseWhole for one that
+// went whole, SharedUseSearch for one that a tool gave text of and SharedUseAsk
+// for a picture.
+type SharedRead struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	How  string `json:"how"`
+}
+
+// record stores what the model read of the shared files in this turn. It says
+// only what is known: a file counts when its text or its picture was in a call
+// that the model answered. What a command read in the sandbox is not known.
+func (s *sharedTurn) record(ctx context.Context, rec agent.Recorder) {
+	if s == nil || rec == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row := SharedRow{Project: s.project.ID, Name: s.project.Title, Refused: s.refused}
+	add := func(how string, names []string) {
+		for _, name := range names {
+			if i := slices.IndexFunc(s.files, func(f store.SharedFile) bool { return f.Name == name }); i >= 0 {
+				row.Read = append(row.Read, SharedRead{ID: s.files[i].ID, Name: name, How: how})
+			}
+		}
+	}
+	add(SharedUseSearch, s.found)
+	add(SharedUseAsk, s.shown)
+	add(SharedUseWhole, s.whole)
+	if !s.called || len(row.Read) == 0 && row.Refused == "" {
+		return
+	}
+	args, _ := json.Marshal(row)
+	_ = rec.Action(context.WithoutCancel(ctx), agent.ActionRecord{Tool: store.SharedTool, Args: args, Kind: tools.ReadOnly, Decision: "auto", StartedAt: time.Now()})
 }
 
 // count starts the estimate of a turn: the files in front of the conversation
@@ -363,7 +504,7 @@ func (r *Runner) withoutShared(s *sharedTurn, history []llm.Message) []llm.Messa
 
 // sharedMayGo reports whether the model of a role may see the shared files. A
 // remote host needs a yes for the project, and only a user can give it.
-func (r *Runner) sharedMayGo(ctx context.Context, s *sharedTurn, name string, ask bool) bool {
+func (r *Runner) sharedMayGo(ctx context.Context, s *sharedTurn, name string, files []store.SharedFile, ask bool) (may bool) {
 	m, ok := r.Profile.Models[name]
 	if !ok || !m.Remote() {
 		return true
@@ -372,6 +513,13 @@ func (r *Runner) sharedMayGo(ctx context.Context, s *sharedTurn, name string, as
 	if slices.Contains(s.project.RemoteHosts, host) {
 		return true
 	}
+	if name == r.Profile.Roles.Main {
+		defer func() {
+			if !may {
+				s.refused = host
+			}
+		}()
+	}
 	if !ask || !r.mayGoRemote("main", name) {
 		return false
 	}
@@ -379,9 +527,13 @@ func (r *Runner) sharedMayGo(ctx context.Context, s *sharedTurn, name string, as
 	key := "shared files " + strconv.FormatInt(s.project.ID, 10) + " " + r.session.id
 	asked, yes := state.Session(key, host)
 	if !asked && r.AskRemote != nil {
-		a, err := r.AskRemote(ctx, interaction.SharedFilesQuestion(s.project.Title, m.Model, host, s.project.Files))
-		if err != nil {
-			return false
+		var names []string
+		for _, f := range files {
+			names = append(names, f.Name)
+		}
+		a, err := r.AskRemote(ctx, interaction.SharedFilesQuestion(s.project.Title, host, names))
+		if err != nil || a.Decision() == interaction.Cancelled {
+			return false // no answer: the next message asks again
 		}
 		if yes = a.Decision() == interaction.Approve; yes {
 			if err := s.svc.AllowSharedHost(ctx, s.project.ID, host); err != nil {
@@ -404,7 +556,7 @@ func (r *Runner) sharedMayGo(ctx context.Context, s *sharedTurn, name string, as
 // sharedNeedsMain reports that the fast model may not see the files of the
 // project.
 func (r *Runner) sharedNeedsMain(ctx context.Context, s *sharedTurn) bool {
-	return s.hasFiles() && (len(s.pictures) > 0 || !r.sharedMayGo(ctx, s, r.Profile.Roles.Fast, false))
+	return s.hasFiles() && (len(s.pictures) > 0 || !r.sharedMayGo(ctx, s, r.Profile.Roles.Fast, s.files, false))
 }
 
 // chatPrompt is the prompt of a chat.
