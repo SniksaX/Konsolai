@@ -663,6 +663,9 @@ type sessionRow struct {
 	// ProjectID is the project with shared files and rules, see /api/projects;
 	// omitted when there is none.
 	ProjectID int64 `json:"project_id,omitempty"`
+	// ProjectHome is the project of the session's folder, set when the user put
+	// the session into another one.
+	ProjectHome int64 `json:"project_home,omitempty"`
 }
 
 type projectRow struct {
@@ -951,6 +954,7 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 	// stays the last turn's block for older pages.
 	if turns := s.turnStatsForSession(r.Context(), sess.ID, msgs, hasMore, acts, changes); len(turns) > 0 {
 		addTurnFlows(turns, beforeSeq, flows, changes, moreChanges || changesErr != nil)
+		s.addTurnShared(r.Context(), turns, beforeSeq, flows)
 		detail["turns"] = turns
 		detail["turn_stats"] = turns[len(turns)-1]
 	}
