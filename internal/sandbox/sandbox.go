@@ -123,6 +123,9 @@ type Turn struct {
 // SharedDir is where a command finds the shared files.
 const SharedDir = "/box/shared"
 
+// ProgramsDir is where a command finds Command.Programs.
+const ProgramsDir = "/box/programs"
+
 // SharedFile is one shared file. Name has no folder.
 type SharedFile struct {
 	Name string
@@ -154,6 +157,10 @@ type Command struct {
 	NoEnvFiles bool
 	// ReadOnly mounts the project read-only.
 	ReadOnly bool
+	// Programs are files or folders of the machine that the command finds
+	// read-only in ProgramsDir, by the name they get there. They come from
+	// Konsolai, never from the model.
+	Programs map[string]string
 	// Out receives stdout and stderr. When a Write blocks for seconds after
 	// the command ended, Run returns without it, and it may finish later.
 	Out io.Writer
@@ -329,7 +336,9 @@ type Check struct {
 	Stays []string
 	// Links are those PackageLinks keeps with them. The others are not there.
 	Links []string
-	Out   io.Writer
+	// Programs is Command.Programs.
+	Programs map[string]string
+	Out      io.Writer
 }
 
 // Changes is what waits in a layer.
