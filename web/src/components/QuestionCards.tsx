@@ -1071,13 +1071,15 @@ function remoteHost(title: string): string | undefined {
 
 const NOT_YET = "Nothing is sent until you approve this question.";
 const THIS_CHAT = "A yes counts for this chat only.";
+const ALL_CHATS = "\u201cAlways for this host\u201d counts for every chat of this page, also new ones, until you take it back in Settings, Models.";
 
-function whatLeaves(kind: Question["kind"], subject: string): readonly string[] {
+function whatLeaves(kind: Question["kind"], subject: string, always: boolean): readonly string[] {
   if (kind === "remote_confirm") {
     return [
       `Your prompts, project context, file contents and pictures go to ${subject}.`,
       "The model's answer comes back from that host.",
       THIS_CHAT,
+      ...(always ? [ALL_CHATS] : []),
       NOT_YET,
     ];
   }
@@ -1106,7 +1108,7 @@ function GenericCard({ question, answering, onAnswer, onStop }: { readonly quest
   const tag = localService ? "Local service unreachable" : search ? "Web search" : (QUESTION_TAG[kind] ?? (safeText(kind).length > 0 ? humanKind(kind) : "Question"));
   // The question for one session says itself what goes to the host.
   const ownText = search || (kind === "remote_confirm" && remoteHost(title) === undefined && detail.includes(" "));
-  const leaves = localService ? [] : ownText ? [detail, THIS_CHAT, NOT_YET] : whatLeaves(kind, remoteHost(title) ?? detail);
+  const leaves = localService ? [] : ownText ? [detail, THIS_CHAT, NOT_YET] : whatLeaves(kind, remoteHost(title) ?? detail, choices.some((choice) => choice.decision === "always"));
   const heading = title.length > 0 ? title : "Confirmation required";
   const isDiff = kind === "sensitive_write" && parseUnifiedDiff(detail).hasHunks;
   const numbered = kind === "sensitive_write" && safe.plain !== true;
