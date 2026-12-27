@@ -120,7 +120,7 @@ func prePlanSpecs(specs []llm.ToolSpec) []llm.ToolSpec {
 		"propose_plan": true,
 		"read_file":    true, "list_dir": true, "find_files": true,
 		"outline": true, "recall": true, "web_fetch": true, tools.WebSearchName: true,
-		"mcp_find_tool": true,
+		"mcp_find_tool": true, tools.SearchSharedName: true, tools.ReadSharedName: true,
 		// v0.8: the read-only scouts explore before the plan like the
 		// explorers above; the tool exists only while agents are enabled.
 		"scout": true,
