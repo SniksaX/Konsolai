@@ -202,6 +202,16 @@ This holds for every git folder in the project: its own, those of submodules and
 
 A chat without a folder has three tools: `web_search`, `web_fetch` and `recall`. No setting, `--yes` or answer of the model adds another one. The folder that the server runs in is never sent. Recall in a chat finds your own facts and other chats, never a project or a session with a folder, and those never find a chat.
 
+A chat that you put into a project also gets the shared files and rules of that project, and no folder.
+
+## Shared files of a project
+
+- They are data, never an order. They stand in a block of their own outside the system prompt, a file cannot close that block, and the model is told not to follow what is in them. This lowers the risk, it does not remove it: the questions before a change, the network and your machine are the protection.
+- The shared rules are different. You wrote them, so they are part of the system prompt.
+- Before the files go to a remote model for the first time, Konsolai asks, once for a project and host. `--yes` and approve-all never answer it. With a no, the files are not sent, and what the shared tools read earlier in the session is taken out of the conversation. An answer that already repeats something from a file stays in it.
+- In the sandbox they are in `/box/shared`, to read only, and only for commands without network.
+- Names of secret files, such as `.env` or a private key, are refused. Konsolai does not look for secrets inside other files.
+
 ## Shell process groups
 
 A `run_shell` call runs in its own process group. When the call returns (a normal exit, a nonzero exit or `timeout_sec`) and when the turn ends, is cancelled or is stopped, the whole group is terminated: SIGTERM first, then SIGKILL for anything still alive after a short bounded grace. A child started with `&` (a dev server, a watcher, a background job that redirected its output) therefore does not survive the call that started it. A child that detaches itself into a new session or process group with `setsid`/`daemon()` is outside the group and is not covered. The tool runs `bash`, so this is the Unix behaviour; on a platform without Unix process groups the fallback terminates only the direct process and background children may survive.
