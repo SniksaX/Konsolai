@@ -75,6 +75,8 @@ func init() {
 		mux.HandleFunc("GET /api/projects/{project}/files/{file}", s.sharedRoute(s.sharedFile))
 		mux.HandleFunc("DELETE /api/projects/{project}/files/{file}", s.sharedRoute(s.deleteSharedFile))
 		mux.HandleFunc("/api/projects/{project}/files/{file}", fileMethodNotAllowed)
+		mux.HandleFunc("DELETE /api/projects/{project}/hosts/{host}", s.sharedRoute(s.forbidSharedHost))
+		mux.HandleFunc("/api/projects/{project}/hosts/{host}", fileMethodNotAllowed)
 		mux.HandleFunc("PUT /api/sessions/{id}/project", s.sharedRoute(s.moveSession))
 		mux.HandleFunc("/api/sessions/{id}/project", fileMethodNotAllowed)
 	})
@@ -372,6 +374,20 @@ func (s *Server) deleteSharedFile(svc session.ProjectsService, w http.ResponseWr
 		return err
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
+	return nil
+}
+
+// forbidSharedHost takes back that a host may read the files. Only the question
+// in a session allows one.
+func (s *Server) forbidSharedHost(svc session.ProjectsService, w http.ResponseWriter, r *http.Request) error {
+	p, err := s.sharedOf(svc, r)
+	if err == nil {
+		p, err = svc.ForbidSharedHost(r.Context(), s.opts.Profile, p.ID, r.PathValue("host"))
+	}
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, newSharedProject(p))
 	return nil
 }
 
