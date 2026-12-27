@@ -469,7 +469,7 @@ test("the row actions stay in the Tab order and show on touch screens", () => {
   assert.match(css, /\.sb-row:focus-within \.sb-row__actions/);
   const touch = css.slice(css.indexOf("@media (hover: none)"));
   assert.match(touch, /\.sb-row__actions[^{]*\{[^}]*opacity: 1;/);
-  assert.match(touch, /\.project__rename-button \{[^}]*opacity: 1;/);
+  assert.match(touch, /\.project__rename-button[^{]*\{[^}]*opacity: 1;/);
 });
 
 // ---- the bottom -------------------------------------------------------------
