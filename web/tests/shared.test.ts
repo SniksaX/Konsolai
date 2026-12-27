@@ -44,12 +44,13 @@ test("a chat can stand alone, a coding session goes back to its folder", () => {
 
 test("words of the project page", () => {
   assert.equal(knowsText(SHOP), "2 files, 2 rules");
-  assert.deepEqual((["whole", "search", "ask", "none"] as const).map(fileUseText), ["read whole", "searched", "shown when asked", "the model sees no pictures"]);
-  assert.equal(tokensLine(0), "Text, code and pictures");
+  assert.deepEqual((["whole", "search", "ask", "none"] as const).map((use) => fileUseText(use)), ["read whole", "searched", "shown when asked", "the model sees no pictures"]);
+  assert.equal(fileUseText("search", true), "text of the PDF, searched");
+  assert.equal(tokensLine(0), "Text, code, pictures and PDF");
   assert.equal(tokensLine(3), "About 10 tokens go with each message");
   assert.equal(tokensLine(2140), "About 2,100 tokens go with each message");
-  assert.equal(refusedText("plan.PDF", "x"), "plan.PDF cannot be read yet. Text, code and pictures can.");
-  assert.equal(refusedText("letter.docx", "x"), "letter.docx cannot be read yet. Text, code and pictures can.");
+  assert.equal(refusedText("plan.pdf", "This PDF has no text."), "plan.pdf: This PDF has no text.");
+  assert.equal(refusedText("letter.docx", "x"), "letter.docx cannot be read yet. Save it as PDF first.");
   assert.equal(refusedText("big.txt", "It is too large."), "big.txt: It is too large.");
   assert.equal(newName("", ["new project", "New project 2"]), "New project 3");
   assert.equal(newName("/work/shop", []), "shop");
@@ -62,8 +63,8 @@ test("the readers drop what they do not know", () => {
   assert.equal(readSharedProject({ id: 0, name: "x" }), null);
   assert.equal(readSharedProjects({}), null);
   assert.deepEqual(readSharedProjects({ projects: [{ id: 1, name: " Shop ", named: true }, 7, { id: 2 }] }), [project(1, "Shop")]);
-  const detail = readProjectDetail({ project: { id: 1, name: "Shop", named: true }, files: [{ id: 4, name: "a.md", use: "whole" }, { id: 5, name: "b.md", use: "other" }], sessions: [], message_tokens: 120 }, () => []);
-  assert.deepEqual(detail, { project: project(1, "Shop"), files: [{ id: 4, name: "a.md", use: "whole" }], sessions: [], tokens: 120 });
+  const detail = readProjectDetail({ project: { id: 1, name: "Shop", named: true }, files: [{ id: 4, name: "a.md", use: "whole" }, { id: 5, name: "b.md", use: "other" }, { id: 6, name: "c.pdf", use: "whole", pdf: true }], sessions: [], message_tokens: 120 }, () => []);
+  assert.deepEqual(detail, { project: project(1, "Shop"), files: [{ id: 4, name: "a.md", use: "whole", pdf: false }, { id: 6, name: "c.pdf", use: "whole", pdf: true }], sessions: [], tokens: 120 });
   assert.equal(readProjectDetail({}, () => []), null);
   assert.equal(readSharedCard({ project: "Shop", host: "", files: ["a.md"] }), null);
   assert.equal(readSharedCard({ project: "Shop", host: "models.example", files: [] }), null);
