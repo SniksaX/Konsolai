@@ -285,6 +285,21 @@ func (s *Store) AllowSharedHost(ctx context.Context, id int64, host string) erro
 	})
 }
 
+// ForbidSharedHost takes back what AllowSharedHost stored. A host that is not
+// there is no error.
+func (s *Store) ForbidSharedHost(ctx context.Context, profile string, id int64, host string) (p SharedProject, err error) {
+	err = s.sharedTx(ctx, "forbid host", func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			UPDATE shared_projects SET remote_hosts = array_remove(remote_hosts, $3)
+			WHERE profile = $1 AND id = $2`, profile, id, host); err != nil {
+			return err
+		}
+		p, err = sharedByID(ctx, tx, profile, id)
+		return err
+	})
+	return p, err
+}
+
 // SessionSharedProject returns the project of a session. A chat that nobody put
 // into one has none.
 func (s *Store) SessionSharedProject(ctx context.Context, sessionID string) (p SharedProject, ok bool, err error) {
