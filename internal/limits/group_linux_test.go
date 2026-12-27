@@ -37,9 +37,13 @@ func ways(t *testing.T, max int64, test func(*testing.T, *Group)) {
 	}
 }
 
-func command(line string, env ...string) *exec.Cmd {
+// command is a shell command. The variables are set in the shell: Konsolai's own
+// program, here the test binary, runs before it and would grow itself with them.
+func command(line string, vars ...string) *exec.Cmd {
+	if len(vars) > 0 {
+		line = "export " + strings.Join(vars, " ") + "; " + line
+	}
 	cmd := exec.Command("bash", "-c", line)
-	cmd.Env = append(os.Environ(), env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	return cmd
 }

@@ -339,7 +339,8 @@ jobs:
     timeout-minutes: 90
     # Pull requests run the reduced suite below on the 2-core hosted runner,
     # where the full race suite is flaky under load; pushes, tags and the
-    # release workflow keep the full gating suite.
+    # release workflow keep the full gating suite. So does a start by hand: run
+    # it before a tag with "gh workflow run test.yml --ref dev".
     continue-on-error: ${{ github.event_name == 'pull_request' }}
     env:
       KONSOLAI_TEST_TIMEOUT_SCALE: "10"
@@ -423,7 +424,7 @@ jobs:
           --rerun-fails=2 --rerun-fails-max-failures=5
           --rerun-fails-abort-on-data-race
           --rerun-fails-report="$RUNNER_TEMP/rerun-report.txt"
-          --packages="./internal/scout/... ./internal/turn/... ./internal/web/... ./internal/store/... ./internal/rag/... ./cmd/eval/..."
+          --packages="./internal/scout/... ./internal/turn/... ./internal/web/... ./internal/store/... ./internal/rag/... ./internal/llm/... ./internal/limits/... ./cmd/eval/..."
           -- -race -count=1 -timeout 45m
 
       - name: Report retried tests
