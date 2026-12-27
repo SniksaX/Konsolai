@@ -29,13 +29,13 @@ type builtWeb struct {
 	key    string
 }
 
-func startBuiltWeb(t *testing.T, xdg, project string) *builtWeb {
+func startBuiltWeb(t *testing.T, xdg, project string, env ...string) *builtWeb {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), scaledTestWait(60*time.Second))
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, e2eKonsolai(t), "web", "--no-open")
 	cmd.Dir = project
-	cmd.Env = e2eChildEnv(t, xdg)
+	cmd.Env = append(e2eChildEnv(t, xdg), env...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
