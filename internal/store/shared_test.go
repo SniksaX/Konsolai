@@ -229,7 +229,7 @@ func TestSharedProjects(t *testing.T) {
 		t.Fatalf("another profile: %+v %v", rows, err)
 	}
 	ids, err := s.SharedProjectsOfSessions(ctx, "p", []string{chat, plain, inRepo})
-	if err != nil || ids[chat] != shop.ID || ids[plain] != shop.ID || ids[inRepo] != shop.ID {
+	if err != nil || ids[chat] != (SessionProject{ID: shop.ID}) || ids[plain].ID != shop.ID || ids[plain].Home == shop.ID || ids[plain].Home == 0 || ids[inRepo] != (SessionProject{ID: shop.ID, Home: shop.ID}) {
 		t.Fatalf("%v %v", ids, err)
 	}
 	if err := s.SetSessionSharedProject(ctx, "p", plain, nil); err != nil || projectOf(plain).Folder != "/work/notes" {
