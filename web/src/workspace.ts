@@ -3,7 +3,7 @@
 import type { FsEntry, FsListResponse, ProjectGroup, SessionSummary, WorkspaceInfo, WorkspacesResponse } from "./types.ts";
 import { isRecord, readArray, readBool, readNumber, readText, readTrimmed } from "./read.ts";
 
-function readSessions(value: unknown): readonly SessionSummary[] {
+export function readSessions(value: unknown): readonly SessionSummary[] {
   return readArray(value).map(readSessionSummary).filter((session): session is SessionSummary => session !== null);
 }
 
@@ -30,6 +30,8 @@ function readSessionSummary(value: unknown): SessionSummary | null {
     ...(typeof record["approval_mode"] === "string" ? { approval_mode: record["approval_mode"] as SessionSummary["approval_mode"] } : {}),
     ...(typeof record["cwd"] === "string" ? { cwd: record["cwd"] } : {}),
     ...(typeof record["last_reason"] === "string" ? { last_reason: record["last_reason"] } : {}),
+    ...(typeof record["project_id"] === "number" ? { project_id: record["project_id"] } : {}),
+    ...(typeof record["project_home"] === "number" ? { project_home: record["project_home"] } : {}),
   };
 }
 
