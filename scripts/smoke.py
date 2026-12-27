@@ -18,6 +18,9 @@ import time
 import urllib.request
 
 TEXT = "one\ntwo\n"
+# The model looks at the folder, then removes hello.txt. The message says it in
+# neutral words: a bigger job would need a plan first.
+REMOVE = "Do the second job."
 
 
 class Model(http.server.BaseHTTPRequestHandler):
@@ -63,7 +66,12 @@ def job(request):
     if "Classify the user" in json.dumps(request["messages"]):
         return json.dumps({"intent": "act", "language": "en", "reason": "script", "reasoning": False, "effort": "low",
                            "task": "other", "continues_session": 0, "needs_memory": False}), None
-    done = [c["function"]["name"] for m in request["messages"] for c in m.get("tool_calls") or []]
+    calls = [c["function"] for m in request["messages"] for c in m.get("tool_calls") or []]
+    done = [c["name"] for c in calls]
+    if REMOVE in json.dumps(request["messages"]):
+        commands = [json.loads(c["arguments"]).get("command") for c in calls]
+        left = [c for c in ("ls", "rm hello.txt") if c not in commands]
+        return ("", ("run_shell", {"command": left[0]})) if left and "run_shell" in names else ("Done.", None)
     steps = [
         ("propose_plan", {"summary": "Write hello.txt", "steps": ["write the file"], "files": ["hello.txt"], "commands": ["cat hello.txt"]}),
         ("write_file", {"path": "hello.txt", "content": TEXT}),
@@ -155,6 +163,30 @@ class Konsolai:
         self.dir.cleanup()
 
 
+def no_sandbox(k, doctor, asked, check):
+    """What the page, the README and docs/install.md say about commands without a sandbox."""
+    # Linux asks for every command when its sandbox cannot start. A Mac, a
+    # container and a sandbox that is off do not.
+    every = not re.search("needs Linux|no inner sandbox|sandbox is off", doctor)
+    file = k.project + "/hello.txt"
+    if not every:
+        check("one yes, and no question for looking at the file", len(asked) == 1, asked)
+
+    questions = k.turn(REMOVE, answer=lambda q: next(c["decision"] for c in q["choices"] if c["decision"] in ("reject", "no")))
+    ran = [a["target"] for a in k.session["actions"] if a["tool"] == "run_shell" and not a["is_error"]]
+    check("nothing changed without a yes", questions and os.path.exists(file), k.session["actions"])
+    if every:
+        check("a command that only looks asked too", ran == [], ran)
+    else:
+        check("a command that only looks ran without asking", ran == ["ls"] and len(questions) == 1, (ran, questions))
+
+    said, code = k.run("--yes", REMOVE)
+    if every:
+        check("--yes refused the commands", os.path.exists(file), said)
+    else:
+        check("--yes ran them without a question", not os.path.exists(file) and code == 0, said)
+
+
 def main():
     program, version, sandbox = sys.argv[1:]
     failed = []
@@ -176,7 +208,7 @@ def main():
         if sandbox == "yes":
             check("/doctor says that the sandbox works", re.search(r"✓\s+sandbox", said), said)
         else:
-            check("/doctor says that there is no sandbox", re.search(r"[!✗]\s+sandbox\s+no sandbox: ", said), said)
+            check("/doctor says that there is no sandbox", re.search(r"[!✗]\s+sandbox\s+(no sandbox: |container, no inner sandbox)", said), said)
         if sys.platform == "darwin":
             check("/doctor says why a Mac has none", "no sandbox: the sandbox needs Linux" in said, said)
 
@@ -191,7 +223,7 @@ def main():
         if sandbox == "yes":
             check("the page says that the sandbox works", state.get("sandbox_on") is True, state)
         else:
-            check("the page says that there is no sandbox", state.get("sandbox") == "no sandbox", state)
+            check("the page says that there is no sandbox", state.get("sandbox") in ("no sandbox", "container, no inner sandbox"), state)
 
         asked = [q["kind"] for q in k.turn("Write hello.txt with two lines and show it.")]
         print("asked:", ", ".join(asked))
@@ -200,6 +232,8 @@ def main():
         ran = [a for a in k.session["actions"] if a["tool"] == "run_shell" and not a["is_error"]]
         check("the job ran its command", ran and TEXT.strip() in ran[0]["output"], k.session["actions"])
         check("the job asked first", asked, asked)
+        if sandbox == "no":
+            no_sandbox(k, said, asked, check)
     finally:
         k.stop()
     if failed:
