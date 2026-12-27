@@ -394,6 +394,40 @@ func TestStoppedSharedQuestionIsAskedAgain(t *testing.T) {
 	}
 }
 
+// A turn that is stopped at the question asks nothing more and sends nothing.
+func TestStopAtTheSharedQuestionEndsTheTurn(t *testing.T) {
+	config.ResetRemoteState()
+	config.SetRemoteInteractive(func() bool { return true })
+	host := 0
+	config.SetRemotePrompt(func(string) (bool, error) { host++; return true, nil })
+	t.Cleanup(func() {
+		config.ResetRemoteState()
+		config.SetRemoteInteractive(nil)
+		config.SetRemotePrompt(nil)
+	})
+	svc := newSharedService(map[string]string{"code.md": "The code word is heron."})
+	r, model, _ := chatRunner(t, svc)
+	r.Profile.Privacy.AllowRemote = true
+	r.Profile.Models = map[string]config.Model{"far": {Endpoint: "http://203.0.113.9/v1", Model: "m"}}
+	r.Profile.Roles.Main = "far"
+	ctx, stop := context.WithCancel(context.Background())
+	r.AskRemote = func(context.Context, interaction.Question) (interaction.Answer, error) {
+		stop()
+		return interaction.Answer{Cancelled: true}, nil
+	}
+	id := svc.chat(t)
+	r.RunTurn(ctx, Request{Text: "hello", SessionID: id, Kind: store.KindChat, NoBadge: true, FullHistory: true})
+	if host != 0 || len(model.bodies) != 0 {
+		t.Errorf("after the stop: %d questions about the host, %d requests", host, len(model.bodies))
+	}
+	// The stop counts for that turn only.
+	r.AskRemote = (&sharedAsk{choice: interaction.ChoiceYes}).ask
+	r.RunTurn(context.Background(), Request{Text: "hello", SessionID: id, Kind: store.KindChat, NoBadge: true, FullHistory: true})
+	if host != 1 || len(model.bodies) != 1 || !strings.Contains(model.bodies[0], "heron") {
+		t.Errorf("the next message: %d questions about the host, %d requests", host, len(model.bodies))
+	}
+}
+
 // The user removes a file while a message is on its way.
 func TestRemovedSharedFileIsLeftOut(t *testing.T) {
 	svc := &removedService{newSharedService(map[string]string{"a.md": "The code word is heron.", "b.md": "still here"})}
