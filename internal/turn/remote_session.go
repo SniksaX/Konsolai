@@ -15,7 +15,10 @@ import (
 // this machine has its own.
 type remoteSession struct {
 	ctx context.Context
-	id  string
+	// stopped says that the user stopped the turn at the question about the
+	// shared files, so it asks and sends nothing more.
+	stopped bool
+	id      string
 	// local says for a host whether earlier steps ran on this machine and
 	// nothing went to that host yet. Read once in a turn.
 	local map[string]bool
@@ -30,6 +33,9 @@ func (r *Runner) applyRemote(c *llm.Client, role, name string) {
 	}
 	process := r.Profile.RemoteCallPolicyConsent(role, name, r.remoteYes, r.AllowRemote)
 	c.SetPolicy(func() error {
+		if r.session.stopped {
+			return context.Canceled
+		}
 		if err := r.askForSession(role, name); err != nil {
 			return err
 		}
