@@ -10,7 +10,7 @@ import {
 import type { SharedProject } from "../src/shared.ts";
 import type { ProjectGroup, SessionSummary } from "../src/types.ts";
 
-const project = (id: number, name: string, more: Partial<SharedProject> = {}): SharedProject => ({ id, name, named: true, folder: "", rules: "", sessions: 0, files: 0, ...more });
+const project = (id: number, name: string, more: Partial<SharedProject> = {}): SharedProject => ({ id, name, named: true, folder: "", rules: "", hosts: [], sessions: 0, files: 0, ...more });
 const row = (id: string, more: Record<string, unknown> = {}): SessionSummary => ({ id, title: id, status: "finished", updated_at: null, ...more }) as unknown as SessionSummary;
 const folder = (path: string, sessions: readonly SessionSummary[]): ProjectGroup => ({ id: path, name: path.split("/").at(-1) ?? "", workspace: path, sessions }) as unknown as ProjectGroup;
 const chats = (sessions: readonly SessionSummary[]): ProjectGroup => ({ id: "chats", name: "Chats", chats: true, sessions }) as unknown as ProjectGroup;
