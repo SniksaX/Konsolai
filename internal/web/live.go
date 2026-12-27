@@ -1349,6 +1349,9 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 		writeError(w, http.StatusBadRequest, "bad_request", refused)
 		return
 	}
+	if !s.startProject(w, r, &req) {
+		return
+	}
 	if req.Workspace != "" {
 		// The turn workspace uses exactly the file-browser confinement (R5):
 		// absolute, existing, symlink-resolved, inside $HOME or /tmp, never a
@@ -1503,6 +1506,17 @@ func (s *Server) turnSessionID(w http.ResponseWriter, r *http.Request, req *Turn
 		// The response is already written; the sentinel status stops the caller
 		// from writing a second one and from starting a turn with no row.
 		return "", "", http.StatusInternalServerError, "", ""
+	}
+	if req.Project != 0 {
+		svc, err := session.Projects(s.opts.Sessions)
+		if err == nil {
+			err = svc.SetSessionSharedProject(ctx, s.opts.Profile, id, &req.Project)
+		}
+		if err != nil {
+			_, _ = s.opts.Sessions.DeleteSession(ctx, s.opts.Profile, id) // nothing is in it
+			s.writeSharedError(w, err)
+			return "", "", http.StatusInternalServerError, "", ""
+		}
 	}
 	return id, cwd, 0, "", ""
 }
