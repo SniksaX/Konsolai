@@ -18,7 +18,7 @@ import { Dialog } from "./Dialog";
 import { MenuButton } from "./Menu";
 import { SideIcon } from "./SideSwitch";
 
-export type ProjectsClient = Required<Pick<WebClient, "getProject" | "createProject" | "changeProject" | "deleteProject" | "addProjectFile" | "removeProjectFile">>;
+export type ProjectsClient = Required<Pick<WebClient, "getProject" | "createProject" | "changeProject" | "deleteProject" | "addProjectFile" | "removeProjectFile" | "removeProjectHost">>;
 
 export interface ProjectPageProps {
   readonly client: ProjectsClient;
@@ -46,12 +46,12 @@ export interface ProjectPageProps {
 }
 
 type Field = "name" | "rules";
-type Place = Field | "folder" | "files" | "page";
+type Place = Field | "folder" | "files" | "hosts" | "page";
 type Phase = "loading" | "ready" | "gone" | "failed";
 
 /** A pause in the typing that is long enough to save. */
 const PAUSE_MS = 600;
-const NO_NOTES: Readonly<Record<Place, readonly string[]>> = { name: [], rules: [], folder: [], files: [], page: [] };
+const NO_NOTES: Readonly<Record<Place, readonly string[]>> = { name: [], rules: [], folder: [], files: [], hosts: [], page: [] };
 
 function reason(error: unknown): string {
   // The server says these in whole sentences.
@@ -293,6 +293,19 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
       await load();
     });
   };
+  const takeBack = (host: string): void => {
+    void inTurn("hosts", async () => {
+      if (id.current === null) {
+        return;
+      }
+      const next = readSharedProject(await client.removeProjectHost(id.current, host));
+      if (next !== null) {
+        take(next);
+      }
+      note("hosts");
+      latest.current.onChanged();
+    });
+  };
   const start = (kind: SessionKind): void => {
     save("name");
     save("rules");
@@ -350,6 +363,7 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
   }
 
   const folder = project?.folder ?? open.folder;
+  const hosts = project?.hosts ?? [];
   const now = Date.now();
   const said = (place: Place): React.ReactElement | null =>
     notes[place].length === 0 ? null : (
@@ -498,6 +512,26 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
                   {adding.length > 0 ? `Adding ${adding}…` : notes.files.length > 0 ? notes.files.map((line) => <p key={line}>{line}</p>) : tokensLine(tokens)}
                 </div>
               </div>
+              {files.length > 0 || hosts.length > 0 ? (
+                <div className="project-page__readers">
+                  <h3 id="project-readers">Providers that may read the files</h3>
+                  {hosts.length === 0 ? <p>None. Konsolai asks in the chat before the files go to one.</p> : null}
+                  <ul aria-labelledby="project-readers">
+                    {hosts.map((host) => (
+                      <li key={host}>
+                        <span className="project-page__file" title={host}>
+                          {host}
+                        </span>
+                        <button type="button" className="button button--ghost" aria-label={`Take back that ${host} may read the files`} onClick={() => takeBack(host)}>
+                          Take back
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  {hosts.length > 0 ? <p>After you take it back, the next message asks again.</p> : null}
+                  {said("hosts")}
+                </div>
+              ) : null}
             </section>
           </div>
           {project !== null ? (
