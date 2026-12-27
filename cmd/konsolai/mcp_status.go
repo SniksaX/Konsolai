@@ -40,6 +40,7 @@ func (a mcpStatusAdapter) Tools(ctx context.Context, name string) ([]commands.MC
 	if mgr == nil {
 		return nil, errors.New("mcp: no manager")
 	}
+	mgr.Retry(name)
 	list, err := mgr.Tools(ctx, name)
 	if err != nil {
 		return nil, err
