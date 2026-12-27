@@ -171,7 +171,7 @@ What they are is in [projects.md](projects.md). They need a database: without on
 | --- | --- |
 | `GET /api/projects` | `200 {"projects":[project]}` |
 | `POST /api/projects` `{"name","folder","rules"}` | `201` project; `name` is needed |
-| `GET /api/projects/{id}` | `200 {"project":project,"files":[file],"sessions":[sessionRow]}`, the newest 200 sessions |
+| `GET /api/projects/{id}` | `200 {"project":project,"files":[file],"sessions":[sessionRow],"message_tokens":120}`, the newest 200 sessions |
 | `PATCH /api/projects/{id}` with one or more of `name`, `folder`, `rules` | `200` project; an empty `folder` or `rules` removes it |
 | `DELETE /api/projects/{id}` | `200 {"deleted":true}`; its files go, its sessions stay |
 | `POST /api/projects/{id}/files` | `multipart/form-data` with parts `file`: `201 {"files":[file],"refused":[{"name","message"}]}` |
@@ -184,11 +184,13 @@ What they are is in [projects.md](projects.md). They need a database: without on
 {"id": 7, "name": "notes.md", "kind": "text|picture", "size": 120, "updated_at": "RFC3339"}
 ```
 
-`named` is `false` for a folder that nobody gave a name; `name` is then the name of the folder. Session rows have `project_id` and the session detail has `project` (`{"id","name","named"}`) when there is one. Both are missing otherwise.
+`named` is `false` for a folder that nobody gave a name; `name` is then the name of the folder. In the answer for one project a file also has `use`, how the main model gets it: `whole` (with every message), `search` (with the tools), `ask` (a picture, with a message that names it) or `none` (a picture, and the model reads none). `message_tokens` is the estimate for the rules and the whole files. Session rows have `project_id`, `project_home` (the project of the folder, when a coding session stands in another one) and the session detail has `project` (`{"id","name","named"}`) when there is one. Both are missing otherwise.
 
 Errors: `400` for a missing or too long name, rules over 8000 characters, or a file that cannot be shared; `403` for a folder that a session may not work in; `404` for an unknown project, file or session, also one of another profile; `409` for a name or folder that another project has; `413` for a file or project that is too large. When some files of an upload are stored and others not, the answer is `201` and `refused` names the others.
 
-The question before shared files go to a remote model is a normal question of the turn, of the kind `remote_confirm`.
+The question before shared files go to a remote model is a normal question of the turn, of the kind `remote_confirm`. Its data has `"shared":{"project":"Shop","host":"models.example","files":["notes.md"]}`.
+
+An item of `turns` in the session detail has `shared` when the turn had shared files or had to go without them: `{"project":3,"name":"Shop","read":[{"id":7,"name":"notes.md","how":"whole|search|ask"}],"refused":"models.example"}`. `refused` is the host that was not allowed to see them. `gone` is `true` on the project or on a file that does not exist any more.
 
 ## Commands
 
