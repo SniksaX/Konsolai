@@ -23,6 +23,7 @@ import {
   sameTurnIds,
   sessionKey,
   stopIsOver,
+  streamTargetsOf,
   turnById,
   upsertActiveTurn,
   withState,
@@ -44,12 +45,12 @@ export interface LiveTurnHandlers {
 
 /**
  * useLiveTurns owns the running turns of every session: discovery by polling,
- * one event stream per turn, the live state each stream reduces into, the
+ * the event stream of the shown one, the live state it reduces into, the
  * lost-question self-heal and stopping a turn.
  */
-export function useLiveTurns(client: WebClient | null, handlers: LiveTurnHandlers) {
-  // R8: one live state per session; each running turn has its own stream and
-  // only ever reduces into its own session's state.
+export function useLiveTurns(client: WebClient | null, selectedId: string | null, handlers: LiveTurnHandlers) {
+  // R8: one live state per session; a stream only ever reduces into its own
+  // session's state.
   const [liveBySession, setLiveBySession] = React.useState<SessionLiveMap>({});
   const [activeTurns, setActiveTurns] = React.useState<readonly ActiveTurn[]>([]);
   const [stoppingIds, setStoppingIds] = React.useState<ReadonlySet<string>>(() => new Set());
@@ -62,6 +63,9 @@ export function useLiveTurns(client: WebClient | null, handlers: LiveTurnHandler
   const streamsRef = React.useRef<
     Map<string, { readonly close: () => void; cursor: string; terminalSeen: boolean; sessionKey: string }>
   >(new Map());
+  const shown = sessionKey(selectedId);
+  const shownRef = React.useRef(shown);
+  shownRef.current = shown;
   const activeApiMissingRef = React.useRef(false);
   const lastFrameAtRef = React.useRef(Date.now());
   const healBusyRef = React.useRef(false);
@@ -132,6 +136,9 @@ export function useLiveTurns(client: WebClient | null, handlers: LiveTurnHandler
           () => createLiveState(),
         );
       });
+      if (key !== shownRef.current) {
+        handlersRef.current.onSessionsChanged(); // no stream tells the sidebar about it
+      }
       handlersRef.current.onTurnAttached(nextClient, active, select);
     },
     [],
@@ -328,17 +335,9 @@ export function useLiveTurns(client: WebClient | null, handlers: LiveTurnHandler
     [setLiveBySession, sessionKeyForTurn],
   );
 
-  // One stream per active turn (R8): turns are discovered from the poll or from
-  // the local POST and the effect opens/closes exactly the streams that exist.
-  const streamTargets = React.useMemo(() => {
-    const targets: { readonly turnId: string; readonly key: string }[] = [];
-    for (const [key, state] of Object.entries(liveBySession)) {
-      if (state.turn !== null && !state.turn.pending) {
-        targets.push({ turnId: state.turn.id, key });
-      }
-    }
-    return targets;
-  }, [liveBySession]);
+  // Turns are discovered from the poll or from the local POST. The effect keeps
+  // the stream of the shown one, see streamTargetsOf.
+  const streamTargets = React.useMemo(() => streamTargetsOf(liveBySession, shown), [liveBySession, shown]);
   const streamTargetSignature = streamTargets.map((target) => `${target.turnId}:${target.key}`).join("|");
   const turnCursorsRef = React.useRef<Map<string, string>>(new Map());
   React.useEffect(() => {
@@ -350,7 +349,10 @@ export function useLiveTurns(client: WebClient | null, handlers: LiveTurnHandler
       if (!wanted.has(turnId)) {
         entry.close();
         streamsRef.current.delete(turnId);
-        turnCursorsRef.current.delete(turnId);
+        // The stream of a turn that still runs goes on here when it is shown again.
+        if (liveBySessionRef.current[entry.sessionKey]?.turn?.id !== turnId) {
+          turnCursorsRef.current.delete(turnId);
+        }
       }
     }
     for (const [turnId, key] of wanted) {
