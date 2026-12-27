@@ -75,12 +75,23 @@ type SharedFile struct {
 	Content   []byte
 }
 
-// sessionProject is the project of session s: the chosen one, or the one of its
-// folder.
-const sessionProject = `COALESCE(s.shared_project_id, (
+// SessionProject says where a session stands.
+type SessionProject struct {
+	ID int64
+	// Home is the project of the session's folder, where it goes back to when it
+	// is taken out. 0 for a chat.
+	Home int64
+}
+
+// folderProject is the project of the folder of session s.
+const folderProject = `(
 	SELECT f.id FROM shared_projects f
 	WHERE s.kind = 'code' AND f.profile = s.profile AND f.folder <> ''
-	  AND f.folder = COALESCE((SELECT r.root FROM projects r WHERE r.id = s.project_id), s.cwd)))`
+	  AND f.folder = COALESCE((SELECT r.root FROM projects r WHERE r.id = s.project_id), s.cwd))`
+
+// sessionProject is the project of session s: the chosen one, or the one of its
+// folder.
+const sessionProject = `COALESCE(s.shared_project_id, ` + folderProject + `)`
 
 // addFolders makes a project of every folder with sessions that has none yet,
 // for one session only when id is not "".
@@ -321,15 +332,15 @@ func (s *Store) SharedProjectSessions(ctx context.Context, profile string, id in
 	return out, err
 }
 
-// SharedProjectsOfSessions gives the project id of each session that has one.
-func (s *Store) SharedProjectsOfSessions(ctx context.Context, profile string, sessionIDs []string) (map[string]int64, error) {
-	out := map[string]int64{}
+// SharedProjectsOfSessions gives the project of each session that has one.
+func (s *Store) SharedProjectsOfSessions(ctx context.Context, profile string, sessionIDs []string) (map[string]SessionProject, error) {
+	out := map[string]SessionProject{}
 	err := s.sharedTx(ctx, "projects of sessions", func(ctx context.Context, tx pgx.Tx) error {
 		if err := addFolders(ctx, tx, profile, ""); err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, `
-			SELECT s.id::text, `+sessionProject+` FROM sessions s
+			SELECT s.id::text, `+sessionProject+`, COALESCE(`+folderProject+`, 0) FROM sessions s
 			WHERE s.profile = $1 AND s.id::text = ANY($2)`, profile, sessionIDs)
 		if err != nil {
 			return err
@@ -338,11 +349,12 @@ func (s *Store) SharedProjectsOfSessions(ctx context.Context, profile string, se
 		for rows.Next() {
 			var id string
 			var project *int64
-			if err := rows.Scan(&id, &project); err != nil {
+			var home int64
+			if err := rows.Scan(&id, &project, &home); err != nil {
 				return err
 			}
 			if project != nil {
-				out[id] = *project
+				out[id] = SessionProject{ID: *project, Home: home}
 			}
 		}
 		return rows.Err()
