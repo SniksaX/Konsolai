@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -73,6 +75,12 @@ type SharedFile struct {
 	SHA256    string
 	UpdatedAt time.Time
 	Content   []byte
+}
+
+// FromPDF reports that the content is the text of a PDF. No other text has such
+// a name.
+func (f SharedFile) FromPDF() bool {
+	return f.Kind == SharedText && strings.EqualFold(filepath.Ext(f.Name), ".pdf")
 }
 
 // SessionProject says where a session stands.
