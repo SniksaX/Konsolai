@@ -11,6 +11,7 @@ The short way for Linux is in the [README](../README.md#install). This page has 
 | git | Commits, and leaving out what git ignores | The package `git`. |
 | Postgres with pgvector | Sessions that stay | Optional, see [Keep your sessions](#keep-your-sessions). |
 | Chromium | PDF and Mermaid export | Optional. `KONSOLAI_CHROME` names another one. |
+| `pdftotext` | PDF files that a project shares | Optional, and only with the sandbox. The package `poppler-utils`, on Arch Linux `poppler`. |
 | `wl-copy`, `xclip` or `xsel` | `/copy` in the terminal | Optional. |
 
 `konsolai /doctor` checks all of this. A line with `!` or `✗` for a part that you do not use is no problem.
