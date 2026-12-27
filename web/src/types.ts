@@ -492,6 +492,8 @@ export type Decision =
   // user typed, or as before.
   | "change"
   | "continue"
+  // A remote model for every chat, until it is taken back in the settings.
+  | "always"
   // A check that failed because a service on this machine does not answer.
   | "Start it and retry"
   | "Continue without this check"
