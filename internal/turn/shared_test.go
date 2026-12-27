@@ -255,13 +255,17 @@ func TestSharedFilesAskBeforeARemoteHost(t *testing.T) {
 		}
 	}
 	for range 2 {
-		if body := turnIn(first); strings.Contains(body, "heron") || strings.Contains(body, "secret of the handbook") || strings.Contains(body, tools.SearchSharedName+`","desc`) || !strings.Contains(body, "Always use Bun.") {
+		if body := turnIn(first); strings.Contains(body, "heron") || strings.Contains(body, "secret of the handbook") || strings.Contains(body, tools.SearchSharedName+`","desc`) || strings.Contains(body, "code.md") || !strings.Contains(body, "did not let you read them") || !strings.Contains(body, "Always use Bun.") {
 			t.Errorf("after a no: %s", body)
 		}
 	}
 	if len(a.asked) != 1 || a.asked[0].Kind != interaction.RemoteConfirm || a.asked[0].Default != interaction.ChoiceNo ||
-		a.asked[0].Title != "Send the shared files of Shop to m at 203.0.113.9?" {
+		a.asked[0].Title != "May 203.0.113.9 read the files of Shop?" || !strings.Contains(a.asked[0].Detail, "The rules of the project go along either way.") ||
+		a.asked[0].Shared == nil || !slices.Equal(a.asked[0].Shared.Files, []string{"code.md", "handbook.md"}) {
 		t.Fatalf("%+v", a.asked)
+	}
+	if row := sharedRowOf(t, svc, first); row == nil || row.Refused != "203.0.113.9" || len(row.Read) != 0 || row.Name != "Shop" {
+		t.Errorf("what the turn says after a no: %+v", row)
 	}
 	a.choice = interaction.ChoiceYes
 	if body := turnIn(svc.chat(t)); !strings.Contains(body, "heron") {
@@ -287,6 +291,157 @@ func TestSharedFilesAskBeforeARemoteHost(t *testing.T) {
 	s.project.RemoteHosts = []string{"203.0.113.9"}
 	if !r.sharedNeedsMain(context.Background(), s) {
 		t.Error("a fast model on another host may see the files")
+	}
+}
+
+// sharedRowOf is the newest row about shared files of a session, or nil.
+func sharedRowOf(t *testing.T, svc *sharedService, id string) *SharedRow {
+	t.Helper()
+	rows, err := svc.ListActions(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range slices.Backward(rows) {
+		if a.Tool != store.SharedTool {
+			continue
+		}
+		var row SharedRow
+		if err := json.Unmarshal(a.Args, &row); err != nil {
+			t.Fatal(err)
+		}
+		if len(store.WithoutFlow([]store.ActionRow{a})) != 0 {
+			t.Error("a view would show the row as a step")
+		}
+		return &row
+	}
+	return nil
+}
+
+// A turn says which files the model had, and only those.
+func TestTurnRecordsTheSharedFilesItRead(t *testing.T) {
+	big := map[string]string{"small.md": "small words", "handbook.md": bigShared(), "other.md": bigShared(), "logo.png": string(testPNG(t, 8, 8))}
+	read := func(row *SharedRow) string {
+		if row == nil {
+			return "no row"
+		}
+		var out []string
+		for _, f := range row.Read {
+			out = append(out, f.Name+" "+f.How)
+		}
+		return strings.Join(out, ", ")
+	}
+	svc := newSharedService(big)
+	r, _, folder := chatRunner(t, svc, matrixCall("1", tools.ReadSharedName, `{"name":"handbook.md","end_line":3}`))
+	id := svc.chat(t)
+	r.RunTurn(context.Background(), Request{Text: "What is in it?", SessionID: id, Kind: store.KindChat, NoBadge: true, FullHistory: true})
+	if got := read(sharedRowOf(t, svc, id)); got != "handbook.md search, small.md whole" {
+		t.Error(got)
+	}
+	// The next message reads nothing with a tool.
+	r.RunTurn(context.Background(), Request{Text: "thanks", SessionID: id, Kind: store.KindChat, NoBadge: true, FullHistory: true})
+	if got := read(sharedRowOf(t, svc, id)); got != "small.md whole" {
+		t.Error(got)
+	}
+	for _, kind := range []string{"answer", "act"} {
+		id := svc.code(t)
+		r.RunTurn(context.Background(), Request{Text: "hello", Intent: kind, SessionID: id, Cwd: folder, NoBadge: true, FullHistory: true})
+		if got := read(sharedRowOf(t, svc, id)); got != "small.md whole" {
+			t.Errorf("%s: %s", kind, got)
+		}
+	}
+	// The user stops before the model answers: nothing was read.
+	ctx, stop := context.WithCancel(context.Background())
+	stop()
+	id = svc.chat(t)
+	r.RunTurn(ctx, Request{Text: "hello", SessionID: id, Kind: store.KindChat, NoBadge: true, FullHistory: true})
+	if row := sharedRowOf(t, svc, id); row != nil {
+		t.Errorf("%+v", row)
+	}
+	// Without files there is nothing to say.
+	none := newSharedService(nil)
+	r, _, _ = chatRunner(t, none)
+	id = none.chat(t)
+	r.RunTurn(context.Background(), Request{Text: "hello", SessionID: id, Kind: store.KindChat, NoBadge: true, FullHistory: true})
+	if row := sharedRowOf(t, none, id); row != nil {
+		t.Errorf("%+v", row)
+	}
+}
+
+// A stop at the question is no answer to it.
+func TestStoppedSharedQuestionIsAskedAgain(t *testing.T) {
+	config.ResetRemoteState()
+	config.SetRemoteInteractive(func() bool { return true })
+	t.Cleanup(func() { config.ResetRemoteState(); config.SetRemoteInteractive(nil) })
+	config.Runtime().Remote().Remember("203.0.113.9", true)
+	svc := newSharedService(map[string]string{"code.md": "The code word is heron."})
+	r, model, _ := chatRunner(t, svc)
+	r.Profile.Privacy.AllowRemote = true
+	r.Profile.Models = map[string]config.Model{"far": {Endpoint: "http://203.0.113.9/v1", Model: "m"}}
+	r.Profile.Roles.Main = "far"
+	asked := 0
+	r.AskRemote = func(context.Context, interaction.Question) (interaction.Answer, error) {
+		if asked++; asked == 1 {
+			return interaction.Answer{Cancelled: true}, nil
+		}
+		return interaction.Answer{Choice: interaction.ChoiceYes}, nil
+	}
+	id := svc.chat(t)
+	for range 2 {
+		r.RunTurn(context.Background(), Request{Text: "hello", SessionID: id, Kind: store.KindChat, NoBadge: true, FullHistory: true})
+	}
+	if asked != 2 || strings.Contains(model.bodies[0], "heron") || !strings.Contains(model.bodies[len(model.bodies)-1], "heron") {
+		t.Errorf("%d questions, %d requests", asked, len(model.bodies))
+	}
+}
+
+// The user removes a file while a message is on its way.
+func TestRemovedSharedFileIsLeftOut(t *testing.T) {
+	svc := &removedService{newSharedService(map[string]string{"a.md": "The code word is heron.", "b.md": "still here"})}
+	r, model, _ := chatRunner(t, svc)
+	id := svc.chat(t)
+	r.RunTurn(context.Background(), Request{Text: "hello", SessionID: id, Kind: store.KindChat, NoBadge: true, FullHistory: true})
+	if body := model.bodies[0]; strings.Contains(body, "a.md") || !strings.Contains(body, "still here") {
+		t.Error(body)
+	}
+	if row := sharedRowOf(t, svc.sharedService, id); row == nil || len(row.Read) != 1 {
+		t.Errorf("%+v", row)
+	}
+}
+
+// removedService lists a.md and does not have it any more.
+type removedService struct{ *sharedService }
+
+func (s *removedService) SharedFile(ctx context.Context, project, id int64) (store.SharedFile, error) {
+	if s.files[id-1].Name == "a.md" {
+		return store.SharedFile{}, store.ErrNoSharedFile
+	}
+	return s.sharedService.SharedFile(ctx, project, id)
+}
+
+func TestSharedUse(t *testing.T) {
+	svc := newSharedService(map[string]string{"small.md": strings.Repeat("words ", 200), "handbook.md": bigShared(), "logo.png": string(testPNG(t, 8, 8))})
+	cfg := config.Builtin()
+	yes := true
+	cfg.Models = map[string]config.Model{"m": {Endpoint: "http://127.0.0.1:9/v1", Model: "m", Context: 32768, Vision: &yes}}
+	cfg.Roles.Main = "m"
+	use, tokens, err := SharedUse(context.Background(), svc, svc.project, svc.files, cfg)
+	if err != nil || use["small.md"] != SharedUseWhole || use["handbook.md"] != SharedUseSearch || use["logo.png"] != SharedUseAsk {
+		t.Fatalf("%v %v", use, err)
+	}
+	if tokens < 400 || tokens > 900 {
+		t.Errorf("%d tokens", tokens)
+	}
+	svc.project.Rules = strings.Repeat("Always use Bun. ", 100)
+	if _, more, _ := SharedUse(context.Background(), svc, svc.project, svc.files, cfg); more < tokens+400 {
+		t.Errorf("the rules are not counted: %d and %d", tokens, more)
+	}
+	yes = false
+	if use, _, _ = SharedUse(context.Background(), svc, svc.project, svc.files, cfg); use["logo.png"] != SharedUseNone {
+		t.Errorf("%v", use)
+	}
+	svc.project.Rules = ""
+	if _, none, err := SharedUse(context.Background(), svc, svc.project, nil, cfg); none != 0 || err != nil {
+		t.Errorf("%d %v", none, err)
 	}
 }
 
