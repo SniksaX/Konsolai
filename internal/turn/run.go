@@ -470,6 +470,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	if sessionID == "" && len(history) == 0 && !req.isChat() {
 		sessionID = CreateSession(ctx, mem, r.Profile, projectID, cwd, string(dec.Intent), req.Text)
+		r.putIntoProject(ctx, mem, sessionID)
 	}
 	r.setStatSession(sessionID)
 	r.setRemoteSession(sessionID)
@@ -501,6 +502,17 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	var store agent.Recorder = tap
 	if req.ReuseUserMessage && !req.BringBack {
 		store = newReuseUserRecorder(tap)
+	}
+	req.shared = r.loadShared(ctx, mem, sessionID, client, req.Text, !req.BringBack)
+	history = r.withoutShared(req.shared, history)
+	req.shared.count(client, history, dec.Intent != intent.Answer || req.isChat())
+	if trace != nil {
+		trace.shared = req.shared.inCall
+	}
+	if dec.Intent == intent.Answer && req.Intent == "" && !req.isChat() && req.shared.needsSearch(ctx, req.Text) {
+		// An answer has no tools, and what the user asks is in a large file.
+		dec.Intent = intent.Lookup
+		r.setStatIntent(string(dec.Intent))
 	}
 	if client.ReadsPictures() {
 		history = loadPictures(sessionID, history, client.ContextWindow())
@@ -678,8 +690,9 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		answerClient := client
 		answerRole := "main"
 		// The low preset keeps answers on the main model.
-		if !plan.mainOnly && !r.MainAnswers && !needsMain(req, history) {
-			if fc := r.fastAnswer(ctx, *dec, snap, history, req.Text, prompt, req.Trace); fc != nil {
+		prompt += req.shared.system(false, false)
+		if !plan.mainOnly && !r.MainAnswers && !needsMain(req, history) && !r.sharedNeedsMain(ctx, req.shared) {
+			if fc := r.fastAnswer(ctx, *dec, snap, history, req.Text, prompt+req.shared.text(), req.Trace); fc != nil {
 				answerClient = fc
 				answerRole = "fast"
 			}
@@ -698,6 +711,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			// The answer already stored the user message; the escalated run
 			// replays the same request without a second row.
 			rec = newReuseUserRecorder(rec)
+			req.shared.count(client, history, true)
 		} else {
 			r.lastPromise = intent.ClaimsAction(answer)
 			if r.lastPromise {
@@ -766,6 +780,10 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 	}
 	why, offer := r.offerScouts(ctx, client, req, plan, sessionID, cwd, root)
 	offer = offer && r.agentsMayGoRemote()
+	if req.shared.hasFiles() && !r.sharedMayGo(ctx, req.shared, r.Profile.AgentsModel(), false) {
+		offer = false // the lead could tell them what is in the files
+	}
+	agentSystem := snap.String() + req.shared.rules()
 	for attempt := 0; attempt < 2; attempt++ {
 		var box *staging.Box
 		tryFirst, planWhy := r.tryFirst(req, dec, confirmer)
@@ -774,7 +792,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			req.held.used = true
 		} else {
 			// A lookup keeps nothing, so its box starts empty and ends with it.
-			box = r.openBox(ctx, sg, dec.Intent == intent.Lookup, tryFirst)
+			box = r.openBox(ctx, sg, dec.Intent == intent.Lookup, tryFirst, req.shared.forBox())
 		}
 		current = box
 		var work *agent.Held
@@ -854,7 +872,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		if scouts == nil && offer {
 			base := r.scoutBase(scout.Config{
 				Guard: sg, Files: lister, WebCache: memory.NewWebCache(mem), Options: opts,
-				RAG: r.Profile.RAGEnabled(), MCP: mcpTools, Sink: r.Sink, System: snap.String(), Lang: lang,
+				RAG: r.Profile.RAGEnabled(), MCP: mcpTools, Sink: r.Sink, System: agentSystem, Lang: lang,
 				MaxSteps: r.Profile.MaxStepsFor("lookup"), Temperature: r.Profile.TemperatureFor("lookup"),
 				ModelCall: modelCallEvent, CallTrace: r.agentCallTrace(ctx), Waiting: waiting,
 			}, r.servingModel(ctx, client, "main"))
@@ -867,7 +885,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		if board == nil && offer {
 			base := r.scoutBase(scout.Config{
 				Guard: sg, Files: lister, WebCache: memory.NewWebCache(mem), Options: opts,
-				RAG: r.Profile.RAGEnabled(), MCP: mcpTools, Sink: r.Sink, System: snap.String(), Lang: lang,
+				RAG: r.Profile.RAGEnabled(), MCP: mcpTools, Sink: r.Sink, System: agentSystem, Lang: lang,
 				MaxSteps: r.Profile.MaxStepsFor("lookup"), Temperature: r.Profile.TemperatureFor("lookup"),
 				ModelCall: modelCallEvent, CallTrace: r.agentCallTrace(ctx), Waiting: waiting,
 			}, r.servingModel(ctx, client, "main"))
@@ -880,6 +898,11 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			if finish, ok := reg.Get("finish"); ok {
 				reg = reg.Replace("finish", scout.FinishTool(finish, board))
 			}
+		}
+		sharedNames := []string{}
+		if list := req.shared.tools(); len(list) > 0 {
+			reg = reg.Add(list...)
+			sharedNames = []string{tools.SearchSharedName, tools.ReadSharedName}
 		}
 		var scoutNames []string
 		if scouts != nil {
@@ -898,7 +921,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			Confirmer:         confirmer,
 			Out:               r.out(),
 			Recorder:          rec,
-			History:           history,
+			History:           req.shared.around(history),
 			AutoApprove:       req.Yes || r.Profile.Agent.Approve == "all_safe",
 			Approve:           r.Profile.Agent.Approve,
 			Prompt:            agent.ActPrompt + "\n" + lang,
@@ -935,6 +958,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			cfg.PlanCmds = cmds
 			cfg.PlanText = text
 		}
+		facts := facts + req.shared.system(true, box != nil && !box.Off() && req.shared.hasFiles())
 		sys := snap.String() + facts
 		if len(extras) > 0 {
 			sys += "\nAlso allowed this turn (named by the user): " + safety.DisplayRoots(extras, home)
@@ -948,7 +972,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			// Group 4: include the legacy scout in the registry so an old
 			// recorded call still decodes, but hide it from the offered specs
 			// when the board replaced it.
-			names := append(append(lookupToolNames(r.Profile.RAGEnabled()), mcpOffered...), scoutNames...)
+			names := append(append(lookupToolNames(r.Profile.RAGEnabled()), mcpOffered...), append(scoutNames, sharedNames...)...)
 			if board != nil {
 				names = append(names, scout.ToolName)
 			}
@@ -1242,7 +1266,7 @@ func (r *Runner) runAnswerWithStored(ctx context.Context, main, client *llm.Clie
 		storedUser.Content = storedText + req.pick
 	}
 	msgs := []llm.Message{system}
-	msgs = append(msgs, SanitizeAnswerHistory(history)...)
+	msgs = append(msgs, req.shared.around(SanitizeAnswerHistory(history))...)
 	msgs = append(msgs, user)
 	_ = rec.Message(ctx, storedUser)
 
@@ -1279,7 +1303,7 @@ func (r *Runner) runAnswerWithStored(ctx context.Context, main, client *llm.Clie
 	// draws nothing, so the core never owns the panel here.
 	if streamErr == nil && strings.TrimSpace(out) == "" && len(calls) == 0 && !gate.released {
 		gate.reset()
-		call.msgs = []llm.Message{system, user}
+		call.msgs = append(append([]llm.Message{system}, req.shared.around(nil)...), user)
 		out, calls, usage, streamErr = streamAnswer(ctx, client, call)
 		cut = errors.Is(streamErr, llm.ErrTruncated)
 	}
