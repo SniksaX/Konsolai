@@ -264,6 +264,20 @@ func TestSharedProjects(t *testing.T) {
 	if p, _ = s.SharedProject(ctx, "p", shop.ID); !reflect.DeepEqual(p.RemoteHosts, []string{"models.example"}) {
 		t.Fatalf("%+v", p)
 	}
+	if err := s.AllowSharedHost(ctx, shop.ID, "other.example"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // taking back twice is no error
+		if p, err = s.ForbidSharedHost(ctx, "p", shop.ID, "models.example"); err != nil || !reflect.DeepEqual(p.RemoteHosts, []string{"other.example"}) {
+			t.Fatalf("%+v %v", p, err)
+		}
+	}
+	if _, err = s.ForbidSharedHost(ctx, "another", shop.ID, "other.example"); !errors.Is(err, ErrNoSharedProject) {
+		t.Fatal(err)
+	}
+	if p, _ = s.SharedProject(ctx, "p", shop.ID); len(p.RemoteHosts) != 1 {
+		t.Fatalf("another profile took it back: %+v", p)
+	}
 
 	// Files.
 	f, err := s.SaveSharedFile(ctx, shop.ID, "notes.md", SharedText, []byte("one"))
