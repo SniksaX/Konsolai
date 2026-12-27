@@ -289,6 +289,8 @@ export interface OptimisticSession {
   readonly workspace: string;
   /** A chat has no workspace and stands with the chats. */
   readonly chat?: boolean;
+  /** The project that it was started in. */
+  readonly project?: number;
 }
 
 /** optimisticSessionTitle keeps the row/top-bar title from the first message. */
@@ -325,6 +327,7 @@ export function mergeOptimisticSession(
     status: "active",
     age_ms: 0,
     updated_at: null,
+    ...(optimistic.project !== undefined ? { project_id: optimistic.project } : {}),
   };
   if (optimistic.chat === true) {
     const chats = projects.find((project) => project.chats === true);
