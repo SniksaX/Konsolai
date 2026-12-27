@@ -7,15 +7,15 @@ import type { ModelInfo } from "./types.ts";
 
 /**
  * noSandboxLine is the line above the box. badge is the text of the server for
- * a machine without the sandbox, empty while the sandbox works.
+ * a machine without the sandbox, empty while the sandbox works; why is its reason.
  */
-export function noSandboxLine(badge: string): string {
+export function noSandboxLine(badge: string, why = ""): string {
   if (badge.trim().length === 0) {
     return "";
   }
   return /container/i.test(badge)
     ? "No sandbox inside this container. Commands reach everything in it, and every one asks."
-    : "No sandbox. Commands run on your machine, and every one asks.";
+    : `No sandbox${why.length > 0 ? `: ${why}` : ""}. Commands run on your machine, and every one asks.`;
 }
 
 /** contextPercent is how full the context is, 0 to 100, or null when it is not known. */

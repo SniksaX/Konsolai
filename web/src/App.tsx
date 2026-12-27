@@ -400,7 +400,7 @@ export function App(): React.ReactElement {
 
   const [statusModels, setStatusModels] = React.useState<readonly StatusModel[] | null>(null);
   // The poll follows a changed setting; until it answers the bootstrap counts.
-  const [statusSandbox, setStatusSandbox] = React.useState<string | null>(null);
+  const [statusSandbox, setStatusSandbox] = React.useState<Pick<StatusResponse, "sandbox" | "sandbox_why" | "sandbox_fix"> | null>(null);
   // An undo asked for in this page: it belongs to the turn that was the last one then.
   const [undoOpen, setUndoOpen] = React.useState(false);
   const [pageUndos, setPageUndos] = React.useState<Readonly<Record<string, { readonly turns: number; readonly undo: PageUndo; readonly note: string }>>>({});
@@ -1304,7 +1304,7 @@ export function App(): React.ReactElement {
         const response: StatusResponse = await status.call(client);
         if (!cancelled) {
           setStatusModels(response.models);
-          setStatusSandbox(response.sandbox ?? "");
+          setStatusSandbox(response);
           setStatusFailed(false);
         }
       } catch {
@@ -2859,7 +2859,7 @@ export function App(): React.ReactElement {
       }
     }
   }
-  const sandboxText = statusSandbox ?? bootstrap.sandbox ?? "";
+  const noSandbox = statusSandbox ?? bootstrap;
   const flow = readFlow(configKeyValue(configData, "agent.flow"));
   const askUndo = client?.undoTurn !== undefined && selectedId !== null && !turnActive ? (): void => setUndoOpen(true) : undefined;
 
@@ -3162,7 +3162,9 @@ export function App(): React.ReactElement {
                   notices={agentScope ? [] : visibleNotices}
                   turnActive={agentScope ? scopeData.agent?.status === "running" : turnActive}
                   history={bootstrap.history}
-                  sandbox={sandboxText}
+                  sandbox={noSandbox.sandbox ?? ""}
+                  sandboxWhy={noSandbox.sandbox_why ?? ""}
+                  sandboxFix={noSandbox.sandbox_fix ?? ""}
                   flow={flow}
                   flowSaving={savingKey === "agent.flow"}
                   onFlowChange={changeFlow}

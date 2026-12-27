@@ -24,6 +24,7 @@ function model(name: string, more: Partial<ModelInfo> = {}): ModelInfo {
 
 test("no sandbox: one line for the machine, a true one for a container, none while it works", () => {
   assert.equal(noSandboxLine("no sandbox"), "No sandbox. Commands run on your machine, and every one asks.");
+  assert.equal(noSandboxLine("no sandbox", "bubblewrap is not installed"), "No sandbox: bubblewrap is not installed. Commands run on your machine, and every one asks.");
   const container = noSandboxLine("container, no inner sandbox");
   assert.match(container, /inside this container.*every one asks\.$/);
   assert.doesNotMatch(container, /your machine/);

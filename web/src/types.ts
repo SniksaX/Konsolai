@@ -41,6 +41,9 @@ export interface StatusModel {
 export interface StatusResponse {
   /** The badge text when shell commands run without the sandbox; absent otherwise. */
   readonly sandbox?: string;
+  /** Why there is no sandbox, and what the user can do about it. */
+  readonly sandbox_why?: string;
+  readonly sandbox_fix?: string;
   /** The check has answered and commands run in the sandbox. */
   readonly sandbox_on?: boolean;
   readonly models: readonly StatusModel[];
@@ -77,6 +80,9 @@ export interface Bootstrap {
   readonly store_warning?: string;
   /** The badge text when shell commands run without the sandbox; absent otherwise. */
   readonly sandbox?: string;
+  /** Why there is no sandbox, and what the user can do about it. */
+  readonly sandbox_why?: string;
+  readonly sandbox_fix?: string;
   /** The check has answered and commands run in the sandbox. */
   readonly sandbox_on?: boolean;
   /** True while no config file exists: the page offers the first-run setup. */

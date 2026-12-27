@@ -16,6 +16,16 @@
   color: var(--warn);
 }
 
+.composer-line__text {
+  min-width: 0;
+}
+
+.composer-line__fix {
+  display: block;
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+}
+
 .composer-line--action {
   align-items: center;
 }

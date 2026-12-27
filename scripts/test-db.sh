@@ -16,6 +16,9 @@ hint() {
 	echo "export KONSOLAI_TEST_DATABASE_URL=\"${KONSOLAI_TEST_DATABASE_URL}\"" >&2
 }
 
+# The password is in this repository, so only this machine may reach the database.
+listen='{"5432/tcp":[{"HostIp":"127.0.0.1","HostPort":"55433"}]}'
+
 # Never touch the developer's own database container. Integration tests use this script.
 if [[ "${1:-}" != "up" && "${1:-}" != "down" ]]; then
 	usage
@@ -27,21 +30,22 @@ if [[ "$1" == "down" ]]; then
 fi
 
 if docker inspect "$name" >/dev/null 2>&1; then
-	if [[ "$(docker inspect -f '{{.State.Running}}' "$name")" == "true" ]]; then
+	if [[ "$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$name")" != "$listen" ]]; then
+		echo "scripts/test-db.sh: replacing $name, which other computers could reach" >&2
+	elif [[ "$(docker inspect -f '{{.State.Running}}' "$name")" == "true" ]]; then
 		hint
 		exit 0
 	fi
 	docker rm -f "$name" >/dev/null 2>&1 || true
 fi
 
-docker run -d --rm --name "$name" --network host \
+docker run -d --rm --name "$name" -p 127.0.0.1:55433:5432 \
 	-e POSTGRES_PASSWORD=ktest \
 	-e POSTGRES_DB=konsolai_test \
-	-e PGPORT=55433 \
 	"$image" >/dev/null
 
 for _ in $(seq 1 40); do
-	if docker exec "$name" pg_isready -h 127.0.0.1 -p 55433 -U postgres >/dev/null 2>&1; then
+	if docker exec "$name" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then
 		hint
 		exit 0
 	fi

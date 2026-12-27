@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -562,8 +564,26 @@ func setDatabase(env *Env, args []string, session bool) int {
 	return commitKey(env, k, raw, session, false)
 }
 
+// passwordWord also finds sslpassword, the password of a client key.
+var passwordWord = regexp.MustCompile(`(?i)password\s*=`)
+
+// configURLPassword says whether an address holds a password. A port is none.
+// An address that cannot be read counts as one, because it could hide one. The
+// form "host=... password=..." is an address too.
 func configURLPassword(raw string) bool {
-	return strings.Contains(raw, "://") && strings.Contains(raw, "@") && strings.Contains(strings.Split(raw, "://")[1], ":") && strings.Index(raw, ":") < strings.Index(raw, "@")
+	if passwordWord.MatchString(raw) {
+		return true
+	}
+	if !strings.Contains(raw, "://") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return true
+	}
+	_, has := u.User.Password()
+	// A password with a "/" ends the host part early, so its @ is in the path.
+	return has || strings.Contains(u.Path, "@") || u.Query().Has("password")
 }
 
 func setModel(ctx context.Context, env *Env, args []string, session bool) int {

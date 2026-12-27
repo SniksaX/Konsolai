@@ -194,6 +194,10 @@ func modelState(m Model, host string) seg {
 	}
 }
 
+// maxFix is the longest fix that the start screen shows. A command that wraps
+// over lines cannot be copied; /doctor prints it on one line.
+const maxFix = 70
+
 func sandboxFact(d Data) (fact, bool) {
 	switch d.SandboxState {
 	case SandboxChecking:
@@ -216,7 +220,10 @@ func sandboxFact(d Data) (fact, bool) {
 	if d.SandboxWhy != "" {
 		f.below = append(f.below, d.SandboxWhy)
 	}
-	if d.SandboxFix != "" {
+	switch {
+	case len(d.SandboxFix) > maxFix:
+		f.below = append(f.below, "fix: /doctor shows the command")
+	case d.SandboxFix != "":
 		f.below = append(f.below, "fix: "+d.SandboxFix)
 	}
 	return f, true

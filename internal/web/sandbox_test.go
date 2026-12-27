@@ -161,12 +161,13 @@ func TestFolderChangeCountsItsFiles(t *testing.T) {
 	}
 }
 
-// TestSandboxBadge: bootstrap and status carry the label, or say that commands
+// TestSandboxBadge: bootstrap and status carry the label and why, or say that commands
 // run in the sandbox. Without both the check is not done yet.
 func TestSandboxBadge(t *testing.T) {
 	label, on := "no sandbox", false
 	srv, err := New(Options{CWD: t.TempDir(), Version: "test", History: "not-saved", Approval: "ask",
-		Sandbox: func() string { return label }, SandboxOn: func() bool { return on }})
+		Sandbox: func() string { return label }, SandboxOn: func() bool { return on },
+		SandboxWhy: func() (string, string) { return "bubblewrap is not installed", "" }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,6 +187,12 @@ func TestSandboxBadge(t *testing.T) {
 			got, there := body["sandbox"]
 			if there != (want != "") || there && got != want {
 				t.Errorf("%s with %q: %v", name, want, got)
+			}
+			if got := body["sandbox_why"]; (got == "bubblewrap is not installed") != (want != "") {
+				t.Errorf("%s with %q: why %v", name, want, got)
+			}
+			if _, there := body["sandbox_fix"]; there {
+				t.Errorf("%s: an empty fix is sent", name)
 			}
 			if got, there := body["sandbox_on"]; there != c.on || there && got != true {
 				t.Errorf("%s: sandbox_on %v, want %v", name, got, c.on)

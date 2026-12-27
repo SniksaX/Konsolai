@@ -361,6 +361,7 @@ test("the view of a call has every sub-agent with its name, steps and report, an
     ["agent_started", { agent: "a1", name: "repo-scan", call_id: "c1", task: "scan the repo", why: WHY }],
     ["agent_started", { agent: "a2", name: "deps", call_id: "c1", task: "check the packages", why: WHY }],
     ["agent_started", { agent: "a3", name: "other-call", call_id: "c2", task: "something else" }],
+    ["agent_started", { agent: "a4", name: "always", call_id: "c3", task: "one more thing", why: "On" }],
     ["agent_ended", { agent: "a1", status: "done", summary: "found it" }],
     ["confirm_required", { question: { question_id: "q1", kind: "run_confirm", title: "Run it?", detail: "ls", choices: [{ label: "Yes", decision: "approve" }] } }],
   ];
@@ -383,6 +384,7 @@ test("the view of a call has every sub-agent with its name, steps and report, an
   assert.equal(both.html.includes("Regenerate"), false, "a report cannot be made again");
   assert.ok(show("a2", false).html.includes(WHY));
   assert.equal(show("a3", false).html.includes("Auto: "), false, "an older server says nothing");
+  assert.match(show("a4", false).html, /Why sub-agents: (<!-- -->)?Offer always</, "the name of the setting, not the server's word");
   for (const label of ["Open repo-scan", "Open deps", "Stop deps", "Rename deps"]) {
     assert.ok(both.html.includes(`aria-label="${label}"`), label);
   }

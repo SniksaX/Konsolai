@@ -111,6 +111,9 @@ export interface ChatViewProps {
   readonly history: HistoryMode;
   /** The badge text when shell commands run without the sandbox, or "". */
   readonly sandbox?: string;
+  /** Why, and what the user can do about it. */
+  readonly sandboxWhy?: string;
+  readonly sandboxFix?: string;
   readonly onSend: (text: string, model: string, pictures?: readonly Picture[]) => void;
   /** The model of the box; the page holds it, because every way to send uses it. */
   readonly chosenModel?: string | null;
@@ -286,6 +289,8 @@ export function ChatView({
   onEffortChange,
   history,
   sandbox = "",
+  sandboxWhy = "",
+  sandboxFix = "",
   onSend,
   chosenModel = null,
   onChooseModel,
@@ -501,6 +506,8 @@ export function ChatView({
       {...(isHome ? { placeholder: placeholderFor({ home: true, chat, active: false, disabled: false }), autoFocus: true, ...(folder !== undefined ? { folder } : {}) } : {})}
       {...(several ? { placeholder: "Open one sub-agent to write to it" } : {})}
       noSandbox={noSandbox}
+      sandboxWhy={sandboxWhy}
+      sandboxFix={sandboxFix}
       context={contextOf(liveState)}
       chosen={chosenModel}
       {...(onChooseModel !== undefined ? { onChoose: onChooseModel } : {})}

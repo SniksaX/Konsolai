@@ -123,9 +123,10 @@ func TestComposeConfigNoDotEnv(t *testing.T) {
 		"POSTGRES_PASSWORD: konsolai",
 		"postgres://postgres:konsolai@db:5432/konsolai?sslmode=disable",
 		// File default when KONSOLAI_DB_PORT is unset. Tests must not bind it;
-		// a database stack listens on :0 and passes that port instead.
+		// a database stack listens on a free port and passes that port instead.
 		`published: "55434"`,
 		"target: 5432",
+		"host_ip: 127.0.0.1",
 		"user: 1000:1000",
 	} {
 		if !strings.Contains(text, want) {
@@ -343,13 +344,13 @@ func lockCompose(t *testing.T) {
 	t.Cleanup(func() { composeContainers.Unlock() })
 }
 
-// listenFree binds :0 and returns the chosen port. The listener stays open
+// listenFree binds a free port of 127.0.0.1 and returns the chosen port. The listener stays open
 // so two calls cannot receive the same port. 55434 is the compose file
 // default and is never returned.
 func listenFree(t *testing.T) (net.Listener, int) {
 	t.Helper()
 	for {
-		ln, err := net.Listen("tcp", ":0")
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
 		}
