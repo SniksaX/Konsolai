@@ -31,14 +31,14 @@ func TestMCPPrivateDecisionsAreRuntimeScoped(t *testing.T) {
 	b := mcpRuntimeFor(t, rt2)
 
 	promptsA, promptsB := 0, 0
-	if !a.privateAllowed("srv", true, false, func(string) (bool, error) { promptsA++; return true, nil }) {
+	if !a.privateAllowed("", "srv", true, false, func(string) (bool, error) { promptsA++; return true, nil }) {
 		t.Fatal("runtime A did not allow the private server")
 	}
 	if promptsA != 1 {
 		t.Fatalf("runtime A prompts %d", promptsA)
 	}
 	// Runtime B has its own decision: it must ask and then refuse.
-	if b.privateAllowed("srv", true, false, func(string) (bool, error) { promptsB++; return false, nil }) {
+	if b.privateAllowed("", "srv", true, false, func(string) (bool, error) { promptsB++; return false, nil }) {
 		t.Fatal("runtime B allowed without its own confirmation")
 	}
 	if promptsB != 1 {
@@ -57,7 +57,7 @@ func TestMCPPrivateDecisionsAreRuntimeScoped(t *testing.T) {
 func TestMCPRuntimeDefaultStateIsPerInstance(t *testing.T) {
 	a := mcpRuntimeFor(t, nil)
 	b := mcpRuntimeFor(t, nil)
-	if !a.privateAllowed("srv", true, true, nil) {
+	if !a.privateAllowed("", "srv", true, true, nil) {
 		t.Fatal("--yes did not allow on A")
 	}
 	if !a.PrivateConfirmed("srv") {
@@ -66,7 +66,7 @@ func TestMCPRuntimeDefaultStateIsPerInstance(t *testing.T) {
 	if b.PrivateConfirmed("srv") {
 		t.Fatal("B leaked A's default-state allow")
 	}
-	if b.privateAllowed("srv", true, false, nil) {
+	if b.privateAllowed("", "srv", true, false, nil) {
 		t.Fatal("B allowed without a confirmation or --yes")
 	}
 }
@@ -76,7 +76,7 @@ func TestMCPRuntimeDefaultStateIsPerInstance(t *testing.T) {
 func TestMCPRuntimeSetRuntimeDetaches(t *testing.T) {
 	shared := corestate.New(corestate.Options{})
 	rt := mcpRuntimeFor(t, shared)
-	if !rt.privateAllowed("srv", true, true, nil) {
+	if !rt.privateAllowed("", "srv", true, true, nil) {
 		t.Fatal("allow via the shared runtime failed")
 	}
 	if !rt.PrivateConfirmed("srv") {
@@ -86,7 +86,7 @@ func TestMCPRuntimeSetRuntimeDetaches(t *testing.T) {
 	if rt.PrivateConfirmed("srv") {
 		t.Fatal("detaching kept the shared decision")
 	}
-	if rt.privateAllowed("srv", true, false, nil) {
+	if rt.privateAllowed("", "srv", true, false, nil) {
 		t.Fatal("a detached runtime allowed without a confirmation")
 	}
 	rt.SetRuntime(shared)
@@ -111,7 +111,7 @@ func TestMCPPrivateLabelsStayAConfigSnapshot(t *testing.T) {
 	if !ok || !server.Private || server.TrustMode() != config.MCPTrustReadOnly {
 		t.Fatalf("profile labels %+v ok=%v", server, ok)
 	}
-	if !rt.privateAllowed("srv", true, false, func(string) (bool, error) { return true, nil }) {
+	if !rt.privateAllowed("", "srv", true, false, func(string) (bool, error) { return true, nil }) {
 		t.Fatal("an explicit confirm did not allow the private server")
 	}
 	// A later /set mcp re-read changes the labels but not the decision.
