@@ -1,16 +1,16 @@
 // Package grow makes a test binary also a program that takes memory without end,
 // for the tests of the memory limit. It grows in small steps, and ends by itself
 // long before it could hurt.
+//
+// This file is also the whole program that a test with -race builds, so it needs
+// nothing from the others. See program_race.go.
 package grow
 
 import (
 	"fmt"
-	"io"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strconv"
-	"testing"
 	"time"
 )
 
@@ -48,34 +48,4 @@ func init() {
 	}
 	runtime.KeepAlive(kept)
 	os.Exit(NotStopped)
-}
-
-// Program is the path of the program.
-func Program(t testing.TB) string {
-	t.Helper()
-	p, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return p
-}
-
-// Copy puts the program into a folder, for a command that sees only that.
-func Copy(t testing.TB, dir string) {
-	t.Helper()
-	from, err := os.Open(Program(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer from.Close()
-	to, err := os.OpenFile(filepath.Join(dir, "grow"), os.O_CREATE|os.O_WRONLY, 0o755)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.Copy(to, from); err != nil {
-		t.Fatal(err)
-	}
-	if err := to.Close(); err != nil {
-		t.Fatal(err)
-	}
 }
