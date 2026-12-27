@@ -38,7 +38,7 @@ func newFlaky(t *testing.T) *flaky {
 			}
 		case 2:
 			// The client takes leave with another request, which may end at once.
-			if body, _ := io.ReadAll(r.Body); !bytes.Contains(body, []byte("initialize")) {
+			if body, _ := io.ReadAll(r.Body); !bytes.Contains(body, []byte("server/discover")) && !bytes.Contains(body, []byte("initialize")) {
 				return
 			}
 			select {
