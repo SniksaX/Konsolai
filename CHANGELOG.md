@@ -1,3 +1,8 @@
+## Unreleased
+
+### Fixed
+- The libraries for Postgres, Markdown, YAML and system calls are up to date. That closes security holes of the Postgres library and of `golang.org/x/text`, which it uses for the password of the database.
+
 ## v1.0.1
 
 ### Fixed
