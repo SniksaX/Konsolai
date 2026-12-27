@@ -81,6 +81,11 @@
 - Web page: the button Changes in the head of an open file. The tab above it does the same.
 
 ### Fixed
+- **Web page: a yes to a remote model counted for every chat.** With two chats running, "Allow remote model host ...?" could stand in the wrong one while the other stayed on "Working", and a yes there also sent the messages of the other chat, and of every later one, to that host. The question now stands in the chat that needs it, and an answer counts for this chat and this host. The same holds for the first web search and for private MCP servers. The terminal, which has one chat at a time, is as before.
+- Web page: Esc and Stop at such a question end the turn at once, send nothing and are no answer, so the next message asks again. The card has a Stop. An answer in one tab takes the card away in the others.
+- A chat with a remote model could get results of a private MCP server without a question while another chat with a model on this machine started.
+- Web page: with three chats running in two tabs, nothing worked any more, not even Yes or Stop, because the tabs used all connections that a browser allows. A tab now keeps one.
+- Web page: a reload while several chats run shows the chat that the tab showed, not the first one that runs.
 - A token in the settings of git no longer reaches the model. Commands in the sandbox, the file tools, `@` mentions and the project memory see a cleaned copy of `.git/config` with only what git needs to read the project, also for `config.worktree`, submodules, linked worktrees and repositories inside the project. The history (`.git/logs`), where git writes the address of a `git pull https://...`, and similar files keep only the host of an address. `git fetch`, `pull`, `push` and `ls-remote` still use the real settings when each runs as a command of its own, and passwords are taken out of what they print. Limits are in docs/safety.md, "Settings of git".
 - Web page: a click works the first time while an answer streams. Parts of the page moved between press and release; updates now wait until the button is up, and Trajectory and the sidebar stay as they are while the mouse moves over them. Trajectory opens faster in a long session.
 - Web page: Copy under a message says "Copied". It copied before too, but nothing showed it.
