@@ -530,6 +530,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if usedMain && ptok > 0 {
 		r.LastPromptTokens = ptok
 	}
+	req.shared.record(ctx, rec)
 	r.lastCode = code
 	r.lastIntent = dec.Intent
 	r.lastLang = dec.Language
@@ -780,7 +781,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 	}
 	why, offer := r.offerScouts(ctx, client, req, plan, sessionID, cwd, root)
 	offer = offer && r.agentsMayGoRemote()
-	if req.shared.hasFiles() && !r.sharedMayGo(ctx, req.shared, r.Profile.AgentsModel(), false) {
+	if req.shared.hasFiles() && !r.sharedMayGo(ctx, req.shared, r.Profile.AgentsModel(), req.shared.files, false) {
 		offer = false // the lead could tell them what is in the files
 	}
 	agentSystem := snap.String() + req.shared.rules()
