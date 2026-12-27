@@ -2,6 +2,8 @@ package turn
 
 import (
 	"context"
+	"fmt"
+	"math"
 	"regexp"
 	"strings"
 	"unicode"
@@ -146,14 +148,28 @@ func sharedWords(a, b map[string]bool) int {
 }
 
 // connectingNotice is the one status line of a long MCP warm-up: it names the
-// servers routing is waiting for, then says they are done.
+// servers routing is waiting for, then says which ones are there and which ones
+// did not answer.
 func (r *Runner) connectingNotice(servers []string, done bool) {
 	if r.Sink == nil {
 		return
 	}
-	text := "connecting " + strings.Join(servers, ", ") + "..."
-	if done {
-		text = "connected " + strings.Join(servers, ", ")
+	say := func(text string) { r.Sink.Emit(event.Notice{Level: event.LevelMuted, Text: text}) }
+	if !done {
+		say("connecting " + strings.Join(servers, ", ") + "...")
+		return
 	}
-	r.Sink.Emit(event.Notice{Level: event.LevelMuted, Text: text})
+	var there []string
+	for _, name := range servers {
+		if left, failing := r.MCPRuntime.failing(name); failing {
+			say(fmt.Sprintf("%s does not answer. Konsolai tries it again in %d min, or when your message names it", name, int(math.Ceil(left.Minutes()))))
+		} else if _, listed := r.MCPRuntime.CachedToolCount(name); listed {
+			there = append(there, name)
+		} else {
+			say("no answer from " + name + " yet")
+		}
+	}
+	if len(there) > 0 {
+		say("connected " + strings.Join(there, ", "))
+	}
 }
