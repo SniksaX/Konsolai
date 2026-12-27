@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/pictures"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/turn"
 )
 
 // sharedBodyBytes limits one upload of shared files.
@@ -44,6 +46,9 @@ type sharedFileJSON struct {
 	Kind      string `json:"kind"`
 	Size      int    `json:"size"`
 	UpdatedAt string `json:"updated_at"`
+	// Use says how a message uses the file, see turn.SharedUse. Only in the
+	// detail of a project.
+	Use string `json:"use,omitempty"`
 }
 
 func newSharedProject(p store.SharedProject) sharedProjectJSON {
@@ -215,16 +220,25 @@ func (s *Server) showShared(svc session.ProjectsService, w http.ResponseWriter, 
 	if err != nil {
 		return err
 	}
+	cfg, _, err := s.loadConfig()
+	if err != nil {
+		return err
+	}
+	use, tokens, err := turn.SharedUse(r.Context(), svc, p, files, cfg)
+	if err != nil {
+		return err
+	}
 	list, sessions := []sharedFileJSON{}, []sessionRow{}
 	for _, f := range files {
-		list = append(list, newSharedFile(f))
+		one := newSharedFile(f)
+		one.Use = use[f.Name]
+		list = append(list, one)
 	}
 	for _, row := range rows {
-		one := newSessionRow(row)
-		one.ProjectID = p.ID
-		sessions = append(sessions, one)
+		sessions = append(sessions, newSessionRow(row))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"project": newSharedProject(p), "files": list, "sessions": sessions})
+	s.addProjects(r.Context(), sessions)
+	writeJSON(w, http.StatusOK, map[string]any{"project": newSharedProject(p), "files": list, "sessions": sessions, "message_tokens": tokens})
 	return nil
 }
 
@@ -416,7 +430,78 @@ func (s *Server) addProjects(ctx context.Context, lists ...[]sessionRow) {
 	}
 	for _, rows := range lists {
 		for i := range rows {
-			rows[i].ProjectID = of[rows[i].ID]
+			at := of[rows[i].ID]
+			rows[i].ProjectID = at.ID
+			if at.Home != at.ID {
+				rows[i].ProjectHome = at.Home
+			}
+		}
+	}
+}
+
+// turnSharedJSON is the stored row of store.SharedTool.
+type turnSharedJSON struct {
+	Project int64 `json:"project"`
+	// Name is what the project was called then. Gone says that it was deleted.
+	Name    string           `json:"name"`
+	Gone    bool             `json:"gone,omitempty"`
+	Read    []sharedReadJSON `json:"read,omitempty"`
+	Refused string           `json:"refused,omitempty"`
+}
+
+type sharedReadJSON struct {
+	turn.SharedRead
+	// Gone says that the user removed the file since.
+	Gone bool `json:"gone,omitempty"`
+}
+
+// addTurnShared gives each turn the row about shared files that was recorded
+// before the next user message, and says what is not there any more. before is
+// the bound of an older page.
+func (s *Server) addTurnShared(ctx context.Context, turns []turnStatsJSON, before int, acts []store.ActionRow) {
+	acts = slices.DeleteFunc(slices.Clone(acts), func(a store.ActionRow) bool { return a.Tool != store.SharedTool })
+	if len(acts) == 0 {
+		return
+	}
+	there := map[int64]map[int64]bool{} // nil for a project that is gone
+	filesOf := func(id int64) map[int64]bool {
+		if files, known := there[id]; known {
+			return files
+		}
+		there[id] = nil
+		svc, err := session.Projects(s.opts.Sessions)
+		if err != nil {
+			return nil
+		}
+		if _, err := svc.SharedProject(ctx, s.opts.Profile, id); err != nil {
+			return nil
+		}
+		there[id] = map[int64]bool{}
+		files, err := svc.SharedFiles(ctx, id)
+		if err != nil {
+			s.logHistoryError("shared files of a turn", err)
+		}
+		for _, f := range files {
+			there[id][f.ID] = true
+		}
+		return there[id]
+	}
+	for i := range turns {
+		to := before
+		if i+1 < len(turns) {
+			to = turns[i+1].UserSeq
+		}
+		for _, a := range acts {
+			var row turn.SharedRow
+			if a.Seq <= turns[i].UserSeq || to > 0 && a.Seq >= to || json.Unmarshal(a.Args, &row) != nil {
+				continue
+			}
+			files := filesOf(row.Project)
+			out := turnSharedJSON{Project: row.Project, Name: row.Name, Gone: files == nil, Refused: row.Refused}
+			for _, f := range row.Read {
+				out.Read = append(out.Read, sharedReadJSON{SharedRead: f, Gone: !files[f.ID]})
+			}
+			turns[i].Shared = &out
 		}
 	}
 }
