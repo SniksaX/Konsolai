@@ -110,6 +110,10 @@ export interface SessionSummary {
   readonly cwd?: string;
   /** WEB-30 T2: sanitized reason of the session's last failed turn. */
   readonly last_reason?: string;
+  /** The project with shared files and rules; absent for a chat by itself. */
+  readonly project_id?: number;
+  /** The project of its folder, when the user put the session into another one. */
+  readonly project_home?: number;
 }
 
 export interface ProjectGroup {
@@ -198,6 +202,8 @@ export interface TurnStatsDetail {
   readonly generation_tokens?: number;
   /** How an act or build turn ended; absent when the server does not know it. */
   readonly flow?: TurnFlow;
+  /** The shared files that the model read (read with readTurnShared). */
+  readonly shared?: unknown;
 }
 
 /** The stored end of a turn: which flow it used and what became of its files. */
@@ -334,6 +340,8 @@ export interface SessionDetail {
   readonly use_model?: UseModel;
   /** The last turn failed only because of the connection to the model. */
   readonly go_on?: boolean;
+  /** The project of the session; null for a chat by itself. */
+  readonly project?: { readonly id: number; readonly name: string } | null;
 }
 
 /** The one model that a server offers when it does not have the saved one. */
@@ -435,6 +443,8 @@ export interface TurnRequest {
   readonly kind?: SessionKind;
   /** The element that the user picked in the running app. The server reads its line again. */
   readonly pick?: Picked;
+  /** Only for a new session: the project that it belongs to. */
+  readonly project?: number;
 }
 
 export interface TurnCreated {
@@ -672,6 +682,15 @@ export interface Question {
   readonly access?: Access;
   readonly plan?: ShowPlan;
   readonly app?: StartApp;
+  /** What a remote_confirm question about the shared files of a project is about. */
+  readonly shared?: SharedCard;
+}
+
+/** The files of a project that would go to a remote host. */
+export interface SharedCard {
+  readonly project: string;
+  readonly host: string;
+  readonly files: readonly string[];
 }
 
 export interface AnswerRequest {
@@ -1145,7 +1164,7 @@ export interface StreamEnvelope {
 }
 
 /** "network": the request never reached the server (0.7.1 A11). */
-export type ApiErrorCode = "unauthorized" | "forbidden" | "busy" | "not_found" | "bad_request" | "conflict" | "internal" | "network" | "no_vision" | "pick_changed" | "model_gone";
+export type ApiErrorCode = "unauthorized" | "forbidden" | "busy" | "not_found" | "bad_request" | "conflict" | "internal" | "network" | "no_vision" | "pick_changed" | "model_gone" | "no_database";
 
 export interface ApiErrorBody {
   readonly error: {
