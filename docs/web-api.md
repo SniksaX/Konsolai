@@ -174,8 +174,8 @@ What they are is in [projects.md](projects.md). They need a database: without on
 | `GET /api/projects/{id}` | `200 {"project":project,"files":[file],"sessions":[sessionRow],"message_tokens":120}`, the newest 200 sessions |
 | `PATCH /api/projects/{id}` with one or more of `name`, `folder`, `rules` | `200` project; an empty `folder` or `rules` removes it |
 | `DELETE /api/projects/{id}` | `200 {"deleted":true}`; its files go, its sessions stay |
-| `POST /api/projects/{id}/files` | `multipart/form-data` with parts `file`: `201 {"files":[file],"refused":[{"name","message"}]}` |
-| `GET /api/projects/{id}/files/{file}` | the file, text always as `text/plain` |
+| `POST /api/projects/{id}/files` | `multipart/form-data` with parts `file`: `201 {"files":[file],"refused":[{"name","message"}]}`. Of a PDF only the text is stored, and its file has `"pdf":true` |
+| `GET /api/projects/{id}/files/{file}` | the file, text always as `text/plain`, of a PDF its text |
 | `DELETE /api/projects/{id}/files/{file}` | `200 {"deleted":true}` |
 | `DELETE /api/projects/{id}/hosts/{host}` | `200` project without this host in `remote_hosts`, also when it was not there; the next message asks again |
 | `PUT /api/sessions/{id}/project` `{"project":id}` or `{"project":null}` | `200 {"session_id","project"}`; `null` takes the session out |
