@@ -3,14 +3,12 @@ package web_test
 import (
 	"net/url"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/SniksaX/Konsolai/internal/app"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/corestate"
 	"github.com/SniksaX/Konsolai/internal/event"
-	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/testsupport"
@@ -37,39 +35,24 @@ func startRemoteApprovalServer(t *testing.T, allowRemote bool, replies ...llm.Me
 		}
 		profile.SetMain(remote, "test", false)
 		profile.Privacy.AllowRemote = allowRemote
-		var askMu sync.Mutex
-		var activeAsk interaction.Interactor
-		runtime := corestate.New(corestate.Options{
-			RemotePrompt: func(host string) (bool, error) {
-				askMu.Lock()
-				ask := activeAsk
-				askMu.Unlock()
-				return web.RemotePrompt(ask)(host)
-			},
-			RemoteInteractive: func() bool { return true },
-		})
+		runtime := corestate.New(corestate.Options{PerChat: true, RemoteInteractive: func() bool { return true }})
 		return app.WebStarter(app.WebStarterOptions{
 			Profile: profile, Client: client, Mem: memory.NewGuard(nil, nil),
 			Runtime: runtime, Version: "test", CWD: projectDir,
-			SetAsk: func(_ string, ask interaction.Interactor) {
-				askMu.Lock()
-				activeAsk = ask
-				askMu.Unlock()
-			},
 		})
 	}, replies...)
 }
 
 // TestRemoteModelConfirmation covers the page-routed remote-model question: a
-// yes proceeds and is remembered for the process, a no refuses the turn and is
-// remembered, and privacy.allow_remote=false refuses before any question.
+// yes proceeds and counts for its chat, a no refuses the turn and counts for its
+// chat, and privacy.allow_remote=false refuses before any question.
 func TestRemoteModelConfirmation(t *testing.T) {
-	t.Run("yes proceeds and the next turn does not ask", func(t *testing.T) {
+	t.Run("yes proceeds and the next turn of the chat does not ask", func(t *testing.T) {
 		server := startRemoteApprovalServer(t, true,
 			testsupport.ContentMessage("remote answer one"),
 			testsupport.ContentMessage("remote answer two"),
 		)
-		turnID := server.postTurn("hello", "")
+		turnID, sessionID := e2ePostTurn(t, server, "hello", "", "")
 		stream := server.openEvents()
 		defer stream.close()
 		question, frames := nextQuestion(t, stream, "remote_confirm")
@@ -87,8 +70,8 @@ func TestRemoteModelConfirmation(t *testing.T) {
 			t.Fatal("approving the remote model sent no model request")
 		}
 
-		// The process remembered the yes: this turn asks nothing.
-		server.postTurn("again", "")
+		// The yes counts for the chat: this turn asks nothing.
+		e2ePostTurn(t, server, "again", "", sessionID)
 		stream2 := server.openEvents()
 		defer stream2.close()
 		tail2 := stream2.collectUntilClosed()
@@ -96,9 +79,9 @@ func TestRemoteModelConfirmation(t *testing.T) {
 		assertTurnEnd(t, tail2, 0, "finished")
 	})
 
-	t.Run("no refuses the turn and is remembered", func(t *testing.T) {
+	t.Run("no refuses the turn and the next one of the chat", func(t *testing.T) {
 		server := startRemoteApprovalServer(t, true)
-		turnID := server.postTurn("hello", "")
+		turnID, sessionID := e2ePostTurn(t, server, "hello", "", "")
 		stream := server.openEvents()
 		defer stream.close()
 		question, _ := nextQuestion(t, stream, "remote_confirm")
@@ -111,8 +94,8 @@ func TestRemoteModelConfirmation(t *testing.T) {
 			t.Fatalf("declined remote turn sent %d model requests", server.provider.Calls())
 		}
 
-		// The process remembered the no: this turn is refused without asking.
-		server.postTurn("again", "")
+		// The no counts for the chat: this turn is refused without asking.
+		e2ePostTurn(t, server, "again", "", sessionID)
 		stream2 := server.openEvents()
 		defer stream2.close()
 		tail2 := stream2.collectUntilClosed()
