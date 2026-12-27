@@ -58,7 +58,7 @@ test("nothing found: start commands, Retry and the manual form are shown", () =>
   assert.match(html, /<code>start vllm<\/code>/);
   assert.equal(isDisabled(html, "Retry"), false);
   assert.match(html, /<details[^>]* open=""/);
-  assert.match(html, /asks for your permission before it sends the first message/);
+  assert.match(html, /asks for your permission in each chat before it sends anything/);
   assert.equal(button(html, "Test model"), null);
 });
 

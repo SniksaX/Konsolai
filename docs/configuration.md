@@ -165,7 +165,7 @@ Remote use is allowed by default and gated by three keys:
 | `privacy.remote_roles` | `main`, `fast` | roles that may point at a remote model; empty means no restriction |
 | `privacy.session_token_cap` | `0` | stop remote calls after this many tokens; `0` = off |
 
-The first call to each remote host in a process asks once on the terminal:
+Konsolai asks before the first call to a remote host: the web page once in each chat, the terminal once after each start. In the terminal:
 
 ```
 this sends your prompts and file contents to api.openai.com [y/N]:
@@ -312,7 +312,7 @@ Since v0.9.0 a sub-agent has a readable, session-unique name from its task (rena
 
 Every key applies from the next turn. Since v0.9.0 the limit is per endpoint. `models.<name>.max_concurrent` is deprecated: it still counts when `agents.max_parallel` is unset (the smallest value among the endpoint's models), and the trace log (`KONSOLAI_TRACE`) notes it once per process. `/set model add` still stores it. The limit is adaptive: it is halved (minimum 1) on a 429 or a timeout and grows back by one after a run of successes, never above the configured value. A budget of 20000 tokens, the old default, was gone after about three steps in a larger project; the public host default is not measured. The results are in [performance.md](performance.md).
 
-The sub-agent model must be a configured model on the main model's host, or on a loopback or private host. `/set` refuses another public host, and the check runs again when a turn starts sub-agents, so a hand-edited file cannot route sub-agents to a host the remote consent did not cover. A sub-agent never asks the remote question: on a remote model it runs only when this process already agreed, under the same `privacy.*` rules and the same `privacy.session_token_cap` as the main agent.
+The sub-agent model must be a configured model on the main model's host, or on a loopback or private host. `/set` refuses another public host, and the check runs again when a turn starts sub-agents, so a hand-edited file cannot route sub-agents to a host the remote consent did not cover. A sub-agent never asks the remote question: on a remote model it runs only when you already agreed to that host (on the page: in the same chat), under the same `privacy.*` rules and the same `privacy.session_token_cap` as the main agent.
 
 ```sh
 konsolai /set agents on

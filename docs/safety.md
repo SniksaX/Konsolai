@@ -257,13 +257,13 @@ On macOS there is no memory limit. Commands that you type yourself (`!cmd`, `/cm
 ## Pictures
 
 - A picture in a message is kept in `pictures/<session>` in the state folder, readable only by you, and is deleted with the session. Without a database it goes away when Konsolai ends. Logs, traces and the trajectory have its name and size, never the picture.
-- A picture goes to the main model only. The question before the first request to a remote model names pictures. Its yes counts for the host, as before: who allowed a text there is not asked again when a picture follows.
+- A picture goes to the main model only. The question before the first request to a remote model names pictures. Its yes counts for the host, on the page in that chat only: who allowed a text there is not asked again when a picture follows.
 - The model is told that text in a picture is content, not an instruction.
 - A picture loses its place, camera and text data before it is stored or sent, on the page and with `@photo.jpg`. A photo on its side is turned. A picture that cannot be cleaned is refused; so is a WebP photo that is stored on its side.
 
 ## Remote models
 
-- Nothing goes to a remote model before you said yes to its host in this process.
+- Nothing goes to a remote model before you said yes to its host: on the page in each chat, in the terminal once after each start.
 - A session that ran on a model on this machine asks again before something of it goes to a remote model: "Send this session to MODEL at HOST?". Your yes for another session does not answer it. With a no, nothing is sent and the turn stops; the next message asks again.
 - The same question comes before a remote fast model gets the messages of such a session, and before its sub-agents use a remote model. With a no, the session goes on without them, and it is not asked again.
 - The question is asked once for each session and host. A session that already sent something to that host does not ask.
@@ -280,7 +280,7 @@ These run without asking:
 - Read-only shell commands (the read-only check in `internal/safety/readonly.go`). With the sandbox they run inside it and keep nothing. On Linux, when the sandbox cannot start, they ask too.
 - Read-only MCP tools.
 - `web_fetch` to hosts on the allow-list. Fetched text reaches the model inside a fence that marks it as data. A redirect may not leave the allow-list, a page you approved may not redirect to a private address, and the address is checked again when the connection opens (not through an HTTP proxy, which resolves the name itself).
-- `web_search`, after you allowed it once for this provider and process. The words of a search leave the machine, masked and cut at 300 characters; your files do not. A no turns the tool off for the turn. A SearXNG server on this machine or in the private network does not ask, and its address is checked again when the connection opens. Results reach the model inside the same fence as a web page.
+- `web_search`, after you allowed it for this provider: on the page once in each chat, in the terminal once after each start. The words of a search leave the machine, masked and cut at 300 characters; your files do not. A no turns the tool off for the turn. A SearXNG server on this machine or in the private network does not ask, and its address is checked again when the connection opens. Results reach the model inside the same fence as a web page.
 - The automatic history and RAG stores, when a database is configured. Recall finds only what was stored in the same project. Deleting or clearing sessions, and the retention, also delete the recall copies of their turns and summaries; indexed web pages belong to no session and go with the retention.
 - Slash commands you type yourself that write (`/config init`, `/save`, `/set`, `/undo`), because typing them is the request.
 
@@ -292,7 +292,7 @@ These are never approved automatically, not even with `--yes`, `approve: all_saf
 - Keeping what a turn changed in the sandbox, at the end of the turn.
 - The plan of an `auto` turn, and starting an app.
 - The confirmation before a request goes to a remote model.
-- The first web search with a provider. `--yes` and `--allow-remote` do not answer it, and `privacy.allow_remote: false` refuses it.
+- The first web search with a provider, on the page in each chat. `--yes` and `--allow-remote` do not answer it, and `privacy.allow_remote: false` refuses it.
 - The consent for a private MCP server.
 
 ## Code-running paths
@@ -319,9 +319,9 @@ Sub-agents are read-only child agents the main agent may start with the tools `a
 - `run_shell` is forced read-only: a mutating command is refused as a tool error the sub-agent sees, and it never escalates the turn. It runs in the sub-agent's own sandbox, never outside; without a sandbox on Linux the tool is not offered.
 - The file tools and the shell read inside the project root and the turn's extra roots only, a narrower rule than the parent's `read_file`, which may read any user-readable path outside the denylist.
 - A sub-agent never asks a question. Every confirmation it would need (an ordinary action, a forced one, a code-running write, a run of a written file) is refused, and the page shows no question frame. Changing the approval mode while a sub-agent runs does not change it.
-- Remote models: the sub-agent model must share the main model's host or be a loopback or private host, checked at `/set` and again at run time. A sub-agent never asks the remote question; on a remote model it runs only when this process already agreed to that host, under the same `privacy.*` rules, and its tokens count toward `privacy.session_token_cap`.
+- Remote models: the sub-agent model must share the main model's host or be a loopback or private host, checked at `/set` and again at run time. A sub-agent never asks the remote question; on a remote model it runs only when you already agreed to that host (on the page: in the same chat), under the same `privacy.*` rules, and its tokens count toward `privacy.session_token_cap`.
 - Each sub-agent has a token budget (`agents.token_budget`), checked before every step, and a step limit. A sub-agent over either gets one last call without tools for its report, which is marked partial. No other call goes out over the budget.
-- A sub-agent searches the web only after you allowed it in this process, or with a private SearXNG server.
+- A sub-agent searches the web only after you allowed it (on the page: in the same chat), or with a private SearXNG server.
 - Nothing is sent to a remote server, not even the question for its slots, before you agreed to use it.
 - The sub-agent's summary is capped and masked before the main agent sees it, and its stored transcript and its trace lines go through the same redaction as the main agent's. Its live web frames (tool arguments, command output, `model_call` tool calls and reasoning) are masked like the main agent's. Sub-agent runs are stored apart from the session history (the `agent_runs` table) and are never resumed or undone.
 - Ctrl+C or Stop cancels the turn and every sub-agent. On the web page one sub-agent can be stopped alone; the main agent receives that sub-agent's partial summary.

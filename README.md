@@ -63,7 +63,7 @@ The page opens in your browser. If it does not, open the link from the terminal;
   konsolai /set model main gpt
   ```
 
-  Your messages and the files that the model reads then go to that provider. Konsolai asks before the first one.
+  Your messages and the files that the model reads then go to that provider. Konsolai asks first: the page once in each chat, the terminal once after each start.
 
 ## What else it does
 
