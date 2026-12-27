@@ -71,25 +71,14 @@ func (rt *MCPRuntime) coreState() *corestate.Runtime {
 	return rt.state
 }
 
-// mainRemote reports whether the main model's endpoint is remote.
-func (rt *MCPRuntime) mainRemote() bool {
-	if rt == nil {
-		return false
-	}
-	rt.profileMu.RLock()
-	remote := rt.Profile.Main().Remote()
-	rt.profileMu.RUnlock()
-	return remote
-}
-
 // privateAllowed applies the private-server rule for a remote main model: one
-// confirmation per runtime, remembered for both allow and refuse. A local main
-// model needs none. --yes skips the prompt.
-func (rt *MCPRuntime) privateAllowed(server string, remoteMain, yes bool, confirm func(string) (bool, error)) bool {
+// confirmation per chat, in a terminal per runtime, remembered for both allow
+// and refuse. A local main model needs none. --yes skips the prompt.
+func (rt *MCPRuntime) privateAllowed(chat, server string, remoteMain, yes bool, confirm func(string) (bool, error)) bool {
 	if !remoteMain {
 		return true
 	}
-	return rt.coreState().MCP().PrivateAllowed(server, remoteMain, yes, confirm)
+	return rt.coreState().MCP().ChatPrivateAllowed(chat, server, remoteMain, yes, confirm)
 }
 
 // NewMCPRuntime maps the profile servers to manager specs and builds the lazy
@@ -254,21 +243,20 @@ var mcpWarmTimeout = 10 * time.Second
 // mcpStatusDelay is how long routing waits for a server before it says so.
 var mcpStatusDelay = time.Second
 
-// WarmCatalog connects every enabled server at the same time and reads its tool
+// WarmCatalogNotify connects every enabled server at the same time and reads its tool
 // list, so the router and the tool builder see the catalog a warm session has.
 // It waits mcpWarmTimeout for a server the request does not name and the
 // server's own timeout for one it names; a server still starting is left to
 // finish in the background (the turn's tool builder joins that same connect),
 // never cut off. It never prompts: with a remote main model a private server is
-// listed only after it was confirmed. It returns the tools loaded so far.
-func (rt *MCPRuntime) WarmCatalog(ctx context.Context, request string) []tools.MCPExposed {
-	return rt.WarmCatalogNotify(ctx, request, nil)
-}
-
-// WarmCatalogNotify is WarmCatalog that calls notify(servers, false) once when
-// routing has waited longer than mcpStatusDelay for those servers, and
-// notify(servers, true) when the wait ends. A short wait never calls it.
-func (rt *MCPRuntime) WarmCatalogNotify(ctx context.Context, request string, notify func(servers []string, done bool)) []tools.MCPExposed {
+// listed only after it was confirmed in this chat. remoteMain is the caller's:
+// the profile here can be the one of another chat by now. It returns the tools
+// loaded so far.
+//
+// It calls notify(servers, false) once when routing has waited longer than
+// mcpStatusDelay for those servers, and notify(servers, true) when the wait
+// ends. A short wait never calls it.
+func (rt *MCPRuntime) WarmCatalogNotify(ctx context.Context, chat string, remoteMain bool, request string, notify func(servers []string, done bool)) []tools.MCPExposed {
 	if rt == nil {
 		return nil
 	}
@@ -276,11 +264,11 @@ func (rt *MCPRuntime) WarmCatalogNotify(ctx context.Context, request string, not
 	if bridge == nil {
 		return nil
 	}
-	if rt.mainRemote() {
+	if remoteMain {
 		filtered := profile
 		filtered.MCP.Servers = map[string]config.MCPServer{}
 		for name, server := range profile.MCP.Servers {
-			if server.Private && !rt.PrivateConfirmed(name) {
+			if server.Private && !rt.coreState().MCP().ChatPrivateConfirmed(chat, name) {
 				continue
 			}
 			filtered.MCP.Servers[name] = server
@@ -371,15 +359,16 @@ func (rt *MCPRuntime) ToolsFor(ctx context.Context, intent string, remoteMain, y
 // nothing is offered but something is hidden, the find meta-tool is offered so
 // the model can ask why.
 func (rt *MCPRuntime) ToolsForWithHidden(ctx context.Context, intent string, remoteMain, yes bool, confirm func(string) (bool, error)) ([]tools.Tool, []tools.MCPHidden, error) {
-	extra, hidden, _, err := rt.ToolsForCatalog(ctx, intent, remoteMain, yes, confirm)
+	extra, hidden, _, err := rt.ToolsForCatalog(ctx, "", intent, remoteMain, yes, confirm)
 	return extra, hidden, err
 }
 
 // ToolsForCatalog is ToolsForWithHidden plus the enabled servers whose tools
 // could not be listed. With such a server the find meta-tool is offered even
 // when nothing else is, so the model can learn the catalog is not loaded yet
-// instead of concluding the server has no such tool.
-func (rt *MCPRuntime) ToolsForCatalog(ctx context.Context, intent string, remoteMain, yes bool, confirm func(string) (bool, error)) ([]tools.Tool, []tools.MCPHidden, []string, error) {
+// instead of concluding the server has no such tool. chat is where an answer
+// about a private server counts, "" in a terminal.
+func (rt *MCPRuntime) ToolsForCatalog(ctx context.Context, chat, intent string, remoteMain, yes bool, confirm func(string) (bool, error)) ([]tools.Tool, []tools.MCPHidden, []string, error) {
 	if rt == nil {
 		return nil, nil, nil, nil
 	}
@@ -399,7 +388,7 @@ func (rt *MCPRuntime) ToolsForCatalog(ctx context.Context, intent string, remote
 			filtered.MCP.Servers[name] = server
 		}
 		for name, server := range filtered.MCP.Servers {
-			if server.Private && !rt.privateAllowed(name, remoteMain, yes, confirm) {
+			if server.Private && !rt.privateAllowed(chat, name, remoteMain, yes, confirm) {
 				delete(filtered.MCP.Servers, name)
 			}
 		}
