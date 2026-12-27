@@ -504,6 +504,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		store = newReuseUserRecorder(tap)
 	}
 	req.shared = r.loadShared(ctx, mem, sessionID, client, req.Text, !req.BringBack)
+	r.session.stopped = ctx.Err() != nil
 	history = r.withoutShared(req.shared, history)
 	req.shared.count(client, history, dec.Intent != intent.Answer || req.isChat())
 	if trace != nil {
