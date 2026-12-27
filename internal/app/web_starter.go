@@ -48,13 +48,6 @@ type WebStarterOptions struct {
 	ModelClient func(prof config.Profile, name string, fast bool) (*llm.Client, error)
 	Version     string
 	CWD         string
-	// SetAsk records the page interactor of one running turn (turnID empty when
-	// the turn ends), so concurrent turns never overwrite each other's
-	// question hook. Two hook signatures are accepted by recordAsk: the
-	// per-turn func(turnID string, ask interaction.Interactor) the web entry
-	// uses, and the legacy func(interaction.Interactor) for a sequential
-	// embedder. Nil disables the registration.
-	SetAsk any
 	// Tools overrides the per-turn tool registry. Tests inject a deterministic
 	// registry (a fake tool, a panicking tool); production leaves it nil and the
 	// runner builds the real registry.
@@ -82,7 +75,7 @@ func newWebRunner(o WebStarterOptions) *turn.Runner {
 		// No page interactor exists before a turn starts, so a private server is
 		// refused rather than allowed silently. Every turn rebinds the hook to
 		// that turn's page interactor below.
-		runner.MCPPrivateConfirm = MCPPrivatePrompt(nil)
+		runner.MCPPrivateConfirm = MCPPrivatePrompt(context.Background, nil)
 	}
 	if o.Tools != nil {
 		runner.Tools = o.Tools
@@ -103,10 +96,6 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 		// The turn gets a new context when it goes on after a stop.
 		var live atomic.Pointer[context.Context]
 		live.Store(&ctx)
-		if o.SetAsk != nil {
-			recordAsk(o.SetAsk, req.TurnID, ask)
-			defer recordAsk(o.SetAsk, req.TurnID, nil)
-		}
 		runner.Sink = sink
 		// The web sink captures the core's error lines; the server turns them
 		// into the short sanitized reason the terminal frame carries.
@@ -114,14 +103,15 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 		if capture, ok := sink.(io.Writer); ok {
 			runner.Err = capture
 		}
+		now := func() context.Context { return *live.Load() }
 		runner.OpenConfirm = func(bool) (agent.Confirmer, func(), error) {
-			return webConfirmer{ctx: func() context.Context { return *live.Load() }, ask: ask}, func() {}, nil
+			return webConfirmer{ctx: now, ask: ask}, func() {}, nil
 		}
 		if o.MCPRuntime != nil {
 			// A private MCP server's results must reach the remote main model
 			// only after the page says yes; the neutral mcp_private question
 			// goes through the same interactor as the plan questions.
-			runner.MCPPrivateConfirm = MCPPrivatePrompt(ask)
+			runner.MCPPrivateConfirm = MCPPrivatePrompt(now, ask)
 		}
 		// The model in the message box serves the turn, with the settings of this
 		// moment: the clients and the profile always come from the same ones.
@@ -228,18 +218,6 @@ func useModel(o WebStarterOptions, runner *turn.Runner, req *web.TurnRequest) (d
 	}, nil
 }
 
-// recordAsk calls the turn's page-interactor hook, accepting either supported
-// SetAsk signature. It keeps a sequential embedder's legacy hook working while
-// the web entry uses the per-turn form.
-func recordAsk(hook any, turnID string, ask interaction.Interactor) {
-	switch fn := hook.(type) {
-	case func(string, interaction.Interactor):
-		fn(turnID, ask)
-	case func(interaction.Interactor):
-		fn(ask)
-	}
-}
-
 // WebStarter returns the function web.Options.StartTurn wants: one shared
 // runner, a per-turn sink and the neutral web interactor on each run.
 func WebStarter(o WebStarterOptions) web.StartTurn {
@@ -250,13 +228,18 @@ func WebStarter(o WebStarterOptions) web.StartTurn {
 // MCPPrivatePrompt adapts the page interactor to the runner's private-server
 // confirmation hook: the page sees the neutral mcp_private question and the
 // corestate runtime remembers the answer. A nil interactor (no active turn)
-// refuses without asking, so a private server is never enabled silently.
-func MCPPrivatePrompt(ask interaction.Interactor) func(server string) (bool, error) {
+// refuses without asking, so a private server is never enabled silently. now is
+// the context of the turn: a stop at the question is an error and no answer.
+func MCPPrivatePrompt(now func() context.Context, ask interaction.Interactor) func(server string) (bool, error) {
 	return func(server string) (bool, error) {
 		if ask == nil {
 			return false, nil
 		}
-		ans, err := ask.Ask(context.Background(), interaction.MCPPrivateQuestion(server))
+		ctx := now()
+		ans, err := ask.Ask(ctx, interaction.MCPPrivateQuestion(server))
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
 		if err != nil {
 			return false, err
 		}

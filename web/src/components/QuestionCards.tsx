@@ -1068,12 +1068,14 @@ function remoteHost(title: string): string | undefined {
 }
 
 const NOT_YET = "Nothing is sent until you approve this question.";
+const THIS_CHAT = "A yes counts for this chat only.";
 
 function whatLeaves(kind: Question["kind"], subject: string): readonly string[] {
   if (kind === "remote_confirm") {
     return [
       `Your prompts, project context, file contents and pictures go to ${subject}.`,
       "The model's answer comes back from that host.",
+      THIS_CHAT,
       NOT_YET,
     ];
   }
@@ -1081,6 +1083,7 @@ function whatLeaves(kind: Question["kind"], subject: string): readonly string[] 
     return [
       `Tool results from the private MCP server ${subject} go to the remote model.`,
       "The tool arguments and the server command line are not shown to it.",
+      THIS_CHAT,
       NOT_YET,
     ];
   }
@@ -1088,7 +1091,7 @@ function whatLeaves(kind: Question["kind"], subject: string): readonly string[] 
 }
 
 /** GenericCard draws a question from its title, its text and its choices. */
-function GenericCard({ question, answering, onAnswer }: { readonly question: Question; readonly answering: boolean; readonly onAnswer: OnAnswer }): React.ReactElement {
+function GenericCard({ question, answering, onAnswer, onStop }: { readonly question: Question; readonly answering: boolean; readonly onAnswer: OnAnswer; readonly onStop?: () => void }): React.ReactElement {
   // Defensive read: a malformed or unknown-kind question still renders a
   // generic card with a heading and its offered choices instead of throwing.
   const safe = readQuestionLoose(question);
@@ -1101,7 +1104,7 @@ function GenericCard({ question, answering, onAnswer }: { readonly question: Que
   const tag = localService ? "Local service unreachable" : search ? "Web search" : (QUESTION_TAG[kind] ?? (safeText(kind).length > 0 ? humanKind(kind) : "Question"));
   // The question for one session says itself what goes to the host.
   const ownText = search || (kind === "remote_confirm" && remoteHost(title) === undefined && detail.includes(" "));
-  const leaves = localService ? [] : ownText ? [detail, NOT_YET] : whatLeaves(kind, remoteHost(title) ?? detail);
+  const leaves = localService ? [] : ownText ? [detail, THIS_CHAT, NOT_YET] : whatLeaves(kind, remoteHost(title) ?? detail);
   const heading = title.length > 0 ? title : "Confirmation required";
   const isDiff = kind === "sensitive_write" && parseUnifiedDiff(detail).hasHunks;
   const numbered = kind === "sensitive_write" && safe.plain !== true;
@@ -1120,7 +1123,14 @@ function GenericCard({ question, answering, onAnswer }: { readonly question: Que
         choices.length === 0 ? (
           <p className="muted card__none">No choices were offered by the core.</p>
         ) : (
-          <AnswerButtons answering={answering} buttons={choiceButtons(safe, onAnswer, kind === "host_command" ? ACCESS_LABEL : kind === "plan_approval" ? { approve_all: "Run it and ask less" } : {})} />
+          <AnswerButtons
+            answering={answering}
+            buttons={[
+              // The message box with its Stop is away while a question is open.
+              ...(leaves.length > 0 && onStop !== undefined ? [{ key: "stop", label: "Stop", main: false, onClick: onStop }] : []),
+              ...choiceButtons(safe, onAnswer, kind === "host_command" ? ACCESS_LABEL : kind === "plan_approval" ? { approve_all: "Run it and ask less" } : {}),
+            ]}
+          />
         )
       }
     >
@@ -1222,5 +1232,5 @@ export function QuestionCard({
   if (safePlan !== null && questionUsesPlan(question, safePlan)) {
     return <PlanQuestionCard question={readQuestionLoose(question)} plan={safePlan} answering={answering} onAnswer={onAnswer} />;
   }
-  return <GenericCard question={question} answering={answering} onAnswer={onAnswer} />;
+  return <GenericCard question={question} answering={answering} onAnswer={onAnswer} onStop={onCancel} />;
 }

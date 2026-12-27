@@ -7,7 +7,7 @@ The short way for Linux is in the [README](../README.md#install). This page has 
 | Part | For | Notes |
 | --- | --- | --- |
 | A model server | Everything | Any server with `/v1/chat/completions` and `/v1/models`: Ollama, llama.cpp, vLLM, or a provider with an API key. |
-| bubblewrap | The sandbox on Linux | The package `bubblewrap`. Without it every command of the model asks first. |
+| bubblewrap | The sandbox on Linux | The package `bubblewrap`. Without it every command of the model asks first, also one that only looks. See [Without a sandbox](#without-a-sandbox). |
 | git | Commits, and leaving out what git ignores | The package `git`. |
 | Postgres with pgvector | Sessions that stay | Optional, see [Keep your sessions](#keep-your-sessions). |
 | Chromium | PDF and Mermaid export | Optional. `KONSOLAI_CHROME` names another one. |
@@ -17,9 +17,20 @@ The short way for Linux is in the [README](../README.md#install). This page has 
 
 ## Ubuntu blocks the sandbox
 
-Ubuntu 23.10 and later can stop bubblewrap with AppArmor. Konsolai then shows `no sandbox: AppArmor on this system blocks bubblewrap`, and every command asks. `konsolai /doctor` and the line above the message box show one command that fixes it. It writes the file `/etc/apparmor.d/konsolai`, a rule that lets only Konsolai, and what it starts, make a sandbox. It stays after a reboot and after an update of Konsolai. When you move the program, run the new command from `/doctor`. Start Konsolai again afterwards.
+Ubuntu 23.10 and later can stop bubblewrap with AppArmor. Konsolai then shows `no sandbox: AppArmor on this system blocks bubblewrap`, and every command asks, also one that only looks. `konsolai /doctor` and the line above the message box show one command that fixes it. It writes the file `/etc/apparmor.d/konsolai`, a rule that lets only Konsolai, and what it starts, make a sandbox. It stays after a reboot and after an update of Konsolai. When you move the program, run the new command from `/doctor`. Start Konsolai again afterwards.
 
 To take the rule away: `sudo apparmor_parser -R /etc/apparmor.d/konsolai && sudo rm /etc/apparmor.d/konsolai`.
+
+## Without a sandbox
+
+Commands run on your machine. Unless you skip the questions, nothing changes without your yes, to the plan or to the command. Commands that only look may run without asking.
+
+| Where | A command that changes something | A command that only looks, such as `ls` | With `--yes` |
+| --- | --- | --- | --- |
+| macOS, in a container, or with `safety.sandbox: off` | Asks, unless it is in the plan that you approved | Does not ask | Runs without a question, also with network |
+| Linux, when the sandbox cannot start | Asks every time, also after a plan | Asks | Is refused |
+
+**`--yes`** says yes to the plan and to every ordinary question, so nobody asks you before a change. It never says yes to a file that can run code later, such as a `Makefile`, or to running a file that was written in the same turn. `/yes on`, `approve: all_safe` and "Skip the ordinary questions" on the page answer the same questions, and none of them says yes to those files.
 
 ## macOS
 

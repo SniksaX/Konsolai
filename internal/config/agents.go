@@ -205,15 +205,15 @@ func (c Config) ScoutModelError(name string) error {
 }
 
 // RemoteCallPolicyNoPrompt is the remote gate of a scout. A child never asks
-// the remote question: a call to a remote model is allowed only when this
-// process already agreed to its host, and the privacy setting, the role rules, the session
+// the remote question: a call to a remote model is allowed only when the chat of
+// scope, or the process of a terminal, already agreed to its host, and the privacy setting, the role rules, the session
 // token cap and the scout host rule (Q3) apply as for the parent. Anything
 // else is refused, so the refusal reaches the scout as a failed call.
-func (c Config) RemoteCallPolicyNoPrompt(role, model string) func() error {
-	return func() error { return c.remoteCallErrorNoPrompt(role, model) }
+func (c Config) RemoteCallPolicyNoPrompt(scope RemoteScope, role, model string) func() error {
+	return func() error { return c.remoteCallErrorNoPrompt(scope, role, model) }
 }
 
-func (c Config) remoteCallErrorNoPrompt(role, model string) error {
+func (c Config) remoteCallErrorNoPrompt(scope RemoteScope, role, model string) error {
 	m, ok := c.Models[model]
 	if !ok || !m.Remote() {
 		return nil
@@ -228,12 +228,12 @@ func (c Config) remoteCallErrorNoPrompt(role, model string) error {
 	if err := c.ScoutModelError(model); err != nil {
 		return newRemoteRefusal("%s", err.Error())
 	}
-	_, agreed, tokens := remoteDecision().Snapshot(host)
+	_, agreed, tokens := remoteDecision().ChatSnapshot(scope.chat(), host)
 	if cap := c.Privacy.SessionTokenCap; cap > 0 && tokens > cap {
 		return newRemoteRefusal("config: privacy.session_token_cap reached (%d > %d remote tokens); remote calls are stopped", tokens, cap)
 	}
 	if !agreed {
-		return newRemoteRefusal("config: a sub-agent never asks the remote question; model %q (%s) is refused until remote use of that host is confirmed for this process", model, host)
+		return newRemoteRefusal("config: a sub-agent never asks the remote question; model %q (%s) is refused until remote use of that host is confirmed here", model, host)
 	}
 	return nil
 }

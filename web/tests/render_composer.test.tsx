@@ -91,7 +91,7 @@ test("the box while a turn runs: Stop, and a text that is true", () => {
 
 test("without a sandbox one line stands above the box, and the flow is Plan first", () => {
   const html = render({ noSandbox: "no sandbox" });
-  const line = "No sandbox. Commands run on your machine, and every one asks.";
+  const line = "No sandbox. Commands run on your machine. Unless you skip the questions, nothing changes without your yes, to the plan or to the command.";
   assert.equal(html.split(line).length, 2, "once");
   assert.ok(html.indexOf(line) < html.indexOf("<textarea"));
   assert.match(html, /<p class="composer-line" role="status">/);
@@ -128,7 +128,7 @@ test("the flow menu has three ways and the switch for the ordinary questions", (
     ["Auto", "Starts at once. Shows a plan first when the job is big or unclear.", false],
     ["Try first", "Never stops for a plan. Asks once, at the end.", true],
     ["Plan first", "Always shows the plan before it changes a file.", false],
-    ["Skip the ordinary questions", "Network, your machine and files that run code still ask.", false],
+    ["Skip the ordinary questions", "Files that run code still ask. With the sandbox, the network and your machine do too.", false],
   ]);
   const skips = openMenu("How it works", { approvalMode: "all_safe" });
   assert.equal(items(skips)[3]?.[2], true);

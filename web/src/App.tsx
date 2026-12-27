@@ -97,6 +97,7 @@ import {
   replaceOptimisticSessionId,
   firstSessionId,
   initialSessionId,
+  runningSessionToOpen,
   readClearCounts,
   readLastSession,
   readClearMetadata,
@@ -147,6 +148,7 @@ import {
   runningCount,
   runningSessionIds,
   runningTurnViews,
+  shownOnly,
   sessionKey,
   turnForSession,
   withState,
@@ -568,7 +570,7 @@ export function App(): React.ReactElement {
     probeTurns,
     attachTurn,
     stopTurnById,
-  } = useLiveTurns(client, {
+  } = useLiveTurns(client, selectedId, {
     onTurnSettled: (key) => {
       refreshRef.current(key);
       refreshAppsRef.current();
@@ -698,7 +700,7 @@ export function App(): React.ReactElement {
   const isChat = session !== null && (session.id === DRAFT_ID ? homeSide : session.kind) === "chat";
   const pendingQuestion = live.question ?? turnForSession(activeTurns, selectedId)?.pending_question ?? null;
   const waitingForAnswer = needsAnswer(pendingQuestion);
-  const runningViews = runningTurnViews(activeTurns, liveBySession, clock, stoppingIds);
+  const runningViews = runningTurnViews(activeTurns, shownOnly(liveBySession, selectedKey), clock, stoppingIds);
   const runningSessions = runningSessionIds(activeTurns);
   const selectedServerTurn = turnForSession(activeTurns, selectedId);
   const selectedTurnId = live.turn?.id ?? selectedServerTurn?.turn_id ?? null;
@@ -1312,9 +1314,12 @@ export function App(): React.ReactElement {
         }
         // A turn of the other side goes on there; the switch says when it waits.
         const groups = withChats(projectGroups);
-        const firstActive = bootstrapTurns.find((turn) => turn.session_id.length > 0 && (sideOf(groups, turn.session_id) ?? sideRef.current) === sideRef.current);
-        if (firstActive !== undefined) {
-          setSelectedId(firstActive.session_id);
+        const running = bootstrapTurns
+          .map((turn) => turn.session_id)
+          .filter((id) => id.length > 0 && (sideOf(groups, id) ?? sideRef.current) === sideRef.current);
+        const active = runningSessionToOpen(onSide(groups, sideRef.current), running, readLastSession(safeSessionStorage()));
+        if (active !== null) {
+          setSelectedId(active);
           return;
         }
       }

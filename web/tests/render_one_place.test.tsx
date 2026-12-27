@@ -273,7 +273,7 @@ test("no sandbox is one line above the message box, only when there is none", ()
   for (const session of [ENDED, DRAFT]) {
     const { all, page } = parts({ session, sandbox: "without the sandbox" });
     assert.equal(seen(page, "No sandbox."), 1);
-    assert.equal(/sandbox/i.test(words(all).replace("No sandbox. Commands run on your machine, and every one asks.", "")), false);
+    assert.equal(/sandbox/i.test(words(all).replace("No sandbox. Commands run on your machine. Unless you skip the questions, nothing changes without your yes, to the plan or to the command. Commands that only look may run without asking.", "")), false);
     assert.ok(page.indexOf("No sandbox.") < page.indexOf("<textarea"));
     assert.equal(/no sandbox/i.test(parts({ session }).all), false);
   }

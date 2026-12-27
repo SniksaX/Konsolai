@@ -43,3 +43,33 @@ func TestRemoteConsentIsPerHost(t *testing.T) {
 		t.Fatalf("asked %v, want %v", asked, want)
 	}
 }
+
+// Where chats run side by side, a yes counts for its chat. A call that does not
+// say its chat, and an agent of another chat, are refused without a question.
+func TestARemoteAnswerOfAChat(t *testing.T) {
+	SetRuntime(corestate.New(corestate.Options{PerChat: true, RemoteInteractive: func() bool { return true }}))
+	t.Cleanup(func() { SetRuntime(nil) })
+	p := allowRemoteProfile()
+	asked := 0
+	in := func(chat string) RemoteScope {
+		return RemoteScope{Chat: func() string { return chat }, Ask: func(string) (bool, error) { asked++; return true, nil }}
+	}
+	if err := p.RemoteCallPolicyIn(in("a"), "main", "rm", false, false)(); err != nil || asked != 1 {
+		t.Fatalf("a yes: %v, asked %d times", err, asked)
+	}
+	if err := p.RemoteCallPolicyNoPrompt(in("a"), "main", "rm")(); err != nil {
+		t.Fatalf("an agent of the same chat: %v", err)
+	}
+	for name, call := range map[string]func() error{
+		"an agent of another chat": p.RemoteCallPolicyNoPrompt(in("b"), "main", "rm"),
+		"an agent without a chat":  p.RemoteCallPolicyNoPrompt(RemoteScope{}, "main", "rm"),
+		"a call without a chat":    p.RemoteCallPolicyConsent("main", "rm", true, false),
+	} {
+		if err := call(); err == nil {
+			t.Errorf("%s was allowed", name)
+		}
+	}
+	if asked != 1 {
+		t.Fatalf("asked %d times", asked)
+	}
+}

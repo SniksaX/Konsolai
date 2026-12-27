@@ -32,7 +32,7 @@ func TestScoutRemotePolicyNeverPrompts(t *testing.T) {
 			if tc.decide != nil {
 				tc.decide()
 			}
-			err := p.RemoteCallPolicyNoPrompt("main", "rm")()
+			err := p.RemoteCallPolicyNoPrompt(RemoteScope{}, "main", "rm")()
 			if prompts != 0 {
 				t.Fatalf("the scout gate asked %d times", prompts)
 			}
@@ -59,10 +59,10 @@ func TestScoutRemotePolicyRefusesOtherPublicHost(t *testing.T) {
 	p := allowRemoteProfile()
 	p.Models["far"] = Model{Endpoint: "https://198.51.100.7/v1", Model: "f"}
 	p.Models["near"] = Model{Endpoint: "http://" + allowRemoteHost + "/v1", Model: "n"}
-	if err := p.RemoteCallPolicyNoPrompt("main", "far")(); err == nil || !strings.Contains(err.Error(), "198.51.100.7") {
+	if err := p.RemoteCallPolicyNoPrompt(RemoteScope{}, "main", "far")(); err == nil || !strings.Contains(err.Error(), "198.51.100.7") {
 		t.Fatalf("other public host allowed: %v", err)
 	}
-	if err := p.RemoteCallPolicyNoPrompt("main", "near")(); err != nil {
+	if err := p.RemoteCallPolicyNoPrompt(RemoteScope{}, "main", "near")(); err != nil {
 		t.Fatalf("same host refused: %v", err)
 	}
 	if prompts != 0 {

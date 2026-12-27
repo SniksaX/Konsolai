@@ -84,7 +84,7 @@ func (r *Runner) runChat(ctx context.Context, client *llm.Client, req Request, d
 			return r.recallInChat(ctx, c.mem, c.sessionID, query, k)
 		},
 		DisableWeb: !r.Profile.WebOn(),
-		Search:     tools.NewSearch(r.Profile),
+		Search:     r.webSearch(),
 		Busy:       r.ToolBusy,
 		Config:     r.Config,
 	}), r.Profile.RAGEnabled())

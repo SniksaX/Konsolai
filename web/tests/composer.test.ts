@@ -23,10 +23,11 @@ function model(name: string, more: Partial<ModelInfo> = {}): ModelInfo {
 }
 
 test("no sandbox: one line for the machine, a true one for a container, none while it works", () => {
-  assert.equal(noSandboxLine("no sandbox"), "No sandbox. Commands run on your machine, and every one asks.");
-  assert.equal(noSandboxLine("no sandbox", "bubblewrap is not installed"), "No sandbox: bubblewrap is not installed. Commands run on your machine, and every one asks.");
+  const asks = "Unless you skip the questions, nothing changes without your yes, to the plan or to the command. Commands that only look may run without asking.";
+  assert.equal(noSandboxLine("no sandbox"), `No sandbox. Commands run on your machine. ${asks}`);
+  assert.equal(noSandboxLine("no sandbox", "bubblewrap is not installed"), `No sandbox: bubblewrap is not installed. Commands run on your machine. ${asks}`);
   const container = noSandboxLine("container, no inner sandbox");
-  assert.match(container, /inside this container.*every one asks\.$/);
+  assert.equal(container, `No sandbox inside this container. Commands reach everything in it. ${asks}`);
   assert.doesNotMatch(container, /your machine/);
   assert.equal(noSandboxLine(""), "");
   assert.equal(noSandboxLine("  "), "");
