@@ -11,8 +11,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SniksaX/Konsolai/internal/pdftext"
+	"github.com/SniksaX/Konsolai/internal/pdftext/pdftest"
 	"github.com/SniksaX/Konsolai/internal/pictures"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/testsupport/needpdf"
 )
 
 func TestCheckSharedFile(t *testing.T) {
@@ -35,7 +38,11 @@ func TestCheckSharedFile(t *testing.T) {
 		{strings.Repeat("a", 200), "", "", nil, ErrSharedName},
 		{".env", "", "", []byte("A=1"), ErrSharedSecret},
 		{"id_ed25519", "", "", []byte("x"), ErrSharedSecret},
-		{"paper.pdf", "", "", []byte("%PDF-1.4\n"), ErrSharedType},
+		{"paper.PDF", "paper.PDF", sharedPDF, []byte("%PDF-1.4\n"), nil},
+		{"paper.pdf", "paper.pdf", sharedPDF, []byte("\n\n%PDF-1.4\n"), nil},
+		{"download", "download.pdf", sharedPDF, []byte("%PDF-1.4\n"), nil},
+		{"about.md", "about.md", store.SharedText, []byte("A file starts with %PDF-1.4"), nil},
+		{"notes.pdf", "", "", []byte("no PDF"), ErrSharedNoPDF},
 		{"letter.docx", "", "", []byte("PK\x03\x04\x00\x00"), ErrSharedType},
 		{"old.txt", "", "", []byte{'a', 0xff, 0xfe}, ErrSharedType},
 		{"big.txt", "", "", bytes.Repeat([]byte("a"), MaxSharedText+1), ErrSharedSize},
@@ -110,7 +117,24 @@ func TestProjectsService(t *testing.T) {
 	if err != nil || f.Name != "a.md" || f.Kind != store.SharedText {
 		t.Fatalf("%+v %v", f, err)
 	}
-	if _, err := svc.SaveSharedFile(ctx, p.ID, "a.pdf", []byte("%PDF-1")); !errors.Is(err, ErrSharedType) {
+	// Of a PDF only its text is stored.
+	if _, err := svc.SaveSharedFile(ctx, p.ID, "a.pdf", []byte("%PDF-1")); ProjectErrorText(err) == "" {
 		t.Fatal(err)
+	}
+	needpdf.Here(t)
+	for name, content := range map[string][]byte{"broken.pdf": []byte("%PDF-1"), "scan.pdf": pdftest.Make("", "")} {
+		if _, err := svc.SaveSharedFile(ctx, p.ID, name, content); !errors.Is(err, pdftext.ErrBroken) && !errors.Is(err, pdftext.ErrNoText) || ProjectErrorText(err) == "" {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	f, err = svc.SaveSharedFile(ctx, p.ID, "a.pdf", pdftest.Make("The code word is heron."))
+	if err != nil || f.Name != "a.pdf" || f.Kind != store.SharedText || !f.FromPDF() {
+		t.Fatalf("%+v %v", f, err)
+	}
+	if f, err = svc.SharedFile(ctx, p.ID, f.ID); err != nil || string(f.Content) != "The code word is heron.\n" {
+		t.Fatalf("%q %v", f.Content, err)
+	}
+	if files, err := svc.SharedFiles(ctx, p.ID); err != nil || len(files) != 2 {
+		t.Fatalf("%+v %v", files, err)
 	}
 }
