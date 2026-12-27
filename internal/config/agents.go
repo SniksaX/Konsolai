@@ -206,7 +206,7 @@ func (c Config) ScoutModelError(name string) error {
 
 // RemoteCallPolicyNoPrompt is the remote gate of a scout. A child never asks
 // the remote question: a call to a remote model is allowed only when the chat of
-// scope, or the process of a terminal, already agreed to its host, and the privacy setting, the role rules, the session
+// scope, or the process of a terminal, already agreed to its host, or the user always allows it, and the privacy setting, the role rules, the session
 // token cap and the scout host rule (Q3) apply as for the parent. Anything
 // else is refused, so the refusal reaches the scout as a failed call.
 func (c Config) RemoteCallPolicyNoPrompt(scope RemoteScope, role, model string) func() error {
@@ -228,11 +228,11 @@ func (c Config) remoteCallErrorNoPrompt(scope RemoteScope, role, model string) e
 	if err := c.ScoutModelError(model); err != nil {
 		return newRemoteRefusal("%s", err.Error())
 	}
-	_, agreed, tokens := remoteDecision().ChatSnapshot(scope.chat(), host)
+	asked, agreed, tokens := remoteDecision().ChatSnapshot(scope.chat(), host)
 	if cap := c.Privacy.SessionTokenCap; cap > 0 && tokens > cap {
 		return newRemoteRefusal("config: privacy.session_token_cap reached (%d > %d remote tokens); remote calls are stopped", tokens, cap)
 	}
-	if !agreed {
+	if !agreed && (asked || !c.alwaysAllowed(host)) {
 		return newRemoteRefusal("config: a sub-agent never asks the remote question; model %q (%s) is refused until remote use of that host is confirmed here", model, host)
 	}
 	return nil
