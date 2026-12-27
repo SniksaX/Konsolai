@@ -491,7 +491,7 @@ export function Composer({
   const skipSwitch = (
     <MenuSwitch
       name="Skip the ordinary questions"
-      note="Network, your machine and files that run code still ask."
+      note="Files that run code still ask. With the sandbox, the network and your machine do too."
       on={skips}
       disabled={disabled}
       onChange={(on) => onApprovalChange(on ? "all_safe" : "ask")}
