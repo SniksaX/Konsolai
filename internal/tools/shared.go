@@ -34,8 +34,9 @@ const (
 type SharedText struct {
 	Names []string
 	Load  func(ctx context.Context, name string) (string, error)
-	// Shown gets every text that a tool gave to the model. May be nil.
-	Shown func(text string)
+	// Shown gets every text that a tool gave to the model, and the files that it
+	// is from. May be nil.
+	Shown func(text string, names []string)
 }
 
 // SharedTools are search_shared and read_shared.
@@ -70,6 +71,8 @@ type sharedAction struct {
 	s           SharedText
 	query, name string
 	start, end  int
+	// from are the files that the result has text of.
+	from []string
 }
 
 func (t sharedTool) Prepare(rawArgs string) (Action, error) {
@@ -131,7 +134,7 @@ func (a *sharedAction) Run(ctx context.Context) (Result, error) {
 		return Result{Output: "the shared files cannot be read now", IsError: true}, nil
 	}
 	if !res.IsError && a.s.Shown != nil {
-		a.s.Shown(res.Output)
+		a.s.Shown(res.Output, a.from)
 	}
 	return res, nil
 }
@@ -157,6 +160,9 @@ func (a *sharedAction) run(ctx context.Context) (Result, error) {
 		var b strings.Builder
 		b.WriteString(sharedNote)
 		for _, h := range hits {
+			if !slices.Contains(a.from, h.Name) {
+				a.from = append(a.from, h.Name)
+			}
 			fmt.Fprintf(&b, "\n%s, lines %d to %d:\n%s", h.Name, h.Line, h.Line+len(h.Lines)-1, numbered(h.Lines, h.Line))
 		}
 		return Result{Output: b.String(), Meta: fmt.Sprintf("%d results", len(hits))}, nil
@@ -180,6 +186,7 @@ func (a *sharedAction) run(ctx context.Context) (Result, error) {
 		}
 		last++
 	}
+	a.from = []string{a.name}
 	out := fmt.Sprintf("%s\n%s, lines %d to %d of %d:\n%s", sharedNote, a.name, a.start, last, len(lines), numbered(lines[a.start-1:last], a.start))
 	return Result{Output: out, Meta: fmt.Sprintf("%d lines", last-a.start+1)}, nil
 }
