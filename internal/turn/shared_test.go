@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/corestate"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
@@ -66,6 +67,11 @@ func (s *sharedService) SharedFile(_ context.Context, _, id int64) (store.Shared
 func (s *sharedService) AllowSharedHost(_ context.Context, _ int64, host string) error {
 	s.project.RemoteHosts = append(s.project.RemoteHosts, host)
 	return nil
+}
+
+func (s *sharedService) ForbidSharedHost(_ context.Context, _ string, _ int64, host string) (store.SharedProject, error) {
+	s.project.RemoteHosts = slices.DeleteFunc(slices.Clone(s.project.RemoteHosts), func(h string) bool { return h == host })
+	return s.project, nil
 }
 
 func (s *sharedService) code(t *testing.T) string {
@@ -364,6 +370,69 @@ func TestTurnRecordsTheSharedFilesItRead(t *testing.T) {
 	r.RunTurn(context.Background(), Request{Text: "hello", SessionID: id, Kind: store.KindChat, NoBadge: true, FullHistory: true})
 	if row := sharedRowOf(t, none, id); row != nil {
 		t.Errorf("%+v", row)
+	}
+}
+
+// As on the page, where several sessions of one project run: the question is
+// answered in the session that asks. A yes counts for the project until the user
+// takes it back, a no for its session.
+func TestSharedQuestionOfTwoSessions(t *testing.T) {
+	config.SetRuntime(corestate.New(corestate.Options{PerChat: true, RemoteInteractive: func() bool { return true }}))
+	t.Cleanup(func() { config.SetRuntime(nil) })
+	svc := newSharedService(map[string]string{"code.md": "The code word is heron."})
+	r, model, _ := chatRunner(t, svc)
+	r.Profile.Privacy.AllowRemote = true
+	r.Profile.Models = map[string]config.Model{"far": {Endpoint: "http://203.0.113.9/v1", Model: "m"}}
+	r.Profile.Roles.Main = "far"
+	asked, answer := 0, interaction.Answer{}
+	r.AskRemote = func(_ context.Context, q interaction.Question) (interaction.Answer, error) {
+		if q.Shared == nil {
+			return interaction.Answer{Choice: interaction.ChoiceYes}, nil // the host
+		}
+		asked++
+		return answer, nil
+	}
+	// say sends one message and returns what went out: "files", "none" or "nothing".
+	say := func(id string) string {
+		n := len(model.bodies)
+		r.RunTurn(context.Background(), Request{Text: "hello", SessionID: id, Kind: store.KindChat, NoBadge: true, FullHistory: true})
+		if len(model.bodies) == n {
+			return "nothing"
+		}
+		if strings.Contains(model.bodies[n], "heron") {
+			return "files"
+		}
+		return "none"
+	}
+	a, b, c := svc.chat(t), svc.chat(t), svc.chat(t)
+	yes, no, stop := interaction.Answer{Choice: interaction.ChoiceYes}, interaction.Answer{Choice: interaction.ChoiceNo}, interaction.Answer{Cancelled: true}
+	for i, step := range []struct {
+		what   string
+		in     string
+		answer interaction.Answer
+		sent   string
+		asked  int
+	}{
+		{"a stop sends nothing", a, stop, "nothing", 1},
+		{"a stop is no answer", a, no, "none", 2},
+		{"a no holds in its session", a, yes, "none", 2},
+		{"a no is not the answer of another session", b, yes, "files", 3},
+		{"a yes counts for the project", c, no, "files", 3},
+		{"a yes of another session does not undo a no", a, yes, "none", 3},
+		{"taken back, an open session asks again", b, stop, "nothing", 4},
+		{"a stop leaves it taken back", b, no, "none", 5},
+		{"and so does another one", c, yes, "files", 6},
+		{"a no after that stays", b, yes, "none", 6},
+	} {
+		if i == 6 {
+			if _, err := svc.ForbidSharedHost(context.Background(), "default", 7, "203.0.113.9"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		answer = step.answer
+		if sent := say(step.in); sent != step.sent || asked != step.asked {
+			t.Errorf("%s: sent %s, %d questions, want %s and %d", step.what, sent, asked, step.sent, step.asked)
+		}
 	}
 }
 
