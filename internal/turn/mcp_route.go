@@ -63,7 +63,7 @@ func (r *Runner) mcpRouteFloor(ctx context.Context, dec intent.Decision, text st
 	if len(enabled) == 0 {
 		return dec
 	}
-	catalog := r.MCPRuntime.WarmCatalogNotify(ctx, text, r.connectingNotice)
+	catalog := r.MCPRuntime.WarmCatalogNotify(ctx, r.chat(), r.Profile.Main().Remote(), text, r.connectingNotice)
 	perServer := map[string][]tools.MCPExposed{}
 	for _, e := range catalog {
 		perServer[e.Server] = append(perServer[e.Server], e)
