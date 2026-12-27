@@ -12,6 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/SniksaX/Konsolai/internal/pdftext"
 	"github.com/SniksaX/Konsolai/internal/pictures"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/repo"
@@ -21,6 +22,8 @@ import (
 const (
 	// MaxSharedText is the most one shared text file can have, in bytes.
 	MaxSharedText = 1 << 20
+	// MaxSharedFile is the largest file that anybody can share.
+	MaxSharedFile = pdftext.MaxBytes
 	// MaxRules is the most the rules of a project can have, in characters.
 	MaxRules       = 8000
 	maxProjectName = 80
@@ -33,7 +36,8 @@ var (
 	ErrProjectRules  = errors.New("The rules of a project can have at most 8000 characters.")
 	ErrProjectFolder = errors.New("The folder of a project must be an existing folder with its full path.")
 	ErrSharedName    = errors.New("This is not a file name.")
-	ErrSharedType    = errors.New("Only text, Markdown, code and pictures can be shared. PDF and Word files are not supported yet.")
+	ErrSharedType    = errors.New("Only text, Markdown, code, pictures and PDF files can be shared. Save a Word file as PDF first.")
+	ErrSharedNoPDF   = errors.New("This file has the name of a PDF, but it is not a PDF.")
 	ErrSharedSecret  = errors.New("Files such as .env or a private key are not shared: every session would send them to its model.")
 	ErrSharedSize    = errors.New("A shared text file can have at most 1 MB.")
 	ErrNoProjects    = errors.New("Projects need a database. Set one with /set database.")
@@ -51,7 +55,8 @@ type ProjectsService interface {
 	ForbidSharedHost(ctx context.Context, profile string, id int64, host string) (store.SharedProject, error)
 	SharedFiles(ctx context.Context, projectID int64) ([]store.SharedFile, error)
 	SharedFile(ctx context.Context, projectID, id int64) (store.SharedFile, error)
-	// SaveSharedFile checks the file first, see CheckSharedFile.
+	// SaveSharedFile checks the file first, see CheckSharedFile. Of a PDF it
+	// stores the text.
 	SaveSharedFile(ctx context.Context, projectID int64, name string, content []byte) (store.SharedFile, error)
 	DeleteSharedFile(ctx context.Context, projectID, id int64) error
 	// SessionSharedProject returns false for a chat outside any project.
@@ -72,11 +77,20 @@ func Projects(svc Service) (ProjectsService, error) {
 // ProjectErrorText is an error of ProjectsService in words for the user, or ""
 // for one that is not the user's.
 func ProjectErrorText(err error) string {
-	for _, known := range []error{ErrProjectName, ErrProjectRules, ErrProjectFolder, ErrSharedName, ErrSharedType, ErrSharedSecret, ErrSharedSize, ErrNoProjects,
+	for _, known := range []error{ErrProjectName, ErrProjectRules, ErrProjectFolder, ErrSharedName, ErrSharedType, ErrSharedNoPDF, ErrSharedSecret, ErrSharedSize, ErrNoProjects,
 		pictures.ErrType, pictures.ErrSize, pictures.ErrClean, pictures.ErrTurn} {
 		if errors.Is(err, known) {
 			return known.Error()
 		}
+	}
+	for _, known := range []error{pdftext.ErrNoTool, pdftext.ErrSize, pdftext.ErrTooLong, pdftext.ErrNoText, pdftext.ErrBroken, pdftext.ErrLocked, pdftext.ErrTime, pdftext.ErrNoMemory} {
+		if errors.Is(err, known) {
+			return known.Error()
+		}
+	}
+	var noSandbox *pdftext.NoSandboxError
+	if errors.As(err, &noSandbox) {
+		return noSandbox.Error()
 	}
 	switch {
 	case errors.Is(err, store.ErrNoSharedProject):
@@ -126,6 +140,9 @@ func cleanProject(c store.SharedProjectChange) (store.SharedProjectChange, error
 	return c, nil
 }
 
+// sharedPDF is a file whose text is not read yet.
+const sharedPDF = "pdf"
+
 // CheckSharedFile says what a file is and returns its stored form. The content
 // decides, not the name.
 func CheckSharedFile(name string, data []byte) (clean, kind string, content []byte, err error) {
@@ -146,7 +163,17 @@ func CheckSharedFile(name string, data []byte) (clean, kind string, content []by
 		_, data, err := pictures.New(clean, data)
 		return clean, store.SharedPicture, data, err
 	}
-	if bytes.HasPrefix(data, []byte("%PDF-")) || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+	pdf := strings.EqualFold(path.Ext(clean), ".pdf")
+	if pdftext.Is(data) && (pdf || bytes.HasPrefix(data, []byte("%PDF-"))) {
+		if !pdf {
+			clean += ".pdf"
+		}
+		return clean, sharedPDF, data, nil
+	}
+	if pdf {
+		return "", "", nil, ErrSharedNoPDF
+	}
+	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
 		return "", "", nil, ErrSharedType
 	}
 	if len(data) > MaxSharedText {
@@ -252,6 +279,12 @@ func (p *Postgres) SaveSharedFile(ctx context.Context, projectID int64, name str
 	name, kind, content, err := CheckSharedFile(name, content)
 	if err != nil {
 		return store.SharedFile{}, err
+	}
+	if kind == sharedPDF {
+		if content, err = pdftext.Shared().Text(ctx, content); err != nil {
+			return store.SharedFile{}, err
+		}
+		kind = store.SharedText
 	}
 	return s.SaveSharedFile(ctx, projectID, name, kind, content)
 }
