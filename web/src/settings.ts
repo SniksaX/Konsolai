@@ -72,6 +72,11 @@ export function keyNote(key: string): string {
   return key === "tools.web.search" ? `Exa needs no key. When its free limit is too small for you, add one under API keys as ${EXA_KEY}.` : "";
 }
 
+/** readRemoteHosts reads the hosts that need no question; null when the server does not have them. */
+export function readRemoteHosts(value: unknown): readonly string[] | null {
+  return isRecord(value) && Array.isArray(value["hosts"]) ? value["hosts"].filter((host): host is string => typeof host === "string" && host.length > 0) : null;
+}
+
 /** defaultDisplay renders one default value as a compact single line. */
 export function defaultDisplay(value: unknown): string {
   if (value === undefined || value === null) {
