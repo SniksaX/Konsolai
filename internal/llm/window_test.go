@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -61,9 +62,10 @@ func TestWhereTheWindowComesFrom(t *testing.T) {
 
 // One failed question must not fix the window for every later turn.
 func TestUnreachedServerIsAskedAgain(t *testing.T) {
-	down := true
+	var down atomic.Bool
+	down.Store(true)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if down {
+		if down.Load() {
 			panic(http.ErrAbortHandler)
 		}
 		_, _ = io.WriteString(w, `{"data":[{"id":"m","max_model_len":9000}]}`)
@@ -82,6 +84,6 @@ func TestUnreachedServerIsAskedAgain(t *testing.T) {
 			t.Fatalf("%d from %q, want %d from %q", n, from, want.n, want.from)
 		}
 		c.Learn(turn)
-		down = false
+		down.Store(false)
 	}
 }

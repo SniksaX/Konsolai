@@ -1,3 +1,8 @@
+## v1.0.1
+
+### Fixed
+- Konsolai is built with Go 1.27.5 instead of 1.27.1, also the Docker images. That closes security holes of the Go standard library. The program itself did not change.
+
 ## v1.0.0
 
 ### Added
