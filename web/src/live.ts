@@ -423,6 +423,7 @@ const DECISIONS: ReadonlySet<string> = new Set([
   "keep_some",
   "change",
   "continue",
+  "always",
   "Start it and retry",
   "Continue without this check",
   "Stop",
