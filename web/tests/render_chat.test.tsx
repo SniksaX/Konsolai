@@ -86,7 +86,7 @@ function answers(card: string): string[] {
 }
 
 const LABELS: Partial<Record<Decision, string>> = {
-  approve: "Yes", reject: "No", approve_all: "Yes for all", quit: "Quit", yes: "Yes", no: "No", skip: "Skip", keep_some: "Keep some", change: "Change something", continue: "Continue",
+  approve: "Yes", reject: "No", approve_all: "Yes for all", quit: "Quit", yes: "Yes", no: "No", skip: "Skip", keep_some: "Keep some", change: "Change something", continue: "Continue", always: "Always for this host",
   option_1: "1", option_2: "2", option_3: "3", option_4: "Something else",
 };
 
@@ -128,6 +128,7 @@ const TEXT_ONLY: readonly { readonly kind: string; readonly fields: Fields; read
   { kind: "index_confirm", fields: { title: "Index 4312 files?" }, decisions: CONFIRM, want: ["Quit", "No", "Yes for all", "Yes*"] },
   { kind: "undo_confirm", fields: { title: "Undo the changes of 2 files?" }, decisions: CONFIRM, want: ["Quit", "No", "Yes for all", "Yes*"] },
   { kind: "remote_confirm", fields: { title: "this sends your prompts and file contents to api.example.test", detail: "api.example.test" }, decisions: ["yes", "no"], want: ["Stop", "No", "Yes*"] },
+  { kind: "remote_confirm", fields: { title: "Allow remote model host api.example.test?", detail: "The request leaves this machine for this host." }, decisions: ["yes", "no", "always"], want: ["Stop", "No", "Always for this host", "Yes*"] },
   { kind: "mcp_private", fields: { title: "this sends MCP results from notes to the remote model", detail: "notes" }, decisions: ["yes", "no"], want: ["Stop", "No", "Yes*"] },
   { kind: "sensitive_write", fields: { title: "runs code later: write Makefile (12 B, new)\nthis file runs code later: makefile\n", detail: "all:\n\t@true <x>\n" }, decisions: NEVER_AUTO, want: ["Quit", "No", "Yes*"] },
   { kind: "run_written_file", fields: { title: "this runs a file written earlier in this turn: tool.sh", detail: "sh tool.sh run" }, decisions: CONFIRM, want: ["Quit", "No", "Yes for all", "Yes*"] },
