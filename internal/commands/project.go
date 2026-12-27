@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SniksaX/Konsolai/internal/pictures"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/result"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
@@ -25,7 +24,7 @@ const projectUsage = `usage: /project                       list the projects
        /project new <name> [folder]
        /project rename <new name>
        /project rules [text|none]     show or replace the shared rules
-       /project add <file> ...        share files: text, Markdown, code, pictures
+       /project add <file> ...        share files: text, Markdown, code, pictures, PDF
        /project remove <file name> ...
        /project folder <folder|none>
        /project use <name> [session]  put a session into a project
@@ -340,7 +339,11 @@ func (c *projectCommand) show(ctx context.Context, p store.SharedProject) error 
 	if len(files) > 0 {
 		table := result.Table{Columns: []result.Column{{Header: "FILE"}, {Header: "KIND"}, {Header: "SIZE"}}}
 		for _, f := range files {
-			table.Rows = append(table.Rows, []result.Cell{{Text: f.Name}, {Text: f.Kind}, {Text: fileSize(f.Size)}})
+			kind := f.Kind
+			if f.FromPDF() {
+				kind = "text of a PDF"
+			}
+			table.Rows = append(table.Rows, []result.Cell{{Text: f.Name}, {Text: kind}, {Text: fileSize(f.Size)}})
 		}
 		c.out = append(c.out, table)
 	}
@@ -400,7 +403,11 @@ func (c *projectCommand) add(ctx context.Context, p store.SharedProject, names [
 		if err == nil {
 			var f store.SharedFile
 			if f, err = c.svc.SaveSharedFile(ctx, p.ID, filepath.Base(c.path(name)), data); err == nil {
-				c.say("shared %s (%s) with every session of %s", f.Name, fileSize(f.Size), p.Title)
+				what := ""
+				if f.FromPDF() {
+					what = "the text of "
+				}
+				c.say("shared %s%s (%s) with every session of %s", what, f.Name, fileSize(f.Size), p.Title)
 				continue
 			}
 		}
@@ -430,7 +437,7 @@ func readForSharing(path string) ([]byte, error) {
 		return nil, errors.New("it cannot be read")
 	}
 	defer f.Close()
-	return io.ReadAll(io.LimitReader(f, pictures.MaxBytes+1))
+	return io.ReadAll(io.LimitReader(f, session.MaxSharedFile+1))
 }
 
 func (c *projectCommand) remove(ctx context.Context, p store.SharedProject, names []string) error {
