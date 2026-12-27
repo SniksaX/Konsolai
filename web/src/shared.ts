@@ -14,6 +14,8 @@ export interface SharedProject {
   readonly named: boolean;
   readonly folder: string;
   readonly rules: string;
+  /** The providers that may read the files. */
+  readonly hosts: readonly string[];
   readonly sessions: number;
   readonly files: number;
 }
@@ -50,6 +52,7 @@ export function readSharedProject(value: unknown): SharedProject | null {
     named: value["named"] === true,
     folder: readTrimmed(value["folder"]),
     rules: readText(value["rules"]),
+    hosts: readArray(value["remote_hosts"]).filter((host): host is string => typeof host === "string" && host.length > 0),
     sessions: readNumber(value["sessions"]) ?? 0,
     files: readNumber(value["files"]) ?? 0,
   };
