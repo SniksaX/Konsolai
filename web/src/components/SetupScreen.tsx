@@ -127,7 +127,7 @@ function ManualForm({
       {field("name", "Name in Konsolai", "local")}
       <p className="setup__note">
         This entry is saved without a test. For an address outside this machine and your private network, Konsolai asks for
-        your permission before it sends the first message.
+        your permission in each chat before it sends anything.
       </p>
       <button type="submit" className="button" disabled={problem !== null || saving}>
         Save and open chat
