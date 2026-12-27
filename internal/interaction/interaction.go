@@ -117,6 +117,9 @@ const (
 	// or as before with new limits. ChoiceChange answers a ShowPlan question too.
 	ChoiceChange   Choice = "change"
 	ChoiceContinue Choice = "continue"
+	// ChoiceAlways answers a ChatRemoteQuestion for every chat, until the user
+	// takes it back in the settings.
+	ChoiceAlways Choice = "always"
 )
 
 // ChangeTextMax caps what the user types for ChoiceChange, in characters.
@@ -155,6 +158,8 @@ func (c Choice) Label() string {
 		return "Change something"
 	case ChoiceContinue:
 		return "Continue"
+	case ChoiceAlways:
+		return "Always for this host"
 	default:
 		return string(c)
 	}
@@ -250,7 +255,7 @@ func (a Answer) Decision() Decision {
 		return Cancelled
 	}
 	switch a.Choice {
-	case ChoiceApprove, ChoiceYes:
+	case ChoiceApprove, ChoiceYes, ChoiceAlways:
 		return Approve
 	case ChoiceReject, ChoiceNo:
 		return Reject
@@ -468,14 +473,17 @@ func RemoteQuestion(host string, pictures bool) Question {
 	return Question{Kind: RemoteConfirm, Title: remoteTitle(host, pictures), Detail: host, Choices: yesNoChoices(), Default: ChoiceNo}
 }
 
-// ChatRemoteQuestion is RemoteQuestion where chats run side by side.
+// ChatRemoteQuestion is RemoteQuestion where chats run side by side. Only this
+// question has ChoiceAlways: the ones about a session that ran on this machine,
+// shared files, private MCP results and a search are about something else than
+// the host.
 func ChatRemoteQuestion(host string, pictures bool) Question {
 	what := "The request leaves"
 	if pictures {
 		what = "The request and its pictures leave"
 	}
 	return Question{Kind: RemoteConfirm, Title: "Allow remote model host " + host + "?",
-		Detail: what + " this machine for this host.", Choices: yesNoChoices(), Default: ChoiceNo}
+		Detail: what + " this machine for this host.", Choices: append(yesNoChoices(), ChoiceAlways), Default: ChoiceNo}
 }
 
 // Who of a session wants to send something to a remote model.
