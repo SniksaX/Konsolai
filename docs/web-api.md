@@ -177,6 +177,7 @@ What they are is in [projects.md](projects.md). They need a database: without on
 | `POST /api/projects/{id}/files` | `multipart/form-data` with parts `file`: `201 {"files":[file],"refused":[{"name","message"}]}` |
 | `GET /api/projects/{id}/files/{file}` | the file, text always as `text/plain` |
 | `DELETE /api/projects/{id}/files/{file}` | `200 {"deleted":true}` |
+| `DELETE /api/projects/{id}/hosts/{host}` | `200` project without this host in `remote_hosts`, also when it was not there; the next message asks again |
 | `PUT /api/sessions/{id}/project` `{"project":id}` or `{"project":null}` | `200 {"session_id","project"}`; `null` takes the session out |
 
 ```json
@@ -184,7 +185,7 @@ What they are is in [projects.md](projects.md). They need a database: without on
 {"id": 7, "name": "notes.md", "kind": "text|picture", "size": 120, "updated_at": "RFC3339"}
 ```
 
-`named` is `false` for a folder that nobody gave a name; `name` is then the name of the folder. In the answer for one project a file also has `use`, how the main model gets it: `whole` (with every message), `search` (with the tools), `ask` (a picture, with a message that names it) or `none` (a picture, and the model reads none). `message_tokens` is the estimate for the rules and the whole files. Session rows have `project_id`, `project_home` (the project of the folder, when a coding session stands in another one) and the session detail has `project` (`{"id","name","named"}`) when there is one. Both are missing otherwise.
+`remote_hosts` are the providers that may read the files. Only a yes to the question in a session adds one; no route does. `named` is `false` for a folder that nobody gave a name; `name` is then the name of the folder. In the answer for one project a file also has `use`, how the main model gets it: `whole` (with every message), `search` (with the tools), `ask` (a picture, with a message that names it) or `none` (a picture, and the model reads none). `message_tokens` is the estimate for the rules and the whole files. Session rows have `project_id`, `project_home` (the project of the folder, when a coding session stands in another one) and the session detail has `project` (`{"id","name","named"}`) when there is one. Both are missing otherwise.
 
 Errors: `400` for a missing or too long name, rules over 8000 characters, or a file that cannot be shared; `403` for a folder that a session may not work in; `404` for an unknown project, file or session, also one of another profile; `409` for a name or folder that another project has; `413` for a file or project that is too large. When some files of an upload are stored and others not, the answer is `201` and `refused` names the others.
 
