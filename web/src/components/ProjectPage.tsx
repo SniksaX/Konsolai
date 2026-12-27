@@ -487,7 +487,7 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
                     <span className="project-page__file" title={file.name}>
                       {file.name}
                     </span>
-                    <span className="project-page__use">{fileUseText(file.use)}</span>
+                    <span className="project-page__use">{fileUseText(file.use, file.pdf)}</span>
                     <button type="button" className="icon-button" aria-label={`Remove ${file.name}`} onClick={() => remove(file)}>
                       <IconClose size={14} />
                     </button>
