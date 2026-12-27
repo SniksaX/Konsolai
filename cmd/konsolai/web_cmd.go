@@ -98,6 +98,12 @@ func runWebCommand(args []string) int {
 				fmt.Fprintln(os.Stderr, "konsolai web:", err)
 				return 1
 			}
+			var older *store.UpgradeError
+			if errors.As(err, &older) {
+				trace.Error("store", "the database belongs to an older version", "schema", older.Version)
+				fmt.Fprintln(os.Stderr, "konsolai web:", err)
+				return 1
+			}
 			trace.Error("store", "connect failed", "error", err)
 			fmt.Fprintln(os.Stderr, "konsolai web: memory disabled:", err)
 		} else {
