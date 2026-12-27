@@ -8,6 +8,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -191,6 +192,28 @@ func TestProjectRoutes(t *testing.T) {
 	if len(used.Rows) != 1 || used.Rows[0].Project != "Shop" || used.Rows[0].SharedTokens != 250 {
 		t.Errorf("%+v", used.Rows)
 	}
+
+	// Who may read the files. The API takes a yes back and never gives one.
+	for _, host := range []string{"models.example", "2001:db8::1"} {
+		if err := s.svc.AllowSharedHost(ctx, shop.ID, host); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.call("GET", path, "", 200, &detail)
+	if len(detail.Project.RemoteHosts) != 2 {
+		t.Errorf("%+v", detail.Project)
+	}
+	for _, host := range []string{"2001:db8::1", "models.example", "models.example"} {
+		s.call("DELETE", path+"/hosts/"+url.PathEscape(host), "", 200, &shop)
+	}
+	if len(shop.RemoteHosts) != 0 {
+		t.Errorf("%+v", shop)
+	}
+	for _, method := range []string{"POST", "PUT", "GET"} {
+		s.call(method, path+"/hosts/models.example", "", 405, nil)
+	}
+	s.call("DELETE", fmt.Sprintf("/api/projects/%d/hosts/models.example", shop.ID+99), "", 404, nil)
+	s.call("PATCH", path, `{"remote_hosts":["models.example"]}`, 400, nil)
 
 	// Changes and the end.
 	s.call("PATCH", path, `{"name":"The shop","rules":""}`, 200, &shop)
