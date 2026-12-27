@@ -10,6 +10,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/corestate"
+	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/tools"
@@ -81,6 +82,11 @@ func (r *Runner) askHost(host string) (bool, error) {
 		return false, corestate.ErrNoRemotePrompt
 	}
 	a, err := r.askHere(interaction.ChatRemoteQuestion(host, strings.EqualFold(r.session.pictures, host)))
+	if err == nil && a.Choice == interaction.ChoiceAlways && !a.Cancelled {
+		if serr := config.AllowAlways(r.Profile.Name, host); serr != nil && r.Sink != nil {
+			r.Sink.Emit(event.Notice{Level: event.LevelWarn, Text: "Your answer \"Always for this host\" counts for this chat only, because it could not be saved: " + serr.Error()})
+		}
+	}
 	return err == nil && a.Decision() == interaction.Approve, err
 }
 
