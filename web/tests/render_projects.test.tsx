@@ -16,8 +16,8 @@ const nothing = (): void => undefined;
 const draw = (kind: unknown, props: Record<string, unknown>): string => renderToString(React.createElement(kind as never, props as never)).replace(/<!--.*?-->/g, "");
 const words = (html: string): string => html.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|").replaceAll("&#x27;", "'");
 
-const SHOP = { id: 1, name: "Shop", named: true, folder: "/work/shop", rules: "Always use Bun.", sessions: 2, files: 2 };
-const NOTES = { id: 2, name: "Notes", named: true, folder: "", rules: "", sessions: 0, files: 0 };
+const SHOP = { id: 1, name: "Shop", named: true, folder: "/work/shop", rules: "Always use Bun.", hosts: ["models.example"], sessions: 2, files: 2 };
+const NOTES = { id: 2, name: "Notes", named: true, folder: "", rules: "", hosts: [], sessions: 0, files: 0 };
 const CODE = { id: "s1", title: "Build it", status: "finished", kind: "code", project_id: 1, updated_at: null };
 const CHAT = { id: "s2", title: "Ask about it", status: "finished", kind: "chat", project_id: 1, updated_at: null };
 const ALONE = { id: "s3", title: "Alone", status: "finished", kind: "chat", updated_at: null };
@@ -73,6 +73,16 @@ test("project page: folder, sessions of both kinds, rules, files and the tokens"
   assert.match(text, /\|Delete project\|/);
 });
 
+test("project page: who may read the files, with a button that takes it back", () => {
+  const html = page();
+  assert.match(words(html), /\|Providers that may read the files\|models\.example\|Take back\|After you take it back, the next message asks again\.\|/);
+  assert.match(html, /<button[^>]*aria-label="Take back that models\.example may read the files"/);
+  const none = words(page({ initial: { project: { ...SHOP, hosts: [] }, files: [{ id: 1, name: "a.md", use: "whole" }], sessions: [], tokens: 0 } }));
+  assert.match(none, /\|None\. Konsolai asks in the chat before the files go to one\.\|/);
+  assert.doesNotMatch(none, /Take back/);
+  assert.doesNotMatch(words(page({ open: { id: 2, folder: "" }, initial: { project: NOTES, files: [], sessions: [], tokens: 0 } })), /Providers/);
+});
+
 test("project page: a new project is empty and has only chats", () => {
   const text = words(page({ open: { id: null, folder: "" }, initial: undefined }));
   assert.match(text, /No folder, so it has only chats\./);
@@ -84,11 +94,12 @@ test("the question names the host and the files, and says that the rules go alon
     question_id: "q1", kind: "remote_confirm", title: "May models.example read the files of Shop?", detail: "d", choices: [{ decision: "yes", label: "Yes" }, { decision: "no", label: "No" }],
     shared: { project: "Shop", host: "models.example", files: ["a.md", "big.txt"] },
   });
-  const text = words(draw(QuestionCard, { question, answering: false, onAnswer: nothing }));
+  const text = words(draw(QuestionCard, { question, answering: false, onAnswer: nothing, onCancel: nothing }));
   assert.match(text, /May models\.example read the files of Shop\?/);
   assert.match(text, /The rules of the project go along either way\./);
   assert.match(text, /\|a\.md\|big\.txt\|/);
-  assert.match(text, /\|Answer without them\|Yes, let it read them\|/);
+  assert.match(text, /A yes counts for every session of this project, also for files that you add later, until you take it back on the page of the project\. A no counts for this chat only\./);
+  assert.match(text, /\|Stop\|Answer without them\|Yes, let it read them\|/);
 });
 
 test("below an answer: what was read, what is gone, and an answer without the files", () => {
