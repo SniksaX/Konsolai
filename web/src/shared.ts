@@ -27,6 +27,8 @@ export interface SharedFile {
   readonly id: number;
   readonly name: string;
   readonly use: FileUse;
+  /** The file holds the text of a PDF. */
+  readonly pdf: boolean;
 }
 
 export interface ProjectDetail {
@@ -77,7 +79,7 @@ export function readProjectDetail(value: unknown, readSessions: (rows: unknown) 
   const files = readArray(value["files"]).flatMap((raw): readonly SharedFile[] => {
     const id = isRecord(raw) ? readNumber(raw["id"]) : null;
     const use = isRecord(raw) ? USES.find((known) => known === raw["use"]) : undefined;
-    return isRecord(raw) && id !== null && use !== undefined ? [{ id, name: readText(raw["name"]), use }] : [];
+    return isRecord(raw) && id !== null && use !== undefined ? [{ id, name: readText(raw["name"]), use, pdf: raw["pdf"] === true }] : [];
   });
   return { project, files, sessions: readSessions(value["sessions"]), tokens: readNumber(value["message_tokens"]) ?? 0 };
 }
@@ -177,14 +179,15 @@ export function knowsText(project: SharedProject): string {
   return `${count(project.files, "file", "No files")}, ${count(rules, "rule", "no rules")}`;
 }
 
-export function fileUseText(use: FileUse): string {
-  return { whole: "read whole", search: "searched", ask: "shown when asked", none: "the model sees no pictures" }[use];
+export function fileUseText(use: FileUse, pdf = false): string {
+  const how = { whole: "read whole", search: "searched", ask: "shown when asked", none: "the model sees no pictures" }[use];
+  return pdf ? `text of the PDF, ${how}` : how;
 }
 
 /** tokensLine says what the rules and the files add to every message. */
 export function tokensLine(tokens: number): string {
   if (tokens <= 0) {
-    return "Text, code and pictures";
+    return "Text, code, pictures and PDF";
   }
   const step = tokens >= 1000 ? 100 : 10;
   return `About ${Math.max(step, Math.round(tokens / step) * step).toLocaleString("en-US")} tokens go with each message`;
@@ -192,7 +195,7 @@ export function tokensLine(tokens: number): string {
 
 /** refusedText says why one file did not get in. */
 export function refusedText(name: string, message: string): string {
-  return /\.(pdf|docx?|xlsx?|pptx?|od[tsp]|rtf|pages|numbers|key)$/i.test(name) ? `${name} cannot be read yet. Text, code and pictures can.` : `${name}: ${message}`;
+  return /\.(docx?|xlsx?|pptx?|od[tsp]|rtf|pages|numbers|key)$/i.test(name) ? `${name} cannot be read yet. Save it as PDF first.` : `${name}: ${message}`;
 }
 
 /** newName is the name of a project that got a rule or a file before a name. */
