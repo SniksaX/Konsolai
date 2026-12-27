@@ -613,7 +613,7 @@ function AccessCard({ question, answering, onAnswer }: { readonly question: Ques
 const SHARED_LABEL: Partial<Record<Decision, string>> = { no: "Answer without them", reject: "Answer without them", yes: "Yes, let it read them", approve: "Yes, let it read them" };
 
 /** SharedCard asks before the files of a project go to a remote host for the first time. */
-function SharedCard({ question, shared, answering, onAnswer }: { readonly question: Question; readonly shared: SharedCardFacts; readonly answering: boolean; readonly onAnswer: OnAnswer }): React.ReactElement {
+function SharedCard({ question, shared, answering, onAnswer, onStop }: { readonly question: Question; readonly shared: SharedCardFacts; readonly answering: boolean; readonly onAnswer: OnAnswer; readonly onStop: () => void }): React.ReactElement {
   const title = `May ${shared.host} read the files of ${shared.project}?`;
   return (
     <AskCard
@@ -621,9 +621,11 @@ function SharedCard({ question, shared, answering, onAnswer }: { readonly questi
       title={title}
       tone="warn"
       busy={answering}
-      actions={<AnswerButtons answering={answering} buttons={choiceButtons(question, onAnswer, SHARED_LABEL)} />}
+      actions={<AnswerButtons answering={answering} buttons={[{ key: "stop", label: "Stop", main: false, onClick: onStop }, ...choiceButtons(question, onAnswer, SHARED_LABEL)]} />}
     >
-      <p>They leave this machine. You are asked once, and files that you add later go too. The rules of the project go along either way.</p>
+      <p>
+        They leave this machine. A yes counts for every session of this project, also for files that you add later, until you take it back on the page of the project. A no counts for this chat only. The rules of the project go along either way.
+      </p>
       <ul className="card__files" aria-label="Files of the project">
         {shared.files.map((name) => (
           <li key={name}>{name}</li>
@@ -1217,7 +1219,7 @@ export function QuestionCard({
     );
   }
   if (question.shared !== undefined) {
-    return <SharedCard question={question} shared={question.shared} answering={answering} onAnswer={onAnswer} />;
+    return <SharedCard question={question} shared={question.shared} answering={answering} onAnswer={onAnswer} onStop={onCancel} />;
   }
   if (question.kind === "host_command") {
     return <AccessCard question={readQuestionLoose(question)} answering={answering} onAnswer={onAnswer} />;
