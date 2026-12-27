@@ -42,6 +42,10 @@
             {
               "decision": "no",
               "label": "No"
+            },
+            {
+              "decision": "always",
+              "label": "Always for this host"
             }
           ],
           "default": "no",
