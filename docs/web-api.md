@@ -163,6 +163,33 @@ Opened folders are registered in memory only. They are forgotten when the server
 - `400 "invalid path"` and nothing else for everything refused: an unknown project, an absolute path, `..`, a symlink that resolves outside the project, a `.git` component, a sensitive file (keys, `.env*`, `.netrc`, the secrets directory, `safety.extra_read_deny`), a missing file and a path that is not a regular file. The answer never echoes the target. Any other method is `405`.
 - Trace records one line with the relative path and size only; file contents are never logged.
 
+## Projects with shared files and rules
+
+What they are is in [projects.md](projects.md). They need a database: without one every route here answers `501` with the code `no_database`. `id` is a number and has nothing to do with the `w…` ids above. A change needs the key and the Origin, like everywhere.
+
+| Route | Answer |
+| --- | --- |
+| `GET /api/projects` | `200 {"projects":[project]}` |
+| `POST /api/projects` `{"name","folder","rules"}` | `201` project; `name` is needed |
+| `GET /api/projects/{id}` | `200 {"project":project,"files":[file],"sessions":[sessionRow]}`, the newest 200 sessions |
+| `PATCH /api/projects/{id}` with one or more of `name`, `folder`, `rules` | `200` project; an empty `folder` or `rules` removes it |
+| `DELETE /api/projects/{id}` | `200 {"deleted":true}`; its files go, its sessions stay |
+| `POST /api/projects/{id}/files` | `multipart/form-data` with parts `file`: `201 {"files":[file],"refused":[{"name","message"}]}` |
+| `GET /api/projects/{id}/files/{file}` | the file, text always as `text/plain` |
+| `DELETE /api/projects/{id}/files/{file}` | `200 {"deleted":true}` |
+| `PUT /api/sessions/{id}/project` `{"project":id}` or `{"project":null}` | `200 {"session_id","project"}`; `null` takes the session out |
+
+```json
+{"id": 3, "name": "Shop", "named": true, "folder": "", "rules": "Always use Bun.", "remote_hosts": [], "sessions": 2, "files": 1, "bytes": 120, "updated_at": "RFC3339"}
+{"id": 7, "name": "notes.md", "kind": "text|picture", "size": 120, "updated_at": "RFC3339"}
+```
+
+`named` is `false` for a folder that nobody gave a name; `name` is then the name of the folder. Session rows have `project_id` and the session detail has `project` (`{"id","name","named"}`) when there is one. Both are missing otherwise.
+
+Errors: `400` for a missing or too long name, rules over 8000 characters, or a file that cannot be shared; `403` for a folder that a session may not work in; `404` for an unknown project, file or session, also one of another profile; `409` for a name or folder that another project has; `413` for a file or project that is too large. When some files of an upload are stored and others not, the answer is `201` and `refused` names the others.
+
+The question before shared files go to a remote model is a normal question of the turn, of the kind `remote_confirm`.
+
 ## Commands
 
 `GET /api/commands` → `200`
@@ -175,6 +202,8 @@ The list holds every command in registry order; `class` follows the registry rul
 ## Turns
 
 `POST /api/turns` body `{"text": "…", "intent": "answer|lookup|act|build", "model": "optional", "approval": "ask|all_safe", "effort": "low|medium|max", "sub_agents": "auto|on|off", "session_id": "optional", "kind": "code|chat"}`
+
+`project` is the id of a project with shared files and rules, for a new session only (`400` with a stored one, `404` for an unknown project). A coding session without a `workspace` then starts in the folder of the project.
 
 `kind` is for a new session only, `code` when it is missing. `chat` starts a chat without a folder; with a `workspace` it is a `400`. A stored session keeps its own kind. Session rows and the session detail have `kind`.
 → `201 {"turn_id": "…", "session_id": "…"}`. An absent `session_id` creates a new session; the process never resumes an older session by cwd or idle time. A given `session_id` continues that stored session. An unknown `session_id` returns `404 {"error":{"code":"not_found","message":"session not found"}}` and starts no turn. A second active turn returns `409 {"error":{"code":"busy","message":"one turn is active in this process"}}`. Viewing sessions stays concurrent.
@@ -367,12 +396,13 @@ New versioned event kinds (terminal sink ignores them; frozen recordings unchang
 `GET /api/about` → `200 {"version":"…","config_path":"…","state_path":"…","secrets_path":"…","database_url_set":bool}` (no password, no DSN).
 `GET /api/bootstrap` gains `themes:[{"name":"amber|glacier|nebula|jade|rose|mono","label":"Amber","colors":{...},"light":{...}}]` exported from the terminal palette definitions (`internal/ui/theme`, source of truth; amber first), `theme:{"current":"amber","options":["amber","glacier","nebula","jade","rose","mono"]}` (effective config `ui.theme`, unset/invalid → amber), `appearance:{"current":"auto|dark|light","options":["auto","dark","light"]}` from the current config, and `approval_mode` (process default). Theme/appearance are changed through `POST /api/config` on `ui.theme`/`ui.appearance` and apply instantly in the page.
 ### Usage
-`GET /api/usage?days=7|30&tz=Europe/Paris` → `200 {"days":7,"tz":"Europe/Paris","from":"2026-01-01","to":"2026-01-07","rows":[{"day":"2026-01-07","session_id":"…","title":"…","project":"…","model":"…","turns":2,"input_tokens":1,"cached_tokens":0,"output_tokens":1,"cost":0.0012|null,"local":false}]}`: one row per day, session and model, ordered by these, from the stored model calls of the active profile.
+`GET /api/usage?days=7|30&tz=Europe/Paris` → `200 {"days":7,"tz":"Europe/Paris","from":"2026-01-01","to":"2026-01-07","rows":[{"day":"2026-01-07","session_id":"…","title":"…","project":"…","model":"…","turns":2,"input_tokens":1,"cached_tokens":0,"output_tokens":1,"cost":0.0012|null,"shared_tokens":0,"shared_cost":0|null,"local":false}]}`: one row per day, session and model, ordered by these, from the stored model calls of the active profile.
 - `from` and `to` are the first and the last of the last `days` calendar days in `tz`, today included. A call belongs to the day it started. Without `days` it is 7, without `tz` UTC. Other `days`, an unknown `tz`, an empty one and `Local` answer `400`.
 - `model` is the id the server was asked for. Calls of sub-agents belong to their session. `project` is `Chats` for a chat without a folder. `turns` counts the user turns of the session with calls on that day with that model.
 - `cached_tokens` is part of `input_tokens`; a call without a reported number counts as not cached.
 - `cost` is in USD at the prices of today's config, with the formula in [configuration.md](configuration.md). It is `null` for a model without a price and for a model that the config no longer has. A model on this machine has `"local":true` and cost `0`. When several entries have the same id, the last recorded address of the session decides.
 - `project` is the name of the folder, or the label it has in the sidebar.
+- `shared_tokens` is the part of `input_tokens` that shared files of a project took, estimated, and `shared_cost` its part of `cost`.
 - Deleting a session deletes its calls. Without a database the rows hold what is still in memory.
 
 ### R7 (client only, no server change)
