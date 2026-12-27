@@ -3,6 +3,7 @@ import "../styles/usage.css";
 import { describeApiError } from "../api";
 import { cx } from "../format";
 import { IconSidebar } from "../icons";
+import { useEscape } from "../useEscape";
 import {
   axisTicks,
   browserTimeZone,
@@ -14,6 +15,7 @@ import {
   groupRows,
   nothingPriced,
   pickDay,
+  sharedText,
   sumRows,
   tokensText,
   unpricedText,
@@ -216,6 +218,12 @@ function Report({
           {tokensText(sum.input)} tokens in, {cachedText(sum)} of them from cache
           <br />
           {tokensText(sum.output)} tokens out
+          {sum.shared > 0 ? (
+            <>
+              <br />
+              Shared files took {sharedText(sum)}
+            </>
+          ) : null}
         </p>
       </div>
       <section className="usage__part" aria-labelledby="usage-days">
@@ -274,6 +282,7 @@ function Report({
                     row.name
                   )}
                   {row.note.length > 0 ? <span className="usage__note"> {row.note}</span> : null}
+                  {row.sum.shared > 0 ? <span className="usage__shared">Shared files: {sharedText(row.sum)}</span> : null}
                 </th>
                 <td>{row.sum.turns}</td>
                 <td>{tokensText(row.sum.input)}</td>
@@ -284,7 +293,7 @@ function Report({
           </tbody>
         </table>
         <p className="usage__about">
-          Cost is an estimate from the prices in your config. Models on this machine cost nothing here. Deleted sessions are not counted.
+          Cost is an estimate from the prices in your config. Models on this machine cost nothing here.{sum.shared > 0 ? " What the shared files of a project took is a part of the tokens in and of the cost, also an estimate." : ""} Deleted sessions are not counted.
         </p>
       </section>
     </>
@@ -307,10 +316,6 @@ export function UsagePage({ load, onClose, onOpenSession, sidebarOpen, onOpenSid
   // The page of the app renders often and passes new functions each time.
   const loadRef = React.useRef(load);
   loadRef.current = load;
-  const onCloseRef = React.useRef(onClose);
-  onCloseRef.current = onClose;
-  const sidebarRef = React.useRef(sidebarOpen);
-  sidebarRef.current = sidebarOpen;
 
   React.useEffect(() => {
     let current = true;
@@ -333,27 +338,7 @@ export function UsagePage({ load, onClose, onOpenSession, sidebarOpen, onOpenSid
     };
   }, [range, attempt]);
 
-  // In the capture phase, like Settings: the Esc of the app would stop a turn.
-  // A dialog, an open menu, a text field and a sidebar over the page keep their own Esc.
-  React.useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape" || event.defaultPrevented) {
-        return;
-      }
-      const inField = event.target instanceof HTMLElement && event.target.matches("input, textarea, select, [contenteditable]");
-      const covered = sidebarRef.current && window.matchMedia("(max-width: 900px)").matches;
-      if (inField || covered || document.querySelector('[aria-modal="true"], [role="menu"]') !== null) {
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      onCloseRef.current();
-    };
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, []);
+  useEscape(onClose, sidebarOpen);
 
   return (
     <div className="usage">
