@@ -43,6 +43,7 @@ const entries = [
   ["render_one_place.test.tsx", "tests/render_one_place.test.tsx", "render_one_place.test.mjs"],
   ["render_pick.test.tsx", "tests/render_pick.test.tsx", "render_pick.test.mjs"],
   ["render_plain_chat.test.tsx", "tests/render_plain_chat.test.tsx", "render_plain_chat.test.mjs"],
+  ["render_projects.test.tsx", "tests/render_projects.test.tsx", "render_projects.test.mjs"],
 ];
 
 let exitCode = 0;
