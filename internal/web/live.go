@@ -753,6 +753,9 @@ func questionFields(p *pendingQuestion) map[string]any {
 	if p.q.App != nil {
 		fields["app"] = p.q.App
 	}
+	if p.q.Shared != nil {
+		fields["shared"] = p.q.Shared
+	}
 	return fields
 }
 
