@@ -40,6 +40,8 @@ Prefer `config.yaml`. Environment variables are for containers and CI.
 | `KONSOLAI_PROFILE` | profile name, when `--profile` is empty |
 | `KONSOLAI_CONFIG` | config file, when `--config` is empty |
 
+`KONSOLAI_DATABASE_UPGRADE=true` is no config key. It allows this version to change a database that v1.0 uses, see [projects.md](projects.md#update-from-v10). It is needed for one start.
+
 Compose-only variables are not config keys. `/set` does not write them.
 
 | Variable | Default | Use |
