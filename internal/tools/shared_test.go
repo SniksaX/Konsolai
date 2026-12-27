@@ -17,7 +17,12 @@ func sharedOf(files map[string]string) (SharedText, *[]string) {
 			}
 			return "", errors.New("gone")
 		},
-		Shown: func(text string) { *shown = append(*shown, text) },
+		Shown: func(text string, names []string) {
+			if len(names) == 0 && strings.HasPrefix(text, sharedNote) {
+				panic("a result without the name of its file")
+			}
+			*shown = append(*shown, text)
+		},
 	}
 	for name := range files {
 		s.Names = append(s.Names, name)
