@@ -72,14 +72,14 @@ func TestProjectCommand(t *testing.T) {
 
 	// The project is the target only after a session is in it.
 	run(1, "this folder is no project yet", "add", "notes.md")
-	for name, text := range map[string]string{"notes.md": "The code word is heron.", "paper.pdf": "%PDF-1.4", ".env": "KEY=1"} {
+	for name, text := range map[string]string{"notes.md": "The code word is heron.", "paper.pdf": "no PDF", ".env": "KEY=1"} {
 		if err := os.WriteFile(filepath.Join(env.Cwd, name), []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	run(0, "shared notes.md (23 B) with every session of My Shop", "add", "notes.md", "--in", "my shop")
 	got := run(1, "not every file was shared", "add", "paper.pdf", ".env", "none.txt", ".", filepath.Join(env.Cwd, "notes.md"), "--in", "My Shop")
-	for _, want := range []string{"paper.pdf: Only text", ".env: Files such as .env", "none.txt: there is no such file", ".: this is no file", "shared notes.md"} {
+	for _, want := range []string{"paper.pdf: This file has the name of a PDF, but it is not a PDF.", ".env: Files such as .env", "none.txt: there is no such file", ".: this is no file", "shared notes.md"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q is missing:\n%s", want, got)
 		}
