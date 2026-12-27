@@ -56,7 +56,7 @@ type ProjectsService interface {
 	// SessionSharedProject returns false for a chat outside any project.
 	SessionSharedProject(ctx context.Context, sessionID string) (store.SharedProject, bool, error)
 	SharedProjectSessions(ctx context.Context, profile string, id int64, limit int) ([]store.Session, error)
-	SharedProjectsOfSessions(ctx context.Context, profile string, ids []string) (map[string]int64, error)
+	SharedProjectsOfSessions(ctx context.Context, profile string, ids []string) (map[string]store.SessionProject, error)
 	SetSessionSharedProject(ctx context.Context, profile, sessionID string, id *int64) error
 }
 
@@ -271,7 +271,7 @@ func (p *Postgres) SharedProjectSessions(ctx context.Context, profile string, id
 	return s.SharedProjectSessions(ctx, profile, id, limit)
 }
 
-func (p *Postgres) SharedProjectsOfSessions(ctx context.Context, profile string, ids []string) (map[string]int64, error) {
+func (p *Postgres) SharedProjectsOfSessions(ctx context.Context, profile string, ids []string) (map[string]store.SessionProject, error) {
 	s, err := p.store()
 	if err != nil {
 		return nil, err
