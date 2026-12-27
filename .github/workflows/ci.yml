@@ -1,8 +1,9 @@
 name: ci
 
-# The test suite runs directly from test.yml on pull requests, pushes to dev and
-# prod, and release tags. This workflow keeps only the docker base-image check so
-# a pull request or push does not start a second test run.
+# The test suite runs directly from test.yml on pull requests and pushes to dev
+# and prod, and release.yml calls it for a release tag. This workflow keeps only
+# the docker base-image check so a pull request or push does not start a second
+# test run.
 on:
   push:
     branches: [dev, prod]
