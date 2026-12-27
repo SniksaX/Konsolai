@@ -192,6 +192,9 @@ type Question struct {
 	Plan *PlanCard `json:",omitempty"`
 	// App is what a StartApp question is about, and nil for every other question.
 	App *AppCard `json:",omitempty"`
+	// Shared is what a SharedFilesQuestion is about, and nil for every other
+	// question.
+	Shared *SharedCard `json:",omitempty"`
 	// Undo says what an UndoConfirm question does to each file, for the terminal.
 	Undo []UndoItem `json:"-"`
 }
@@ -493,17 +496,25 @@ func SessionRemoteQuestion(who, model, host string, pictures bool) Question {
 	return q
 }
 
+// SharedCard are the facts of a SharedFilesQuestion.
+type SharedCard struct {
+	Project string   `json:"project"`
+	Host    string   `json:"host"`
+	Files   []string `json:"files"`
+}
+
 // SharedFilesQuestion asks before the shared files of a project go to a remote
-// model for the first time.
-func SharedFilesQuestion(project, model, host string, files int) Question {
-	what := fmt.Sprintf("Its %d shared files", files)
-	if files == 1 {
-		what = "Its shared file"
+// host for the first time.
+func SharedFilesQuestion(project, host string, files []string) Question {
+	what := fmt.Sprintf("Its %d files leave", len(files))
+	if len(files) == 1 {
+		what = "Its file leaves"
 	}
 	return Question{Kind: RemoteConfirm, Choices: yesNoChoices(), Default: ChoiceNo,
-		Title: fmt.Sprintf("Send the shared files of %s to %s at %s?", project, model, host),
-		Detail: what + " and those you add later can go there, in every session of the project. " +
-			"With a no, this session goes on without them."}
+		Title: fmt.Sprintf("May %s read the files of %s?", host, project),
+		Detail: what + " this machine. A yes counts for every session of the project, and for files that you add later. " +
+			"With a no, this session goes on without them. The rules of the project go along either way.",
+		Shared: &SharedCard{Project: project, Host: host, Files: files}}
 }
 
 // SearchQuestion asks before the first web search with a provider. host is who
