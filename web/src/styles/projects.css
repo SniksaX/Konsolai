@@ -313,6 +313,35 @@
   color: var(--warn);
 }
 
+.project-page__readers {
+  margin-top: 14px;
+  padding-top: 14px;
+  color: var(--text-soft);
+  border-top: 1px solid var(--border-soft);
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.project-page__readers h3 {
+  padding-bottom: 6px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.project-page__readers li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  color: var(--text);
+}
+
+.project-page__readers .button {
+  margin-right: -10px;
+}
+
 .project-page__delete {
   align-self: flex-start;
   margin-left: -14px;
