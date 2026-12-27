@@ -136,9 +136,10 @@ func TestProjectRoutes(t *testing.T) {
 		Project  sharedProjectJSON
 		Files    []sharedFileJSON
 		Sessions []sessionRow
+		Tokens   int `json:"message_tokens"`
 	}
 	s.call("GET", path, "", 200, &detail)
-	if len(detail.Files) != 2 || detail.Files[1].Name != "page.html" || len(detail.Sessions) != 0 || detail.Project.Files != 2 {
+	if len(detail.Files) != 2 || detail.Files[0].Use != "whole" || detail.Tokens < 50 || detail.Files[1].Name != "page.html" || len(detail.Sessions) != 0 || detail.Project.Files != 2 {
 		t.Fatalf("%+v", detail)
 	}
 	resp, body := s.r5Do("GET", fmt.Sprintf("%s/files/%d", path, detail.Files[1].ID), nil, false)
@@ -153,6 +154,11 @@ func TestProjectRoutes(t *testing.T) {
 	s.call("GET", path, "", 200, &detail)
 	if len(detail.Sessions) != 2 || detail.Sessions[0].ProjectID != shop.ID {
 		t.Fatalf("%+v", detail.Sessions)
+	}
+	for _, row := range detail.Sessions {
+		if (row.ProjectHome == list.Projects[0].ID) != (row.ID == code) {
+			t.Errorf("where it goes back to: %+v", row)
+		}
 	}
 	var one struct {
 		Project *struct {
@@ -206,6 +212,61 @@ func TestProjectRoutes(t *testing.T) {
 	}
 }
 
+// The detail of a session says which files its turns read, and what is gone.
+func TestSessionNamesTheSharedFilesOfItsTurns(t *testing.T) {
+	s := newSharedSite(t, Options{})
+	ctx := context.Background()
+	var shop sharedProjectJSON
+	s.call("POST", "/api/projects", `{"name":"Shop"}`, 201, &shop)
+	var saved struct{ Files []sharedFileJSON }
+	if err := json.Unmarshal([]byte(s.upload(shop.ID, 201, [2]string{"a.md", "a"}, [2]string{"b.md", "b"})), &saved); err != nil {
+		t.Fatal(err)
+	}
+	chat, err := s.svc.CreateSession(ctx, store.NewSession{Kind: store.KindChat, Profile: "default", Mode: "answer", Title: "chat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{
+		fmt.Sprintf(`{"project":%d,"name":"Shop","read":[{"id":%d,"name":"a.md","how":"search"},{"id":%d,"name":"b.md","how":"whole"}]}`, shop.ID, saved.Files[0].ID, saved.Files[1].ID),
+		"",
+		fmt.Sprintf(`{"project":%d,"name":"Shop","refused":"models.example"}`, shop.ID),
+	}
+	for i, row := range args {
+		for j, role := range []string{"user", "assistant"} {
+			if err := s.svc.AppendMessage(ctx, chat, 3*i+j+1, store.Message{Role: role, Content: "text"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if row == "" {
+			continue
+		}
+		if err := s.svc.RecordAction(ctx, store.ActionIn{SessionID: chat, Seq: 3*i + 3, Tool: store.SharedTool, Args: json.RawMessage(row), Kind: "read_only", Decision: "auto", StartedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.call("DELETE", fmt.Sprintf("/api/projects/%d/files/%d", shop.ID, saved.Files[1].ID), "", 200, nil)
+	var detail struct {
+		Turns   []turnStatsJSON
+		Actions []any
+	}
+	s.call("GET", "/api/sessions/"+chat, "", 200, &detail)
+	if len(detail.Turns) != 3 || len(detail.Actions) != 0 || detail.Turns[1].Shared != nil {
+		t.Fatalf("%+v", detail)
+	}
+	first, last := detail.Turns[0].Shared, detail.Turns[2].Shared
+	if first == nil || first.Gone || len(first.Read) != 2 || first.Read[0].Gone || first.Read[0].How != "search" || !first.Read[1].Gone {
+		t.Errorf("%+v", first)
+	}
+	if last == nil || last.Refused != "models.example" || last.Read != nil {
+		t.Errorf("%+v", last)
+	}
+	s.call("DELETE", fmt.Sprintf("/api/projects/%d", shop.ID), "", 200, nil)
+	s.call("GET", "/api/sessions/"+chat, "", 200, &detail)
+	if first := detail.Turns[0].Shared; first == nil || !first.Gone || first.Name != "Shop" {
+		t.Errorf("%+v", first)
+	}
+}
+
 func TestProjectRoutesNeedADatabase(t *testing.T) {
 	r5Home(t)
 	s := sharedSite{r5Start(t, Options{Sessions: session.NewMemory(session.MemoryOptions{}), Profile: "default"}), nil}
@@ -249,5 +310,24 @@ func TestTurnStartsInAProject(t *testing.T) {
 	rows, err := s.svc.NumberedSessions(context.Background(), "default", nil, "", 50, false)
 	if err != nil || len(rows) != 2 {
 		t.Errorf("%d sessions %v", len(rows), err)
+	}
+}
+
+// The page draws the card from the facts, so the question carries them.
+func TestQuestionCarriesTheSharedFiles(t *testing.T) {
+	q := interaction.SharedFilesQuestion("Calendar", "api.example.com", []string{"notes.md", "schema.sql"})
+	raw, err := json.Marshal(questionFields(&pendingQuestion{id: "q1", q: q}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `"shared":{"project":"Calendar","host":"api.example.com","files":["notes.md","schema.sql"]}`; !strings.Contains(string(raw), want) {
+		t.Errorf("the question is %s, want %s in it", raw, want)
+	}
+	raw, err = json.Marshal(questionFields(&pendingQuestion{id: "q2", q: interaction.SearchQuestion("brave", "search.example.com")}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"shared"`) {
+		t.Errorf("a question without shared files names some: %s", raw)
 	}
 }
