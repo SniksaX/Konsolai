@@ -503,14 +503,19 @@ func (r *Runner) withoutShared(s *sharedTurn, history []llm.Message) []llm.Messa
 }
 
 // sharedMayGo reports whether the model of a role may see the shared files. A
-// remote host needs a yes for the project, and only a user can give it.
+// remote host needs a yes for the project, and only a user can give it. The yes
+// is stored with the project, until the user takes it back.
 func (r *Runner) sharedMayGo(ctx context.Context, s *sharedTurn, name string, files []store.SharedFile, ask bool) (may bool) {
 	m, ok := r.Profile.Models[name]
 	if !ok || !m.Remote() {
 		return true
 	}
 	host := strings.ToLower(config.URLHost(m.Endpoint))
-	if slices.Contains(s.project.RemoteHosts, host) {
+	state := config.Runtime().Remote()
+	key := "shared files " + strconv.FormatInt(s.project.ID, 10) + " " + r.chat()
+	// A no of this session holds in it, also when another session says yes.
+	refused, _ := state.Session(key, host)
+	if !refused && slices.Contains(s.project.RemoteHosts, host) {
 		return true
 	}
 	if name == r.Profile.Roles.Main {
@@ -523,19 +528,19 @@ func (r *Runner) sharedMayGo(ctx context.Context, s *sharedTurn, name string, fi
 	if !ask || !r.mayGoRemote("main", name) {
 		return false
 	}
-	state := config.Runtime().Remote()
-	key := "shared files " + strconv.FormatInt(s.project.ID, 10) + " " + r.session.id
-	asked, yes := state.Session(key, host)
-	if !asked && r.AskRemote != nil {
+	if !refused && r.AskRemote != nil {
 		var names []string
 		for _, f := range files {
 			names = append(names, f.Name)
 		}
-		a, err := r.AskRemote(ctx, interaction.SharedFilesQuestion(s.project.Title, host, names))
+		a, err := r.askHere(interaction.SharedFilesQuestion(s.project.Title, host, names))
+		if errors.Is(err, context.Canceled) {
+			r.session.stopped = true
+		}
 		if err != nil || a.Decision() == interaction.Cancelled {
 			return false // no answer: the next message asks again
 		}
-		if yes = a.Decision() == interaction.Approve; yes {
+		if a.Decision() == interaction.Approve {
 			if err := s.svc.AllowSharedHost(ctx, s.project.ID, host); err != nil {
 				r.mem().Fail(err)
 				return false
@@ -547,10 +552,10 @@ func (r *Runner) sharedMayGo(ctx context.Context, s *sharedTurn, name string, fi
 			state.RememberSession(key, host, false)
 		}
 	}
-	if !yes && r.Sink != nil {
+	if r.Sink != nil {
 		r.Sink.Emit(event.Notice{Level: event.LevelWarn, Text: "the shared files of " + s.project.Title + " are not used: you did not allow " + host + " to see them", Once: key})
 	}
-	return yes
+	return false
 }
 
 // sharedNeedsMain reports that the fast model may not see the files of the
