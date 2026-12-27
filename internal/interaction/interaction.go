@@ -493,6 +493,19 @@ func SessionRemoteQuestion(who, model, host string, pictures bool) Question {
 	return q
 }
 
+// SharedFilesQuestion asks before the shared files of a project go to a remote
+// model for the first time.
+func SharedFilesQuestion(project, model, host string, files int) Question {
+	what := fmt.Sprintf("Its %d shared files", files)
+	if files == 1 {
+		what = "Its shared file"
+	}
+	return Question{Kind: RemoteConfirm, Choices: yesNoChoices(), Default: ChoiceNo,
+		Title: fmt.Sprintf("Send the shared files of %s to %s at %s?", project, model, host),
+		Detail: what + " and those you add later can go there, in every session of the project. " +
+			"With a no, this session goes on without them."}
+}
+
 // SearchQuestion asks before the first web search with a provider. host is who
 // gets the words.
 func SearchQuestion(provider, host string) Question {
