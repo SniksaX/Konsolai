@@ -213,7 +213,7 @@ test("ChatView renders every question kind and every offered choice", () => {
     assert.match(html, new RegExp(`<h2>Question ${kind}</h2>`), kind);
     assert.ok(html.includes("write internal/upload/worker.go"), `${kind}: the detail`);
     // The main yes stands last. A command that needs more access has its own words.
-    assert.deepEqual(answerLabels(html), kind === "host_command" ? ["Refuse", "Allow once"] : ["Reject", "Approve"], kind);
+    assert.deepEqual(answerLabels(html), kind === "host_command" ? ["Refuse", "Allow once"] : kind === "remote_confirm" || kind === "mcp_private" ? ["Stop", "Reject", "Approve"] : ["Reject", "Approve"], kind);
   }
 });
 
