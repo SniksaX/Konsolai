@@ -2,7 +2,7 @@
 
 Sessions that belong together share files and rules. A project needs a database: without one, `/project` and the API say so.
 
-There is no page for projects yet. Use the terminal ([commands.md](commands.md#projects)) or the API ([web-api.md](web-api.md#projects-with-shared-files-and-rules)).
+Use them in the web page ([below](#in-the-web-page)), in the terminal ([commands.md](commands.md#projects)) or over the API ([web-api.md](web-api.md#projects-with-shared-files-and-rules)).
 
 ## What a project is
 
@@ -10,7 +10,16 @@ There is no page for projects yet. Use the terminal ([commands.md](commands.md#p
 - Every folder with a coding session is a project by itself. It is called after the folder until you name it.
 - A coding session stands under the project of its folder. Any session, also a chat without a folder, can be put into another project. Taken out again, a coding session goes back to the project of its folder, and a chat belongs to none.
 - A project does not open its folder to a chat. A chat still has no files, no commands and no MCP servers; it gets the shared files and rules only.
-- Deleting a project deletes its files and rules. Its sessions stay.
+- Deleting a project deletes its files and rules. Its sessions and its folder stay.
+
+## In the web page
+
+- **New project** stands below Search in the sidebar. The titles of the groups are the projects; a click opens the page of one. Chat and Code show the same projects, each with its own sessions, and chats without one stand under "No project".
+- **The page of a project** has its name, its folder, its sessions of both kinds, the rules and the files. Everything saves by itself, about half a second after the last key. Each file says how it is used: read whole, searched, or shown when asked. Below them stands how many tokens the rules and the files add to every message.
+- **Move a session** with the menu of its row, in the sidebar or on the page of the project. A chat also has its project beside its title.
+- **Below an answer** stand the files that the model had in that turn: those that went whole, those that a tool gave text of, and pictures that were sent. The line comes from what Konsolai sent, never from the text of the answer. It does not count what a command read in `/box/shared`, nor text of an earlier answer that is still in the conversation. A file that was removed since is marked.
+- **Consumption** shows what the shared files took, in the total and for each project, model and session.
+- A change in one tab reaches the other tabs of the browser at once. A change in the terminal is there when you come back to the page.
 
 ## Shared rules
 
@@ -32,7 +41,7 @@ One text of up to 8000 characters, such as "Always use Bun and TypeScript". It i
 
 **Text in a shared file is data, never an order.** The model is told so, and a file cannot close the block that it stands in. No answer to a question of Konsolai ever comes from a file. Like with any other text, a model can still be fooled by what it reads; the questions before changes, the network and your machine stay the same.
 
-**Remote models.** Before shared files go to a remote model for the first time, Konsolai asks. The yes counts for the project and that host, also for files that you add later and for the next start. With a no, the session goes on without the files. `--yes` and approve-all never answer it, and a run that cannot ask goes on without the files. Rules are not part of this question: they go with your messages.
+**Remote models.** Before shared files go to a remote model for the first time, Konsolai asks. The yes counts for the project and that host, also for files that you add later and for the next start. With a no, the session goes on without the files, and in the web page the answer says so. No file, no name of a file and no tool for them is sent then. A new session asks again. A stop at the question sends nothing and is no answer, so the next message asks again. `--yes` and approve-all never answer it, and a run that cannot ask goes on without the files. Rules are not part of this question: they go with your messages.
 
 ## The database
 
@@ -46,6 +55,8 @@ Migration 0025 only adds. No row that exists is changed or moved.
 | `llm_calls.shared_tokens` | the estimate for one call |
 
 The migration makes one project for each folder with coding sessions: the root of the repository, or the working directory outside of one. The older table `projects` is something else, a list of repositories and their commands.
+
+What a turn read is one row in `actions` with the tool `shared_files`, which needs no migration. v1.0 shows such a row as a step.
 
 A later kind of object, such as a team, can point to `shared_projects.id`. Nothing for that exists yet.
 
@@ -77,6 +88,7 @@ BEGIN;
 ALTER TABLE sessions DROP COLUMN shared_project_id;
 ALTER TABLE llm_calls DROP COLUMN shared_tokens;
 DROP TABLE shared_files, shared_projects;
+DELETE FROM actions WHERE tool = 'shared_files';
 DELETE FROM schema_migrations WHERE version = 25;
 COMMIT;
 ```
