@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/tools"
 )
 
 // remoteSessionRig runs turns of stored sessions. "near" is a model on this
@@ -27,6 +29,7 @@ type remoteSessionRig struct {
 	svc       session.Service
 	asked     []interaction.Question
 	answers   []bool // for the questions in their order; none left means yes
+	always    bool   // where a question offers it
 	conf      agent.Confirmer
 	errB      bytes.Buffer
 	ctx       context.Context // of the turn; nil is one without an end
@@ -90,6 +93,9 @@ func (g *remoteSessionRig) ask(_ context.Context, q interaction.Question) (inter
 	}
 	if n := len(g.asked); n <= len(g.answers) && !g.answers[n-1] {
 		return interaction.Answer{Choice: interaction.ChoiceNo}, nil
+	}
+	if g.always && slices.Contains(q.Choices, interaction.ChoiceAlways) {
+		return interaction.Answer{Choice: interaction.ChoiceAlways}, nil
 	}
 	return interaction.Answer{Choice: interaction.ChoiceYes}, nil
 }
@@ -254,6 +260,78 @@ func TestAnAnswerCountsForOneChat(t *testing.T) {
 	}
 	if _, code = g.turn("", "far", ""); code != 0 || len(g.asked) != 3 {
 		t.Fatalf("the third chat: exit %d, %d questions", code, len(g.asked))
+	}
+}
+
+// "Always for this host" counts for every chat until it is taken back, and never
+// for a session that ran on this machine, shared files or a private MCP server.
+func TestAlwaysForThisHost(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	const host = "203.0.113.9"
+	g := newRemoteSessionRig(t)
+	g.perChat()
+	g.always = true
+	a, code := g.turn("", "far", "")
+	if code != 0 || len(g.asked) != 1 || !slices.Equal(config.AlwaysHosts(config.Builtin().Name), []string{host}) {
+		t.Fatalf("exit %d, questions %+v, hosts %v", code, g.asked, config.AlwaysHosts(config.Builtin().Name))
+	}
+	g.perChat() // as after a new start
+	if _, code = g.turn("", "far", ""); code != 0 || len(g.asked) != 1 {
+		t.Fatalf("a new chat after a new start: exit %d, %d questions", code, len(g.asked))
+	}
+	here, _ := g.turn("", "near", "")
+	if _, code = g.turn(here, "far", ""); code != 0 || len(g.asked) != 2 || slices.Contains(g.asked[1].Choices, interaction.ChoiceAlways) || !strings.HasPrefix(g.asked[1].Title, "Send this session to") {
+		t.Fatalf("a session that ran here: exit %d, questions %+v", code, g.asked)
+	}
+	if err := config.TakeBackAlways(config.Builtin().Name, host); err != nil {
+		t.Fatal(err)
+	}
+	g.always, g.answers = false, []bool{true, true, false}
+	sent := g.far.hits.Load()
+	if _, code = g.turn(a, "far", ""); code == 0 || len(g.asked) != 3 || g.far.hits.Load() != sent {
+		t.Fatalf("after taking it back: exit %d, %d questions", code, len(g.asked))
+	}
+}
+
+func TestAlwaysLeavesTheOtherQuestions(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	const host = "203.0.113.9"
+	g := newRemoteSessionRig(t)
+	g.perChat()
+	if err := config.AllowAlways(config.Builtin().Name, host); err != nil {
+		t.Fatal(err)
+	}
+	// Shared files of a project.
+	svc := newSharedService(map[string]string{"code.md": "The code word is heron."})
+	r, model, _ := chatRunner(t, svc)
+	r.Profile.Privacy.AllowRemote = true
+	r.Profile.Models = map[string]config.Model{"far": {Endpoint: "http://" + host + "/v1", Model: "m"}}
+	r.Profile.Roles.Main = "far"
+	ask := &sharedAsk{choice: interaction.ChoiceNo}
+	r.AskRemote = ask.ask
+	r.applyRemote(r.Client, "main", "far")
+	r.RunTurn(context.Background(), Request{Text: "hello", SessionID: svc.chat(t), Kind: store.KindChat, NoBadge: true, FullHistory: true})
+	if len(ask.asked) != 1 || ask.asked[0].Title != "May 203.0.113.9 read the files of Shop?" || slices.Contains(ask.asked[0].Choices, interaction.ChoiceAlways) {
+		t.Fatalf("questions %+v", ask.asked)
+	}
+	if len(model.bodies) != 1 || strings.Contains(model.bodies[0], "heron") {
+		t.Fatalf("%d requests with %v", len(model.bodies), model.bodies)
+	}
+	// The results of a private MCP server.
+	profile := privateProfile()
+	caller, prompts := &countingMCP{lists: map[string]int{}}, 0
+	rt := &MCPRuntime{Profile: profile, Bridge: tools.NewMCPBridge(caller, profile), MaxInline: 15}
+	if _, err := rt.ToolsFor(context.Background(), "build", true, false, func(string) (bool, error) { prompts++; return false, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if prompts != 1 || caller.lists["priv"] != 0 {
+		t.Fatalf("%d questions, lists %v", prompts, caller.lists)
+	}
+	if q := interaction.MCPPrivateQuestion("priv"); slices.Contains(q.Choices, interaction.ChoiceAlways) {
+		t.Fatal("the question about a private server offers it")
+	}
+	if q := interaction.RemoteQuestion(host, false); slices.Contains(q.Choices, interaction.ChoiceAlways) {
+		t.Fatal("the terminal offers it")
 	}
 }
 
