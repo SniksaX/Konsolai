@@ -63,6 +63,8 @@ type TurnRequest struct {
 	// Kind is "code" (also when empty) or "chat" for a NEW session. A stored one
 	// keeps its own, which the server puts here.
 	Kind string `json:"kind"`
+	// Project is the id of the project that a NEW session goes into, or 0.
+	Project int64 `json:"project"`
 	// UpdateRouting marks a turn whose session row the server pre-created with
 	// a placeholder; the core writes the routed intent and serving model back.
 	UpdateRouting bool `json:"-"`
@@ -427,6 +429,8 @@ func (s *Server) security(next http.Handler) http.Handler {
 			limit := int64(maxBodyBytes)
 			if isTurnForm(r) {
 				limit = pictureBodyBytes
+			} else if isSharedUpload(r) {
+				limit = sharedBodyBytes
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
@@ -656,6 +660,9 @@ type sessionRow struct {
 	// LastReason is the persisted sanitized reason of the last failed turn
 	// (WEB-31b); omitted when unknown or successful.
 	LastReason string `json:"last_reason,omitempty"`
+	// ProjectID is the project with shared files and rules, see /api/projects;
+	// omitted when there is none.
+	ProjectID int64 `json:"project_id,omitempty"`
 }
 
 type projectRow struct {
@@ -727,6 +734,9 @@ func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
 			order = append(order, key)
 		}
 		group.sessions = append(group.sessions, newSessionRow(row.Session))
+	}
+	for _, group := range groups {
+		s.addProjects(r.Context(), group.sessions)
 	}
 	out := make([]projectRow, 0, len(order))
 	for _, key := range order {
@@ -898,6 +908,9 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 		// a reloaded page can show Stop again instead of Send.
 		"active_turn": s.activeTurnForSession(sess.ID)}
 	s.addChoice(r.Context(), sess.ID, detail)
+	if project := s.projectOfSession(r.Context(), sess.ID); project != nil {
+		detail["project"] = project
+	}
 	if moreChanges {
 		detail["file_changes_more"] = true
 	}
