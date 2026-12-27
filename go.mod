@@ -1,6 +1,6 @@
 module github.com/SniksaX/Konsolai
 
-go 1.27.1
+go 1.27.5
 
 require (
 	github.com/alecthomas/chroma/v2 v2.27.0
