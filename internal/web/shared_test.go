@@ -1,0 +1,253 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/SniksaX/Konsolai/internal/configsvc"
+	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/session"
+	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/turn"
+)
+
+type sharedSite struct {
+	*r5Site
+	svc *session.Postgres
+}
+
+// call sends one request and reads its answer.
+func (s sharedSite) call(method, path, body string, want int, into any) string {
+	s.t.Helper()
+	var data []byte
+	if body != "" {
+		data = []byte(body)
+	}
+	resp, raw := s.r5Do(method, path, data, method != http.MethodGet)
+	if resp.StatusCode != want {
+		s.t.Fatalf("%s %s: %d %s, want %d", method, path, resp.StatusCode, raw, want)
+	}
+	if into != nil {
+		if err := json.Unmarshal(raw, into); err != nil {
+			s.t.Fatalf("%s %s: %v in %s", method, path, err, raw)
+		}
+	}
+	return string(raw)
+}
+
+func (s sharedSite) upload(project int64, want int, files ...[2]string) string {
+	s.t.Helper()
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	for _, f := range files {
+		part, err := form.CreateFormFile("file", f[0])
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		_, _ = io.WriteString(part, f[1])
+	}
+	_ = form.Close()
+	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("%s/api/projects/%d/files", s.base, project), &body)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	req.Header.Set("Origin", s.base)
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	resp, err := s.browser.Do(req)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != want {
+		s.t.Fatalf("upload: %d %s, want %d", resp.StatusCode, raw, want)
+	}
+	return string(raw)
+}
+
+func newSharedSite(t *testing.T, opts Options) sharedSite {
+	t.Helper()
+	svc := eOpenPostgresSession(t)
+	r5Home(t)
+	ConfigureConfig(ConfigWiring{Service: configsvc.New(configsvc.Options{Path: os.Getenv("KONSOLAI_CONFIG")})})
+	t.Cleanup(ResetConfigWiring)
+	opts.Sessions, opts.Profile = svc, "default"
+	return sharedSite{r5Start(t, opts), svc}
+}
+
+func TestProjectRoutes(t *testing.T) {
+	s := newSharedSite(t, Options{})
+	folder := t.TempDir()
+	ctx := context.Background()
+	code, err := s.svc.CreateSession(ctx, store.NewSession{Profile: "default", CWD: folder, Mode: "code", Title: "code"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, err := s.svc.CreateSession(ctx, store.NewSession{Kind: store.KindChat, Profile: "default", Mode: "answer", Title: "chat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The folder is a project already.
+	var list struct{ Projects []sharedProjectJSON }
+	s.call("GET", "/api/projects", "", 200, &list)
+	if len(list.Projects) != 1 || list.Projects[0].Named || list.Projects[0].Name != filepath.Base(folder) || list.Projects[0].Sessions != 1 {
+		t.Fatalf("%+v", list)
+	}
+
+	var shop sharedProjectJSON
+	s.call("POST", "/api/projects", `{"name":"Shop","rules":"Always use Bun."}`, 201, &shop)
+	if shop.Name != "Shop" || !shop.Named || shop.Rules != "Always use Bun." || shop.Folder != "" || shop.RemoteHosts == nil {
+		t.Fatalf("%+v", shop)
+	}
+	path := fmt.Sprintf("/api/projects/%d", shop.ID)
+	for body, want := range map[string]int{
+		`{"name":"shop"}`:                  409,
+		`{"name":""}`:                      400,
+		`{}`:                               400,
+		`{"name":"a","folder":"/etc"}`:     403,
+		`{"name":"a","folder":"relative"}`: 400,
+		`{"name":"a","other":1}`:           400,
+		`{"name":"b","rules":"` + strings.Repeat("a", 8001) + `"}`: 400,
+	} {
+		s.call("POST", "/api/projects", body, want, nil)
+	}
+
+	// Files.
+	raw := s.upload(shop.ID, 201, [2]string{"notes.md", "The code word is heron."}, [2]string{"paper.pdf", "%PDF-1.4"}, [2]string{"page.html", "<script>alert(1)</script>"})
+	if !strings.Contains(raw, `"name":"paper.pdf","message":"Only text`) {
+		t.Errorf("%s", raw)
+	}
+	s.upload(shop.ID, 400, [2]string{"paper.pdf", "%PDF-1.4"})
+	s.upload(shop.ID, 413, [2]string{"big.txt", strings.Repeat("a", session.MaxSharedText+1)})
+	s.upload(shop.ID+99, 404, [2]string{"a.md", "a"})
+	var detail struct {
+		Project  sharedProjectJSON
+		Files    []sharedFileJSON
+		Sessions []sessionRow
+	}
+	s.call("GET", path, "", 200, &detail)
+	if len(detail.Files) != 2 || detail.Files[1].Name != "page.html" || len(detail.Sessions) != 0 || detail.Project.Files != 2 {
+		t.Fatalf("%+v", detail)
+	}
+	resp, body := s.r5Do("GET", fmt.Sprintf("%s/files/%d", path, detail.Files[1].ID), nil, false)
+	if resp.StatusCode != 200 || string(body) != "<script>alert(1)</script>" || resp.Header.Get("Content-Type") != "text/plain; charset=utf-8" || resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("%d %v %s", resp.StatusCode, resp.Header, body)
+	}
+
+	// Sessions in and out.
+	for _, id := range []string{chat, code} {
+		s.call("PUT", "/api/sessions/"+id+"/project", fmt.Sprintf(`{"project":%d}`, shop.ID), 200, nil)
+	}
+	s.call("GET", path, "", 200, &detail)
+	if len(detail.Sessions) != 2 || detail.Sessions[0].ProjectID != shop.ID {
+		t.Fatalf("%+v", detail.Sessions)
+	}
+	var one struct {
+		Project *struct {
+			ID   int64
+			Name string
+		}
+	}
+	if s.call("GET", "/api/sessions/"+chat, "", 200, &one); one.Project == nil || one.Project.Name != "Shop" {
+		t.Errorf("%+v", one)
+	}
+	for _, url := range []string{"/api/sessions", "/api/workspaces"} {
+		if raw := s.call("GET", url, "", 200, nil); !strings.Contains(raw, fmt.Sprintf(`"project_id":%d`, shop.ID)) {
+			t.Errorf("%s: %s", url, raw)
+		}
+	}
+	s.call("PUT", "/api/sessions/"+chat+"/project", `{"project":null}`, 200, nil)
+	one.Project = nil
+	if s.call("GET", "/api/sessions/"+chat, "", 200, &one); one.Project != nil {
+		t.Errorf("%+v", one.Project)
+	}
+	s.call("PUT", "/api/sessions/"+chat+"/project", `{}`, 400, nil)
+	s.call("PUT", "/api/sessions/"+chat+"/project", fmt.Sprintf(`{"project":%d}`, shop.ID+99), 404, nil)
+	s.call("PUT", "/api/sessions/none/project", `{"project":null}`, 404, nil)
+
+	// The consumption names the project and what the files took.
+	n, part := 1000, 250
+	usageCall(t, s.svc, code, store.LLMCall{Turn: 1, Model: "m", StartedAt: time.Now(), PromptTokens: &n, SharedTokens: &part})
+	var used usageAnswer
+	s.call("GET", "/api/usage", "", 200, &used)
+	if len(used.Rows) != 1 || used.Rows[0].Project != "Shop" || used.Rows[0].SharedTokens != 250 {
+		t.Errorf("%+v", used.Rows)
+	}
+
+	// Changes and the end.
+	s.call("PATCH", path, `{"name":"The shop","rules":""}`, 200, &shop)
+	if shop.Name != "The shop" || shop.Rules != "" {
+		t.Errorf("%+v", shop)
+	}
+	s.call("DELETE", fmt.Sprintf("%s/files/%d", path, detail.Files[0].ID), "", 200, nil)
+	s.call("DELETE", fmt.Sprintf("%s/files/%d", path, detail.Files[0].ID), "", 404, nil)
+	s.call("DELETE", path, "", 200, nil)
+	s.call("GET", path, "", 404, nil)
+	s.call("GET", "/api/projects/x", "", 404, nil)
+	s.call("PUT", path, "{}", 405, nil)
+	if _, err := s.svc.SessionByID(ctx, code); err != nil {
+		t.Error("a session went with its project:", err)
+	}
+	// A change needs the Origin of the page.
+	if resp, _ := s.r5Do("POST", "/api/projects", []byte(`{"name":"x"}`), false); resp.StatusCode != 403 {
+		t.Errorf("without an origin: %d", resp.StatusCode)
+	}
+}
+
+func TestProjectRoutesNeedADatabase(t *testing.T) {
+	r5Home(t)
+	s := sharedSite{r5Start(t, Options{Sessions: session.NewMemory(session.MemoryOptions{}), Profile: "default"}), nil}
+	if raw := s.call("GET", "/api/projects", "", 501, nil); !strings.Contains(raw, `"no_database"`) {
+		t.Error(raw)
+	}
+	s.call("GET", "/api/sessions", "", 200, nil)
+}
+
+// A new session starts in a project, and in its folder.
+func TestTurnStartsInAProject(t *testing.T) {
+	started := make(chan TurnRequest, 4)
+	s := newSharedSite(t, Options{StartTurn: func(_ context.Context, req TurnRequest, _ event.Sink, _ interaction.Interactor) turn.Result {
+		started <- req
+		return turn.Result{}
+	}})
+	folder, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(folder, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var shop sharedProjectJSON
+	s.call("POST", "/api/projects", fmt.Sprintf(`{"name":"Shop","folder":%q}`, folder), 201, &shop)
+	for _, kind := range []string{"chat", "code"} {
+		var answer struct {
+			SessionID string `json:"session_id"`
+		}
+		s.call("POST", "/api/turns", fmt.Sprintf(`{"text":"hello","kind":%q,"project":%d}`, kind, shop.ID), 201, &answer)
+		req := <-started
+		if want := map[string]string{"chat": "", "code": folder}[kind]; req.CWD != want {
+			t.Errorf("%s runs in %q", kind, req.CWD)
+		}
+		if p, ok, err := s.svc.SessionSharedProject(context.Background(), answer.SessionID); err != nil || !ok || p.ID != shop.ID {
+			t.Errorf("%s: %+v %v", kind, p, err)
+		}
+		s.call("POST", "/api/turns", fmt.Sprintf(`{"text":"hello","session_id":%q,"project":%d}`, answer.SessionID, shop.ID), 400, nil)
+	}
+	s.call("POST", "/api/turns", `{"text":"hello","kind":"chat","project":99999}`, 404, nil)
+	rows, err := s.svc.NumberedSessions(context.Background(), "default", nil, "", 50, false)
+	if err != nil || len(rows) != 2 {
+		t.Errorf("%d sessions %v", len(rows), err)
+	}
+}
