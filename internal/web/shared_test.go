@@ -18,8 +18,10 @@ import (
 	"github.com/SniksaX/Konsolai/internal/configsvc"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/pdftext/pdftest"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/testsupport/needpdf"
 	"github.com/SniksaX/Konsolai/internal/turn"
 )
 
@@ -87,6 +89,28 @@ func newSharedSite(t *testing.T, opts Options) sharedSite {
 	return sharedSite{r5Start(t, opts), svc}
 }
 
+func TestSharedPDF(t *testing.T) {
+	needpdf.Here(t)
+	s := newSharedSite(t, Options{})
+	var shop sharedProjectJSON
+	s.call("POST", "/api/projects", `{"name":"Papers"}`, 201, &shop)
+	raw := s.upload(shop.ID, 201, [2]string{"paper.pdf", string(pdftest.Make("The code word is heron."))}, [2]string{"scan.pdf", string(pdftest.Make(""))})
+	if !strings.Contains(raw, `"name":"scan.pdf","message":"This PDF has no text`) {
+		t.Errorf("%s", raw)
+	}
+	s.upload(shop.ID, 413, [2]string{"big.pdf", "%PDF-1.4" + strings.Repeat("a", session.MaxSharedFile)})
+	var detail struct{ Files []sharedFileJSON }
+	path := fmt.Sprintf("/api/projects/%d", shop.ID)
+	s.call("GET", path, "", 200, &detail)
+	if len(detail.Files) != 1 || !detail.Files[0].PDF || detail.Files[0].Use != "whole" {
+		t.Fatalf("%+v", detail)
+	}
+	resp, body := s.r5Do("GET", fmt.Sprintf("%s/files/%d", path, detail.Files[0].ID), nil, false)
+	if string(body) != "The code word is heron.\n" || resp.Header.Get("Content-Type") != "text/plain; charset=utf-8" || !strings.HasSuffix(resp.Header.Get("Content-Disposition"), "paper.pdf.txt") {
+		t.Errorf("%v %s", resp.Header, body)
+	}
+}
+
 func TestProjectRoutes(t *testing.T) {
 	s := newSharedSite(t, Options{})
 	folder := t.TempDir()
@@ -126,8 +150,8 @@ func TestProjectRoutes(t *testing.T) {
 	}
 
 	// Files.
-	raw := s.upload(shop.ID, 201, [2]string{"notes.md", "The code word is heron."}, [2]string{"paper.pdf", "%PDF-1.4"}, [2]string{"page.html", "<script>alert(1)</script>"})
-	if !strings.Contains(raw, `"name":"paper.pdf","message":"Only text`) {
+	raw := s.upload(shop.ID, 201, [2]string{"notes.md", "The code word is heron."}, [2]string{"paper.docx", "PK\x03\x04\x00"}, [2]string{"page.html", "<script>alert(1)</script>"})
+	if !strings.Contains(raw, `"name":"paper.docx","message":"Only text`) {
 		t.Errorf("%s", raw)
 	}
 	s.upload(shop.ID, 400, [2]string{"paper.pdf", "%PDF-1.4"})
