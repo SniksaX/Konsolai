@@ -42,6 +42,7 @@ import type { UsageAnswer } from "./usage";
 import { UsagePage } from "./components/UsagePage";
 import { ProjectPage } from "./components/ProjectPage";
 import type { ProjectsClient } from "./components/ProjectPage";
+import { readRemoteHosts } from "./settings";
 import { hearTabs, readOpenProject, readSharedProjects, writeOpenProject } from "./shared";
 import type { OpenProject, SharedProject } from "./shared";
 import { TrajectoryView } from "./components/TrajectoryView";
@@ -541,6 +542,7 @@ export function App(): React.ReactElement {
   const [secretsData, setSecretsData] = React.useState<SecretsResponse | null>(null);
   const [profilesData, setProfilesData] = React.useState<ProfileInfo | null>(null);
   const [aboutData, setAboutData] = React.useState<AboutResponse | null>(null);
+  const [remoteHosts, setRemoteHosts] = React.useState<readonly string[] | null>(null);
   const [themeName, setThemeName] = React.useState("");
   const [appearanceMode, setAppearanceMode] = React.useState("");
   const [paletteEpoch, setPaletteEpoch] = React.useState(0);
@@ -1066,6 +1068,18 @@ export function App(): React.ReactElement {
       }
     })();
   }, [client]);
+
+  // Read by itself, so that the other settings also show without it.
+  React.useEffect(() => {
+    if (settingsOpen) {
+      void client?.getRemoteHosts?.().then((raw) => setRemoteHosts(readRemoteHosts(raw)), () => setRemoteHosts(null));
+    }
+  }, [client, settingsOpen]);
+
+  const takeBackHost = (host: string): void => {
+    setConfigError(null);
+    void client?.takeBackRemoteHost?.(host).then((raw) => setRemoteHosts(readRemoteHosts(raw)), (error: unknown) => setConfigError(describeError(error)));
+  };
 
   const saveConfigKey = React.useCallback(
     (key: string, value: unknown, failed: (message: string) => void = setConfigError): void => {
@@ -3597,6 +3611,8 @@ export function App(): React.ReactElement {
           secrets={secretsData}
           profiles={profilesData}
           about={aboutData}
+          remoteHosts={remoteHosts}
+          onTakeBackHost={takeBackHost}
           section={settingsSection}
           onSection={setSettingsSection}
           onClose={closeSettings}
