@@ -123,6 +123,8 @@ type layer struct {
 	folders []overlay
 	// staleWork says the upper folder was edited since the last command.
 	staleWork bool
+	// sharedReady says that the shared files are in the folder "shared".
+	sharedReady bool
 }
 
 func (e *engine) open(ctx context.Context, t Turn, method, state string, network bool) (*layer, error) {
@@ -332,6 +334,9 @@ func (l *layer) Run(ctx context.Context, c Command) (Outcome, error) {
 	if err := l.cleanGit(); err != nil {
 		return Outcome{}, fmt.Errorf("sandbox: the settings of git could not be cleaned: %w", err)
 	}
+	if err := l.writeShared(ctx, c); err != nil {
+		return Outcome{}, fmt.Errorf("sandbox: the shared files could not be read: %w", err)
+	}
 	type result struct {
 		out Outcome
 		err error
@@ -350,6 +355,41 @@ func (l *layer) Run(ctx context.Context, c Command) (Outcome, error) {
 		l.settleNew(context.WithoutCancel(ctx), started)
 	}
 	return r.out, r.err
+}
+
+// showsShared reports whether a command sees the shared files. One with network
+// could send them away without the question that a remote model needs.
+func (l *layer) showsShared(c Command) bool {
+	return l.turn.Shared != nil && !c.Network && !l.network && l.git == nil && l.recheck == nil
+}
+
+// writeShared puts the shared files into the layer before the first command that
+// sees them.
+func (l *layer) writeShared(ctx context.Context, c Command) error {
+	if l.sharedReady || !l.showsShared(c) {
+		return nil
+	}
+	files, err := l.turn.Shared(ctx)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(l.dir, "shared")
+	if err := removeTree(dir); err != nil { // the rest of a try that failed
+		return err
+	}
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		return err
+	}
+	for _, f := range files {
+		if f.Name != filepath.Base(f.Name) || f.Name == "." || f.Name == ".." {
+			return fmt.Errorf("%q is no file name", f.Name)
+		}
+		if err := os.WriteFile(filepath.Join(dir, f.Name), f.Data, 0o444); err != nil {
+			return err
+		}
+	}
+	l.sharedReady = true
+	return nil
 }
 
 // options are what bubblewrap reads from descriptor 6. The other descriptors are
@@ -371,6 +411,9 @@ func (l *layer) options(c Command, overlays []overlay) []string {
 	a = append(a, "--ro-bind", in("etc/passwd"), "/etc/passwd", "--ro-bind", in("etc/group"), "/etc/group",
 		"--ro-bind", in("etc/hosts"), "/etc/hosts", "--bind", in("tmp"), "/tmp", "--bind", in("tmp"), "/var/tmp", "--dir", "/run",
 		"--bind", in("home"), boxHome)
+	if l.sharedReady && l.showsShared(c) {
+		a = append(a, "--ro-bind", in("shared"), SharedDir)
+	}
 	mountAt := func(o overlay) {
 		if l.method != methodOverlay {
 			a = append(a, "--bind", filepath.Join(o.dir, "view"), o.at)
