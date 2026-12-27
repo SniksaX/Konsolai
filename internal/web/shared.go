@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SniksaX/Konsolai/internal/pdftext"
 	"github.com/SniksaX/Konsolai/internal/pictures"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
@@ -49,6 +50,8 @@ type sharedFileJSON struct {
 	// Use says how a message uses the file, see turn.SharedUse. Only in the
 	// detail of a project.
 	Use string `json:"use,omitempty"`
+	// PDF says that the content is the text of a PDF.
+	PDF bool `json:"pdf,omitempty"`
 }
 
 func newSharedProject(p store.SharedProject) sharedProjectJSON {
@@ -58,7 +61,7 @@ func newSharedProject(p store.SharedProject) sharedProjectJSON {
 }
 
 func newSharedFile(f store.SharedFile) sharedFileJSON {
-	return sharedFileJSON{ID: f.ID, Name: f.Name, Kind: f.Kind, Size: f.Size, UpdatedAt: f.UpdatedAt.UTC().Format(time.RFC3339)}
+	return sharedFileJSON{ID: f.ID, Name: f.Name, Kind: f.Kind, Size: f.Size, UpdatedAt: f.UpdatedAt.UTC().Format(time.RFC3339), PDF: f.FromPDF()}
 }
 
 func init() {
@@ -118,7 +121,7 @@ func (s *Server) writeSharedError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "not_found", text)
 	case errors.Is(err, store.ErrSharedNameTaken), errors.Is(err, store.ErrSharedFolderTaken):
 		writeError(w, http.StatusConflict, "conflict", text)
-	case errors.Is(err, session.ErrSharedSize), errors.Is(err, pictures.ErrSize), errors.Is(err, store.ErrSharedFull):
+	case errors.Is(err, session.ErrSharedSize), errors.Is(err, pictures.ErrSize), errors.Is(err, pdftext.ErrSize), errors.Is(err, pdftext.ErrTooLong), errors.Is(err, store.ErrSharedFull):
 		writeError(w, http.StatusRequestEntityTooLarge, "bad_request", text)
 	case text != "":
 		writeError(w, http.StatusBadRequest, "bad_request", text)
@@ -302,7 +305,7 @@ func (s *Server) addSharedFiles(svc session.ProjectsService, w http.ResponseWrit
 		if err != nil || part.FormName() != "file" {
 			return errSharedRequest
 		}
-		data, err := io.ReadAll(io.LimitReader(part, pictures.MaxBytes+1))
+		data, err := io.ReadAll(io.LimitReader(part, session.MaxSharedFile+1))
 		if errors.As(err, &tooLarge) {
 			return err
 		}
@@ -346,7 +349,10 @@ func (s *Server) sharedFile(svc session.ProjectsService, w http.ResponseWriter, 
 	if err != nil {
 		return err
 	}
-	kind := "text/plain; charset=utf-8"
+	kind, name := "text/plain; charset=utf-8", f.Name
+	if f.FromPDF() {
+		name += ".txt" // saved, it is a text file
+	}
 	if f.Kind == store.SharedPicture {
 		if kind = pictures.TypeOf(f.Content); kind == "" {
 			return store.ErrNoSharedFile
@@ -355,7 +361,7 @@ func (s *Server) sharedFile(svc session.ProjectsService, w http.ResponseWriter, 
 	h := w.Header()
 	h.Set("Content-Type", kind)
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Content-Disposition", "inline; filename*=UTF-8''"+url.PathEscape(f.Name))
+	h.Set("Content-Disposition", "inline; filename*=UTF-8''"+url.PathEscape(name))
 	h.Set("Cache-Control", "private, no-cache")
 	_, _ = w.Write(f.Content)
 	return nil
