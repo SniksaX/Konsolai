@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { Decision, PlanData, Question } from "../types";
+import type { Decision, PlanData, Question, SharedCard as SharedCardFacts } from "../types";
 import { cx, humanKind, reveal } from "../format";
 import { planPreviewAddsDetail, readPlan, readQuestionLoose } from "../live";
 import { CLARIFY_TEXT_MAX, clarifyKeyAction, clarifyOptions, clarifyText } from "../clarify";
@@ -610,6 +610,29 @@ function AccessCard({ question, answering, onAnswer }: { readonly question: Ques
   );
 }
 
+const SHARED_LABEL: Partial<Record<Decision, string>> = { no: "Answer without them", reject: "Answer without them", yes: "Yes, let it read them", approve: "Yes, let it read them" };
+
+/** SharedCard asks before the files of a project go to a remote host for the first time. */
+function SharedCard({ question, shared, answering, onAnswer }: { readonly question: Question; readonly shared: SharedCardFacts; readonly answering: boolean; readonly onAnswer: OnAnswer }): React.ReactElement {
+  const title = `May ${shared.host} read the files of ${shared.project}?`;
+  return (
+    <AskCard
+      label={title}
+      title={title}
+      tone="warn"
+      busy={answering}
+      actions={<AnswerButtons answering={answering} buttons={choiceButtons(question, onAnswer, SHARED_LABEL)} />}
+    >
+      <p>They leave this machine. You are asked once, and files that you add later go too. The rules of the project go along either way.</p>
+      <ul className="card__files" aria-label="Files of the project">
+        {shared.files.map((name) => (
+          <li key={name}>{name}</li>
+        ))}
+      </ul>
+    </AskCard>
+  );
+}
+
 // ---- the plan of Auto, and its app -----------------------------------------
 
 const BUILD_LABEL: Partial<Record<Decision, string>> = { reject: "Stop", change: "Change something", approve: "Build it" };
@@ -1182,6 +1205,9 @@ export function QuestionCard({
     ) : (
       <KeepFilesCard question={question} answering={answering} onAnswer={onAnswer} />
     );
+  }
+  if (question.shared !== undefined) {
+    return <SharedCard question={question} shared={question.shared} answering={answering} onAnswer={onAnswer} />;
   }
   if (question.kind === "host_command") {
     return <AccessCard question={readQuestionLoose(question)} answering={answering} onAnswer={onAnswer} />;
