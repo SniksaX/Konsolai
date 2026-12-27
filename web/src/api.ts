@@ -243,6 +243,8 @@ export interface WebClient {
   deleteProject?(id: number): Promise<void>;
   addProjectFile?(id: number, file: File): Promise<unknown>;
   removeProjectFile?(id: number, file: number): Promise<void>;
+  /** Takes back that a provider may read the files. The answer is the project. */
+  removeProjectHost?(id: number, host: string): Promise<unknown>;
   /** null takes the session out of its project. */
   moveToProject?(sessionId: string, project: number | null): Promise<void>;
   cancelTurn(turnId: string): Promise<void>;
@@ -875,6 +877,10 @@ export class ApiClient implements WebClient {
 
   async removeProjectFile(id: number, file: number): Promise<void> {
     await this.told(this.requestEmpty(`/api/projects/${id}/files/${file}`, { method: "DELETE" }));
+  }
+
+  async removeProjectHost(id: number, host: string): Promise<unknown> {
+    return this.told(this.request<unknown>(`/api/projects/${id}/hosts/${encodeURIComponent(host)}`, { method: "DELETE" }));
   }
 
   async moveToProject(sessionId: string, project: number | null): Promise<void> {
