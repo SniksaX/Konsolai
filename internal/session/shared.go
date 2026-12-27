@@ -48,6 +48,7 @@ type ProjectsService interface {
 	UpdateSharedProject(ctx context.Context, profile string, id int64, c store.SharedProjectChange) (store.SharedProject, error)
 	DeleteSharedProject(ctx context.Context, profile string, id int64) error
 	AllowSharedHost(ctx context.Context, id int64, host string) error
+	ForbidSharedHost(ctx context.Context, profile string, id int64, host string) (store.SharedProject, error)
 	SharedFiles(ctx context.Context, projectID int64) ([]store.SharedFile, error)
 	SharedFile(ctx context.Context, projectID, id int64) (store.SharedFile, error)
 	// SaveSharedFile checks the file first, see CheckSharedFile.
@@ -217,6 +218,14 @@ func (p *Postgres) AllowSharedHost(ctx context.Context, id int64, host string) e
 		return err
 	}
 	return s.AllowSharedHost(ctx, id, host)
+}
+
+func (p *Postgres) ForbidSharedHost(ctx context.Context, profile string, id int64, host string) (store.SharedProject, error) {
+	s, err := p.store()
+	if err != nil {
+		return store.SharedProject{}, err
+	}
+	return s.ForbidSharedHost(ctx, profile, id, host)
 }
 
 func (p *Postgres) SharedFiles(ctx context.Context, projectID int64) ([]store.SharedFile, error) {
