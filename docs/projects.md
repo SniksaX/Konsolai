@@ -27,13 +27,15 @@ One text of up to 8000 characters, such as "Always use Bun and TypeScript". It i
 
 ## Shared files
 
-- Text, Markdown, code (UTF-8, up to 1 MB each) and pictures (PNG, JPEG, GIF, WebP, up to 8 MB each). PDF, Word and other binary files are refused.
+- Text, Markdown, code (UTF-8, up to 1 MB each) and pictures (PNG, JPEG, GIF, WebP, up to 8 MB each), and the text of PDF files. Word and other binary files are refused; save a Word file as PDF first.
 - `.env`, keys and other files that Konsolai treats as secret are refused by their name.
 - At most 100 files and 50 MB for a project. A file with the same name replaces the old one.
 - They are stored in the database, never in your folder. A backup of the database has them.
 - Place, camera and text data are removed from a picture, as in a message.
+- **Of a PDF Konsolai stores only the text**, not the pages and not the pictures in it. The list says "text of the PDF". A PDF has at most 32 MB and gives at most 4 MB of text. One without text, such as a scan, a broken one and one with a password are refused.
+- A PDF can attack the program that reads it. So `pdftotext` runs only in the sandbox: without network, without your files, at most 30 seconds and 1 GB of memory. Without the sandbox (package `bubblewrap`) or without `pdftotext` (package `poppler-utils`, on Arch Linux `poppler`) a PDF is refused, and the message names the package.
 
-**What goes to the model.** Text files up to 8 KB go whole, together at most 24 KB and about an eighth of the window. The model finds something in the others with two tools, `search_shared` (by words) and `read_shared` (some lines). A shared picture goes only with a message that names it, to a model that can read pictures. The block stays the same from message to message, so a provider can keep it in its cache.
+**What goes to the model.** Text files up to 8 KB, also the text of a PDF, go whole, together at most 24 KB and about an eighth of the window. The model finds something in the others with two tools, `search_shared` (by words) and `read_shared` (some lines). A shared picture goes only with a message that names it, to a model that can read pictures. The block stays the same from message to message, so a provider can keep it in its cache.
 
 **What it costs.** Each model call stores an estimate of the tokens that shared files took. They are part of the input tokens, not on top of them. `/project show` and `shared_tokens` in `GET /api/usage` have the sums. The rules are not counted.
 
