@@ -109,7 +109,7 @@ The folder menu on Home has the recent workspaces, at most 8. Open another folde
 
 ## Chats without a folder
 
-A chat belongs to no folder and no project. It can search the web, open web pages, and recall your own facts and your other chats. It cannot read or change files or run commands, whatever the approval mode is. Pictures work; `@file` does not. Its message box has only the pictures, the effort and the model.
+A chat belongs to no folder. You can put it into a [project](projects.md) in the terminal; then it also gets the shared files and rules of that project. It can search the web, open web pages, and recall your own facts and your other chats. It cannot read or change files or run commands, whatever the approval mode is. Pictures work; `@file` does not. Its message box has only the pictures, the effort and the model.
 
 A chat stays a chat. When a job needs files or commands, the model says that it needs a Code session, on the Code side of the sidebar.
 
