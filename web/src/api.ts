@@ -220,6 +220,9 @@ export interface WebClient {
   deleteModel?(name: string): Promise<void>;
   probeModel?(name: string): Promise<unknown>;
   getAbout?(): Promise<unknown>;
+  /** The hosts that need no question, see "Always for this host". */
+  getRemoteHosts?(): Promise<unknown>;
+  takeBackRemoteHost?(host: string): Promise<unknown>;
   /** The Consumption page: one row for each day, session and model. */
   getUsage?(days: UsageRange, tz: string): Promise<UsageAnswer>;
   fsList?(query?: FsListQuery): Promise<unknown>;
@@ -753,6 +756,14 @@ export class ApiClient implements WebClient {
 
   async getAbout(): Promise<unknown> {
     return this.request<unknown>("/api/about");
+  }
+
+  async getRemoteHosts(): Promise<unknown> {
+    return this.request<unknown>("/api/remote-hosts");
+  }
+
+  async takeBackRemoteHost(host: string): Promise<unknown> {
+    return this.request<unknown>(`/api/remote-hosts/${encodeURIComponent(host)}`, { method: "DELETE" });
   }
 
   async getUsage(days: UsageRange, tz: string): Promise<UsageAnswer> {
