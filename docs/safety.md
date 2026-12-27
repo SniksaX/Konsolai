@@ -221,7 +221,7 @@ A `run_shell` call runs in its own process group. When the call returns (a norma
 
 `redact.String` and `redact.JSON` run before a message or action is stored. They mask private keys, AWS and GitHub tokens, Slack tokens, `sk-` keys, JWTs, bearer tokens, URL passwords, and assignment lines that look like secrets. Reads of sensitive paths (`.env`, key and certificate files) mask values and keep the first four characters. The trajectory's model-call rows (`llm_calls`: tool-call arguments and reasoning text) go through the same redaction before they are stored, and so do the live web frames that carry tool arguments, command output, model calls and reasoning. File diffs are not masked: they show your own file. A secret in a form the patterns do not know is not masked anywhere.
 
-`read_file` and `search` treat the active configuration (including a `--config` path), its `config.yaml.bak-*` backups and `~/.config/konsolai/secrets` as protected: reads and matches return the masked view, with MCP `command`/`args`/`env`/`headers` and MCP/database hostnames hidden; the secrets file is refused or skipped with a marker. Writes and shell commands that name any of these paths are refused, because the configuration is changed only through `/set` and viewed with `/config show`.
+`read_file` and `search` treat the active configuration (including a `--config` path), its `config.yaml.bak-*` backups `~/.config/konsolai/secrets` and `~/.config/konsolai/remote-hosts` as protected: reads and matches return the masked view, with MCP `command`/`args`/`env`/`headers` and MCP/database hostnames hidden; the last two are refused or skipped with a marker. Writes and shell commands that name any of these paths are refused, because the configuration is changed only through `/set` and viewed with `/config show`.
 
 ## Memory limit
 
@@ -265,6 +265,8 @@ On macOS there is no memory limit. Commands that you type yourself (`!cmd`, `/cm
 ## Remote models
 
 - Nothing goes to a remote model before you said yes to its host: on the page in each chat, in the terminal once after each start.
+- **Always for this host** is a third answer on the page. It counts for every chat of the page with this profile, also a new one and after a new start: messages, project context, file contents and pictures then go there without a question. It ends with **Take back** under Settings, Models, and the next request of every chat asks again, also in a chat that had a yes of its own. It cannot undo what was sent.
+- It never answers another question: shared files of a project, results of a private MCP server, a session that ran on this machine, a web search. A chat that said no stays without the host. `privacy.allow_remote: false` and `privacy.remote_roles` are above it. The terminal does not use it and asks once after each start, and a run that cannot ask still needs `--allow-remote`.
 - A session that ran on a model on this machine asks again before something of it goes to a remote model: "Send this session to MODEL at HOST?". Your yes for another session does not answer it. With a no, nothing is sent and the turn stops; the next message asks again.
 - The same question comes before a remote fast model gets the messages of such a session, and before its sub-agents use a remote model. With a no, the session goes on without them, and it is not asked again.
 - The question is asked once for each session and host. A session that already sent something to that host does not ask.
@@ -292,7 +294,7 @@ These are never approved automatically, not even with `--yes`, `approve: all_saf
 - A shell command that needs the network or the machine outside the sandbox, or any command when the sandbox cannot start on Linux. With `safety.sandbox: off`, in a container and on macOS commands are ordinary actions: the settings above answer for them.
 - Keeping what a turn changed in the sandbox, at the end of the turn.
 - The plan of an `auto` turn, and starting an app.
-- The confirmation before a request goes to a remote model.
+- The confirmation before a request goes to a remote model. On the page, only your own answer "Always for this host" ends it.
 - The first web search with a provider, on the page in each chat. `--yes` and `--allow-remote` do not answer it, and `privacy.allow_remote: false` refuses it.
 - The consent for a private MCP server.
 
