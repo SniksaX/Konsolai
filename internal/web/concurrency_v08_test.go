@@ -269,22 +269,22 @@ func TestTurnsShareOneMCPRuntime(t *testing.T) {
 	assertTurnEnd(t, streamB.collectUntilClosed(), 0, "finished")
 }
 
-// TestRemoteConfirmationIsAnsweredOnceAcrossTurns proves the shared corestate
+// TestRemoteConfirmationIsAnsweredOnceInAChat proves the shared corestate
 // runtime keeps the remote-model decision while every turn has its own runner:
-// the first remote turn asks once, the next turn does not ask again.
-func TestRemoteConfirmationIsAnsweredOnceAcrossTurns(t *testing.T) {
+// the first remote turn asks once, the next one of the chat does not ask again.
+func TestRemoteConfirmationIsAnsweredOnceInAChat(t *testing.T) {
 	server := startRemoteApprovalServer(t, true,
 		testsupport.ContentMessage("remote one"),
 		testsupport.ContentMessage("remote two"),
 	)
-	turnID := server.postTurn("hello", "")
+	turnID, sessionID := e2ePostTurn(t, server, "hello", "", "")
 	stream := server.openEvents()
 	defer stream.close()
 	question, _ := nextQuestion(t, stream, "remote_confirm")
 	server.answerQuestion(turnID, question.QuestionID, "yes")
 	assertTurnEnd(t, stream.collectUntilClosed(), 0, "finished")
 
-	secondTurn := server.postTurn("again", "")
+	secondTurn, _ := e2ePostTurn(t, server, "again", "", sessionID)
 	second := server.openEventsForTurn(secondTurn)
 	defer second.close()
 	tail := second.collectUntilClosed()
