@@ -15,7 +15,7 @@ While no config file exists, the page opens on a setup screen instead of the cha
 - It looks for OpenAI-compatible servers on this machine only: Ollama on port 11434, llama.cpp on 8080 and vLLM on 8000. Each `127.0.0.1` port gets one `GET /v1/models`, in parallel, with a 1.5 s limit.
 - It lists the servers that answer and their models. Pick a model, press Test model (Konsolai sends it one short message), then Save and open chat. Save is available once the model has answered.
 - When nothing answers, it shows the start command of each server and a Retry button.
-- Enter a server by hand takes an endpoint, a model id and a name. That entry is saved without a test. A remote address still needs your permission before the first message leaves the machine.
+- Enter a server by hand takes an endpoint, a model id and a name. That entry is saved without a test. A remote address still needs your permission in each chat, before anything of it leaves the machine.
 - Save writes the config file, with that model as the main one, and the chat opens on it without a restart. Nothing is written before Save, and an existing file is never overwritten.
 - Skip opens the chat on the built-in defaults. The tab remembers it; the screen comes back in a new tab until a config file exists.
 
@@ -141,7 +141,7 @@ Stop is in the message box, on the card of a question that lets something leave 
 
 ## Questions and approvals
 
-Before the first web search the page asks "Search the web with Exa?". Only the words of each search leave your machine, not your files.
+Before the first web search of a chat the page asks "Search the web with Exa?". Only the words of each search leave your machine, not your files.
 
 Questions arrive on the stream in the versioned envelope with kind, title, detail, choices and default; the card has one button for each answer the server offers, and the answer sends the question id and the stable decision id. A plan shows its numbered steps, then its files, commands and MCP tools; "Run it and ask less" runs it and lists what is still asked. Characters that a page would not draw are named in the text of a question, as `<U+202E>`. A malformed body or a choice the question did not offer is refused and leaves the question pending. The plan, outside-plan, ordinary per-action, code-running write, run-after-write, remote-model and MCP private-server questions are the same core questions the terminal asks. The code-running write question offers no approve-all, and it and the run-after-write (plus the remote confirmation) are never auto-answered whatever the approval mode says. A remote-model choice asks the page once per process; `privacy.allow_remote: false` refuses before any question.
 
