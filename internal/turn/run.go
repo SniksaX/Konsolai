@@ -167,7 +167,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	// The remote gate runs on the client that is actually about to call, so a
 	// turn served only by local models never prompts. Refusals still happen
 	// before that client's request (llm.Client calls the policy first).
-	r.session = remoteSession{ctx: ctx, id: cmp.Or(req.SessionID, req.ResumeSession)}
+	r.beginRemoteSession(ctx, cmp.Or(req.SessionID, req.ResumeSession))
 	if r.session.id == "" && req.New {
 		r.ranLocal = false
 	}
@@ -751,13 +751,14 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 	// use under the OS temp dir, removed when the turn ends.
 	scratch := tools.NewScratch()
 	defer func() { _ = scratch.Remove() }()
-	search := tools.NewSearch(r.Profile) // one for the turn: a no counts to its end
+	search := r.webSearch() // one for the turn: a no counts to its end
 	var afterStop func(bool) (context.Context, bool)
 	if req.AfterStop != nil {
 		afterStop = func(atQuestion bool) (context.Context, bool) {
 			next, ok := req.AfterStop(atQuestion)
 			if ok {
 				ctx = next // for the rest of this function too
+				r.session.ctx = next
 				scouts.SetContext(next)
 				board.Stop() // the agents stop with the work
 			}
@@ -837,7 +838,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			// G2(b): a private MCP server's results need the same explicit
 			// consent as a remote model, so --yes/approve-all never passes the
 			// gate: only the explicit confirmation hook can say yes.
-			if extra, hidden, unloaded, mcpErr := r.MCPRuntime.ToolsForCatalog(ctx, string(dec.Intent), r.MCPRuntime.mainRemote(), false, r.MCPPrivateConfirm); mcpErr == nil {
+			if extra, hidden, unloaded, mcpErr := r.MCPRuntime.ToolsForCatalog(ctx, r.chat(), string(dec.Intent), r.Profile.Main().Remote(), false, r.MCPPrivateConfirm); mcpErr == nil {
 				mcpUnloaded = unloaded
 				for _, mt := range extra {
 					mcpOffered = append(mcpOffered, mt.Spec().Function.Name)

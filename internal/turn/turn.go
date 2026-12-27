@@ -100,8 +100,8 @@ type Runner struct {
 	Ingest           *rag.Ingester
 	Embed            *embed.Client
 	MCPRuntime       *MCPRuntime
-	// MCPPrivateConfirm asks once per process before a remote main model sees a
-	// private MCP server. Nil refuses by default; --yes skips the prompt.
+	// MCPPrivateConfirm asks before a remote main model sees a private MCP
+	// server: once per chat, in a terminal once per process. Nil refuses by default; --yes skips the prompt.
 	MCPPrivateConfirm func(server string) (bool, error)
 	// AllowRemote is the entry's process-scoped --allow-remote consent: a
 	// non-interactive run may send prompts to a remote main model without the

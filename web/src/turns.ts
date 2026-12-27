@@ -304,6 +304,23 @@ export function sessionActivityLabel(
   return null;
 }
 
+/**
+ * streamTargetsOf names the turn whose events this tab reads: the one of the
+ * chat it shows. A browser has six connections to one server for all its tabs.
+ * With a stream for every running turn, three chats in two tabs used them all,
+ * and an answer or Stop never left the page. The other turns come from the poll.
+ */
+export function streamTargetsOf(states: SessionLiveMap, shown: string): readonly { readonly turnId: string; readonly key: string }[] {
+  const turn = states[shown]?.turn ?? null;
+  return turn === null || turn.pending ? [] : [{ turnId: turn.id, key: shown }];
+}
+
+/** shownOnly keeps the live state that a stream keeps fresh. */
+export function shownOnly(states: SessionLiveMap, shown: string): SessionLiveMap {
+  const state = states[shown];
+  return state === undefined ? {} : { [shown]: state };
+}
+
 /** runningCount union: server turns plus a local pending turn not yet listed. */
 export function runningCount(turns: readonly ActiveTurn[], states: SessionLiveMap): number {
   const ids = new Set(turns.map((turn) => turn.turn_id));

@@ -63,7 +63,7 @@ The page opens in your browser. If it does not, open the link from the terminal;
   konsolai /set model main gpt
   ```
 
-  Your messages and the files that the model reads then go to that provider. Konsolai asks before the first one.
+  Your messages and the files that the model reads then go to that provider. Konsolai asks first: the page once in each chat, the terminal once after each start.
 
 ## What else it does
 
@@ -76,7 +76,7 @@ The page opens in your browser. If it does not, open the link from the terminal;
 
 ## macOS
 
-There is no sandbox on macOS. Nothing is tried in a copy, and nothing enforces the plan from outside. The model shows a plan first, and what you approve runs on your Mac with your rights and with network. There is no memory limit either. The full tests run on Linux only; macOS gets a short check. The program is not signed. [Install on macOS](docs/install.md#macos)
+There is no sandbox on macOS. Nothing is tried in a copy, and nothing enforces the plan from outside. Commands run on your Mac, with your rights and with network. Unless you skip the questions, nothing changes without your yes, to the plan or to the command. Commands that only look do not ask. `--yes` answers for you: then commands change things on your Mac without a question. There is no memory limit either. The full tests run on Linux only; macOS gets a short check. The program is not signed. [Install on macOS](docs/install.md#macos)
 
 ## Limits you should know
 

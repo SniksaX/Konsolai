@@ -127,8 +127,8 @@ const TEXT_ONLY: readonly { readonly kind: string; readonly fields: Fields; read
   { kind: "set_confirm", fields: { title: "Turn the history off?" }, decisions: CONFIRM, want: ["Quit", "No", "Yes for all", "Yes*"] },
   { kind: "index_confirm", fields: { title: "Index 4312 files?" }, decisions: CONFIRM, want: ["Quit", "No", "Yes for all", "Yes*"] },
   { kind: "undo_confirm", fields: { title: "Undo the changes of 2 files?" }, decisions: CONFIRM, want: ["Quit", "No", "Yes for all", "Yes*"] },
-  { kind: "remote_confirm", fields: { title: "this sends your prompts and file contents to api.example.test", detail: "api.example.test" }, decisions: ["yes", "no"], want: ["No", "Yes*"] },
-  { kind: "mcp_private", fields: { title: "this sends MCP results from notes to the remote model", detail: "notes" }, decisions: ["yes", "no"], want: ["No", "Yes*"] },
+  { kind: "remote_confirm", fields: { title: "this sends your prompts and file contents to api.example.test", detail: "api.example.test" }, decisions: ["yes", "no"], want: ["Stop", "No", "Yes*"] },
+  { kind: "mcp_private", fields: { title: "this sends MCP results from notes to the remote model", detail: "notes" }, decisions: ["yes", "no"], want: ["Stop", "No", "Yes*"] },
   { kind: "sensitive_write", fields: { title: "runs code later: write Makefile (12 B, new)\nthis file runs code later: makefile\n", detail: "all:\n\t@true <x>\n" }, decisions: NEVER_AUTO, want: ["Quit", "No", "Yes*"] },
   { kind: "run_written_file", fields: { title: "this runs a file written earlier in this turn: tool.sh", detail: "sh tool.sh run" }, decisions: CONFIRM, want: ["Quit", "No", "Yes for all", "Yes*"] },
   { kind: "host_command", fields: { title: "This command gets all network, also localhost.", detail: "curl example.test" }, decisions: NEVER_AUTO, want: ["Stop the turn", "Refuse", "Allow once*"] },
@@ -476,7 +476,7 @@ test("a remote model and private MCP results: the card says what leaves", () => 
   assert.match(session, /<li>Until now it ran on this machine\. The whole conversation goes there\.<\/li>/);
   assert.equal(session.split("Until now it ran").length, 2, "once");
   const remote = cardOf(question("remote_confirm", { title: "this sends your prompts and file contents to api.example.test", detail: "api.example.test" }, ["yes", "no"]));
-  hasAll(remote, ["Remote model", "What leaves this machine", "Your prompts, project context, file contents and pictures go to api.example.test.", "Nothing is sent until you approve this question."]);
+  hasAll(remote, ["Remote model", "What leaves this machine", "Your prompts, project context, file contents and pictures go to api.example.test.", "A yes counts for this chat only.", "Nothing is sent until you approve this question."]);
   const mcp = cardOf(question("mcp_private", { title: "this sends MCP results from notes to the remote model", detail: "notes" }, ["yes", "no"]));
   hasAll(mcp, ["Private MCP server", "What leaves this machine", "Tool results from the private MCP server notes go to the remote model."]);
 });

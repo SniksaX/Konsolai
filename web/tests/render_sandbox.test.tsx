@@ -183,7 +183,7 @@ test("a held file shows its diff", () => {
 
 test("the line over the message box shows only while there is no sandbox", () => {
   const html = chat({ sandbox: "container, no inner sandbox" });
-  const line = "No sandbox inside this container. Commands reach everything in it, and every one asks.";
+  const line = "No sandbox inside this container. Commands reach everything in it. Unless you skip the questions, nothing changes without your yes, to the plan or to the command. Commands that only look may run without asking.";
   assert.equal(html.split(line).length, 2);
   assert.ok(html.indexOf(line) < html.indexOf("composer-text"));
   assert.equal(html.includes("container, no inner sandbox"), false, "no badge");

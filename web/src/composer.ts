@@ -13,9 +13,11 @@ export function noSandboxLine(badge: string, why = ""): string {
   if (badge.trim().length === 0) {
     return "";
   }
-  return /container/i.test(badge)
-    ? "No sandbox inside this container. Commands reach everything in it, and every one asks."
-    : `No sandbox${why.length > 0 ? `: ${why}` : ""}. Commands run on your machine, and every one asks.`;
+  const where = /container/i.test(badge)
+    ? "No sandbox inside this container. Commands reach everything in it."
+    : `No sandbox${why.length > 0 ? `: ${why}` : ""}. Commands run on your machine.`;
+  // "may": on Linux without a working bubblewrap these ask too.
+  return `${where} Unless you skip the questions, nothing changes without your yes, to the plan or to the command. Commands that only look may run without asking.`;
 }
 
 /** contextPercent is how full the context is, 0 to 100, or null when it is not known. */

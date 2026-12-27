@@ -38,7 +38,17 @@ type Search struct {
 	MaxResults int
 	// ExaURL is another address for the tests; "" is the real one.
 	ExaURL string
-	off    atomic.Bool
+	// Chat names the chat whose answer counts, see config.RemoteScope; nil in a
+	// terminal.
+	Chat func() string
+	off  atomic.Bool
+}
+
+func (s *Search) chat() string {
+	if s.Chat == nil {
+		return ""
+	}
+	return s.Chat()
 }
 
 // NewSearch returns the web search that the config wants, or nil for none.
@@ -81,7 +91,7 @@ func (a *WebSearchAction) Ask(ctx context.Context) (*interaction.Question, error
 		return nil, fmt.Errorf("privacy.allow_remote is false, so no search may go to %s; go on without it. A SearXNG server on this machine or in the private network still works (tools.web.searxng_url)", host)
 	}
 	a.consent = "search " + host
-	if _, agreed, _ := config.Runtime().Remote().Snapshot(a.consent); agreed {
+	if _, agreed, _ := config.Runtime().Remote().ChatSnapshot(s.chat(), a.consent); agreed {
 		a.allowed = true
 		return nil, nil
 	}
@@ -89,15 +99,15 @@ func (a *WebSearchAction) Ask(ctx context.Context) (*interaction.Question, error
 	return &q, nil
 }
 
-// Answered takes the answer to the question of Ask. A yes counts for this
-// process, a no for this turn.
+// Answered takes the answer to the question of Ask. A yes counts for this chat,
+// in a terminal for this process, and a no for this turn.
 func (a *WebSearchAction) Answered(yes bool) {
 	if !yes {
 		a.search.off.Store(true)
 		return
 	}
 	// Its own name in the store: a yes to searches is no yes to a model there.
-	config.Runtime().Remote().Remember(a.consent, true)
+	config.Runtime().Remote().RememberChat(a.search.chat(), a.consent, true)
 	a.allowed = true
 }
 

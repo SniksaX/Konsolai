@@ -465,6 +465,16 @@ func RemoteQuestion(host string, pictures bool) Question {
 	return Question{Kind: RemoteConfirm, Title: remoteTitle(host, pictures), Detail: host, Choices: yesNoChoices(), Default: ChoiceNo}
 }
 
+// ChatRemoteQuestion is RemoteQuestion where chats run side by side.
+func ChatRemoteQuestion(host string, pictures bool) Question {
+	what := "The request leaves"
+	if pictures {
+		what = "The request and its pictures leave"
+	}
+	return Question{Kind: RemoteConfirm, Title: "Allow remote model host " + host + "?",
+		Detail: what + " this machine for this host.", Choices: yesNoChoices(), Default: ChoiceNo}
+}
+
 // Who of a session wants to send something to a remote model.
 const (
 	RemoteMain   = "main"

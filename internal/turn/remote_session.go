@@ -3,19 +3,30 @@ package turn
 import (
 	"cmp"
 	"context"
+	"errors"
+	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/corestate"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/tools"
 )
 
 // remoteSession is what the remote gate knows about the session of the running
-// turn. The question about a host counts for the process; a session that ran on
-// this machine has its own.
+// turn. In a terminal the answer for a host counts for the process, on the page
+// for its chat; a session that ran on this machine has a question of its own.
 type remoteSession struct {
+	// ctx ends with a stop. A turn that goes on after one gets another.
 	ctx context.Context
 	id  string
+	// turn stands for the id while the session has none, so that two chats never
+	// share an answer. "" in a terminal.
+	turn string
+	// pictures is the host that gets pictures with this turn, or "".
+	pictures string
 	// local says for a host whether earlier steps ran on this machine and
 	// nothing went to that host yet. Read once in a turn.
 	local map[string]bool
@@ -28,13 +39,65 @@ func (r *Runner) applyRemote(c *llm.Client, role, name string) {
 	if c == nil || !r.mayGoRemote(role, name) {
 		return
 	}
-	process := r.Profile.RemoteCallPolicyConsent(role, name, r.remoteYes, r.AllowRemote)
+	process := r.Profile.RemoteCallPolicyIn(r.remoteScope(), role, name, r.remoteYes, r.AllowRemote)
 	c.SetPolicy(func() error {
 		if err := r.askForSession(role, name); err != nil {
 			return err
 		}
 		return process()
 	})
+}
+
+var turnsWithoutSession atomic.Int64
+
+// beginRemoteSession starts the turn of a session for the remote gate.
+func (r *Runner) beginRemoteSession(ctx context.Context, id string) {
+	r.session = remoteSession{ctx: ctx, id: id}
+	if config.Runtime().Remote().PerChat() {
+		r.session.turn = fmt.Sprintf("turn %d", turnsWithoutSession.Add(1))
+	}
+}
+
+// chat names the chat that an answer counts for.
+func (r *Runner) chat() string { return cmp.Or(r.session.id, r.session.turn) }
+
+// remoteScope is the chat of the running turn, where chats run side by side.
+func (r *Runner) remoteScope() config.RemoteScope {
+	if !config.Runtime().Remote().PerChat() {
+		return config.RemoteScope{}
+	}
+	return config.RemoteScope{Chat: r.chat, Ask: r.askHost}
+}
+
+// askHost asks in the chat of this turn whether its messages may go to host.
+func (r *Runner) askHost(host string) (bool, error) {
+	if r.AskRemote == nil {
+		return false, corestate.ErrNoRemotePrompt
+	}
+	a, err := r.askHere(interaction.ChatRemoteQuestion(host, strings.EqualFold(r.session.pictures, host)))
+	return err == nil && a.Decision() == interaction.Approve, err
+}
+
+// webSearch is the web search of this turn, or nil for none.
+func (r *Runner) webSearch() *tools.Search {
+	s := tools.NewSearch(r.Profile)
+	if s != nil {
+		s.Chat = r.chat
+	}
+	return s
+}
+
+// askHere asks through AskRemote. A stop of the turn is an error, never a no.
+func (r *Runner) askHere(q interaction.Question) (interaction.Answer, error) {
+	ctx := cmp.Or(r.session.ctx, context.Background())
+	a, err := r.AskRemote(ctx, q)
+	if ctx.Err() != nil {
+		return interaction.Answer{Cancelled: true}, ctx.Err()
+	}
+	if err == nil && a.Cancelled && config.Runtime().Remote().PerChat() {
+		err = context.Canceled
+	}
+	return a, err
 }
 
 // mayGoRemote reports that the settings allow this role a remote model.
@@ -50,7 +113,7 @@ func (r *Runner) setRemoteSession(id string) {
 		return
 	}
 	if r.session.id == "" {
-		config.Runtime().Remote().MoveSession("", id)
+		config.Runtime().Remote().MoveSession(r.session.turn, id)
 	}
 	r.session.id, r.session.local = id, nil
 }
@@ -62,7 +125,7 @@ func (r *Runner) askForSession(role, name string) error {
 	state := config.Runtime().Remote()
 	m := r.Profile.Models[name]
 	host := config.URLHost(m.Endpoint)
-	hostAsked, hostYes, _ := state.Snapshot(host)
+	hostAsked, hostYes, _ := state.ChatSnapshot(r.chat(), host)
 	if !state.Interactive() || hostAsked && !hostYes || !r.localSession(role, name, host) {
 		return nil
 	}
@@ -72,16 +135,22 @@ func (r *Runner) askForSession(role, name string) error {
 		}
 		return config.NewRemoteRefusal("config: the user did not allow %s for this session", host)
 	}
-	if asked, yes := state.Session(r.session.id, host); asked {
+	if asked, yes := state.Session(r.chat(), host); asked {
 		if yes {
 			return nil
 		}
 		return refused()
 	}
-	ctx := cmp.Or(r.session.ctx, context.Background())
 	yes := false
 	if r.AskRemote != nil {
-		a, err := r.AskRemote(ctx, interaction.SessionRemoteQuestion(role, m.Model, host, state.Pictures(host)))
+		pictures := state.Pictures(host)
+		if state.PerChat() {
+			pictures = strings.EqualFold(r.session.pictures, host)
+		}
+		a, err := r.askHere(interaction.SessionRemoteQuestion(role, m.Model, host, pictures))
+		if errors.Is(err, context.Canceled) {
+			return err
+		}
 		if err != nil {
 			return refused()
 		}
@@ -94,11 +163,11 @@ func (r *Runner) askForSession(role, name string) error {
 		yes = ok
 	}
 	if yes {
-		state.Remember(host, true)
+		state.RememberChat(r.chat(), host, true)
 	}
 	// A no to the model that the user chose himself is asked again next time.
 	if yes || role != interaction.RemoteMain {
-		state.RememberSession(r.session.id, host, yes)
+		state.RememberSession(r.chat(), host, yes)
 	}
 	if !yes {
 		return refused()
@@ -168,7 +237,7 @@ func (r *Runner) declinedFast() bool {
 	if !ok || !m.Remote() {
 		return false
 	}
-	asked, yes := config.Runtime().Remote().Session(r.session.id, config.URLHost(m.Endpoint))
+	asked, yes := config.Runtime().Remote().Session(r.chat(), config.URLHost(m.Endpoint))
 	return asked && !yes
 }
 

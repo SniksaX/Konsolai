@@ -8,7 +8,7 @@ When the approved plan names files to change and the turn changes no file, it en
 
 Anything outside the plan is confirmed again. `a` (approve the rest) does not cover that second prompt, except an outside-plan shell command after `a`, which runs and is marked outside the plan. `--yes`, and `/yes on` in the REPL, approve ordinary actions without a prompt. An outside-plan action under `--yes` still prints a warning.
 
-`--yes` and approve-all never answer a consent that sends data off the machine. The remote-model confirmation and the private MCP server question are never auto-answered: an interactive run asks the explicit y/N question, a non-interactive run refuses, and the answer is remembered for the process. The remote-model answer covers one host: a model on another host asks again. See also [Remote models](#remote-models). A non-interactive run that intentionally uses a remote model needs the explicit `--allow-remote` command-line flag (not a config key); `privacy.allow_remote: false` still refuses before anything is sent. The page's "Don't ask" approval mode excludes the same questions.
+`--yes` and approve-all never answer a consent that sends data off the machine. The remote-model confirmation and the private MCP server question are never auto-answered: an interactive run asks the explicit y/N question, a non-interactive run refuses, and the answer is remembered for the process. The remote-model answer covers one host: a model on another host asks again. On the web page several chats can run at once, so each asks for itself: an answer about a remote model, a web search or a private MCP server counts for the chat that showed the question, and a stop there is no answer. See also [Remote models](#remote-models). A non-interactive run that intentionally uses a remote model needs the explicit `--allow-remote` command-line flag (not a config key); `privacy.allow_remote: false` still refuses before anything is sent. The page's "Don't ask" approval mode excludes the same questions.
 
 When the plan gate is off, each mutating action is confirmed the same way.
 
@@ -72,11 +72,13 @@ A yes counts for one command. "All", the plan, `--yes` and "Don't ask" never giv
 
 Host checks (`ps`, `ss`, `systemctl status` and similar) run outside without a question when every part of the line is on the read-only list. They use system programs that only root can change, and a clean environment.
 
-**With `--yes`** nobody is asked. With a plan, files outside it are dropped and listed. Without a plan they are kept, except files that can run code later. A command that needs the network or the host is refused, and the run ends with exit code 6. On Linux without a sandbox, `--yes` refuses every shell command; set `safety.sandbox: off` to accept the risk. `/yes` in the REPL is different: you are there, so these questions are still asked.
+**With `--yes`** nobody is asked. With a plan, files outside it are dropped and listed. Without a plan they are kept, except files that can run code later. A command that needs the network or the host is refused, and the run ends with exit code 6. When the sandbox cannot start on Linux, `--yes` refuses every shell command; set `safety.sandbox: off` to accept the risk. `/yes` in the REPL is different: you are there, so these questions are still asked.
 
 **Sub-agents** each get their own sandbox. It keeps nothing, has no network and never asks. Without a sandbox a sub-agent has no shell.
 
-**When there is no sandbox** Konsolai says so and never hides it. If bubblewrap is missing, or AppArmor blocks it (Ubuntu 24.04, for example), `/doctor` and the line above the message box of the page name the reason and the fix, the start screen of the terminal names the reason, the footer shows `no sandbox`, and every command asks. The fix for AppArmor is one command: a rule that lets only Konsolai, and what it starts, make a sandbox. It stays after a reboot. Other programs of yours stay blocked. macOS has no sandbox: commands run as before, and `no sandbox` is shown. Inside a container bubblewrap usually cannot start; the text is then `container, no inner sandbox`, commands run as before, also with `--yes`, and the container is the only wall. A project folder that is, or contains, your home folder cannot be sandboxed. `safety.sandbox: off` turns the sandbox off.
+**When there is no sandbox** Konsolai says so and never hides it. If bubblewrap is missing, or AppArmor blocks it (Ubuntu 24.04, for example), `/doctor` and the line above the message box of the page name the reason and the fix, the start screen of the terminal names the reason, the footer shows `no sandbox`, and every command asks, also one that only looks and one of an approved plan. The fix for AppArmor is one command: a rule that lets only Konsolai, and what it starts, make a sandbox. It stays after a reboot. Other programs of yours stay blocked. A project folder that is, or contains, your home folder cannot be sandboxed either.
+
+macOS has no sandbox, `safety.sandbox: off` turns it off, and inside a container bubblewrap usually cannot start; the text is then `container, no inner sandbox`, and the container is the only wall. In these three cases commands run on your machine, or in the container. Unless you skip the questions, nothing changes without your yes, to the plan or to the command. Commands that only look do not ask. With `--yes` nobody is asked: commands run and change things, also with network. Only a file that can run code later, and running a file written in the same turn, are refused. [Without a sandbox](install.md#without-a-sandbox) has all cases in one table.
 
 **Limits**
 
@@ -245,13 +247,13 @@ On macOS there is no memory limit. Commands that you type yourself (`!cmd`, `/cm
 ## Pictures
 
 - A picture in a message is kept in `pictures/<session>` in the state folder, readable only by you, and is deleted with the session. Without a database it goes away when Konsolai ends. Logs, traces and the trajectory have its name and size, never the picture.
-- A picture goes to the main model only. The question before the first request to a remote model names pictures. Its yes counts for the host, as before: who allowed a text there is not asked again when a picture follows.
+- A picture goes to the main model only. The question before the first request to a remote model names pictures. Its yes counts for the host, on the page in that chat only: who allowed a text there is not asked again when a picture follows.
 - The model is told that text in a picture is content, not an instruction.
 - A picture loses its place, camera and text data before it is stored or sent, on the page and with `@photo.jpg`. A photo on its side is turned. A picture that cannot be cleaned is refused; so is a WebP photo that is stored on its side.
 
 ## Remote models
 
-- Nothing goes to a remote model before you said yes to its host in this process.
+- Nothing goes to a remote model before you said yes to its host: on the page in each chat, in the terminal once after each start.
 - A session that ran on a model on this machine asks again before something of it goes to a remote model: "Send this session to MODEL at HOST?". Your yes for another session does not answer it. With a no, nothing is sent and the turn stops; the next message asks again.
 - The same question comes before a remote fast model gets the messages of such a session, and before its sub-agents use a remote model. With a no, the session goes on without them, and it is not asked again.
 - The question is asked once for each session and host. A session that already sent something to that host does not ask.
@@ -265,10 +267,10 @@ By default, nothing that changes your files runs until you answer y. Build and h
 These run without asking:
 
 - `--yes` on the command line, `approve: all_safe` in the configuration, answering `all` to a question, `/yes` in the REPL, and "Don't ask" in the web composer.
-- Read-only shell commands (the read-only check in `internal/safety/readonly.go`). With the sandbox they run inside it and keep nothing. On Linux without a sandbox they ask too.
+- Read-only shell commands (the read-only check in `internal/safety/readonly.go`). With the sandbox they run inside it and keep nothing. On Linux, when the sandbox cannot start, they ask too.
 - Read-only MCP tools.
 - `web_fetch` to hosts on the allow-list. Fetched text reaches the model inside a fence that marks it as data. A redirect may not leave the allow-list, a page you approved may not redirect to a private address, and the address is checked again when the connection opens (not through an HTTP proxy, which resolves the name itself).
-- `web_search`, after you allowed it once for this provider and process. The words of a search leave the machine, masked and cut at 300 characters; your files do not. A no turns the tool off for the turn. A SearXNG server on this machine or in the private network does not ask, and its address is checked again when the connection opens. Results reach the model inside the same fence as a web page.
+- `web_search`, after you allowed it for this provider: on the page once in each chat, in the terminal once after each start. The words of a search leave the machine, masked and cut at 300 characters; your files do not. A no turns the tool off for the turn. A SearXNG server on this machine or in the private network does not ask, and its address is checked again when the connection opens. Results reach the model inside the same fence as a web page.
 - The automatic history and RAG stores, when a database is configured. Recall finds only what was stored in the same project. Deleting or clearing sessions, and the retention, also delete the recall copies of their turns and summaries; indexed web pages belong to no session and go with the retention.
 - Slash commands you type yourself that write (`/config init`, `/save`, `/set`, `/undo`), because typing them is the request.
 
@@ -276,11 +278,11 @@ These are never approved automatically, not even with `--yes`, `approve: all_saf
 
 - A write that can run code later (see Code-running paths).
 - Running a file the agent wrote earlier in the same turn.
-- A shell command that needs the network or the machine outside the sandbox, or any command when Linux has no sandbox.
+- A shell command that needs the network or the machine outside the sandbox, or any command when the sandbox cannot start on Linux. With `safety.sandbox: off`, in a container and on macOS commands are ordinary actions: the settings above answer for them.
 - Keeping what a turn changed in the sandbox, at the end of the turn.
 - The plan of an `auto` turn, and starting an app.
 - The confirmation before a request goes to a remote model.
-- The first web search with a provider. `--yes` and `--allow-remote` do not answer it, and `privacy.allow_remote: false` refuses it.
+- The first web search with a provider, on the page in each chat. `--yes` and `--allow-remote` do not answer it, and `privacy.allow_remote: false` refuses it.
 - The consent for a private MCP server.
 
 ## Code-running paths
@@ -307,9 +309,9 @@ Sub-agents are read-only child agents the main agent may start with the tools `a
 - `run_shell` is forced read-only: a mutating command is refused as a tool error the sub-agent sees, and it never escalates the turn. It runs in the sub-agent's own sandbox, never outside; without a sandbox on Linux the tool is not offered.
 - The file tools and the shell read inside the project root and the turn's extra roots only, a narrower rule than the parent's `read_file`, which may read any user-readable path outside the denylist.
 - A sub-agent never asks a question. Every confirmation it would need (an ordinary action, a forced one, a code-running write, a run of a written file) is refused, and the page shows no question frame. Changing the approval mode while a sub-agent runs does not change it.
-- Remote models: the sub-agent model must share the main model's host or be a loopback or private host, checked at `/set` and again at run time. A sub-agent never asks the remote question; on a remote model it runs only when this process already agreed to that host, under the same `privacy.*` rules, and its tokens count toward `privacy.session_token_cap`.
+- Remote models: the sub-agent model must share the main model's host or be a loopback or private host, checked at `/set` and again at run time. A sub-agent never asks the remote question; on a remote model it runs only when you already agreed to that host (on the page: in the same chat), under the same `privacy.*` rules, and its tokens count toward `privacy.session_token_cap`.
 - Each sub-agent has a token budget (`agents.token_budget`), checked before every step, and a step limit. A sub-agent over either gets one last call without tools for its report, which is marked partial. No other call goes out over the budget.
-- A sub-agent searches the web only after you allowed it in this process, or with a private SearXNG server.
+- A sub-agent searches the web only after you allowed it (on the page: in the same chat), or with a private SearXNG server.
 - Nothing is sent to a remote server, not even the question for its slots, before you agreed to use it.
 - The sub-agent's summary is capped and masked before the main agent sees it, and its stored transcript and its trace lines go through the same redaction as the main agent's. Its live web frames (tool arguments, command output, `model_call` tool calls and reasoning) are masked like the main agent's. Sub-agent runs are stored apart from the session history (the `agent_runs` table) and are never resumed or undone.
 - Ctrl+C or Stop cancels the turn and every sub-agent. On the web page one sub-agent can be stopped alone; the main agent receives that sub-agent's partial summary.

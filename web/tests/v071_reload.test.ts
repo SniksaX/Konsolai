@@ -6,7 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { LAST_SESSION_KEY, initialSessionId, readLastSession, writeLastSession } from "../src/history.ts";
+import { LAST_SESSION_KEY, initialSessionId, readLastSession, runningSessionToOpen, writeLastSession } from "../src/history.ts";
 import type { ProjectGroup } from "../src/types.ts";
 import { loadJSON } from "./v071/fixtures.ts";
 
@@ -52,4 +52,14 @@ test("v071 reload: the tab remembers its session and survives a broken storage",
   };
   assert.equal(readLastSession(broken), null);
   assert.doesNotThrow(() => writeLastSession(broken, projzSession));
+});
+
+test("a reload keeps the chat of the tab while other chats run", () => {
+  const other = "00000000-0000-0000-0000-000000000001";
+  const mine = "00000000-0000-0000-0000-000000000002";
+  assert.equal(runningSessionToOpen([], [other, mine], mine), mine);
+  assert.equal(runningSessionToOpen(projects, [other], projzSession), projzSession);
+  assert.equal(runningSessionToOpen(projects, [other, mine], null), other);
+  assert.equal(runningSessionToOpen(projects, [other], "00000000-0000-0000-0000-000000000003"), other);
+  assert.equal(runningSessionToOpen(projects, [], projzSession), null);
 });

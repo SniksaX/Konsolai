@@ -261,6 +261,9 @@ test("every expected card renders from its recorded state", () => {
         const labels = [...shown.matchAll(/<button[^>]*>([^<]*)</g)].map((match) => match[1] ?? "");
         const offered = (question?.choices ?? []).map((choice) => words[choice.decision] ?? escapeHtml(choice.label));
         assert.ok(offered.length > 0, `${fixture.scenario}: the ${kind} question offers nothing`);
+        if (kind === "remote_confirm" || kind === "mcp_private") {
+          offered.push("Stop"); // the message box with its Stop is away
+        }
         assert.deepEqual([...labels].sort(), [...offered].sort(), `${fixture.scenario}: the ${kind} card has other choices`);
       } else if (card.startsWith("tool:")) {
         const name = card.slice("tool:".length);

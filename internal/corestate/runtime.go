@@ -38,6 +38,11 @@ type Options struct {
 	// remote-decline message. One-shot runs leave it false: a one-shot has no
 	// slash commands.
 	RemoteCommandHint bool
+	// PerChat says that chats run side by side, as in the web page. An answer to
+	// a remote model, a web search or a private MCP server then counts only for
+	// the chat that showed the question, and a call without a chat is refused.
+	// A terminal has one chat at a time and leaves it false.
+	PerChat bool
 }
 
 // Runtime is the mutable state of one core. Nil accessors return nil so a
@@ -56,6 +61,7 @@ func New(opts Options) *Runtime {
 		llm:    NewLLMPolicy(),
 	}
 	rt.remote.SetCommandHint(opts.RemoteCommandHint)
+	rt.remote.perChat, rt.mcp.perChat = opts.PerChat, opts.PerChat
 	return rt
 }
 

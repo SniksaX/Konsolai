@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -126,17 +127,6 @@ func TestWebStarterRunnerMatchesTheOptions(t *testing.T) {
 func TestWebStarterInstallsPerTurnSinkAndQuestions(t *testing.T) {
 	t.Cleanup(func() { config.SetRuntime(nil) })
 	f := newWebStarterFixture(t)
-	var setAskMu sync.Mutex
-	type askCall struct {
-		turnID string
-		ask    interaction.Interactor
-	}
-	var setAsk []askCall
-	f.o.SetAsk = func(turnID string, ask interaction.Interactor) {
-		setAskMu.Lock()
-		setAsk = append(setAsk, askCall{turnID: turnID, ask: ask})
-		setAskMu.Unlock()
-	}
 	var runnersMu sync.Mutex
 	var runners []*turn.Runner
 	f.o.TurnRunner = func(runner *turn.Runner) {
@@ -182,12 +172,6 @@ func TestWebStarterInstallsPerTurnSinkAndQuestions(t *testing.T) {
 	if runner.OpenConfirm == nil {
 		t.Fatal("the turn confirmer was not installed on the per-turn runner")
 	}
-	setAskMu.Lock()
-	calls := append([]askCall(nil), setAsk...)
-	setAskMu.Unlock()
-	if len(calls) != 2 || calls[0].ask != ask || calls[1].ask != nil || calls[0].turnID != calls[1].turnID {
-		t.Fatalf("SetAsk calls %v, want the turn interactor then nil for the same turn", calls)
-	}
 	var started, ended bool
 	for _, ev := range sink.Snapshot() {
 		switch ev.(type) {
@@ -226,10 +210,10 @@ func TestWebStarterInstallsPerTurnSinkAndQuestions(t *testing.T) {
 	}
 
 	// The MCP private-server question reaches the same interactor as the
-	// neutral mcp_private question and maps yes to allow.
+	// neutral mcp_private question. This turn is stopped, so its yes is none.
 	ok, err := runner.MCPPrivateConfirm("private-srv")
-	if err != nil || !ok {
-		t.Fatalf("MCP private hook after the turn started: %v %v", ok, err)
+	if ok || !errors.Is(err, context.Canceled) {
+		t.Fatalf("MCP private hook of a stopped turn: %v %v", ok, err)
 	}
 	asked := ask.Questions()
 	if len(asked) != 3 {
@@ -249,7 +233,7 @@ func TestWebStarterInstallsPerTurnSinkAndQuestions(t *testing.T) {
 // TestMCPPrivatePromptAsksThePage pins the adapter: a nil interactor refuses
 // without asking and a page answer maps yes/no to allow/refuse.
 func TestMCPPrivatePromptAsksThePage(t *testing.T) {
-	ok, err := MCPPrivatePrompt(nil)("private-srv")
+	ok, err := MCPPrivatePrompt(context.Background, nil)("private-srv")
 	if ok || err != nil {
 		t.Fatalf("nil interactor: %v %v", ok, err)
 	}
@@ -261,7 +245,7 @@ func TestMCPPrivatePromptAsksThePage(t *testing.T) {
 		{interaction.ChoiceNo, false},
 	} {
 		ask := testsupport.NewScriptedInteractor(interaction.Answer{Choice: tc.choice})
-		ok, err := MCPPrivatePrompt(ask)("private-srv")
+		ok, err := MCPPrivatePrompt(context.Background, ask)("private-srv")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -360,4 +344,67 @@ func TestWebStarterSubAgentsOfTheTurn(t *testing.T) {
 			t.Errorf("choice %q: offered is not %v (%d calls)", choice, want, len(calls))
 		}
 	}
+}
+
+// TestEveryQuestionGoesToTheChatOfItsTurn runs the questions of three turns at
+// the same time: plan, files, network, app, keep and the others.
+func TestEveryQuestionGoesToTheChatOfItsTurn(t *testing.T) {
+	t.Cleanup(func() { config.SetRuntime(nil) })
+	f := newWebStarterFixture(t)
+	f.o.Runtime = corestate.New(corestate.Options{PerChat: true, RemoteInteractive: func() bool { return true }})
+	var mu sync.Mutex
+	runners := map[event.Sink]*turn.Runner{}
+	f.o.TurnRunner = func(r *turn.Runner) {
+		mu.Lock()
+		runners[r.Sink] = r
+		mu.Unlock()
+	}
+	_, start := newWebStarter(f.o)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	var wg sync.WaitGroup
+	for _, chat := range []string{"alpha", "bravo", "charlie"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sink := &testsupport.RecordingSink{}
+			ask := testsupport.NewScriptedInteractor()
+			start(ctx, web.TurnRequest{Text: "hello " + chat}, sink, ask)
+			mu.Lock()
+			runner := runners[sink]
+			mu.Unlock()
+			conf, done, err := runner.OpenConfirm(false)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer done()
+			w := conf.(webConfirmer)
+			before := len(ask.Questions())
+			w.ConfirmPlan(chat, "")
+			w.Confirm(chat, "")
+			w.ConfirmForced(chat, "")
+			w.ConfirmSensitive(chat, "")
+			w.ConfirmRunWritten(chat, "")
+			w.AskClarification(chat, []string{"one", "two"})
+			w.ConfirmServiceHint(chat, "")
+			w.WatchCheck(ctx, chat)
+			for _, kind := range []interaction.Kind{interaction.ShowPlan, interaction.HostCommand, interaction.StartApp, interaction.KeepFiles, interaction.RemoteConfirm} {
+				w.AskQuestion(ctx, interaction.Question{Kind: kind, Title: chat})
+			}
+			runner.AskRemote(ctx, interaction.Question{Kind: interaction.RemoteConfirm, Title: chat})
+			runner.MCPPrivateConfirm(chat)
+			asked := ask.Questions()[before:]
+			if len(asked) != 15 {
+				t.Errorf("%s got %d questions, want 15", chat, len(asked))
+			}
+			for _, q := range asked {
+				if !strings.Contains(q.Title+q.Detail, chat) {
+					t.Errorf("%s got the question of another chat: %+v", chat, q)
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }

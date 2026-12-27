@@ -18,7 +18,9 @@ import {
   sameTurnIds,
   sessionActivityLabel,
   sessionKey,
+  shownOnly,
   stopIsOver,
+  streamTargetsOf,
   turnById,
   turnForSession,
   upsertActiveTurn,
@@ -235,4 +237,21 @@ test("a stop is over with the last question, not with the question that was open
   assert.equal(stopIsOver(liveStateWith({ question: open, review: { question: open, decision: null } }), "q2"), false);
   assert.equal(stopIsOver(liveStateWith({ question: ask("q3", "keep_files") }), "q2"), true);
   assert.equal(stopIsOver(liveStateWith({ review: { question: open, decision: "continue" } }), "q2"), true);
+});
+
+test("a tab reads the events of the chat it shows, and no others", () => {
+  const running = (id: string, pending = false): LiveState => ({ ...createLiveState(), turn: { id: `turn-${id}`, sessionId: id, pending } });
+  const states = { a: running("a"), b: running("b"), c: running("c", true) };
+  assert.deepEqual(streamTargetsOf(states, "b"), [{ turnId: "turn-b", key: "b" }]);
+  assert.deepEqual(streamTargetsOf(states, "c"), [], "the server has not named this turn yet");
+  assert.deepEqual(streamTargetsOf(states, "d"), []);
+});
+
+test("the question of a chat that is not shown comes from the server", () => {
+  const old = { question_id: "q-old", kind: "remote_confirm", title: "t", detail: "", choices: [] } as unknown as Question;
+  const states = { "session-1": { ...createLiveState(), question: old } };
+  const view = (shown: string): string | undefined =>
+    runningTurnViews([activeTurn()], shownOnly(states, shown), 0, new Set())[0]?.pendingQuestion?.question_id;
+  assert.equal(view("session-1"), "q-old");
+  assert.equal(view("session-2"), undefined, "it was answered in another tab");
 });

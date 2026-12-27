@@ -163,13 +163,13 @@ Remote use is allowed by default and gated by three keys:
 | `privacy.remote_roles` | `main`, `fast` | roles that may point at a remote model; empty means no restriction |
 | `privacy.session_token_cap` | `0` | stop remote calls after this many tokens; `0` = off |
 
-The first call to each remote host in a process asks once on the terminal:
+Konsolai asks before the first call to a remote host: the web page once in each chat, the terminal once after each start. In the terminal:
 
 ```
 this sends your prompts and file contents to api.openai.com [y/N]:
 ```
 
-In the REPL the question opens in the normal editor, so history, arrows and paste work; Ctrl+C and Ctrl+D count as no. In a one-shot run the answer is read from stdin, so the question is only asked when stdin is actually a terminal (a terminal on stdout or stderr is not enough: the answer could never be read there). The remote-model confirmation is never skipped by `--yes` or `/yes`: when the run cannot read an answer it refuses the remote model before sending anything and before printing a question (the configured privacy setting and the explicit `--allow-remote` entry flag are the only non-interactive exemptions), and when stdin is a terminal it asks the explicit y/N question. Only `y` or `yes` agrees, and the answer is remembered for that host for the rest of the process: an agreed host is not asked again, a decline refuses every model on that host until the process exits, and another host asks its own question. The cap adds the token usage each remote call reports; once the total passes it, the next remote call stops with a `privacy.session_token_cap` error.
+In the REPL the question opens in the normal editor, so history, arrows and paste work; Ctrl+C and Ctrl+D count as no. In a one-shot run the answer is read from stdin, so the question is only asked when stdin is actually a terminal (a terminal on stdout or stderr is not enough: the answer could never be read there). The remote-model confirmation is never skipped by `--yes` or `/yes`: when the run cannot read an answer it refuses the remote model before sending anything and before printing a question (the configured privacy setting and the explicit `--allow-remote` entry flag are the only non-interactive exemptions), and when stdin is a terminal it asks the explicit y/N question. Only `y` or `yes` agrees, and the answer is remembered for that host for the rest of the process: an agreed host is not asked again, a decline refuses every model on that host until the process exits, and another host asks its own question. On the web page, where chats run side by side, the question stands in the chat that needs it, and a yes or a no counts for that chat and that host only. Esc or Stop there ends the turn, sends nothing and is no answer: the next message asks again. The cap adds the token usage each remote call reports; once the total passes it, the next remote call stops with a `privacy.session_token_cap` error.
 
 A non-interactive run (cron, CI, a script) cannot answer that question, so it refuses the remote model before sending anything. To opt in explicitly for that process, pass the root flag `--allow-remote`; it is a command-line flag, not a config key:
 
@@ -310,7 +310,7 @@ Since v0.9.0 a sub-agent has a readable, session-unique name from its task (rena
 
 Every key applies from the next turn. Since v0.9.0 the limit is per endpoint. `models.<name>.max_concurrent` is deprecated: it still counts when `agents.max_parallel` is unset (the smallest value among the endpoint's models), and the trace log (`KONSOLAI_TRACE`) notes it once per process. `/set model add` still stores it. The limit is adaptive: it is halved (minimum 1) on a 429 or a timeout and grows back by one after a run of successes, never above the configured value. A budget of 20000 tokens, the old default, was gone after about three steps in a larger project; the public host default is not measured. The results are in [performance.md](performance.md).
 
-The sub-agent model must be a configured model on the main model's host, or on a loopback or private host. `/set` refuses another public host, and the check runs again when a turn starts sub-agents, so a hand-edited file cannot route sub-agents to a host the remote consent did not cover. A sub-agent never asks the remote question: on a remote model it runs only when this process already agreed, under the same `privacy.*` rules and the same `privacy.session_token_cap` as the main agent.
+The sub-agent model must be a configured model on the main model's host, or on a loopback or private host. `/set` refuses another public host, and the check runs again when a turn starts sub-agents, so a hand-edited file cannot route sub-agents to a host the remote consent did not cover. A sub-agent never asks the remote question: on a remote model it runs only when you already agreed to that host (on the page: in the same chat), under the same `privacy.*` rules and the same `privacy.session_token_cap` as the main agent.
 
 ```sh
 konsolai /set agents on
@@ -371,7 +371,7 @@ mcp:
 | `tools.allow`, `tools.deny` | shell-style globs over `tool` or `server:tool`; deny wins |
 | `tools.read_only` | globs the user declares read-only; trusted at every trust level |
 
-A server marked `private` sends its results to a remote main model only after an explicit confirmation: the terminal asks `this sends MCP results from <name> to the remote model [y/N]`, a non-interactive run refuses, and a page turn asks on the page. `--yes`/`/yes on`, the `all_safe` approval mode, approve-all and the page's "Don't ask" mode never answer it. The answer is remembered for the rest of the process.
+A server marked `private` sends its results to a remote main model only after an explicit confirmation: the terminal asks `this sends MCP results from <name> to the remote model [y/N]`, a non-interactive run refuses, and a page turn asks on the page. `--yes`/`/yes on`, the `all_safe` approval mode, approve-all and the page's "Don't ask" mode never answer it. The answer is remembered for the rest of the process, on the page for that chat only.
 
 An env or header value that looks like a stored credential (`sk-`, `ghp_`, `AKIA`, a long token, a `Bearer` literal, `password=`) is refused; use a `${ENV_VAR}` reference instead. A reference is resolved when the session starts, and a missing variable names itself in `/mcp`, `/status` and `/doctor`; the value never appears in output. `mcp` entries are not keys: `/set` edits them through `/set mcp`, and `/config show` / `/config diff` mask every env and header value.
 

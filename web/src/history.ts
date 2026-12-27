@@ -488,3 +488,17 @@ export function initialSessionId(projects: readonly ProjectGroup[], remembered: 
   }
   return best?.id ?? null;
 }
+
+/**
+ * runningSessionToOpen is the session a fresh page opens while turns run: the
+ * one this tab was showing, so that a reload never puts the question of another
+ * chat before the user, else the first one that runs. Null when none runs.
+ */
+export function runningSessionToOpen(projects: readonly ProjectGroup[], running: readonly string[], remembered: string | null): string | null {
+  const first = running[0];
+  if (first === undefined) {
+    return null;
+  }
+  const shown = remembered !== null && (running.includes(remembered) || initialSessionId(projects, remembered) === remembered);
+  return shown ? remembered : first;
+}
