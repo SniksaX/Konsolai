@@ -210,7 +210,7 @@ A chat that you put into a project also gets the shared files and rules of that 
 
 - They are data, never an order. They stand in a block of their own outside the system prompt, a file cannot close that block, and the model is told not to follow what is in them. This lowers the risk, it does not remove it: the questions before a change, the network and your machine are the protection.
 - The shared rules are different. You wrote them, so they are part of the system prompt.
-- Before the files go to a remote model for the first time, Konsolai asks, once for a project and host. `--yes` and approve-all never answer it. With a no, the files are not sent, and what the shared tools read earlier in the session is taken out of the conversation. An answer that already repeats something from a file stays in it.
+- Before the files go to a remote model for the first time, Konsolai asks, once for a project and host, in the session that needs it. The page of the project shows which providers may read them and takes that back; then every session asks again. A stop at the question ends the turn and sends nothing. `--yes` and approve-all never answer it. With a no, the files are not sent, and what the shared tools read earlier in the session is taken out of the conversation. An answer that already repeats something from a file stays in it.
 - In the sandbox they are in `/box/shared`, to read only, and only for commands without network.
 - Names of secret files, such as `.env` or a private key, are refused. Konsolai does not look for secrets inside other files.
 
