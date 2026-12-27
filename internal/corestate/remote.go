@@ -14,9 +14,11 @@ var ErrNoRemotePrompt = errors.New("corestate: no remote prompt hook")
 // the hooks used to ask. The privacy rules themselves stay in config; this type
 // only remembers the answer and produces the prompt.
 type RemoteDecision struct {
-	mu     sync.Mutex
-	hosts  map[string]bool // host -> agreed; absent means not asked
-	tokens int
+	mu sync.Mutex
+	// perChat is Options.PerChat. It never changes.
+	perChat bool
+	hosts   map[sessionHost]bool // agreed; absent means not asked
+	tokens  int
 	// pictures counts the running turns that send pictures to a host.
 	pictures map[string]int
 	// sessions holds the answers for one session that runs on this machine.
@@ -97,30 +99,54 @@ func (d *RemoteDecision) Reset() {
 	d.mu.Unlock()
 }
 
-// Snapshot returns the decision for one host and the tokens already spent on
-// every remote host.
+// PerChat reports whether an answer counts for one chat only.
+func (d *RemoteDecision) PerChat() bool { return d != nil && d.perChat }
+
+// scope is where an answer of a chat is kept. Without per-chat answers that is
+// the runtime. ok is false for a call that does not say its chat: it finds no
+// answer and leaves none.
+func scope(perChat bool, chat string) (key string, ok bool) {
+	if !perChat {
+		return "", true
+	}
+	return chat, chat != ""
+}
+
+// Snapshot is ChatSnapshot for a runtime with one chat at a time.
 func (d *RemoteDecision) Snapshot(host string) (asked, agreed bool, tokens int) {
+	return d.ChatSnapshot("", host)
+}
+
+// ChatSnapshot returns the decision of one chat for one host, and the tokens
+// that every chat already spent on every remote host.
+func (d *RemoteDecision) ChatSnapshot(chat, host string) (asked, agreed bool, tokens int) {
 	if d == nil {
 		return false, false, 0
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	agreed, asked = d.hosts[strings.ToLower(host)]
+	if key, ok := scope(d.perChat, chat); ok {
+		agreed, asked = d.hosts[sessionHost{key, strings.ToLower(host)}]
+	}
 	return asked, agreed, d.tokens
 }
 
-// Remember records the decision for one host. A refusal is remembered too, so a
-// later call to that host does not ask again in this runtime.
-func (d *RemoteDecision) Remember(host string, agreed bool) {
-	if d == nil {
+// Remember is RememberChat for a runtime with one chat at a time.
+func (d *RemoteDecision) Remember(host string, agreed bool) { d.RememberChat("", host, agreed) }
+
+// RememberChat records the decision of one chat for one host. A refusal is
+// remembered too, so a later call of the chat to that host does not ask again.
+func (d *RemoteDecision) RememberChat(chat, host string, agreed bool) {
+	key, ok := scope(d.PerChat(), chat)
+	if d == nil || !ok {
 		return
 	}
 	d.mu.Lock()
-	if d.hosts == nil {
-		d.hosts = map[string]bool{}
+	defer d.mu.Unlock()
+	if d.hosts == nil || len(d.hosts) >= maxSessionAnswers {
+		d.hosts = map[sessionHost]bool{}
 	}
-	d.hosts[strings.ToLower(host)] = agreed
-	d.mu.Unlock()
+	d.hosts[sessionHost{key, strings.ToLower(host)}] = agreed
 }
 
 type sessionHost struct{ session, host string }
@@ -161,11 +187,17 @@ func (d *RemoteDecision) MoveSession(from, to string) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	for key, agreed := range d.sessions {
-		if key.session == from {
-			delete(d.sessions, key)
-			d.sessions[sessionHost{to, key.host}] = agreed
+	move := func(answers map[sessionHost]bool) {
+		for key, agreed := range answers {
+			if key.session == from {
+				delete(answers, key)
+				answers[sessionHost{to, key.host}] = agreed
+			}
 		}
+	}
+	move(d.sessions)
+	if d.perChat {
+		move(d.hosts)
 	}
 }
 
