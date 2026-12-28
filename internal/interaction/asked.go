@@ -40,6 +40,9 @@ func (p *Policy) Note(q Question, start time.Time, a Answer, err error) {
 	fn := p.asked
 	p.mu.Unlock()
 	if fn != nil {
-		fn(Asked{Question: q, Answer: a, Err: err, Start: start, Took: time.Since(start)})
+		// A computer that slept meanwhile stopped Go's own clock, not the one on
+		// the wall, and the stored times of a turn are from that one.
+		now := time.Now()
+		fn(Asked{Question: q, Answer: a, Err: err, Start: start, Took: max(now.Sub(start), now.Round(0).Sub(start.Round(0)))})
 	}
 }
