@@ -117,6 +117,9 @@ type transcript struct {
 	// ticks is false in tests, which draw when an event comes.
 	ticks bool
 
+	// waited is how long the questions of the turn were open, in nanoseconds.
+	waited atomic.Int64
+
 	// on is set while the turn runs, and stop ends its ticker.
 	on      bool
 	stop    chan struct{}
@@ -436,10 +439,16 @@ func (s *EventSink) blockLines() []string {
 	return out
 }
 
+// worked is the time of the turn so far without the time that its questions
+// waited for the user.
+func (t *transcript) worked() time.Duration {
+	return max(0, t.now().Sub(t.started)-time.Duration(t.waited.Load()))
+}
+
 // liveLine says what happens now.
 func (s *EventSink) liveLine(check bool) string {
 	t := s.tr
-	after := wholeTime(t.now().Sub(t.started))
+	after := wholeTime(t.worked())
 	if t.calls > 0 {
 		after = count(t.calls, "step", "steps") + " · " + after
 	}
@@ -460,7 +469,7 @@ func (s *EventSink) liveLine(check bool) string {
 	case check:
 		label, hint = "Checking the result again", "ctrl+c skips the check"
 	case t.planOn && !t.planDone && total > 0:
-		label, after = "Running the plan", fmt.Sprintf("%d of %d · %s", done, total, wholeTime(t.now().Sub(t.started)))
+		label, after = "Running the plan", fmt.Sprintf("%d of %d · %s", done, total, wholeTime(t.worked()))
 	case thinking:
 		label = "Thinking"
 	}
@@ -481,6 +490,7 @@ func (s *EventSink) trBegin() {
 		return
 	}
 	t.on, t.started = true, t.now()
+	t.waited.Store(0)
 	liveOwned.Store(true)
 	turnSink.Store(s)
 	if t.ticks {
