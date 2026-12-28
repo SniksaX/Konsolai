@@ -184,3 +184,12 @@ test("usage: the client asks for the days and the time zone, and reads the answe
   }
   assert.deepEqual(asked, ["/api/usage?days=30&tz=Europe%2FParis"]);
 });
+
+test("usage page: what the shared files of projects took, in the total and below the name", () => {
+  const raw = usageJSON();
+  raw.rows = raw.rows.map((row, index) => (index === 0 ? { ...row, project: "Shop", local: false, shared_tokens: 120_000, shared_cost: 0.02 } : row));
+  const html = page({ usage: readUsage(raw) });
+  assert.match(part(html, "usage__tokens"), /tokens out Shared files took 120K tokens, \$0\.02$/);
+  assert.ok(table(html).some((line) => line[0] === "ShopShared files: 120K tokens, $0.02"), JSON.stringify(table(html)));
+  assert.match(part(html, "usage__about"), /What the shared files of a project took is a part of the tokens in/);
+});

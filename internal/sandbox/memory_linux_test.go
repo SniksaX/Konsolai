@@ -53,6 +53,24 @@ func TestMemoryLimit(t *testing.T) {
 	})
 }
 
+// Command.Memory holds for all processes in the box together, also in the last
+// check, and is no limit for the next command.
+func TestMemoryOfOneCommand(t *testing.T) {
+	withLimit(t, 2<<30, func(t *testing.T, b *box, _ *limits.Group) {
+		const line = "GROW_MB=70 GROW_HOLD=1 setsid ./grow & GROW_MB=70 GROW_HOLD=1 ./grow; echo after"
+		var stop *limits.Stop
+		if _, err := b.l.Run(context.Background(), Command{Line: line, Memory: 100 << 20}); !errors.As(err, &stop) || stop.Limit != 100<<20 {
+			t.Errorf("a command: %v", err)
+		}
+		if _, _, err := b.l.Recheck(context.Background(), Check{Line: line, Memory: 100 << 20}); !errors.As(err, &stop) || stop.Limit != 100<<20 {
+			t.Errorf("a check: %v", err)
+		}
+		if out, code := b.run("GROW_MB=120 ./grow; echo $?"); code != 0 || out != "3\n" {
+			t.Errorf("the next command: %q, exit %d", out, code)
+		}
+	})
+}
+
 func TestLittleFreeMemory(t *testing.T) {
 	e := testEngine(t, methodUnshare)
 	b := newBox(t, e, nil)

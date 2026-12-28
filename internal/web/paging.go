@@ -321,6 +321,9 @@ type turnStatsJSON struct {
 	// Flow says how an act or build turn ended. Absent when no row of it was
 	// loaded.
 	Flow *turnFlowJSON `json:"flow,omitempty"`
+	// Shared says which shared files of a project the model read. Absent when it
+	// had none.
+	Shared *turnSharedJSON `json:"shared,omitempty"`
 	// start is when the turn began.
 	start time.Time
 }
@@ -340,18 +343,23 @@ type turnFlowJSON struct {
 }
 
 // addTurnFlows gives each turn the flow row recorded before the next user
-// message, and takes the time of the user's answers out of the turn's time. A
-// row of an older version does not say when the turn ended, so the time of that
-// turn stays as it is. before is the bound of an older page: a later row may
-// belong to a turn that is not on it. cut says that rows are missing in changes,
-// so that nothing can be called undone.
-func addTurnFlows(turns []turnStatsJSON, before int, acts []store.ActionRow, changes []store.FileChangeRow, cut bool) {
+// message, and takes the time that the user's answers took out of the turn's
+// time. asked are the questions of the session. A change that the user typed at a
+// question is a message of its own, so one row can stand for several turns of the
+// page: its time of all answers counts what the turns before it had already. A row
+// of an older version does not say when the turn ended, so the time of that turn
+// stays as it is. before is the bound of an older page: a later row may belong to
+// a turn that is not on it. cut says that rows are missing in changes, so that
+// nothing can be called undone.
+func addTurnFlows(turns []turnStatsJSON, before int, acts []store.ActionRow, asked []store.ActionRow, changes []store.FileChangeRow, cut bool) {
+	earlier := int64(0) // the wait in turns of the page that no row ended yet
 	for i := range turns {
 		from, to := turns[i].UserSeq, before
 		if i+1 < len(turns) {
 			to = turns[i+1].UserSeq
 		}
-		answers := int64(0)
+		answers, ended := int64(0), false
+		end := turns[i].start.Add(time.Duration(turns[i].DurationMS) * time.Millisecond)
 		for _, a := range acts {
 			if a.Tool != store.FlowTool || a.Seq <= from || to > 0 && a.Seq >= to {
 				continue
@@ -367,8 +375,8 @@ func addTurnFlows(turns []turnStatsJSON, before int, acts []store.ActionRow, cha
 			}
 			if row.BroughtBack {
 				// Its answer decides, and the turn keeps its time.
-			} else if answers += max(0, row.AnswerMS); a.StartedAt != nil && !turns[i].start.IsZero() {
-				turns[i].DurationMS = max(0, a.StartedAt.Sub(turns[i].start).Milliseconds()-answers)
+			} else if answers += max(0, row.AnswerMS); a.StartedAt != nil {
+				end, ended = *a.StartedAt, true
 			}
 			flow := row.turnFlowJSON
 			if flow.Flow == "" {
@@ -381,7 +389,41 @@ func addTurnFlows(turns []turnStatsJSON, before int, acts []store.ActionRow, cha
 			}
 			turns[i].Flow = &flow
 		}
+		if turns[i].start.IsZero() {
+			continue
+		}
+		waited := waitedIn(asked, turns[i].start, end)
+		if !ended {
+			earlier += waited
+		} else {
+			// Not every question has a row. When the turns before are not on the
+			// page, nobody knows what they had.
+			if i > 0 || turns[i].Turn <= 1 || len(asked) == 0 {
+				waited = max(waited, answers-earlier)
+			}
+			earlier = 0
+		}
+		turns[i].DurationMS = max(0, end.Sub(turns[i].start).Milliseconds()-waited)
 	}
+}
+
+// waitedIn is how much of the time from start to end went by while a question
+// was open.
+func waitedIn(asked []store.ActionRow, start, end time.Time) (ms int64) {
+	for _, q := range asked {
+		if q.StartedAt == nil {
+			continue
+		}
+		from, to := *q.StartedAt, q.StartedAt.Add(time.Duration(q.DurationMS)*time.Millisecond)
+		if from.Before(start) {
+			from = start
+		}
+		if to.After(end) {
+			to = end
+		}
+		ms += max(0, to.Sub(from).Milliseconds())
+	}
+	return ms
 }
 
 // turnStatsForSession builds the per-turn footer blocks of the loaded message

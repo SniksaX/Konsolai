@@ -106,6 +106,7 @@ var friendlyPaths = map[string]string{
 	"memory_limit":  "safety.memory_limit",
 	"approve":       "agent.approve",
 	"flow":          "agent.flow",
+	"look":          "agent.look",
 	"plan":          "agent.plan.act_low",
 	"trace":         "ui.trace",
 	"stats":         "ui.stats",

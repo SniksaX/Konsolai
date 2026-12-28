@@ -252,6 +252,8 @@ func (cfg Config) review(ctx context.Context, c *carry, stop error) (live contex
 		}
 		return cfg.dropAll(ctx, rec, c, err)
 	}
+	c.dropLookPictures()
+	c.state.afterLook = ""
 	reason, goOn := cfg.limitReason(stop)
 	problem := ""
 	for {
@@ -285,6 +287,12 @@ func (cfg Config) review(ctx context.Context, c *carry, stop error) (live contex
 		}
 		var pr proposal
 		if err == nil {
+			again, err = cfg.lookAt(ctx, rec, c, p, stop)
+			if again {
+				return ctx, true, nil
+			}
+		}
+		if err == nil {
 			pr, err = cfg.askSingly(ctx, rec, c, p, c.byUser)
 		}
 		var check checked
@@ -314,6 +322,7 @@ func (cfg Config) review(ctx context.Context, c *carry, stop error) (live contex
 		}
 		switch answer.Choice {
 		case interaction.ChoiceChange:
+			c.looks = 0
 			cfg.goOn(ctx, rec, c, p.Conflicts, answer.Text)
 			return ctx, true, nil
 		case interaction.ChoiceContinue:
@@ -416,6 +425,11 @@ func (cfg Config) goOn(ctx context.Context, rec Recorder, c *carry, conflicts []
 	}
 	cfg.Box.GoOn()
 	c.byUser = false
+	if l := c.look; l != nil && l.ran && !l.told {
+		if wrong, _ := l.report.Lines(); len(wrong) > 0 || l.report.Failed != "" {
+			cfg.tellLook(ctx, rec, c, nil, "") // the user saw it, and the model did not yet
+		}
+	}
 	add := func(m, stored llm.Message) {
 		c.msgs = append(c.msgs, m)
 		_ = rec.Message(ctx, stored)
@@ -898,17 +912,8 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (checke
 		return earlier("no file is left to check"), nil
 	}
 
-	check := sandbox.Check{Line: run.run.Line, Dir: run.run.Dir}
-	for _, s := range pr.p.Stays {
-		check.Stays = append(check.Stays, s.Path)
-	}
-	for _, h := range pr.offers {
-		check.Files = append(check.Files, h.Path)
-	}
-	for _, f := range pr.folders {
-		check.Folders = append(check.Folders, f.Path)
-	}
-	check.Links, check.Without = pr.links, pr.without
+	check := pr.recheck()
+	check.Line, check.Dir = run.run.Line, run.run.Dir
 	out := &tail{}
 	var tests safety.TestScan
 	check.Out = io.MultiWriter(out, &tests)
@@ -1039,7 +1044,7 @@ func (t *tail) String() string {
 // for a frontend that draws them. Whatever the text says is a fact too. Both
 // show the real content, so they go to the user only.
 func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, problem string, goOn bool) interaction.Question {
-	facts := &interaction.Review{Stopped: sandbox.VisibleName(reason), ByUser: c.byUser, Problem: problem, Check: check.facts, Packages: pr.packages(), Size: pr.sizes("")}
+	facts := &interaction.Review{Stopped: sandbox.VisibleName(reason), ByUser: c.byUser, Problem: problem, Check: check.facts, Look: c.look.facts(pr), Packages: pr.packages(), Size: pr.sizes("")}
 	if check.facts == nil {
 		facts.NotTested = check.text
 	}
@@ -1062,6 +1067,7 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, pro
 		line("Nothing was copied: " + problem)
 	}
 	line(check.text)
+	line(lookText(facts.Look))
 
 	shown := map[string]bool{}
 	for _, h := range pr.shown {

@@ -753,6 +753,9 @@ func questionFields(p *pendingQuestion) map[string]any {
 	if p.q.App != nil {
 		fields["app"] = p.q.App
 	}
+	if p.q.Shared != nil {
+		fields["shared"] = p.q.Shared
+	}
 	return fields
 }
 
@@ -1349,6 +1352,9 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 		writeError(w, http.StatusBadRequest, "bad_request", refused)
 		return
 	}
+	if !s.startProject(w, r, &req) {
+		return
+	}
 	if req.Workspace != "" {
 		// The turn workspace uses exactly the file-browser confinement (R5):
 		// absolute, existing, symlink-resolved, inside $HOME or /tmp, never a
@@ -1366,6 +1372,10 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 	}
 
 	s.turnMu.Lock()
+	if s.refuseClosing(w) {
+		s.turnMu.Unlock()
+		return
+	}
 	// One turn per session: a second turn in the same session must wait for the
 	// first to stop, so a session's conversation is never written twice at once.
 	if req.SessionID != "" && s.turns[req.SessionID] != nil {
@@ -1450,8 +1460,8 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 	trace.Info("turn", "create", "turn", lt.id, "session", sessionID, "workspace", sessionCWD,
 		"profile", s.opts.Profile, "model", s.turnTraceModelID(req.Model))
 	s.registerTurnLocked(lt)
+	s.turnsRun.Go(func() { s.runTurn(tctx, req, lt) })
 	s.turnMu.Unlock()
-	go s.runTurn(tctx, req, lt)
 	writeJSON(w, http.StatusCreated, map[string]any{"turn_id": lt.id, "session_id": sessionID})
 }
 
@@ -1503,6 +1513,17 @@ func (s *Server) turnSessionID(w http.ResponseWriter, r *http.Request, req *Turn
 		// The response is already written; the sentinel status stops the caller
 		// from writing a second one and from starting a turn with no row.
 		return "", "", http.StatusInternalServerError, "", ""
+	}
+	if req.Project != 0 {
+		svc, err := session.Projects(s.opts.Sessions)
+		if err == nil {
+			err = svc.SetSessionSharedProject(ctx, s.opts.Profile, id, &req.Project)
+		}
+		if err != nil {
+			_, _ = s.opts.Sessions.DeleteSession(ctx, s.opts.Profile, id) // nothing is in it
+			s.writeSharedError(w, err)
+			return "", "", http.StatusInternalServerError, "", ""
+		}
 	}
 	return id, cwd, 0, "", ""
 }

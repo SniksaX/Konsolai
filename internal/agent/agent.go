@@ -342,6 +342,8 @@ type Config struct {
 	// Git says that the project is a git repository, and CanUndo that /undo can take
 	// the kept changes back.
 	Git, CanUndo bool
+	// Look lets a try-first turn look at the page that it changed, or is nil.
+	Look *LookOptions
 	// Apps keeps the apps that start_app starts. nil starts none.
 	Apps *apps.Manager
 
@@ -414,6 +416,10 @@ type Stats struct {
 	Outcome string
 	Kept    int
 	Check   string
+	// Looks counts how often Konsolai looked at the page, and LookTime is how long
+	// that took.
+	Looks    int
+	LookTime time.Duration
 	// Plans counts the plans that an Auto turn showed, and Plan is the last
 	// answer: approved, changed or stopped.
 	Plans int
@@ -570,6 +576,11 @@ type runState struct {
 	start      *tools.StartCommand
 	appArgs    string
 	appRefused bool
+	// look is the page that finish named, and answer the last final answer.
+	// afterLook is the state of the sandbox when the model got a look, or "" in
+	// any other round.
+	look              *tools.LookAt
+	answer, afterLook string
 }
 
 // toolChoiceFor is the tool_choice value for a forced tool call. Auto mode
@@ -1058,6 +1069,11 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				text = markupLine
 				leaked = true
 			}
+			if before, ok := cfg.answerStands(ctx, state); ok {
+				storeFinishSummary(ctx, rec, &msgs, before)
+				return nil
+			}
+			state.answer = text
 			if state.printedBlock && cfg.Sink != nil {
 				fmt.Fprintln(cfg.Out)
 			}
@@ -1860,8 +1876,12 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				}
 			}
 			if result.Final {
-				state.check, state.start = result.Check, result.Start
+				state.finished(result)
 				text := trimLeadingBlanks(result.Output)
+				if before, ok := cfg.answerStands(ctx, state); ok {
+					storeFinishSummary(ctx, rec, &msgs, before)
+					return nil
+				}
 				if strings.TrimSpace(text) == "" {
 					return ErrNoAnswer
 				}
@@ -1876,6 +1896,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				// page can render it whole as markdown (never the synthetic
 				// "not executed: turn ended" row).
 				storeFinishSummary(ctx, rec, &msgs, text)
+				state.answer = text
 				if state.printedBlock {
 					fmt.Fprintln(cfg.Out)
 				}

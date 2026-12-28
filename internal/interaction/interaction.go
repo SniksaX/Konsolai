@@ -117,6 +117,9 @@ const (
 	// or as before with new limits. ChoiceChange answers a ShowPlan question too.
 	ChoiceChange   Choice = "change"
 	ChoiceContinue Choice = "continue"
+	// ChoiceAlways answers a ChatRemoteQuestion for every chat, until the user
+	// takes it back in the settings.
+	ChoiceAlways Choice = "always"
 )
 
 // ChangeTextMax caps what the user types for ChoiceChange, in characters.
@@ -155,6 +158,8 @@ func (c Choice) Label() string {
 		return "Change something"
 	case ChoiceContinue:
 		return "Continue"
+	case ChoiceAlways:
+		return "Always for this host"
 	default:
 		return string(c)
 	}
@@ -192,6 +197,9 @@ type Question struct {
 	Plan *PlanCard `json:",omitempty"`
 	// App is what a StartApp question is about, and nil for every other question.
 	App *AppCard `json:",omitempty"`
+	// Shared is what a SharedFilesQuestion is about, and nil for every other
+	// question.
+	Shared *SharedCard `json:",omitempty"`
 	// Undo says what an UndoConfirm question does to each file, for the terminal.
 	Undo []UndoItem `json:"-"`
 }
@@ -247,7 +255,7 @@ func (a Answer) Decision() Decision {
 		return Cancelled
 	}
 	switch a.Choice {
-	case ChoiceApprove, ChoiceYes:
+	case ChoiceApprove, ChoiceYes, ChoiceAlways:
 		return Approve
 	case ChoiceReject, ChoiceNo:
 		return Reject
@@ -465,14 +473,17 @@ func RemoteQuestion(host string, pictures bool) Question {
 	return Question{Kind: RemoteConfirm, Title: remoteTitle(host, pictures), Detail: host, Choices: yesNoChoices(), Default: ChoiceNo}
 }
 
-// ChatRemoteQuestion is RemoteQuestion where chats run side by side.
+// ChatRemoteQuestion is RemoteQuestion where chats run side by side. Only this
+// question has ChoiceAlways: the ones about a session that ran on this machine,
+// shared files, private MCP results and a search are about something else than
+// the host.
 func ChatRemoteQuestion(host string, pictures bool) Question {
 	what := "The request leaves"
 	if pictures {
 		what = "The request and its pictures leave"
 	}
 	return Question{Kind: RemoteConfirm, Title: "Allow remote model host " + host + "?",
-		Detail: what + " this machine for this host.", Choices: yesNoChoices(), Default: ChoiceNo}
+		Detail: what + " this machine for this host.", Choices: append(yesNoChoices(), ChoiceAlways), Default: ChoiceNo}
 }
 
 // Who of a session wants to send something to a remote model.
@@ -501,6 +512,27 @@ func SessionRemoteQuestion(who, model, host string, pictures bool) Question {
 		q.Detail = "This session runs on this machine, and its sub-agents use a remote model. With a no, it works without sub-agents."
 	}
 	return q
+}
+
+// SharedCard are the facts of a SharedFilesQuestion.
+type SharedCard struct {
+	Project string   `json:"project"`
+	Host    string   `json:"host"`
+	Files   []string `json:"files"`
+}
+
+// SharedFilesQuestion asks before the shared files of a project go to a remote
+// host for the first time.
+func SharedFilesQuestion(project, host string, files []string) Question {
+	what := fmt.Sprintf("Its %d files leave", len(files))
+	if len(files) == 1 {
+		what = "Its file leaves"
+	}
+	return Question{Kind: RemoteConfirm, Choices: yesNoChoices(), Default: ChoiceNo,
+		Title: fmt.Sprintf("May %s read the files of %s?", host, project),
+		Detail: what + " this machine. A yes counts for every session of the project, and for files that you add later, until you take it back in the web page. " +
+			"With a no, this session goes on without them. The rules of the project go along either way.",
+		Shared: &SharedCard{Project: project, Host: host, Files: files}}
 }
 
 // SearchQuestion asks before the first web search with a provider. host is who

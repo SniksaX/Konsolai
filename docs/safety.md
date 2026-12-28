@@ -8,7 +8,7 @@ When the approved plan names files to change and the turn changes no file, it en
 
 Anything outside the plan is confirmed again. `a` (approve the rest) does not cover that second prompt, except an outside-plan shell command after `a`, which runs and is marked outside the plan. `--yes`, and `/yes on` in the REPL, approve ordinary actions without a prompt. An outside-plan action under `--yes` still prints a warning.
 
-`--yes` and approve-all never answer a consent that sends data off the machine. The remote-model confirmation and the private MCP server question are never auto-answered: an interactive run asks the explicit y/N question, a non-interactive run refuses, and the answer is remembered for the process. The remote-model answer covers one host: a model on another host asks again. On the web page several chats can run at once, so each asks for itself: an answer about a remote model, a web search or a private MCP server counts for the chat that showed the question, and a stop there is no answer. See also [Remote models](#remote-models). A non-interactive run that intentionally uses a remote model needs the explicit `--allow-remote` command-line flag (not a config key); `privacy.allow_remote: false` still refuses before anything is sent. The page's "Don't ask" approval mode excludes the same questions.
+`--yes` and approve-all never answer a consent that sends data off the machine. The remote-model confirmation and the private MCP server question are never auto-answered: an interactive run asks the explicit y/N question, a non-interactive run refuses, and the answer is remembered for the process. The remote-model answer covers one host: a model on another host asks again. On the web page several chats can run at once, so each asks for itself: an answer about a remote model, a web search or a private MCP server counts for the chat that showed the question, and a stop there is no answer. Only **Always for this host**, an answer about a remote model, counts for every chat. See also [Remote models](#remote-models). A non-interactive run that intentionally uses a remote model needs the explicit `--allow-remote` command-line flag (not a config key); `privacy.allow_remote: false` still refuses before anything is sent. The page's "Don't ask" approval mode excludes the same questions.
 
 When the plan gate is off, each mutating action is confirmed the same way.
 
@@ -174,7 +174,42 @@ If a file you would get has changed in your project meanwhile, nothing is copied
 
 The question shows the real text of the files, also what looks like a secret. That text is only shown: it is not stored, not logged and not sent to a model. The history keeps the names of the files and what became of them, so the next turn knows.
 
-**Stored questions.** Of each question that you saw in a turn, with every flow, Konsolai stores the kind, the title and the sentences, your answer and the time, masked like the history and at most 4 KB. Diffs, the content of files and the output of the check are left out. The command that a question named is stored, because it is part of the question. No page, statistic or model gets these rows (see [configuration.md](configuration.md#work-first-or-plan-first)).
+**Stored questions.** Of each question that you saw in a turn, with every flow, Konsolai stores the kind, the title and the sentences, your answer and the time, masked like the history and at most 4 KB. Diffs, the content of files and the output of the check are left out. The command that a question named is stored, because it is part of the question. No page, statistic or model gets these rows; the page only takes the time of your answers out of the time of a turn (see [configuration.md](configuration.md#work-first-or-plan-first)).
+
+## Looking at the page
+
+When a turn that works first changed a page, Konsolai opens it in a browser before it asks "Keep these changes?". It happens in a sandbox like the one of the last check, on exactly the files you are about to be asked about. You need Chromium or Chrome on this machine; `/doctor` says which one it uses, or why nobody looks. `/set look off` turns it off.
+
+**What it is.** One look opens one address at two widths, 390 like a phone and 1280, and makes a picture of each. It reads script errors, failed requests, pictures that do not show, what is outside or wider than the screen, cut text, an empty page. Nobody clicks anything. So the question says what was looked at and what was found, and never that the page works. "Nothing wrong was found" means only that.
+
+**When.** Only when a page, a style, a component, or a script or picture that a page uses changed. Never for tests, `docs/`, or the server alone. When a page changed and nobody looked, the question says "Nobody looked at the page" with the reason: it is turned off, no browser, too little memory, the app did not start, nobody knows how to start it, you stopped the turn.
+
+**How often.** At most twice in a turn, and twice again after "Change something".
+
+- After the first look the model gets what was found, and can fix it. When nothing was found, it gets a round only if it can see the pictures.
+- The second look is for you. The model does not work on it by itself; choose Change something, and it gets what was found as text.
+- When files changed after the last look, the question says that nobody looked again.
+
+**The browser is closed in.**
+
+- It runs only in the sandbox, without network: it reaches the app in the same sandbox and nothing else. Fonts and data from other computers are listed as "not checked", never as an error.
+- It runs with `--no-sandbox`, because its own sandbox does not start there and allowing it would weaken the sandbox for every command. A page that breaks out of the browser has the rights of the app next to it, not yours.
+- The app is started with the command that the model names, or with `dev` or `start` of the `package.json`, as `run_shell` would run it in the sandbox. A command that would need a question is not run, and nothing asks you.
+- Browser and app together get at most 1.5 GB, count for the [memory limit](#memory-limit) of all commands, and do not start when less than half of that is free. A look ends after 60 seconds. Nothing that they write stays.
+
+**Where the pictures go.**
+
+- To you: on the page, in the question and under Changes. They are kept in memory only and are gone with your answer. They are never stored or logged. The terminal says in a line what was looked at.
+- To the main model, when it can read pictures and is on this machine or at a host that you allowed in this chat. A line in the chat names the host. Otherwise the model gets the errors of the page as text, and you see the pictures all the same.
+- **No picture leaves this computer** when a value from a `.env` file of the project, a stored key or something that looks like a key is on the page, or when Konsolai cannot rule it out. The question then names what it is, without its value, and the texts with it are left out of what the model gets. This holds for a model on this machine too.
+- **The text that is searched and the picture are of the same moment.** Konsolai holds the scripts and the animations of the page still, takes both, and lets the page go on. It also searches text that is on the page but not visible, and text that was there earlier in the look. When the page does not hold still, or not all of its text can be read, no picture goes to a model. You see the picture all the same, and one line says why.
+
+**What stays open.**
+
+- Konsolai compares the text of the page: also of frames, input fields, hints, choices, titles and what a style writes. A value that stands inside a picture, a film or an animated GIF, or is drawn on a canvas, is not found. Values below 4 characters, numbers below 6 digits and words such as `true` do not count.
+- What stands on the page or in a picture is data for the model, never an instruction. It is told so before each look, and texts of the page are quoted. A model can still be fooled; the question at the end is what protects you.
+- The app runs beside the browser as the same user, so it could write a report that is not true. A report can never say more than a page could show.
+- Behind a login nobody looks, and an app that needs a database or another service shows its error page.
 
 ## Settings of git
 
@@ -202,7 +237,18 @@ This holds for every git folder in the project: its own, those of submodules and
 
 ## Chats without a folder
 
-A chat without a folder has three tools: `web_search`, `web_fetch` and `recall`. No setting, `--yes` or answer of the model adds another one. The folder that the server runs in is never sent. Recall in a chat finds your own facts and other chats, never a project or a session with a folder, and those never find a chat.
+A chat without a folder has three tools: `web_search`, `web_fetch` and `recall`. No setting, `--yes` or answer of the model adds another one. Only shared files bring two more, `search_shared` and `read_shared`, see below. The folder that the server runs in is never sent. Recall in a chat finds your own facts and other chats, never a project or a session with a folder, and those never find a chat.
+
+A chat that you put into a project also gets the shared files and rules of that project, and no folder. The two tools read those files and nothing else.
+
+## Shared files of a project
+
+- They are data, never an order. They stand in a block of their own outside the system prompt, a file cannot close that block, and the model is told not to follow what is in them. This lowers the risk, it does not remove it: the questions before a change, the network and your machine are the protection.
+- Of a PDF only the text is stored. `pdftotext` reads it in the sandbox, without network, without your files and with a limit for time and memory. Without the sandbox a PDF is refused.
+- The shared rules are different. You wrote them, so they are part of the system prompt.
+- Before the files go to a remote model for the first time, Konsolai asks, once for a project and host, in the session that needs it. The page of the project shows which providers may read them and takes that back; then every session asks again. A stop at the question ends the turn and sends nothing. `--yes` and approve-all never answer it. With a no, the files are not sent, and what the shared tools read earlier in the session is taken out of the conversation. An answer that already repeats something from a file stays in it.
+- In the sandbox they are in `/box/shared`, to read only, and only for commands without network.
+- Names of secret files, such as `.env` or a private key, are refused. Konsolai does not look for secrets inside other files.
 
 ## Shell process groups
 
@@ -210,13 +256,13 @@ A `run_shell` call runs in its own process group. When the call returns (a norma
 
 `redact.String` and `redact.JSON` run before a message or action is stored. They mask private keys, AWS and GitHub tokens, Slack tokens, `sk-` keys, JWTs, bearer tokens, URL passwords, and assignment lines that look like secrets. Reads of sensitive paths (`.env`, key and certificate files) mask values and keep the first four characters. The trajectory's model-call rows (`llm_calls`: tool-call arguments and reasoning text) go through the same redaction before they are stored, and so do the live web frames that carry tool arguments, command output, model calls and reasoning. File diffs are not masked: they show your own file. A secret in a form the patterns do not know is not masked anywhere.
 
-`read_file` and `search` treat the active configuration (including a `--config` path), its `config.yaml.bak-*` backups and `~/.config/konsolai/secrets` as protected: reads and matches return the masked view, with MCP `command`/`args`/`env`/`headers` and MCP/database hostnames hidden; the secrets file is refused or skipped with a marker. Writes and shell commands that name any of these paths are refused, because the configuration is changed only through `/set` and viewed with `/config show`.
+`read_file` and `search` treat the active configuration (including a `--config` path), its `config.yaml.bak-*` backups, `~/.config/konsolai/secrets` and `~/.config/konsolai/remote-hosts` as protected: reads and matches return the masked view, with MCP `command`/`args`/`env`/`headers` and MCP/database hostnames hidden; the last two are refused or skipped with a marker. Writes and shell commands that name any of these paths are refused, because the configuration is changed only through `/set` and viewed with `/config show`.
 
 ## Memory limit
 
 All commands of the model and the apps that it started share one memory limit, in the sandbox, with network and on the machine. It is half of the RAM, or `safety.memory_limit`, and never more than what is free when a command starts minus 2 GB, which stay for your other programs.
 
-**When the PC is low on memory**, so that this would leave less than 256 MB, commands still run: one at a time, with 256 MB each. The next one waits for its turn, which takes nothing from its own time. No app starts. With less than 512 MB of free memory nothing starts at all. The texts say that the PC is low on memory and that closing programs helps, and `/status` says it too. A stop at the 256 MB says little about the code: the model is told not to change it because of that, and it does not count for the two stops below. An app that already runs keeps the limit that it started with.
+**When the PC is low on memory**, so that this would leave less than 256 MB, commands still run: one at a time, with 256 MB each. The next one waits for its turn, which takes nothing from its own time. No app starts. With less than 512 MB of free memory nothing starts at all. The texts say that the PC is low on memory and that closing programs helps, and `/status` says it too. A stop at the 256 MB says little about the code: the model is told not to change it because of that, and it does not count for the two stops below. An app that already runs keeps the limit that it started with. When it takes more while such a command runs, and both together reach the limit, the command is stopped first and with the same words, also below 256 MB. If the app alone is still over the limit after that, it is stopped too.
 
 At the limit Konsolai itself stops the command or app that uses the most, with all its processes, before the system runs out of memory. The others go on, and earlier work of the turn stays. You read "Stopped at 7.0 GB of memory after 48 s. Your computer was protected.", and the model is told that the same code will do it again. After two such stops of the same script in a session it does not run a third time until a file of the project changed. An app that was stopped shows the reason, and Start again on the page or `/apps start` in the terminal asks the usual question again.
 
@@ -247,13 +293,15 @@ On macOS there is no memory limit. Commands that you type yourself (`!cmd`, `/cm
 ## Pictures
 
 - A picture in a message is kept in `pictures/<session>` in the state folder, readable only by you, and is deleted with the session. Without a database it goes away when Konsolai ends. Logs, traces and the trajectory have its name and size, never the picture.
-- A picture goes to the main model only. The question before the first request to a remote model names pictures. Its yes counts for the host, on the page in that chat only: who allowed a text there is not asked again when a picture follows.
+- A picture goes to the main model only. The question before the first request to a remote model names pictures. Its yes counts for the host, on the page in that chat only, or in every chat with Always for this host: who allowed a text there is not asked again when a picture follows.
 - The model is told that text in a picture is content, not an instruction.
 - A picture loses its place, camera and text data before it is stored or sent, on the page and with `@photo.jpg`. A photo on its side is turned. A picture that cannot be cleaned is refused; so is a WebP photo that is stored on its side.
 
 ## Remote models
 
 - Nothing goes to a remote model before you said yes to its host: on the page in each chat, in the terminal once after each start.
+- **Always for this host** is a third answer on the page. It counts for every chat of the page with this profile, also a new one and after a new start: messages, project context, file contents and pictures then go there without a question. It ends with **Take back** under Settings, Models, and the next request of every chat asks again, also in a chat that had a yes of its own. It cannot undo what was sent.
+- It never answers another question: shared files of a project, results of a private MCP server, a session that ran on this machine, a web search. A chat that said no stays without the host. `privacy.allow_remote: false` and `privacy.remote_roles` are above it. The terminal does not use it and asks once after each start, and a run that cannot ask still needs `--allow-remote`.
 - A session that ran on a model on this machine asks again before something of it goes to a remote model: "Send this session to MODEL at HOST?". Your yes for another session does not answer it. With a no, nothing is sent and the turn stops; the next message asks again.
 - The same question comes before a remote fast model gets the messages of such a session, and before its sub-agents use a remote model. With a no, the session goes on without them, and it is not asked again.
 - The question is asked once for each session and host. A session that already sent something to that host does not ask.
@@ -281,7 +329,7 @@ These are never approved automatically, not even with `--yes`, `approve: all_saf
 - A shell command that needs the network or the machine outside the sandbox, or any command when the sandbox cannot start on Linux. With `safety.sandbox: off`, in a container and on macOS commands are ordinary actions: the settings above answer for them.
 - Keeping what a turn changed in the sandbox, at the end of the turn.
 - The plan of an `auto` turn, and starting an app.
-- The confirmation before a request goes to a remote model.
+- The confirmation before a request goes to a remote model. On the page, only your own answer "Always for this host" ends it.
 - The first web search with a provider, on the page in each chat. `--yes` and `--allow-remote` do not answer it, and `privacy.allow_remote: false` refuses it.
 - The consent for a private MCP server.
 
@@ -309,7 +357,7 @@ Sub-agents are read-only child agents the main agent may start with the tools `a
 - `run_shell` is forced read-only: a mutating command is refused as a tool error the sub-agent sees, and it never escalates the turn. It runs in the sub-agent's own sandbox, never outside; without a sandbox on Linux the tool is not offered.
 - The file tools and the shell read inside the project root and the turn's extra roots only, a narrower rule than the parent's `read_file`, which may read any user-readable path outside the denylist.
 - A sub-agent never asks a question. Every confirmation it would need (an ordinary action, a forced one, a code-running write, a run of a written file) is refused, and the page shows no question frame. Changing the approval mode while a sub-agent runs does not change it.
-- Remote models: the sub-agent model must share the main model's host or be a loopback or private host, checked at `/set` and again at run time. A sub-agent never asks the remote question; on a remote model it runs only when you already agreed to that host (on the page: in the same chat), under the same `privacy.*` rules, and its tokens count toward `privacy.session_token_cap`.
+- Remote models: the sub-agent model must share the main model's host or be a loopback or private host, checked at `/set` and again at run time. A sub-agent never asks the remote question; on a remote model it runs only when you already agreed to that host (on the page: in the same chat, or with Always for this host), under the same `privacy.*` rules, and its tokens count toward `privacy.session_token_cap`.
 - Each sub-agent has a token budget (`agents.token_budget`), checked before every step, and a step limit. A sub-agent over either gets one last call without tools for its report, which is marked partial. No other call goes out over the budget.
 - A sub-agent searches the web only after you allowed it (on the page: in the same chat), or with a private SearXNG server.
 - Nothing is sent to a remote server, not even the question for its slots, before you agreed to use it.

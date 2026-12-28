@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/look"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/testsupport/facts"
 	"github.com/SniksaX/Konsolai/internal/testsupport/vt"
@@ -59,6 +60,8 @@ func TestEachFactIsOnTheScreen(t *testing.T) {
 		"untested": Config{}.lastQuestion(c, pr, checked{text: "Not tested since the last edit: no test, build or script ran in this turn."}, "", "", false),
 		"empty":    Config{}.lastQuestion(c, proposal{}, checked{}, "the same test kept failing", "", false),
 	}
+	c.look = &looked{ran: true, mark: pr.p.Mark, chosen: pr.chosen(), why: "the app ended by itself", report: look.Report{Failed: "the app ended by itself", Output: "Error: no port"}}
+	questions["broken"] = Config{}.lastQuestion(c, pr, provenCheck, "", "", false)
 	pr.p.Conflicts = []string{"slug.js", "a b.txt"}
 	questions["conflict"] = Config{}.lastQuestion(c, pr, checked{}, "", "", false)
 

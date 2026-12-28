@@ -114,6 +114,22 @@ type Turn struct {
 	// Since is when the turn began, or zero for the time of Open. A setting of the
 	// project that changed later is not the one the user started with.
 	Since time.Time
+	// Shared gives the shared files of the user's project, or is nil. Commands
+	// without network find them in SharedDir and cannot change them. It is called
+	// once, before the first such command.
+	Shared func(context.Context) ([]SharedFile, error)
+}
+
+// SharedDir is where a command finds the shared files.
+const SharedDir = "/box/shared"
+
+// ProgramsDir is where a command finds Command.Programs.
+const ProgramsDir = "/box/programs"
+
+// SharedFile is one shared file. Name has no folder.
+type SharedFile struct {
+	Name string
+	Data []byte
 }
 
 // Command is one bash command line.
@@ -141,6 +157,13 @@ type Command struct {
 	NoEnvFiles bool
 	// ReadOnly mounts the project read-only.
 	ReadOnly bool
+	// Programs are files or folders of the machine that the command finds
+	// read-only in ProgramsDir, by the name they get there. They come from
+	// Konsolai, never from the model.
+	Programs map[string]string
+	// Memory is the most that the command and all that it starts may take, or 0
+	// for the limit of all commands alone. See limits.Group.StartWithin.
+	Memory int64
 	// Out receives stdout and stderr. When a Write blocks for seconds after
 	// the command ended, Run returns without it, and it may finish later.
 	Out io.Writer
@@ -316,7 +339,10 @@ type Check struct {
 	Stays []string
 	// Links are those PackageLinks keeps with them. The others are not there.
 	Links []string
-	Out   io.Writer
+	// Programs and Memory are those of Command.
+	Programs map[string]string
+	Memory   int64
+	Out      io.Writer
 }
 
 // Changes is what waits in a layer.

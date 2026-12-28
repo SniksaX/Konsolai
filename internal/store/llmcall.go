@@ -37,6 +37,9 @@ type LLMCall struct {
 	// Agent is the scout id of an agent's call (v0.9.0, migration 0021); ""
 	// is the lead and stores NULL.
 	Agent string
+	// SharedTokens is the part of PromptTokens that the shared files of the
+	// project took, estimated; nil is none (migration 0025).
+	SharedTokens *int
 }
 
 // RecordLLMCall appends one model call for a session. Seq is assigned
@@ -73,11 +76,11 @@ func (s *Store) RecordLLMCall(ctx context.Context, sessionID string, call LLMCal
 		INSERT INTO llm_calls (
 			session_id, seq, turn, step, model, started_at, duration_ms,
 			first_token_ms, generation_ms, prompt_tokens, completion_tokens,
-			reasoning_tokens, reasoning_text, tool_calls, rate_limits, cached_tokens, agent
-		) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15::jsonb, $16, NULLIF($17, ''))`,
+			reasoning_tokens, reasoning_text, tool_calls, rate_limits, cached_tokens, agent, shared_tokens
+		) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15::jsonb, $16, NULLIF($17, ''), $18)`,
 		sessionID, seq, call.Turn, call.Step, call.Model, call.StartedAt, call.DurationMS,
 		call.FirstTokenMS, call.GenerationMS, call.PromptTokens, call.CompletionTokens,
-		call.ReasoningTokens, call.ReasoningText, nullableJSON(call.ToolCalls), nullableJSON(call.RateLimits), call.CachedTokens, call.Agent)
+		call.ReasoningTokens, call.ReasoningText, nullableJSON(call.ToolCalls), nullableJSON(call.RateLimits), call.CachedTokens, call.Agent, call.SharedTokens)
 	if err != nil {
 		storeWriteError("llm_calls", "insert", err)
 		return 0, fmt.Errorf("store: record llm call: %w", err)
@@ -99,7 +102,7 @@ func (s *Store) ListLLMCalls(ctx context.Context, sessionID string) ([]LLMCall, 
 	rows, err := s.pool.Query(ctx, `
 		SELECT seq, turn, step, model, started_at, duration_ms,
 			first_token_ms, generation_ms, prompt_tokens, completion_tokens,
-			reasoning_tokens, reasoning_text, tool_calls, rate_limits, cached_tokens, COALESCE(agent, '')
+			reasoning_tokens, reasoning_text, tool_calls, rate_limits, cached_tokens, COALESCE(agent, ''), shared_tokens
 		FROM llm_calls WHERE session_id = $1::uuid ORDER BY seq`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("store: list llm calls: %w", err)
@@ -110,7 +113,7 @@ func (s *Store) ListLLMCalls(ctx context.Context, sessionID string) ([]LLMCall, 
 		var c LLMCall
 		if err := rows.Scan(&c.Seq, &c.Turn, &c.Step, &c.Model, &c.StartedAt, &c.DurationMS,
 			&c.FirstTokenMS, &c.GenerationMS, &c.PromptTokens, &c.CompletionTokens,
-			&c.ReasoningTokens, &c.ReasoningText, &c.ToolCalls, &c.RateLimits, &c.CachedTokens, &c.Agent); err != nil {
+			&c.ReasoningTokens, &c.ReasoningText, &c.ToolCalls, &c.RateLimits, &c.CachedTokens, &c.Agent, &c.SharedTokens); err != nil {
 			return nil, fmt.Errorf("store: scan llm call: %w", err)
 		}
 		out = append(out, c)

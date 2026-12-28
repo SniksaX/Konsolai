@@ -102,6 +102,9 @@ func runWebCommand(args []string) int {
 			fmt.Fprintln(os.Stderr, "konsolai web: memory disabled:", err)
 		} else {
 			defer st.Close()
+			if note := st.Updated(); note != "" {
+				fmt.Fprintln(os.Stderr, "konsolai web:", note)
+			}
 			svc = session.NewPostgres(st)
 			history = "saved"
 		}
@@ -268,6 +271,15 @@ func runWebCommand(args []string) int {
 		},
 		NoOpen: *noOpen,
 	}, func(url string) { fmt.Println(url) })
+	if errors.Is(err, web.ErrTurnRunning) {
+		// The turn still uses the store, so the process ends with it open.
+		fmt.Fprintln(os.Stderr, "konsolai web: "+err.Error()+". What it had stored is kept.")
+		sandboxInfo.Close()
+		if mcpRT != nil {
+			mcpRT.Close()
+		}
+		exitNow(0)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "konsolai web:", err)
 		return 1

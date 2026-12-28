@@ -121,6 +121,25 @@ Memory is off when `database.url` is empty. A store error that no retry can fix 
 
 From the shell the same commands are `konsolai /history` and so on. The bare words `history`, `undo`, `facts`, `prune`, `remember`, and `forget` dispatch the same code and print `note: use /<name>`.
 
+## Projects
+
+Sessions of one project share files and rules, see [projects.md](projects.md). It needs a database.
+
+| Command | Does |
+| --- | --- |
+| `/project` | lists the projects with their sessions, files and folder |
+| `/project show [name]` | files, rules, and what the files cost in the last 7 days |
+| `/project new <name> [folder]` | makes a project; a folder that is one already gets the name |
+| `/project rename <new name>` | |
+| `/project rules [text\|none]` | shows, replaces or removes the shared rules |
+| `/project add <file> ...`, `/project remove <file name> ...` | shares a copy of a file, or deletes that copy |
+| `/project folder <folder\|none>` | gives the project a folder, or takes it away |
+| `/project use <name> [session]` | puts this session, or a number of `/history`, into a project |
+| `/project leave [session]` | takes it out again |
+| `/project delete <name>` | asks, then deletes the project with its files and rules; the sessions stay |
+
+`rename`, `rules`, `add`, `remove` and `folder` work on the project of this session or folder. `--in <name>` names another one, `--yes` answers the question of `delete`. `/project use` before the first message counts for the session that this message starts. The web page cannot run these commands.
+
 ## Sub-agents
 
 - `/agents` lists the sub-agents (`agents.mode`) of the current or last turn of this process: id, status (`running`, `done`, `partial`, `failed` or `stopped`), tokens, wall time and task. Without any, it lists the sub-agents of the latest turn of the most recent session. Under the table it says why the turn had them. It only reads, so the web palette runs it too. Since v0.9.0 a NAME column shows when a sub-agent has a name, also for stored runs, and a running sub-agent's tokens are its tokens so far. On a color terminal the REPL also shows the turn's agents as a compact block under the transcript while the turn runs (one line per agent: name, status, current step, tokens, time), printed once in its final state at the end; a piped run, `--plain` and `NO_COLOR` show only the main agent's sub-agent row.
@@ -164,6 +183,8 @@ In the REPL on a terminal with colors `/status` also shows the counts that the s
 
 `/status` and `/doctor` add a `sandbox` row: `active` with the method, or `no sandbox` with the reason. `/doctor` adds the fix. The footer shows `no sandbox` as long as the model's commands run without one. A `memory limit` row says how much all commands and apps may use, and whether systemd keeps it or the weaker way.
 
+`/doctor` adds a `page look` row: the browser with which a turn looks at the page it changed and whether the main model gets the pictures, or why nobody looks (turned off, `plan_first`, no sandbox, no browser).
+
 ## Slash commands
 
 The `name` cell is `Command.DisplayNames`. The `args` cell lists `Arg.Name`; optional args are in brackets. The `description` cell is `Command.Summary`. Order is `commands.Default()`. `TestDocsSlashTable` fails when this table drifts.
@@ -203,6 +224,7 @@ The `name` cell is `Command.DisplayNames`. The `args` cell lists `Arg.Name`; opt
 | /effort | [preset] | Set the effort of the next turn |
 | /agents | | List the sub-agents of the last turn |
 | /apps | [action] [id] | List the apps that Konsolai started, stop one, or start one again |
+| /project | [action] | Share files and rules between sessions |
 | /forget | scope id | Delete a fact |
 | /prune | | Prune old sessions now |
 | /stats | [window] | Show calls, tokens, and latency |

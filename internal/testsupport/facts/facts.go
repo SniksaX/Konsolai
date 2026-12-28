@@ -18,6 +18,7 @@ var own = []string{
 	"Not tested since the last edit: ", "The changes of this turn", "Nothing was copied: ",
 	"Check, run again on exactly these files, and with the new packages in", "Check, run again on exactly these files:", ", which are not copied:",
 	"Check, not rechecked: ", "  result: ",
+	"Nobody looked at the page: ", "Looked at the page ", " in a browser, on ", " wide)",
 	"Files:", "needs a yes of its own", "not shown (you approved it)", "you approved its diff", "you approved it", "test file", "runs or steers something later",
 	"Build output:", "folders of build output", "folder of build output", "made by",
 	"Installed by ", "which you approved", "packages were there before:", "package was there before:", "replaced", "deleted", "programs", "program", "packages", "package", "files", "file", " in ",
@@ -121,6 +122,9 @@ func Question(q interaction.Question) []string {
 		}
 		if r.Check != nil && r.Check.Millis >= 0 {
 			facts = append(facts, "run again")
+		}
+		if r.Look != nil {
+			facts = append(facts, fmt.Sprintf("%.1f", float64(r.Look.Millis)/1000))
 		}
 		if more := regexp.MustCompile(`and \d+ more( reasons)?`); q.Detail != "" {
 			q.Detail = more.ReplaceAllString(q.Detail, "") // the facts have all of them

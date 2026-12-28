@@ -16,8 +16,8 @@ import (
 // openBox returns the sandbox for the model's shell commands. nil runs them on
 // the host as before: the setting is off, this system has no engine, or a
 // container is the only wall. A Linux machine without a safe sandbox gets a box
-// that asks before every command.
-func (r *Runner) openBox(ctx context.Context, guard *safety.Guard, throwaway, tryFirst bool) *staging.Box {
+// that asks before every command. shared are the shared files of the project.
+func (r *Runner) openBox(ctx context.Context, guard *safety.Guard, throwaway, tryFirst bool, shared func(context.Context) ([]sandbox.SharedFile, error)) *staging.Box {
 	if r.Sandbox == nil || r.Profile.SandboxOff() {
 		return nil
 	}
@@ -29,7 +29,7 @@ func (r *Runner) openBox(ctx context.Context, guard *safety.Guard, throwaway, tr
 		return staging.None(st.Reason)
 	}
 	root := guard.Root()
-	t := sandbox.Turn{Project: root, ExtraSensitive: r.Profile.Safety.ExtraSensitivePaths, Throwaway: throwaway}
+	t := sandbox.Turn{Project: root, ExtraSensitive: r.Profile.Safety.ExtraSensitivePaths, Throwaway: throwaway, Shared: shared}
 	t.Hide = config.ProtectedPaths()
 	if r.Config != nil {
 		file := r.Config.Path()
@@ -58,7 +58,7 @@ func (r *Runner) openBox(ctx context.Context, guard *safety.Guard, throwaway, tr
 
 // openScoutBox is the box of one scout: it keeps nothing and never asks.
 func (r *Runner) openScoutBox(ctx context.Context, guard *safety.Guard) *staging.Box {
-	b := r.openBox(ctx, guard, true, false)
+	b := r.openBox(ctx, guard, true, false, nil)
 	if b != nil {
 		b.BoxOnly = true
 	}

@@ -238,6 +238,7 @@ func FriendlyTable() string {
 		{"memory_limit", "<size> | auto", "safety.memory_limit"},
 		{"approve", "ask | in_plan | all_safe", "agent.approve"},
 		{"flow", "auto | try_first | plan_first", "agent.flow"},
+		{"look", "auto | off", "agent.look"},
 		{"plan", "act_low|act_high|build on|off", "agent.plan.act_low, agent.plan.act_high, agent.plan.build"},
 		{"trace", "on | off", "ui.trace"},
 		{"stats", "on | off", "ui.stats"},

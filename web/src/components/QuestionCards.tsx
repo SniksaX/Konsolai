@@ -1,19 +1,21 @@
 import * as React from "react";
-import type { Decision, PlanData, Question } from "../types";
+import type { Decision, PlanData, Question, SharedCard as SharedCardFacts } from "../types";
 import { cx, humanKind, reveal } from "../format";
 import { planPreviewAddsDetail, readPlan, readQuestionLoose } from "../live";
 import { CLARIFY_TEXT_MAX, clarifyKeyAction, clarifyOptions, clarifyText } from "../clarify";
 import { CHANGE_TEXT_MAX, groupNumbers, keepReviewDraft, reviewDraft } from "../answer";
 import { parseUnifiedDiff, plainName, splitDiffs } from "../diff";
 import { STILL_ASKS, accessFacts, countOf, fileRows, groupFiles, isLocalServiceQuestion, isWebSearchQuestion, reviewFacts, reviewHead } from "../review";
-import type { BuiltFacts, CheckFacts, FactList, FactRow, FileGroup, ReviewHead, Tone } from "../review";
+import type { BuiltFacts, CheckFacts, FactList, FactRow, FileGroup, LookFacts, ReviewHead, Tone } from "../review";
 import "../styles/ask.css";
 import { WithCode } from "./CodeBlock";
 import { CollapsibleText } from "./CollapsibleText";
 import { DiffBlock } from "./DiffBlock";
+import { PictureDialog, PictureImage } from "./Pictures";
 import { PlanOutline } from "./ShownPlan";
 import { Glyph } from "../glyphs";
 import type { GlyphName } from "../glyphs";
+import type { ShownPicture } from "../pictures";
 import { askReason } from "../shownPlan";
 import { IconInfo, IconWarning } from "../icons";
 
@@ -262,6 +264,47 @@ function CheckRow({ check }: { readonly check: CheckFacts }): React.ReactElement
   );
 }
 
+/** LookRow is what was looked at and found, with the pictures. The Changes page has the same. */
+export function LookRow({ look, question }: { readonly look: LookFacts; readonly question: string }): React.ReactElement {
+  const [opened, setOpened] = React.useState<ShownPicture | null>(null);
+  return (
+    <div className={cx("check", look.tone === "warn" && "check--warn")}>
+      <div className="check__head">
+        <Glyph name={look.tone === "warn" ? "warn" : "dot"} />
+        <span className="check__text">{look.head}</span>
+      </div>
+      {look.output.length > 0 ? (
+        <pre className="check__output" tabIndex={0} aria-label="The last lines the app printed">
+          {look.output}
+        </pre>
+      ) : null}
+      {look.found.map((line, index) => (
+        <p key={`${index}-${line}`} className="check__note check__note--found">
+          {line}
+        </p>
+      ))}
+      {look.pictures.length > 0 ? (
+        <div className="check__pictures">
+          {look.pictures.map(({ hash, name, width, height }) => {
+            const picture: ShownPicture = { src: `/api/questions/${encodeURIComponent(question)}/pictures/${hash}`, name, width, height };
+            return (
+              <button key={hash} type="button" className="look-picture" aria-label={`${name}, open it large`} onClick={() => { setOpened(picture); }}>
+                <PictureImage picture={picture} className="look-picture__image" />
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+      {look.notes.map((note) => (
+        <p key={note} className="check__note">
+          {note}
+        </p>
+      ))}
+      {opened !== null ? <PictureDialog picture={opened} onClose={() => { setOpened(null); }} /> : null}
+    </div>
+  );
+}
+
 function FactLists({ lists }: { readonly lists: readonly FactList[] }): React.ReactElement {
   return (
     <>
@@ -450,6 +493,7 @@ function ReviewCard({
               </div>
             </div>
           ) : null}
+          {facts.look !== null ? <LookRow look={facts.look} question={question.question_id} /> : null}
           <PlainRows label="Files and packages" rows={[...groupFiles(fileRows(safe)), ...facts.built.map(builtRow), ...facts.packages]} onOpen={onOpenFile} />
           {facts.stays !== null ? (
             <div className="fact-list fact-list--warn">
@@ -606,6 +650,31 @@ function AccessCard({ question, answering, onAnswer }: { readonly question: Ques
           {note}
         </p>
       ))}
+    </AskCard>
+  );
+}
+
+const SHARED_LABEL: Partial<Record<Decision, string>> = { no: "Answer without them", reject: "Answer without them", yes: "Yes, let it read them", approve: "Yes, let it read them" };
+
+/** SharedCard asks before the files of a project go to a remote host for the first time. */
+function SharedCard({ question, shared, answering, onAnswer, onStop }: { readonly question: Question; readonly shared: SharedCardFacts; readonly answering: boolean; readonly onAnswer: OnAnswer; readonly onStop: () => void }): React.ReactElement {
+  const title = `May ${shared.host} read the files of ${shared.project}?`;
+  return (
+    <AskCard
+      label={title}
+      title={title}
+      tone="warn"
+      busy={answering}
+      actions={<AnswerButtons answering={answering} buttons={[{ key: "stop", label: "Stop", main: false, onClick: onStop }, ...choiceButtons(question, onAnswer, SHARED_LABEL)]} />}
+    >
+      <p>
+        They leave this machine. A yes counts for every session of this project, also for files that you add later, until you take it back on the page of the project. A no counts for this chat only. The rules of the project go along either way.
+      </p>
+      <ul className="card__files" aria-label="Files of the project">
+        {shared.files.map((name) => (
+          <li key={name}>{name}</li>
+        ))}
+      </ul>
     </AskCard>
   );
 }
@@ -1046,13 +1115,15 @@ function remoteHost(title: string): string | undefined {
 
 const NOT_YET = "Nothing is sent until you approve this question.";
 const THIS_CHAT = "A yes counts for this chat only.";
+const ALL_CHATS = "\u201cAlways for this host\u201d counts for every chat of this page, also new ones, until you take it back in Settings, Models.";
 
-function whatLeaves(kind: Question["kind"], subject: string): readonly string[] {
+function whatLeaves(kind: Question["kind"], subject: string, always: boolean): readonly string[] {
   if (kind === "remote_confirm") {
     return [
       `Your prompts, project context, file contents and pictures go to ${subject}.`,
       "The model's answer comes back from that host.",
       THIS_CHAT,
+      ...(always ? [ALL_CHATS] : []),
       NOT_YET,
     ];
   }
@@ -1081,7 +1152,7 @@ function GenericCard({ question, answering, onAnswer, onStop }: { readonly quest
   const tag = localService ? "Local service unreachable" : search ? "Web search" : (QUESTION_TAG[kind] ?? (safeText(kind).length > 0 ? humanKind(kind) : "Question"));
   // The question for one session says itself what goes to the host.
   const ownText = search || (kind === "remote_confirm" && remoteHost(title) === undefined && detail.includes(" "));
-  const leaves = localService ? [] : ownText ? [detail, THIS_CHAT, NOT_YET] : whatLeaves(kind, remoteHost(title) ?? detail);
+  const leaves = localService ? [] : ownText ? [detail, THIS_CHAT, NOT_YET] : whatLeaves(kind, remoteHost(title) ?? detail, choices.some((choice) => choice.decision === "always"));
   const heading = title.length > 0 ? title : "Confirmation required";
   const isDiff = kind === "sensitive_write" && parseUnifiedDiff(detail).hasHunks;
   const numbered = kind === "sensitive_write" && safe.plain !== true;
@@ -1192,6 +1263,9 @@ export function QuestionCard({
     ) : (
       <KeepFilesCard question={question} answering={answering} onAnswer={onAnswer} />
     );
+  }
+  if (question.shared !== undefined) {
+    return <SharedCard question={question} shared={question.shared} answering={answering} onAnswer={onAnswer} onStop={onCancel} />;
   }
   if (question.kind === "host_command") {
     return <AccessCard question={readQuestionLoose(question)} answering={answering} onAnswer={onAnswer} />;

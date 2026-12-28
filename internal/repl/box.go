@@ -21,7 +21,7 @@ import (
 // want in lookBox and wake it. The next redraw starts at the upper rule then.
 
 // holdNotes is how long a notice waits for the box of an accepted line to go.
-const holdNotes = 250 * time.Millisecond
+const holdNotes = time.Second
 
 type lookBox struct {
 	mu sync.Mutex
@@ -36,15 +36,17 @@ type lookBox struct {
 	// ended is when the line was accepted, as long as its box stands above the
 	// cursor.
 	ended time.Time
+	// keep says that nothing was printed since the box of an empty line, so the
+	// next one opens in its place.
+	keep bool
 
 	// The goroutine that reads the line owns the rest.
 
 	// busy is set while a key is handled. A redraw that comes from there may be
 	// the last one, which does not print the typed text again.
 	busy bool
-	// answer is set for the line of a question. keep says that nothing was
-	// printed since the last box.
-	answer, keep bool
+	// answer is set for the line of a question.
+	answer bool
 	// shown are the notes above the box, gap the blank rows below them.
 	shown []string
 	gap   int
@@ -108,6 +110,7 @@ func (r *rlReader) guardCommands() {
 // openBox prints the top of a new box.
 func (r *rlReader) openBox(answer bool) {
 	b := &r.box
+	b.mu.Lock()
 	if !b.keep || answer {
 		b.shown, b.gap = nil, 0
 	}
@@ -115,7 +118,6 @@ func (r *rlReader) openBox(answer bool) {
 		fmt.Fprint(os.Stdout, theme.CursorUp(b.gap))
 	}
 	b.answer, b.keep = answer, false
-	b.mu.Lock()
 	b.reading, b.ended, b.draws = true, time.Time{}, nil
 	b.mu.Unlock()
 	r.paintTop(nil, 0, true)
@@ -138,19 +140,16 @@ func (r *rlReader) closeBox(stands bool) {
 }
 
 // eraseBox removes the box of the line that was just read. Notices that came
-// meanwhile take its place.
+// meanwhile take its place, and one that comes now waits until the box is gone.
 func (r *rlReader) eraseBox(w io.Writer, line string) {
 	b := &r.box
 	b.mu.Lock()
-	stands, notes := !b.ended.IsZero(), b.notes
-	b.ended = time.Time{}
-	if stands {
-		b.notes = nil
-	}
-	b.mu.Unlock()
-	if !stands {
+	defer b.mu.Unlock()
+	if b.ended.IsZero() {
 		return
 	}
+	notes := b.notes
+	b.ended, b.notes = time.Time{}, nil
 	var out strings.Builder
 	out.WriteString("\r" + theme.CursorUp(r.rows+2+b.gap) + theme.ClearBelow)
 	if len(notes) > 0 {
@@ -169,14 +168,15 @@ func (r *rlReader) Note(text string) {
 	r.box.mu.Unlock()
 }
 
-// Above prints whole lines above the box and draws the box again. It is false
-// when no line is being read. Any goroutine may call it.
-func (r *rlReader) Above(text string) bool {
+// Above prints whole lines above the box and draws the box again. When there is
+// no box it runs print, and no box opens before that is done. It reports whether
+// the box took the lines. Any goroutine may call it.
+func (r *rlReader) Above(text string, print func()) bool {
 	b := &r.box
 	b.mu.Lock()
-	stands := !b.ended.IsZero() && time.Since(b.ended) < holdNotes
-	if !b.reading && !stands {
-		b.mu.Unlock()
+	if !b.reading && b.ended.IsZero() && !b.keep {
+		defer b.mu.Unlock()
+		print()
 		return false
 	}
 	b.notes = append(b.notes, noteText(text))
@@ -194,19 +194,20 @@ func (r *rlReader) Above(text string) bool {
 func (r *rlReader) flushNotes() {
 	b := &r.box
 	b.mu.Lock()
-	if b.reading {
-		b.mu.Unlock()
+	defer b.mu.Unlock()
+	if b.reading || len(b.notes) == 0 {
 		return
 	}
-	notes := b.notes
-	b.notes = nil
-	if len(notes) > 0 {
-		b.ended = time.Time{} // its place cannot be found below them
+	if wait := holdNotes - time.Since(b.ended); wait > 0 {
+		// This call is for the box of an earlier line.
+		time.AfterFunc(wait, r.flushNotes)
+		return
 	}
-	b.mu.Unlock()
-	for _, n := range notes {
-		fmt.Fprintln(ui.BackgroundWriter(os.Stdout), n)
+	for _, n := range b.notes {
+		ui.WriteNotice(os.Stdout, n)
 	}
+	// The place of the last box cannot be found below them.
+	b.notes, b.ended, b.keep = nil, time.Time{}, false
 }
 
 // Redraw runs draw, which repaints the text that ends where the box begins, and

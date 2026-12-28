@@ -468,6 +468,18 @@ test("clear history has one place, in About, and only when the server can", () =
   }
 });
 
+test("the hosts that need no question, with a button that takes one back", () => {
+  const html = render({ section: "models", remoteHosts: ["models.example"] });
+  assert.match(html, /Hosts that every chat may use/);
+  assert.match(html, /aria-label="Take back that every chat may use models\.example"/);
+  assert.match(html, /the next message in every chat asks again/);
+  assert.match(html, /Shared files of a project and results of a private MCP server always have a question of their own/);
+  const none = render({ section: "models", remoteHosts: [] });
+  assert.match(none, /None\. Konsolai asks in each chat/);
+  assert.doesNotMatch(none, /Take back/);
+  assert.doesNotMatch(render({ section: "models" }), /every chat may use/);
+});
+
 test("model prices: three fields for a remote model, and an empty cached price is not 0", () => {
   const model = { name: "api", model: "m", endpoint: "https://example.test/v1", remote: true, key_set: true, roles: ["main"], price_in: 0.15, price_out: 0.6 };
   const field = (label: string, part: Record<string, unknown>): string => {

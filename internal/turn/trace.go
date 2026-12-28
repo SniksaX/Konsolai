@@ -46,6 +46,9 @@ type trajectoryTrace struct {
 	window int
 	// agentSteps counts each scout's stored calls of this turn (v0.9.0).
 	agentSteps map[string]int
+	// shared tells what the shared files of the project take in a call of the
+	// lead; nil without a project.
+	shared func() *int
 }
 
 // beginTrajectory arms the recorder for this turn. A live page sink keeps the
@@ -147,7 +150,11 @@ func (t *trajectoryTrace) record(ctx context.Context, trace llm.CallTrace) error
 	t.step++
 	turn, step := t.turn, t.step
 	t.mu.Unlock()
-	return t.store(ctx, llmCallRow(turn, step, trace))
+	row := llmCallRow(turn, step, trace)
+	if t.shared != nil {
+		row.SharedTokens = t.shared()
+	}
+	return t.store(ctx, row)
 }
 
 // onAgentCall stores one completed model call of a scout (v0.9.0): the lead's

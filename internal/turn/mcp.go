@@ -248,7 +248,8 @@ var mcpStatusDelay = time.Second
 // It waits mcpWarmTimeout for a server the request does not name and the
 // server's own timeout for one it names; a server still starting is left to
 // finish in the background (the turn's tool builder joins that same connect),
-// never cut off. It never prompts: with a remote main model a private server is
+// never cut off. A server that did not answer a moment ago costs nothing: the
+// manager leaves it alone for some minutes, unless the request names it. It never prompts: with a remote main model a private server is
 // listed only after it was confirmed in this chat. remoteMain is the caller's:
 // the profile here can be the one of another chat by now. It returns the tools
 // loaded so far.
@@ -289,6 +290,7 @@ func (rt *MCPRuntime) WarmCatalogNotify(ctx context.Context, chat string, remote
 		}
 		bound := mcpWarmTimeout
 		if namesServer(request, name) {
+			bridge.Retry(name)
 			bound = time.Duration(server.Timeout()) * time.Millisecond
 		}
 		w := warming{done: make(chan struct{}), bound: bound}
@@ -437,6 +439,15 @@ func (rt *MCPRuntime) ToolsForCatalog(ctx context.Context, chat, intent string, 
 	return out, hidden, unloaded, nil
 }
 
+// failing reports that a server did not answer and is left alone, and for how long.
+func (rt *MCPRuntime) failing(name string) (time.Duration, bool) {
+	mgr := rt.LiveManager()
+	if mgr == nil {
+		return 0, false
+	}
+	return mgr.Failing(name)
+}
+
 // Known reports a server state without connecting or listing tools. It is the
 // cheap accessor the welcome uses on every repaint.
 func (rt *MCPRuntime) Known(name string) string {
@@ -495,7 +506,8 @@ type MCPStatus struct {
 }
 
 // Status probes one server for the status commands. It is the only place that
-// connects a server merely to display it.
+// connects a server merely to display it. The user asked, so it also tries one
+// that did not answer before.
 func (rt *MCPRuntime) Status(ctx context.Context, name string) MCPStatus {
 	profile, _, _ := rt.profileSnapshot()
 	server, ok := profile.MCPServer(name)
@@ -512,10 +524,7 @@ func (rt *MCPRuntime) Status(ctx context.Context, name string) MCPStatus {
 		st.State = "not connected"
 		return st
 	}
-	if mgr.ServerDown(name) {
-		st.State = "down"
-		return st
-	}
+	mgr.Retry(name)
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	list, err := mgr.Tools(cctx, name)

@@ -116,6 +116,7 @@ func TestSetTreeEnumsMatchAllowed(t *testing.T) {
 		"agent.plan_think":     {"think", "plan_think"},
 		"agent.approve":        {"approve"},
 		"agent.flow":           {"flow"},
+		"agent.look":           {"look"},
 		"agents.mode":          {"agents"},
 		"ui.appearance":        {"appearance"},
 		"ui.welcome":           {"welcome"},

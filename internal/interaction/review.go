@@ -13,6 +13,8 @@ type Review struct {
 	// Check is nil when nothing was tested. NotTested then says why.
 	Check     *ReviewCheck `json:"check,omitempty"`
 	NotTested string       `json:"not_tested,omitempty"`
+	// Look is nil when no change touched a page.
+	Look *ReviewLook `json:"look,omitempty"`
 	// Files are in the order of the text, without those of installed packages.
 	Files []ReviewFile `json:"files,omitempty"`
 	// Built are folders of build output that commands of the turn made. Their
@@ -84,6 +86,37 @@ type ReviewCheck struct {
 	Output string `json:"output,omitempty"`
 	// Notes are sentences that weaken the result.
 	Notes []string `json:"notes,omitempty"`
+}
+
+// ReviewLook says what Konsolai saw when it opened the page of the changes in a
+// browser, or why nobody looked. Texts of the page are in quotes.
+type ReviewLook struct {
+	// Why says why nobody looked, or is "". Output is then the end of what the
+	// app wrote.
+	Why    string `json:"why,omitempty"`
+	Output string `json:"output,omitempty"`
+	// Page is the address in the app.
+	Page string `json:"page,omitempty"`
+	// Found is what can be wrong. Notes are sentences about what was not checked
+	// and what the model got.
+	Found  []string     `json:"found,omitempty"`
+	Notes  []string     `json:"notes,omitempty"`
+	Views  []ReviewView `json:"views,omitempty"`
+	Millis int64        `json:"millis,omitempty"`
+}
+
+// ReviewView is the page on one screen.
+type ReviewView struct {
+	Name string `json:"name"`
+	// Width is that of the screen.
+	Width int `json:"width"`
+	// Hash names the picture, or is "" without one. PictureWidth and
+	// PictureHeight are its pixels. The bytes are for the frontend on this
+	// machine alone and are never stored.
+	Hash          string `json:"hash,omitempty"`
+	PictureWidth  int    `json:"picture_width,omitempty"`
+	PictureHeight int    `json:"picture_height,omitempty"`
+	Picture       []byte `json:"-"`
 }
 
 // ReviewFile is one file of a question.

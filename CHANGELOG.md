@@ -1,3 +1,30 @@
+## v1.1.0
+
+### Added
+- **Projects**: sessions that belong together share files and rules, also a chat without a folder. Every folder with a coding session is a project by itself. Use them on the web page, with `/project` in the terminal, or over the API. They need the database. Details in docs/projects.md.
+- Shared files are text, Markdown, code, pictures and the text of PDF files. Konsolai stores them in the database, never in your folder. Small files go to the model whole, large ones are searched, and Consumption shows what they took.
+- Of a PDF only the text is stored. The sandbox reads it with `pdftotext`, without network. A scan, a broken PDF and one with a password are refused. Without the sandbox or the package `poppler-utils` a message says what to install.
+- Web page: the sidebar is grouped by project, with New project below Search. The page of a project has its folder, sessions, rules and files, saves by itself, and says how many tokens go with every message. A session can move to another project. Below an answer stand the shared files that the model had.
+- Konsolai asks before shared files go to a remote model for the first time. The yes counts for the project and that provider. The page of the project lists the providers, and **Take back** ends a yes from the next message on.
+- Konsolai looks at its own work: when a turn that works first changed a page, it opens the page in Chromium or Chrome in the sandbox, 390 and 1280 wide, before it asks "Keep these changes?". The model gets what was found and can fix it. You see both pictures in the question on the page, and a line in the terminal. It says what was found, or why nobody looked, and never that the page works. Details in docs/safety.md.
+- A picture of your page goes only to a model that can read pictures, on this machine or at a host that you allowed. No model gets it when a value from a `.env` file or a stored key is on the page, visible or not. The page is held still while its text and its picture are taken; when that does not work, no model gets the picture either, and one line says why.
+- `agent.look: auto|off` (default `auto`), also `/set look`. The new row `page look` of `/doctor` says which browser is used, or why nobody looks.
+- "Always for this host" is a third answer when the page asks about a remote model. It counts for every chat, also after a new start, until you take it back under Settings, Models. It does not answer the questions about shared files, a private MCP server, a session that ran on this machine or a web search. The terminal still asks once after each start.
+- The first start updates the database (migration 0025) and says so in one line. It adds the tables of the projects and changes none of your data, and v1.0 still works with it. How to make a copy first, and the way back, are in docs/projects.md.
+
+### Changed
+- When a project already has tests, the model adds the test of a new behaviour to them and leaves it there. Before, it could write one, run it and delete it. It is also told not to call something committed when nothing was.
+
+### Fixed
+- An MCP server that does not answer is left alone for 5 minutes. Before, it was tried again at every message, which could cost 10 seconds or more each time. Konsolai says so, and tries at once when a message names the server or with `/mcp test`. A server that crashed twice comes back the same way.
+- Ctrl+C in `konsolai web` waits up to 5 seconds until the running turns have stored their end. Before, a session could keep an old state, and the program could end with a crash report. A second Ctrl+C still ends at once.
+- On a PC that is low on memory the command stops first, not your app, and the message names the right reason. The model is told not to change the code because of it.
+- The time of a turn is the working time, also after you asked for a change at "Keep these changes?". Before, the page then counted your wait too. The running line in the terminal also stands still while a question is open.
+- A notice that arrives while you press Enter is always shown.
+- The spinner of a running command no longer writes into its output on a slow terminal.
+- Ctrl+C at the last check with `--plain` leaves its `^C` on a line of its own.
+- The libraries for Postgres, Markdown, YAML and system calls are up to date. That closes security holes of the Postgres library and of `golang.org/x/text`.
+
 ## v1.0.1
 
 ### Fixed

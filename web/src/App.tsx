@@ -40,6 +40,11 @@ import { TopBar } from "./components/TopBar";
 import type { ViewTab } from "./components/TopBar";
 import type { UsageAnswer } from "./usage";
 import { UsagePage } from "./components/UsagePage";
+import { ProjectPage } from "./components/ProjectPage";
+import type { ProjectsClient } from "./components/ProjectPage";
+import { readRemoteHosts } from "./settings";
+import { hearTabs, readOpenProject, readSharedProjects, writeOpenProject } from "./shared";
+import type { OpenProject, SharedProject } from "./shared";
 import { TrajectoryView } from "./components/TrajectoryView";
 import { ShortcutsOverlay } from "./components/ShortcutsOverlay";
 import { BootError, LoadingApp } from "./components/StateViews";
@@ -502,6 +507,29 @@ export function App(): React.ReactElement {
   const [focusPath, setFocusPath] = React.useState<{ readonly path: string; readonly nonce: number } | null>(null);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [usageOpen, setUsageOpen] = React.useState(false);
+  // The projects of the database; null when this server has none.
+  const [sharedProjects, setSharedProjects] = React.useState<readonly SharedProject[] | null>([]);
+  // Every answer about them counts up, so an open project page reads again too.
+  const [projectStamp, setProjectStamp] = React.useState(0);
+  // The project page. Its visit names it, because a new project gets its number while it is open.
+  const [projectPage, setProjectPage] = React.useState<(OpenProject & { readonly visit: number }) | null>(() => {
+    const open = readOpenProject(safeSessionStorage());
+    return open === null ? null : { ...open, visit: 0 };
+  });
+  React.useEffect(() => {
+    writeOpenProject(safeSessionStorage(), projectPage === null ? null : { id: projectPage.id, folder: projectPage.folder });
+  }, [projectPage]);
+  // The project that the next chat starts in.
+  const [draftProject, setDraftProject] = React.useState<number | null>(null);
+  // A project that is deleted, here or in another tab, is not one to start in.
+  const knownProjectsRef = React.useRef<ReadonlySet<number>>(new Set());
+  React.useEffect(() => {
+    const ids = new Set((sharedProjects ?? []).map((project) => project.id));
+    setDraftProject((previous) => (previous !== null && knownProjectsRef.current.has(previous) && !ids.has(previous) ? null : previous));
+    knownProjectsRef.current = ids;
+  }, [sharedProjects]);
+  // Who wants a folder from the folder picker; null: a new session does.
+  const [folderFor, setFolderFor] = React.useState<{ readonly pick: (path: string) => void } | null>(null);
   const [settingsSection, setSettingsSection] = React.useState<SettingsSection>("config");
   const [configData, setConfigData] = React.useState<ConfigResponse | null>(null);
   const [configLoading, setConfigLoading] = React.useState(false);
@@ -514,6 +542,7 @@ export function App(): React.ReactElement {
   const [secretsData, setSecretsData] = React.useState<SecretsResponse | null>(null);
   const [profilesData, setProfilesData] = React.useState<ProfileInfo | null>(null);
   const [aboutData, setAboutData] = React.useState<AboutResponse | null>(null);
+  const [remoteHosts, setRemoteHosts] = React.useState<readonly string[] | null>(null);
   const [themeName, setThemeName] = React.useState("");
   const [appearanceMode, setAppearanceMode] = React.useState("");
   const [paletteEpoch, setPaletteEpoch] = React.useState(0);
@@ -838,7 +867,28 @@ export function App(): React.ReactElement {
       window.clearTimeout(timer);
     };
   }, [sideMoves, side]);
+  const refreshProjects = React.useCallback((): void => {
+    if (client === null) {
+      return;
+    }
+    if (client.listProjects === undefined) {
+      setSharedProjects(null);
+      return;
+    }
+    client.listProjects().then(
+      (raw) => {
+        setSharedProjects(readSharedProjects(raw));
+        setProjectStamp((stamp) => stamp + 1);
+      },
+      (error: unknown) => {
+        if (isUnsupportedEndpoint(error)) {
+          setSharedProjects(null);
+        }
+      },
+    );
+  }, [client]);
   const refreshWorkspaces = React.useCallback((): void => {
+    refreshProjects();
     if (client === null || client.workspaces === undefined) {
       return;
     }
@@ -852,9 +902,30 @@ export function App(): React.ReactElement {
         }
       })
       .catch(() => undefined);
-  }, [client]);
+  }, [client, refreshProjects]);
   const refreshWorkspacesRef = React.useRef(refreshWorkspaces);
   refreshWorkspacesRef.current = refreshWorkspaces;
+
+  // Another tab, or a terminal, can have changed a project or moved a session.
+  React.useEffect(() => {
+    if (boot.phase !== "ready") {
+      return undefined;
+    }
+    refreshProjects();
+    const back = (): void => {
+      if (document.visibilityState === "visible") {
+        refreshWorkspacesRef.current();
+      }
+    };
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("focus", back);
+    const deaf = hearTabs(() => refreshWorkspacesRef.current());
+    return () => {
+      deaf();
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("focus", back);
+    };
+  }, [boot.phase, refreshProjects]);
 
   /**
    * WEB-28 Q1: the ONE path that applies a session-level update to both project
@@ -997,6 +1068,18 @@ export function App(): React.ReactElement {
       }
     })();
   }, [client]);
+
+  // Read by itself, so that the other settings also show without it.
+  React.useEffect(() => {
+    if (settingsOpen) {
+      void client?.getRemoteHosts?.().then((raw) => setRemoteHosts(readRemoteHosts(raw)), () => setRemoteHosts(null));
+    }
+  }, [client, settingsOpen]);
+
+  const takeBackHost = (host: string): void => {
+    setConfigError(null);
+    void client?.takeBackRemoteHost?.(host).then((raw) => setRemoteHosts(readRemoteHosts(raw)), (error: unknown) => setConfigError(describeError(error)));
+  };
 
   const saveConfigKey = React.useCallback(
     (key: string, value: unknown, failed: (message: string) => void = setConfigError): void => {
@@ -1613,7 +1696,7 @@ export function App(): React.ReactElement {
       // before POST /api/turns returns the real session id.
       const newTitle = optimisticSessionTitle(text);
       if (continueSession === null) {
-        setOptimisticSession({ id: OPTIMISTIC_SESSION_ID, title: newTitle, workspace, chat: chatting });
+        setOptimisticSession({ id: OPTIMISTIC_SESSION_ID, title: newTitle, workspace, chat: chatting, ...(chatting && draftProject !== null ? { project: draftProject } : {}) });
         setSession((previous) => ({
           ...(previous ?? draftSession()),
           title: newTitle,
@@ -1637,6 +1720,7 @@ export function App(): React.ReactElement {
           ...(!chatting && subAgentChoices[currentKey] !== undefined ? { sub_agents: subAgentChoices[currentKey] } : {}),
           ...(continueSession !== null ? { session_id: continueSession } : chatting ? { kind: "chat" as const } : workspace.length > 0 ? { workspace } : {}),
           ...(sentPick !== null ? { pick: sentPick } : {}),
+          ...(continueSession === null && chatting && draftProject !== null ? { project: draftProject } : {}),
         }, pictures)
         .then((created) => {
           setComposerDraft((previous) => (previous?.session === currentKey ? undefined : previous));
@@ -1712,7 +1796,7 @@ export function App(): React.ReactElement {
           });
         });
     },
-    [client, session, approvalMode, effort, boot, homeSide, subAgentChoices],
+    [client, session, approvalMode, effort, boot, homeSide, subAgentChoices, draftProject],
   );
   sendTurnRef.current = (text: string, model: string, pictures?: readonly Picture[], sentPick?: Picked | null): void => {
     sendTurn(text, model, pictures, sentPick);
@@ -1946,6 +2030,7 @@ export function App(): React.ReactElement {
     }
     setSelectedId(id);
     setUsageOpen(false);
+    setProjectPage(null);
     closeSidebarForNavigation();
     setTab("chat");
   }, [closeSidebarForNavigation]);
@@ -1955,6 +2040,8 @@ export function App(): React.ReactElement {
   const openHome = React.useCallback((): void => {
     setSelectedId(null);
     setUsageOpen(false);
+    setProjectPage(null);
+    setDraftProject(null);
     setDraftWorkspace(null);
     setSession(draftSession());
     setTrajectory(null);
@@ -1983,6 +2070,7 @@ export function App(): React.ReactElement {
       setSideMoves(true);
       setHomeSide(next);
       setUsageOpen(false);
+      setProjectPage(null);
       // A first turn can run before the list has its session.
       if (last !== null && (sideOf(projectSourcesRef.current, last) === next || turnForSession(activeTurnsRef.current, last) !== null)) {
         setSelectedId(last);
@@ -2039,9 +2127,61 @@ export function App(): React.ReactElement {
     [client],
   );
   const openUsage = React.useCallback((): void => {
+    setProjectPage(null);
     setUsageOpen(true);
     closeSidebarForNavigation();
   }, [closeSidebarForNavigation]);
+
+  const openProject = React.useCallback(
+    (open: OpenProject): void => {
+      // The page that is open already stays, with what is typed in it.
+      setProjectPage((previous) =>
+        previous !== null && previous.id === open.id && (open.id !== null || previous.folder === open.folder) ? previous : { ...open, visit: (previous?.visit ?? 0) + 1 },
+      );
+      setUsageOpen(false);
+      closeSidebarForNavigation();
+    },
+    [closeSidebarForNavigation],
+  );
+  const closeProject = React.useCallback((): void => {
+    setProjectPage(null);
+  }, []);
+  const moveToProject = React.useCallback(
+    (sessionId: string, to: number | null): void => {
+      if (client?.moveToProject === undefined) {
+        return;
+      }
+      client.moveToProject(sessionId, to).then(
+        () => {
+          refreshWorkspacesRef.current();
+        },
+        (error: unknown) => {
+          setBanner({ message: `Could not move the session: ${describeError(error)}`, actions: [] });
+          refreshWorkspacesRef.current();
+        },
+      );
+    },
+    [client],
+  );
+  /** The next session starts in this project: a chat belongs to it, a coding session works in its folder. */
+  const startInProject = React.useCallback(
+    (kind: SessionKind, project: SharedProject): void => {
+      lastOpenRef.current[kind] = null;
+      if (kind !== sideRef.current) {
+        setSideMoves(true);
+      }
+      setHomeSide(kind);
+      openHome();
+      closeSidebarForNavigation();
+      if (kind === "chat") {
+        setDraftProject(project.id);
+      } else {
+        setChosenWorkspace(project.folder);
+        setDraftWorkspace(project.folder);
+      }
+    },
+    [openHome, closeSidebarForNavigation],
+  );
 
   // WEB-24 F6: optimistic title fallback.
   const pendingTitle = session !== null && session.title.trim().length > 0 ? session.title : (optimisticSession?.title ?? "");
@@ -2514,6 +2654,7 @@ export function App(): React.ReactElement {
   );
 
   const closePicker = React.useCallback((): void => {
+    setFolderFor(null);
     setPickerOpen(false);
   }, []);
   const closeSettings = React.useCallback((): void => {
@@ -2932,12 +3073,36 @@ export function App(): React.ReactElement {
     copy: copyText,
   });
 
-  const shownFile = !usageOpen && openFile !== null && (session !== null || openFile.project !== null) ? openFile : null;
+  // A page stands in the place of the session.
+  const pageOpen = usageOpen || projectPage !== null;
+  // The old name of a folder in the sidebar counts until its project has a name.
+  const labels = new Map((projectPrefs?.projects ?? []).filter((pref) => pref.label.length > 0).map((pref) => [pref.path, pref.label]));
+  const projects = sharedProjects === null ? null : sharedProjects.map((project) => (project.named ? project : { ...project, name: labels.get(project.folder) ?? project.name }));
+  const liveRows = nowRows({ projects: safeProjects, views: runningViews, runningIds: runningSessions, titles: liveTitles });
+  const listed = selectedId === null ? null : findSession(mergeOptimisticSession(safeProjects, optimisticSession), selectedId);
+  const chatProjectId = selectedId === null ? draftProject : listed !== null ? (listed.project_id ?? null) : (session?.project?.id ?? null);
+  const chatProject = chatProjectId === null ? null : (projects?.find((project) => project.id === chatProjectId) ?? null);
+  // Home has no title, so the project stands there only when one is chosen.
+  const chatPlace =
+    projects !== null && projects.length > 0 && isChat && (selectedId !== null || draftProject !== null)
+      ? {
+          current: chatProject,
+          projects,
+          onPick: (id: number | null) => {
+            if (selectedId === null) {
+              setDraftProject(id);
+            } else {
+              moveToProject(selectedId, id);
+            }
+          },
+        }
+      : undefined;
+  const shownFile = !pageOpen && openFile !== null && (session !== null || openFile.project !== null) ? openFile : null;
   const fileOpen = shownFile !== null;
   // The app beside the page. A file covers it, and it stays loaded behind that.
   const canShowApp = client?.showApp !== undefined && client.pickElement !== undefined && app !== null && app.state === "running" && app.url.length > 0;
   const appOpen = canShowApp && appShown !== null && appShown.project === app.project;
-  const appVisible = appOpen && !appShown.hidden && !usageOpen && !fileOpen;
+  const appVisible = appOpen && !appShown.hidden && !pageOpen && !fileOpen;
   const sideOpen = fileOpen || appVisible;
   const narrow = isOverlayLayout(windowWidth);
   const sideKind = appVisible ? ("app" as const) : ("panel" as const);
@@ -2990,7 +3155,7 @@ export function App(): React.ReactElement {
         waiting={waiting}
         onSide={changeSide}
         selectedId={selectedId}
-        page={settingsOpen ? "settings" : usageOpen ? "usage" : selectedId === null && !hasTurn ? "home" : null}
+        page={settingsOpen ? "settings" : usageOpen ? "usage" : projectPage !== null ? "project" : selectedId === null && !hasTurn ? "home" : null}
         search={search}
         onSearch={setSearch}
         onSelect={selectSession}
@@ -3014,6 +3179,10 @@ export function App(): React.ReactElement {
         onStopTurn={stopTurnById}
         onRenameProject={renameProject}
         onMoveProject={moveProject}
+        shared={projects}
+        openProject={projectPage}
+        onOpenProject={openProject}
+        onMoveSession={(moved, to) => moveToProject(moved.id, to)}
         collapsedProjects={collapsedProjects}
         onToggleProject={(path: string) => {
           setCollapsedProjects((previous) => toggleCollapsed(previous, path));
@@ -3031,7 +3200,7 @@ export function App(): React.ReactElement {
         }}
       />
       <main className="main" id="main">
-        {usageOpen ? null : (
+        {pageOpen ? null : (
           <TopBar
             session={session}
             titleOverride={optimisticSession?.title ?? ""}
@@ -3040,6 +3209,7 @@ export function App(): React.ReactElement {
             branch={selectedId === null ? undefined : session?.branch}
             tab={shownTab}
             chat={isChat}
+            project={chatPlace}
             waiting={hiddenWaiting}
             onTab={(next) => {
               if (isOverlayLayout(windowWidth)) {
@@ -3097,8 +3267,8 @@ export function App(): React.ReactElement {
         <div className={cx("main__body", sideOpen && "main__body--side")}>
           <div className="main__page">
           <ErrorBoundary
-            key={usageOpen ? "usage" : shownTab}
-            label={usageOpen ? "Consumption" : shownTab === "chat" ? "The conversation view" : shownTab === "trajectory" ? "The trajectory view" : "The changes view"}
+            key={usageOpen ? "usage" : projectPage !== null ? "project" : shownTab}
+            label={usageOpen ? "Consumption" : projectPage !== null ? "The project page" : shownTab === "chat" ? "The conversation view" : shownTab === "trajectory" ? "The trajectory view" : "The changes view"}
           >
             {usageOpen ? (
               <UsagePage
@@ -3107,6 +3277,36 @@ export function App(): React.ReactElement {
                 onOpenSidebar={openSidebar}
                 onOpenSession={selectSession}
                 onClose={closeUsage}
+              />
+            ) : projectPage !== null ? (
+              <ProjectPage
+                key={projectPage.visit}
+                client={client as ProjectsClient}
+                open={projectPage}
+                projects={projects ?? []}
+                live={new Map(liveRows.map((row) => [row.sessionId, row]))}
+                stamp={projectStamp}
+                sidebarOpen={sidebarOpen}
+                onOpenSidebar={openSidebar}
+                onCreated={(id) => {
+                  setProjectPage((previous) => (previous === null ? null : { ...previous, id }));
+                }}
+                onOpenProject={openProject}
+                onChanged={() => refreshWorkspacesRef.current()}
+                onDeleted={(project) => {
+                  setProjectPage(null);
+                  setDraftProject((previous) => (previous === project.id ? null : previous));
+                  refreshWorkspacesRef.current();
+                  setBanner({ message: `Deleted the project \u201c${project.name}\u201d. Its sessions${project.folder.length > 0 ? " and its folder" : ""} are still there.`, actions: [] });
+                }}
+                onOpenSession={selectSession}
+                onStart={startInProject}
+                onPickFolder={(pick) => {
+                  setFolderFor({ pick });
+                  setPickerOpen(true);
+                }}
+                onMove={(moved, to) => moveToProject(moved.id, to)}
+                onClose={closeProject}
               />
             ) : shownTab === "chat" ? (
               sessionError !== null ? (
@@ -3144,6 +3344,7 @@ export function App(): React.ReactElement {
                       }
                     : {})}
                   chat={isChat}
+                  {...(projects !== null ? { onOpenProject: (id: number) => openProject({ id, folder: "" }) } : {})}
                   starters={noSessions}
                   mentionWorkspace={mentionWorkspace}
                   listMentions={listMentions}
@@ -3410,6 +3611,8 @@ export function App(): React.ReactElement {
           secrets={secretsData}
           profiles={profilesData}
           about={aboutData}
+          remoteHosts={remoteHosts}
+          onTakeBackHost={takeBackHost}
           section={settingsSection}
           onSection={setSettingsSection}
           onClose={closeSettings}
@@ -3448,7 +3651,14 @@ export function App(): React.ReactElement {
               }
             : {})}
           onCancel={closePicker}
-          onOpen={chooseWorkspace}
+          onOpen={(path: string) => {
+            if (folderFor === null) {
+              chooseWorkspace(path);
+              return;
+            }
+            closePicker();
+            folderFor.pick(path);
+          }}
         />
       ) : null}
       {outputOf !== null ? (

@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -19,9 +20,17 @@ type RunOptions struct {
 	NoOpen bool
 }
 
+// turnEndLimit is how long a server that stops waits for its turns.
+const turnEndLimit = 5 * time.Second
+
+// ErrTurnRunning says that a turn did not end in time after the server stopped.
+// It still uses the session service, which must stay open.
+var ErrTurnRunning = errors.New("a running turn did not end in time")
+
 // Serve binds 127.0.0.1 on the requested port (0 picks a free one), prints the
 // link to out, opens the browser when possible and serves until ctx ends. A link
-// works once: after that out gets the next one.
+// works once: after that out gets the next one. It returns when the turns have
+// ended, or with ErrTurnRunning.
 func Serve(ctx context.Context, ro RunOptions, out func(string)) (string, error) {
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", ro.Port))
 	if err != nil {
@@ -69,9 +78,13 @@ func Serve(ctx context.Context, ro RunOptions, out func(string)) (string, error)
 			out(waitingLine(n))
 		}
 		srv.Shutdown()
+		stopped := time.Now()
 		shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = httpSrv.Shutdown(shutdown)
+		if !srv.waitTurns(turnEndLimit - time.Since(stopped)) {
+			return url, ErrTurnRunning
+		}
 		return url, nil
 	case err := <-errCh:
 		if err == http.ErrServerClosed {

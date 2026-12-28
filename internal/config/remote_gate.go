@@ -177,6 +177,10 @@ func (c Config) remoteCallErrorConsent(scope RemoteScope, role, model string, as
 	if asked {
 		return newRemoteRefusal("config: remote use declined for this %s; model %q (%s) is refused%s", where, model, host, declineHint)
 	}
+	// "Always for this host" on the web page. A no of this chat is above it.
+	if c.alwaysAllowed(host) {
+		return nil
+	}
 	// C1 privacy: --yes (approve-all) and the remembered /yes state never
 	// answer the remote confirmation. The consent is explicit: a TTY asks, a
 	// non-interactive run refuses, and a configured privacy setting still

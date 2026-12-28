@@ -36,7 +36,8 @@ func realOrSelf(p string) string {
 	return p
 }
 
-// ProtectedPaths lists the active config, its backups and the secrets file.
+// ProtectedPaths lists the active config, its backups, the secrets file and the
+// file with the hosts that need no question.
 func ProtectedPaths() []string {
 	active := realOrSelf(ActiveConfigPath())
 	out := []string{active}
@@ -52,6 +53,9 @@ func ProtectedPaths() []string {
 	}
 	if secrets, err := SecretPath(); err == nil {
 		out = append(out, realOrSelf(secrets))
+	}
+	if always, err := AlwaysPath(); err == nil {
+		out = append(out, realOrSelf(always))
 	}
 	return out
 }
@@ -83,7 +87,17 @@ func ProtectedKindOf(path string) (string, bool) {
 	if secrets, err := SecretPath(); err == nil && p == realOrSelf(secrets) {
 		return ProtectedSecrets, true
 	}
+	if IsAlwaysPath(p) {
+		return ProtectedSecrets, true
+	}
 	return "", false
+}
+
+// IsAlwaysPath reports the file with the hosts that need no question. A model
+// that could write it would allow itself another host.
+func IsAlwaysPath(path string) bool {
+	always, err := AlwaysPath()
+	return err == nil && realOrSelf(path) == realOrSelf(always)
 }
 
 // IsProtectedWritePath reports a path the file tools may never write.
@@ -97,7 +111,7 @@ func IsProtectedWritePath(path string) bool {
 // the config is changed only through /set.
 func ShellProtected(cmd string) (string, bool) {
 	lower := strings.ToLower(cmd)
-	for _, name := range []string{"config.yaml", ".config/konsolai/secrets", "konsolai_config"} {
+	for _, name := range []string{"config.yaml", ".config/konsolai/secrets", ".config/konsolai/" + alwaysFile, "konsolai_config"} {
 		if strings.Contains(lower, name) {
 			return name, true
 		}

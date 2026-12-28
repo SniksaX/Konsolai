@@ -1,6 +1,7 @@
 // The one menu of the page: a button that says what is chosen, and a list with
 // a name and one short line for each choice.
 import * as React from "react";
+import { createPortal } from "react-dom";
 
 import { cx } from "../format";
 import { Glyph } from "../glyphs";
@@ -34,6 +35,8 @@ export interface MenuButtonProps<T extends string> {
   readonly open?: boolean;
   readonly onOpenChange?: (open: boolean) => void;
   readonly align?: "left" | "right";
+  /** Only three dots: a menu of things to do, so nothing in it is chosen. The label is all its text. */
+  readonly dots?: boolean;
 }
 
 function entriesOf(menu: HTMLElement): HTMLElement[] {
@@ -56,6 +59,7 @@ export function MenuButton<T extends string>({
   open,
   onOpenChange,
   align = "left",
+  dots = false,
 }: MenuButtonProps<T>): React.ReactElement {
   const [ownOpen, setOwnOpen] = React.useState(false);
   const shown = (open ?? ownOpen) && !disabled;
@@ -131,10 +135,10 @@ export function MenuButton<T extends string>({
       <button
         ref={button}
         type="button"
-        className={cx("menu-button__button", accent && "menu-button__button--accent", warn && "menu-button__button--warn")}
+        className={dots ? "icon-button menu-dots" : cx("menu-button__button", accent && "menu-button__button--accent", warn && "menu-button__button--warn")}
         aria-haspopup="menu"
         aria-expanded={shown}
-        aria-label={[`${label}: ${text}`, tail, detail].filter((part) => part.length > 0).join(", ")}
+        aria-label={dots ? label : [`${label}: ${text}`, tail, detail].filter((part) => part.length > 0).join(", ")}
         disabled={disabled}
         onClick={() => setOpen(true)}
         onKeyDown={(event: React.KeyboardEvent<HTMLButtonElement>) => {
@@ -144,15 +148,23 @@ export function MenuButton<T extends string>({
           }
         }}
       >
-        {icon}
-        <span className="menu-button__text">{text}</span>
-        {tail.length > 0 ? <span className="menu-button__tail">{tail}</span> : null}
-        <svg className="menu-button__arrow" aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M2 3.5 5 6.5 8 3.5" />
-        </svg>
+        {dots ? (
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 12 12">
+            <path fill="currentColor" d="M1 5h2v2H1zM5 5h2v2H5zM9 5h2v2H9z" />
+          </svg>
+        ) : (
+          <>
+            {icon}
+            <span className="menu-button__text">{text}</span>
+            {tail.length > 0 ? <span className="menu-button__tail">{tail}</span> : null}
+            <svg className="menu-button__arrow" aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M2 3.5 5 6.5 8 3.5" />
+            </svg>
+          </>
+        )}
       </button>
       {shown ? (
-        <>
+        <Over apart={dots}>
           {/* A click outside only closes the menu; the focus stays where it is. */}
           <div className="menu-outside" aria-hidden="true" onMouseDown={(event: React.MouseEvent) => event.preventDefault()} onClick={close} />
           <div ref={menu} className="menu" role="menu" aria-label={label} onKeyDown={onMenuKey}>
@@ -160,10 +172,10 @@ export function MenuButton<T extends string>({
               <button
                 key={`${index}-${choice.value}`}
                 type="button"
-                role="menuitemradio"
+                role={dots ? "menuitem" : "menuitemradio"}
                 tabIndex={-1}
-                className="menu__item"
-                aria-checked={choice.value === value}
+                className={cx("menu__item", dots && "menu__item--plain")}
+                aria-checked={dots ? undefined : choice.value === value}
                 aria-disabled={choice.disabled === true ? true : undefined}
                 onClick={() => {
                   if (choice.disabled === true) {
@@ -175,7 +187,7 @@ export function MenuButton<T extends string>({
                   }
                 }}
               >
-                <span className="menu__mark">{choice.value === value ? <Glyph name="ok" size={12} /> : null}</span>
+                {dots ? null : <span className="menu__mark">{choice.value === value ? <Glyph name="ok" size={12} /> : null}</span>}
                 <span className="menu__words">
                   <span className="menu__name">{choice.name}</span>{" "}
                   {choice.note !== undefined ? <span className="menu__note">{choice.note}</span> : null}
@@ -185,10 +197,15 @@ export function MenuButton<T extends string>({
             {children !== undefined && choices.length > 0 ? <div className="menu__line" role="separator" /> : null}
             {children}
           </div>
-        </>
+        </Over>
       ) : null}
     </span>
   );
+}
+
+/** Over draws a menu apart from its button, for one in a row that fades or in a sidebar that slides: both would move or hide it. */
+function Over({ apart, children }: { readonly apart: boolean; readonly children?: React.ReactNode }): React.ReactElement {
+  return apart ? createPortal(<>{children}</>, document.body) : <>{children}</>;
 }
 
 /** MenuSwitch is an entry that is on or off; the menu stays open. */

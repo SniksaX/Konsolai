@@ -97,6 +97,8 @@ type Result struct {
 	Check string
 	// Start is how a finish call says that the user can start the app, or nil.
 	Start *StartCommand
+	// Look is the page that a finish call names, or nil in a turn without a look.
+	Look *LookAt
 	// ReadStart and ReadEnd are the 1-based inclusive lines a read_file
 	// actually returned. They are zero for other tools and for a read that
 	// showed no line, so a caller never treats an unshown range as read.
@@ -162,6 +164,8 @@ type Options struct {
 	// StartApps offers start_app, and the start command in finish. The caller sets
 	// it only where a user can answer and the process stays.
 	StartApps bool
+	// Look offers the page in finish, for a turn that looks at it.
+	Look bool
 	// SessionID names the session, for what is remembered during it.
 	SessionID string
 }
@@ -227,7 +231,7 @@ func NewRegistry(g *safety.Guard, out io.Writer, files FileLister, cache WebCach
 		newRecall(o.Recall, o.Chat),
 		export,
 		newOutline(g, files),
-		&finishTool{startApps: o.StartApps},
+		&finishTool{startApps: o.StartApps, look: o.Look},
 	)
 	if o.StartApps {
 		list = append(list, newStartApp(g, o.DocsTask, o.ExtraSensitive))

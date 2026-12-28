@@ -2,6 +2,9 @@ import * as React from "react";
 import type { SessionDetail } from "../types";
 import { cx } from "../format";
 import { IconChevron, IconSidebar } from "../icons";
+import { knowsText } from "../shared";
+import type { SharedProject } from "../shared";
+import { MenuButton } from "./Menu";
 import { TitleText } from "./TitleText";
 
 export type ViewTab = "chat" | "trajectory" | "changes";
@@ -28,8 +31,17 @@ export interface TopBarProps {
   readonly onBackToLead?: () => void;
   /** A chat changes no files, so it has no Changes tab. */
   readonly chat?: boolean;
+  /** The project of a chat, and where the chat can go. Absent without projects. */
+  readonly project?: ChatProject | undefined;
   /** What waits on the hidden side of the sidebar, such as "Code: 1 session waits for you". */
   readonly waiting?: string;
+}
+
+export interface ChatProject {
+  /** null: the chat stands by itself. */
+  readonly current: { readonly id: number; readonly name: string } | null;
+  readonly projects: readonly SharedProject[];
+  readonly onPick: (id: number | null) => void;
 }
 
 const TABS: readonly { readonly id: ViewTab; readonly label: string }[] = [
@@ -67,10 +79,11 @@ export function TopBar({
   agentName = null,
   onBackToLead,
   chat = false,
+  project,
   waiting = "",
 }: TopBarProps): React.ReactElement | null {
   const title = barTitle(session, titleOverride);
-  if (title.length === 0 && sidebarOpen && connection === null) {
+  if (title.length === 0 && sidebarOpen && connection === null && project === undefined) {
     return null;
   }
   const openLabel = waiting.length > 0 ? `Open the sidebar. ${waiting}` : "Open the sidebar";
@@ -86,7 +99,7 @@ export function TopBar({
   };
   return (
     <header className="topbar">
-      <div className="topbar__leading">
+      <div className={cx("topbar__leading", project !== undefined && "topbar__leading--project")}>
         {sidebarOpen ? null : (
           <button type="button" className="icon-button topbar__sidebar" onClick={onOpenSidebar} aria-label={openLabel} title={openLabel}>
             <IconSidebar size={18} />
@@ -110,6 +123,20 @@ export function TopBar({
               </span>
             ) : null}
           </div>
+        ) : null}
+        {project !== undefined && agentName === null ? (
+          <MenuButton
+            label="Project"
+            text={project.current?.name ?? "No project"}
+            value={String(project.current?.id ?? "")}
+            choices={[
+              ...project.projects.map((one) => ({ value: String(one.id), name: one.name, note: knowsText(one) })),
+              { value: "", name: "No project", note: "A chat by itself" },
+            ]}
+            onPick={(id: string) => {
+              project.onPick(id.length > 0 ? Number(id) : null);
+            }}
+          />
         ) : null}
       </div>
 

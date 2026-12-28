@@ -10,6 +10,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/corestate"
+	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/tools"
@@ -25,6 +26,9 @@ type remoteSession struct {
 	// turn stands for the id while the session has none, so that two chats never
 	// share an answer. "" in a terminal.
 	turn string
+	// stopped says that the user stopped the turn at the question about the
+	// shared files, so it asks and sends nothing more.
+	stopped bool
 	// pictures is the host that gets pictures with this turn, or "".
 	pictures string
 	// local says for a host whether earlier steps ran on this machine and
@@ -41,6 +45,9 @@ func (r *Runner) applyRemote(c *llm.Client, role, name string) {
 	}
 	process := r.Profile.RemoteCallPolicyIn(r.remoteScope(), role, name, r.remoteYes, r.AllowRemote)
 	c.SetPolicy(func() error {
+		if r.session.stopped {
+			return context.Canceled
+		}
 		if err := r.askForSession(role, name); err != nil {
 			return err
 		}
@@ -75,6 +82,11 @@ func (r *Runner) askHost(host string) (bool, error) {
 		return false, corestate.ErrNoRemotePrompt
 	}
 	a, err := r.askHere(interaction.ChatRemoteQuestion(host, strings.EqualFold(r.session.pictures, host)))
+	if err == nil && a.Choice == interaction.ChoiceAlways && !a.Cancelled {
+		if serr := config.AllowAlways(r.Profile.Name, host); serr != nil && r.Sink != nil {
+			r.Sink.Emit(event.Notice{Level: event.LevelWarn, Text: "Your answer \"Always for this host\" counts for this chat only, because it could not be saved: " + serr.Error()})
+		}
+	}
 	return err == nil && a.Decision() == interaction.Approve, err
 }
 

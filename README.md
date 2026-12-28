@@ -63,7 +63,7 @@ The page opens in your browser. If it does not, open the link from the terminal;
   konsolai /set model main gpt
   ```
 
-  Your messages and the files that the model reads then go to that provider. Konsolai asks first: the page once in each chat, the terminal once after each start.
+  Your messages and the files that the model reads then go to that provider. Konsolai asks first: the page once in each chat or, if you choose so, never again for a host; the terminal once after each start.
 
 ## What else it does
 
@@ -72,7 +72,13 @@ The page opens in your browser. If it does not, open the link from the terminal;
 - Starts the app that it built, beside the chat. Click an element, and its file and line go with your message. [Picture](docs/web.md#the-app-beside-the-chat)
 - Counts tokens and cost for each project, and stops at a daily limit that you set. [Picture](docs/web.md#consumption)
 - Searches the web, reads pictures if the model can, and talks to [MCP servers](docs/mcp.md).
+- Groups sessions into projects that share files and rules, also PDF files. [More](docs/projects.md)
+- Looks at the page that it changed, as wide as a phone and as a desktop, before it asks you. [More](docs/safety.md#looking-at-the-page)
 - Keeps your sessions in Postgres. Without it they are gone when Konsolai ends. [Set it up](docs/install.md#keep-your-sessions)
+
+![A project: its sessions, and the rules and files that every one of them knows](docs/assets/screens/project.png)
+
+![The question at the end, with a picture of the changed page on a phone and on a desktop](docs/assets/screens/look.png)
 
 ## macOS
 

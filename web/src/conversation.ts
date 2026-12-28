@@ -30,6 +30,8 @@ import { storedPictures } from "./pictures.ts";
 import type { ShownPicture } from "./pictures.ts";
 import { isSuppressedFinishReplyText } from "./turnSummary.ts";
 import { changedPaths } from "./workSummary.ts";
+import { readTurnShared } from "./shared.ts";
+import type { TurnShared } from "./shared.ts";
 
 export interface ConversationInput {
   readonly session: SessionDetail | null;
@@ -89,6 +91,8 @@ export interface TurnView {
   readonly tryFirst?: boolean | null;
   /** The stored end of the turn. */
   readonly flow?: TurnFlow;
+  /** The shared files that the model read. */
+  readonly shared?: TurnShared | null;
   /** A command of the turn ran on the user's machine. */
   readonly onMachine?: boolean;
   /** Its question is open again in the turn after it, so its stored end does not count now. */
@@ -121,6 +125,9 @@ function isOutcome(message: Message): boolean {
 /** How the stored line about an app that Konsolai started, or did not start, begins. */
 const APP_PREFIX = "App of this project: ";
 
+/** How the stored line about a look at the page of the changes begins. */
+const LOOK_PREFIX = "Look at the page: ";
+
 /** An internal reminder is never the user's words: it is one muted note. */
 function reminderNote(message: Message): string {
   const content = text(message.content);
@@ -129,6 +136,9 @@ function reminderNote(message: Message): string {
   }
   if (content.startsWith(APP_PREFIX)) {
     return content.slice(APP_PREFIX.length).replace(/^It was not started/, "The app was not started");
+  }
+  if (content.startsWith(LOOK_PREFIX)) {
+    return content.slice(LOOK_PREFIX.length).replace(/ You got that\.$/, " The agent got that.");
   }
   if (content.includes(SHOW_PLAN_TOOL)) {
     return "the agent was reminded to show a plan";
@@ -358,6 +368,7 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
     notes: flow !== undefined && SAID_ENDS.has(flow.outcome) ? turn.notes.filter((note) => !note.startsWith(OUTCOME_PREFIX)) : turn.notes,
     last,
     onMachine: ranOnMachine(work),
+    shared: readTurnShared(turn.stats?.shared),
     ...(flow !== undefined ? { tryFirst: worksFirst(flow), flow } : {}),
   };
 }

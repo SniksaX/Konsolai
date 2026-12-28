@@ -39,6 +39,7 @@ import type {
   UseModel,
 } from "./types";
 import { readUseModel } from "./useModel.ts";
+import { readSharedCard } from "./shared.ts";
 
 /** One live tool line. */
 export interface LiveActivity {
@@ -422,6 +423,7 @@ const DECISIONS: ReadonlySet<string> = new Set([
   "keep_some",
   "change",
   "continue",
+  "always",
   "Start it and retry",
   "Continue without this check",
   "Stop",
@@ -489,6 +491,7 @@ export function readQuestion(value: unknown): Question | null {
   const access = kind === "host_command" ? readAccess(value["access"]) : null;
   const plan = kind === "show_plan" ? readShowPlan(value["plan"]) : null;
   const app = kind === "start_app" ? readStartApp(value["app"]) : null;
+  const shared = kind === "remote_confirm" ? readSharedCard(value["shared"]) : null;
   return {
     ...withOptions,
     ...(fallback.length > 0 ? { default: fallback } : {}),
@@ -497,6 +500,7 @@ export function readQuestion(value: unknown): Question | null {
     ...(access !== null ? { access } : {}),
     ...(plan !== null ? { plan } : {}),
     ...(app !== null ? { app } : {}),
+    ...(shared !== null ? { shared } : {}),
   };
 }
 

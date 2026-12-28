@@ -136,6 +136,15 @@ test("the check: a command that can look like a result gets a line of its own, w
   assert.equal(checkFacts(check({ command: "y".repeat(120) })).command, "");
 });
 
+test("a look: a broken part goes away, and one that says nothing is no look", () => {
+  const look = (value: unknown) => readReview({ look: value })?.look;
+  assert.deepEqual(look({ page: "/a", views: [{ name: "phone", width: 390, hash: "a1", picture_width: 780, picture_height: 9 }, { width: 3 }, "x"], found: [1, "b"], millis: "x" }), {
+    page: "/a", views: [{ name: "phone", width: 390, hash: "a1", picture_width: 780, picture_height: 9 }], found: ["b"],
+  });
+  assert.deepEqual(look({ views: [{ name: "phone", width: 390, hash: "../../x" }] }), { views: [{ name: "phone", width: 390 }] });
+  assert.deepEqual([look(undefined), look("x"), look({}), look({ views: [] })], [undefined, undefined, undefined, undefined]);
+});
+
 test("a time", () => {
   assert.deepEqual([0, 700, 59_949, 59_950, 65_000, -5].map(shortTime), ["0.0 s", "0.7 s", "59.9 s", "1 min 0 s", "1 min 5 s", "0.0 s"]);
 });

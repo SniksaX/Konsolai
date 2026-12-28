@@ -26,6 +26,15 @@ const (
 	EmbeddingDim     = 1024
 )
 
+// Updated is the line for the user when opening the database changed one that an
+// older Konsolai used, or "".
+func (s *Store) Updated() string {
+	if s == nil || s.updatedFrom == 0 {
+		return ""
+	}
+	return fmt.Sprintf("The database was updated for this version of Konsolai (schema %d to %d).", s.updatedFrom, s.updatedTo)
+}
+
 func (s *Store) migrate(ctx context.Context) error {
 	d := s.migrateTimeout
 	if d <= 0 {
@@ -57,6 +66,10 @@ func (s *Store) migrate(ctx context.Context) error {
 	)`); err != nil {
 		return fmt.Errorf("store: schema_migrations: %w", err)
 	}
+	var before int
+	if err := tx.QueryRow(qctx, `SELECT COALESCE(max(version), 0) FROM schema_migrations`).Scan(&before); err != nil {
+		return fmt.Errorf("store: schema version: %w", err)
+	}
 
 	entries, err := fs.ReadDir(migrationFS, "migrations")
 	if err != nil {
@@ -70,6 +83,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	}
 	sort.Strings(names)
 
+	last := 0 // the last one that was applied now
 	for _, name := range names {
 		version, err := migrationVersion(name)
 		if err != nil {
@@ -106,10 +120,14 @@ func (s *Store) migrate(ctx context.Context) error {
 		if _, err := tx.Exec(qctx, "INSERT INTO schema_migrations (version) VALUES ($1)", version); err != nil {
 			return fmt.Errorf("store: record %s: %w", name, err)
 		}
+		last = version
 		trace.Info("store", "migration applied", "version", version, "file", name, "ms", time.Since(appliedAt).Milliseconds())
 	}
 	if err := tx.Commit(qctx); err != nil {
 		return fmt.Errorf("store: commit migrate: %w", err)
+	}
+	if before > 0 && last > 0 {
+		s.updatedFrom, s.updatedTo = before, last
 	}
 	return nil
 }

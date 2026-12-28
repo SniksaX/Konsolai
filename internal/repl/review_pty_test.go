@@ -102,6 +102,9 @@ func checkChild(order string) {
 		busy(true)
 	}
 	<-check.Done()
+	// The sandbox takes a moment to end the command. The terminal prints its ^C
+	// after the signal, and the spinner clears it.
+	time.Sleep(200 * time.Millisecond)
 	busy(false)
 	fmt.Printf("AFTER skipped=%v stopped=%v\n", <-skipped, ctx.Err() != nil)
 	os.Exit(0)

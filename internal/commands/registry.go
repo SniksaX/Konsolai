@@ -373,6 +373,8 @@ func Default() *Registry {
 		Command{Name: "agents", Usage: "agents", Summary: "List the sub-agents of the last turn", Example: "/agents", RunResult: agentsData},
 		Command{Name: "apps", Usage: "apps [stop|start [id]]", Summary: "List the apps that Konsolai started, stop one, or start one again",
 			Args: []Arg{{Name: "action", Help: "stop or start"}, {Name: "id", Help: "the app, when it is not of this project"}}, Tree: appsTree, Example: "/apps stop", RunResult: appsData},
+		Command{Name: "project", Usage: "project [action] [...]", Summary: "Share files and rules between sessions",
+			Args: []Arg{{Name: "action", Help: "show, new, use, leave, add, remove, rules, rename, folder or delete"}}, Tree: projectTree, Example: "/project add notes.md", Run: runProject},
 		Command{Name: "forget", Usage: "forget user|project <id>", Summary: "Delete a fact",
 			Args: []Arg{{Name: "scope", Help: "user or project", Required: true}, {Name: "id", Help: "fact id", Required: true}},
 			Tree: forgetTree, Example: "/forget user 3", Run: runForget, RunResult: forgetData},

@@ -158,6 +158,36 @@ func TestQuietClearedBeforeForwardedOutput(t *testing.T) {
 	}
 }
 
+// slowWriter takes longer than the silence after which the spinner starts, as a
+// terminal that is stopped does.
+type slowWriter struct {
+	*safeBuffer
+	during string
+}
+
+func (w *slowWriter) Write(p []byte) (int, error) {
+	before := w.String()
+	time.Sleep(50 * time.Millisecond)
+	w.during = strings.TrimPrefix(w.String(), before)
+	return w.safeBuffer.Write(p)
+}
+
+func TestNoSpinnerWhileOutputIsWritten(t *testing.T) {
+	var buf safeBuffer
+	restore := TestHook(&buf, true, time.Millisecond, nil)
+	defer restore()
+	q := NewQuiet("running", 5*time.Millisecond)
+	defer q.Stop()
+	waitForLabel(t, &buf, "running")
+	w := &slowWriter{safeBuffer: &buf}
+	if n, err := q.Tee(w).Write([]byte("hello\n")); n != 6 || err != nil {
+		t.Fatal(n, err)
+	}
+	if w.during != "" {
+		t.Errorf("the spinner wrote %q", w.during)
+	}
+}
+
 func committedLines(s string) []string {
 	var cur []byte
 	var lines []string

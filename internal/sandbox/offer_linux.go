@@ -382,7 +382,7 @@ func (l *layer) Recheck(ctx context.Context, c Check) (out Outcome, moved []stri
 		}
 		sub.folders = append(sub.folders, o)
 	}
-	out, err = sub.Run(ctx, Command{Line: c.Line, Dir: c.Dir, Out: c.Out})
+	out, err = sub.Run(ctx, Command{Line: c.Line, Dir: c.Dir, Programs: c.Programs, Memory: c.Memory, Out: c.Out})
 	if err == nil {
 		moved = sub.index.moved(ctx, l.turn.Project)
 	}

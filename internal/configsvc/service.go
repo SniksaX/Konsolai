@@ -367,6 +367,9 @@ func (s *Service) Protect(path string) (string, bool) {
 	if secrets, err := config.SecretPath(); err == nil && p == realOrSelf(secrets) {
 		return config.ProtectedSecrets, true
 	}
+	if config.IsAlwaysPath(p) {
+		return config.ProtectedSecrets, true
+	}
 	return "", false
 }
 

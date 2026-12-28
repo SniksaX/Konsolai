@@ -10,7 +10,10 @@ import { BrandMark } from "../brand";
 import { chatDays, onSide } from "../side";
 import { useSteady } from "../steady";
 import { SideIcon, SideSwitch } from "./SideSwitch";
+import { MenuButton } from "./Menu";
 import { TitleText } from "./TitleText";
+import { NO_PROJECT, byProject, moveChoices } from "../shared";
+import type { MoveChoice, OpenProject, SharedProject, SideGroup } from "../shared";
 import {
   IconCheck,
   IconClose,
@@ -42,7 +45,14 @@ export interface SidebarProps {
   readonly onOpenUsage: () => void;
   readonly onOpenSettings: () => void;
   /** The page that is open instead of a session; its entry is marked. */
-  readonly page: "usage" | "settings" | "home" | null;
+  readonly page: "usage" | "settings" | "home" | "project" | null;
+  /** The projects of the database. null: this server has none, so the groups are the folders. */
+  readonly shared?: readonly SharedProject[] | null;
+  /** The project whose page is open. */
+  readonly openProject?: OpenProject | null;
+  readonly onOpenProject?: (open: OpenProject) => void;
+  /** null takes the session out of its project. */
+  readonly onMoveSession?: (session: SessionSummary, to: number | null) => void;
   /** History management (WEB-18). */
   readonly onRenameSession?: (session: SessionSummary) => void;
   readonly onDeleteSession?: (session: SessionSummary) => void;
@@ -76,6 +86,7 @@ export interface SidebarProps {
 const NO_TITLES: Readonly<Record<string, string>> = {};
 const NO_RUNNING: ReadonlySet<string> = new Set<string>();
 const NO_VIEWS: readonly RunningTurnView[] = [];
+const NEW_PROJECT: OpenProject = { id: null, folder: "" };
 const NONE_WAIT: Readonly<Record<SessionKind, number>> = { chat: 0, code: 0 };
 
 /** Both keys work everywhere; the row names the one of this system. */
@@ -88,6 +99,15 @@ function IconBars(): React.ReactElement {
   return (
     <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true" focusable="false">
       <path d="M3 13V9M8 13V3M13 13V6.5" />
+    </svg>
+  );
+}
+
+function IconNewProject(): React.ReactElement {
+  return (
+    <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      <path d="M2 12.2V4.3c0-.5.4-.8.8-.8h3l1.5 1.7h5.9c.5 0 .8.4.8.8v2" />
+      <path d="M2 12.2c0 .5.4.8.8.8H8M11.8 9.8v4.4M9.6 12H14" />
     </svg>
   );
 }
@@ -109,6 +129,7 @@ type RowProps = Pick<
   | "onRenameSession"
   | "onDeleteSession"
   | "onStopTurn"
+  | "onMoveSession"
   | "renameId"
   | "renameValue"
   | "onRenameValueChange"
@@ -124,6 +145,8 @@ type RowProps = Pick<
   readonly now?: NowRow | undefined;
   /** Its side, in the results of a search. */
   readonly found?: SessionKind | undefined;
+  /** Where it can go. With it the row has one menu for all it can do. */
+  readonly moves?: readonly MoveChoice[] | undefined;
 };
 
 function SessionRow({
@@ -133,10 +156,12 @@ function SessionRow({
   selected,
   now,
   found,
+  moves,
   onSelect,
   onRenameSession,
   onDeleteSession,
   onStopTurn,
+  onMoveSession,
   renameId,
   renameValue = "",
   onRenameValueChange,
@@ -234,7 +259,31 @@ function SessionRow({
               <IconStop />
             </button>
           ) : null}
-          {canRename ? (
+          {session !== null && moves !== undefined ? (
+            <MenuButton
+              dots
+              align="right"
+              label={`Menu of ${title}`}
+              text=""
+              value={null}
+              choices={[
+                ...(canRename ? [{ value: "rename", name: "Rename" }] : []),
+                ...moves.map((move) => ({ value: `move:${move.to ?? ""}`, name: move.name, note: move.note })),
+                ...(canDelete ? [{ value: "delete", name: "Delete" }] : []),
+              ]}
+              onPick={(value: string) => {
+                if (value === "rename") {
+                  onRenameSession?.(session);
+                } else if (value === "delete") {
+                  onDeleteSession?.(session);
+                } else {
+                  const to = value.slice("move:".length);
+                  onMoveSession?.(session, to.length > 0 ? Number(to) : null);
+                }
+              }}
+            />
+          ) : null}
+          {canRename && moves === undefined ? (
             <button
               type="button"
               className="icon-button sb-action"
@@ -247,7 +296,7 @@ function SessionRow({
               <IconEdit />
             </button>
           ) : null}
-          {canDelete ? (
+          {canDelete && moves === undefined ? (
             <button
               type="button"
               className="icon-button sb-action sb-action--danger"
@@ -266,11 +315,68 @@ function SessionRow({
   );
 }
 
+/** ProjectTitle opens the page of its project. The folder at its end folds the sessions. */
+function ProjectTitle({
+  group,
+  open,
+  folded,
+  hides,
+  onOpen,
+  onFold,
+  onMove,
+}: {
+  readonly group: SideGroup;
+  readonly open: boolean;
+  readonly folded: boolean;
+  /** The open session is in it and folded away. */
+  readonly hides: boolean;
+  readonly onOpen: () => void;
+  readonly onFold?: () => void;
+  readonly onMove?: (from: string, to: string, nest: boolean) => void;
+}): React.ReactElement {
+  return (
+    <h2
+      className={cx("project__title project__title--opens", open && "project__title--open")}
+      draggable={onMove !== undefined}
+      onDragStart={(event: DragEvent) => {
+        event.dataTransfer?.setData("text/plain", group.key);
+      }}
+      onDragOver={(event: DragEvent) => {
+        if (onMove !== undefined) {
+          event.preventDefault();
+        }
+      }}
+      onDrop={(event: DragEvent) => {
+        event.preventDefault();
+        const source = event.dataTransfer?.getData("text/plain") ?? "";
+        if (source.startsWith("/") && source !== group.key) {
+          onMove?.(source, group.key, event.altKey);
+        }
+      }}
+    >
+      <button type="button" className="project__open" aria-label={`Project ${group.name}`} aria-current={open ? "page" : undefined} title={group.folder.length > 0 ? group.folder : undefined} onClick={onOpen}>
+        <span className="project__name">{group.name}</span>
+      </button>
+      {hides ? (
+        <span className="project__selected-marker" role="img" title="Contains the selected session" aria-label="Contains the selected session">
+          <Glyph name="dot" size={12} className="sb-row__mark--active" />
+        </span>
+      ) : null}
+      {onFold !== undefined ? (
+        <button type="button" className={cx("icon-button sb-action project__fold", folded && "project__fold--folded")} aria-expanded={!folded} aria-label={`${folded ? "Expand" : "Collapse"} project ${group.name}`} onClick={onFold}>
+          {folded ? <IconFolder size={14} /> : <IconFolderOpen size={14} />}
+        </button>
+      ) : null}
+    </h2>
+  );
+}
+
 /**
- * Sidebar: the way to Home, the switch between Chat and Code, New and Search.
- * Then the sessions of that side: the chats by day, or "Now" (the sessions that
- * wait or run) and each project with its other sessions. At the bottom
- * Consumption and Settings.
+ * Sidebar: the way to Home, the switch between Chat and Code, New, Search and
+ * New project. Then the sessions of that side, each under its project. Without a
+ * database there are no projects: then the chats stand by day, and the code
+ * sessions under "Now" (those that wait or run) and under their folders. At the
+ * bottom Consumption and Settings.
  */
 export function Sidebar({
   projects: newestProjects,
@@ -287,6 +393,10 @@ export function Sidebar({
   onOpenUsage,
   onOpenSettings,
   page = null,
+  shared: newestShared = null,
+  openProject = null,
+  onOpenProject,
+  onMoveSession,
   onRenameSession,
   onDeleteSession,
   renameId = null,
@@ -310,8 +420,8 @@ export function Sidebar({
 }: SidebarProps): React.ReactElement {
   // A turn that starts or ends moves the rows. While the mouse moves over them
   // they stay; what the user does here counts at once.
-  const [{ projects, runningSessions, runningViews }, onMove] = useSteady(
-    { projects: newestProjects, runningSessions: newestRunning, runningViews: newestViews },
+  const [{ projects, shared, runningSessions, runningViews }, onMove] = useSteady(
+    { projects: newestProjects, shared: newestShared, runningSessions: newestRunning, runningViews: newestViews },
     [side, search, selectedId, page, renameId, actionsBusy, [...collapsedProjects].join("\n")].join("\n"),
   );
   const projectList = Array.isArray(projects) ? projects.filter((project) => project !== null && typeof project === "object") : [];
@@ -342,6 +452,7 @@ export function Sidebar({
     onRenameSession,
     onDeleteSession,
     onStopTurn,
+    onMoveSession,
     renameId,
     renameValue,
     onRenameValueChange,
@@ -540,7 +651,66 @@ export function Sidebar({
       })}
     </>
   );
-  const nothing = (!codeShown || now.length + filtered.length === 0) && (!chatsShown || chats.length + unlisted.length === 0);
+  const liveById = new Map(live.map((row) => [row.sessionId, row]));
+  const groups = shared === null ? [] : byProject(projectList, shared, [...(codeShown ? (["code"] as const) : []), ...(chatsShown ? (["chat"] as const) : [])], looking);
+  // What runs and is not in the list yet stands first.
+  const starting = live.filter((row) => row.session === null && (row.side === "code" ? codeShown : chatsShown));
+  const byProjects = (
+    <>
+      {starting.length > 0 ? (
+        <ul className="sb-rows">
+          {starting.map((row) => (
+            <li key={row.sessionId}>
+              <SessionRow {...rowProps} sessionId={row.sessionId} title={row.title} session={null} selected={isOpen(row.sessionId)} now={row} found={found(row.side)} />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {groups.map((group) => {
+        const folded = !looking && collapsedProjects.has(group.key);
+        // What waits or runs never hides in a folded project.
+        const live = group.sessions.filter(({ session }) => liveById.has(session.id));
+        const rows = folded ? live : [...live, ...group.sessions.filter(({ session }) => !liveById.has(session.id))];
+        const open = page === "project" && openProject !== null && (group.id !== null ? openProject.id === group.id : openProject.id === null && group.folder.length > 0 && openProject.folder === group.folder);
+        return (
+          <section key={group.key} className={cx("project", group.depth === 1 && "project--nested")} aria-level={group.depth === 1 ? 2 : 1} aria-label={group.name}>
+            {group.key === NO_PROJECT ? (
+              <h2 className="project__title project__title--none">{group.name}</h2>
+            ) : (
+              <ProjectTitle
+                group={group}
+                open={open}
+                folded={folded}
+                hides={folded && group.sessions.some(({ session }) => isOpen(session.id) && !liveById.has(session.id))}
+                onOpen={() => onOpenProject?.({ id: group.id, folder: group.folder })}
+                {...(onToggleProject !== undefined && group.sessions.length > 0 && !looking ? { onFold: () => onToggleProject(group.key) } : {})}
+                {...(onMoveProject !== undefined && group.folder.length > 0 ? { onMove: onMoveProject } : {})}
+              />
+            )}
+            {rows.length > 0 ? (
+              <ul className="sb-rows">
+                {rows.map(({ session, side: kind }) => (
+                  <li key={session.id}>
+                    <SessionRow
+                      {...rowProps}
+                      sessionId={session.id}
+                      title={sessionTitle(session)}
+                      session={session}
+                      selected={isOpen(session.id)}
+                      now={liveById.get(session.id)}
+                      found={found(kind)}
+                      moves={onMoveSession === undefined ? undefined : moveChoices({ ...session, kind }, shared ?? [])}
+                    />
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </section>
+        );
+      })}
+    </>
+  );
+  const nothing = shared !== null ? groups.length + starting.length === 0 : (!codeShown || now.length + filtered.length === 0) && (!chatsShown || chats.length + unlisted.length === 0);
   return (
     <aside className="sidebar" aria-label="Sessions" onPointerMove={onMove}>
       <div className="sb-brand">
@@ -614,13 +784,32 @@ export function Sidebar({
             aria-label="Search sessions"
           />
         ) : null}
+        {shared !== null ? (
+          <button
+            type="button"
+            className="sb-item"
+            aria-current={page === "project" && openProject?.id === null && openProject.folder.length === 0 ? "page" : undefined}
+            onClick={() => {
+              onOpenProject?.(NEW_PROJECT);
+            }}
+          >
+            <IconNewProject />
+            <span className="sb-item__name">New project</span>
+          </button>
+        ) : null}
       </div>
 
       {/* The key makes the list of the other side a new one, which comes in from its side. */}
       <nav key={looking ? "found" : side} className={`sb-list sb-list--${looking ? "found" : side}`} aria-label={looking ? "Found" : side === "chat" ? "Chats" : "Projects and sessions"}>
-        {looking && side === "chat" ? chatList : null}
-        {codeShown ? codeList : null}
-        {chatsShown && !(looking && side === "chat") ? chatList : null}
+        {shared !== null ? (
+          byProjects
+        ) : (
+          <>
+            {looking && side === "chat" ? chatList : null}
+            {codeShown ? codeList : null}
+            {chatsShown && !(looking && side === "chat") ? chatList : null}
+          </>
+        )}
         {nothing ? <p className="sb-empty">{looking ? `No sessions match ${search.trim()}` : side === "chat" ? "No chats yet" : "No sessions yet"}</p> : null}
       </nav>
 

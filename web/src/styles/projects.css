@@ -1,0 +1,448 @@
+/* The page of a project, the project of a chat, and the files under an answer. */
+
+.project-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.project-page__bar {
+  flex: none;
+  padding: 12px 16px 0 24px;
+}
+
+.project-page__scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 36px 32px 40px;
+  overflow-y: auto;
+}
+
+.project-page__bar + .project-page__scroll {
+  padding-top: 12px;
+}
+
+.project-page__body {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  max-width: 1060px;
+  margin: 0 auto;
+}
+
+.project-page__state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 36px 32px;
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+}
+
+/* ---- the name and the folder --------------------------------------------- */
+
+.project-page__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px 24px;
+}
+
+.project-page__what {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.project-page__what h1 {
+  font: inherit;
+}
+
+.project-page__name {
+  width: calc(100% + 10px);
+  height: 42px;
+  margin-left: -10px;
+  padding: 0 10px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.project-page__name:hover {
+  background: var(--panel-3);
+}
+
+.project-page__folder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
+  min-height: 36px;
+  color: var(--text-soft);
+  font-size: 14px;
+}
+
+.project-page__path {
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.project-page__start {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.project-page__start .button {
+  min-height: 40px;
+  padding: 0 16px;
+}
+
+.project-page__note {
+  color: var(--warn);
+  font-size: 13px;
+  line-height: 19px;
+  overflow-wrap: anywhere;
+}
+
+/* ---- the sessions --------------------------------------------------------- */
+
+.project-page__parts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 32px 40px;
+}
+
+.project-page__parts h2 {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+
+.project-page__parts ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.project-page__sessions {
+  flex: 999 1 400px;
+  min-width: 0;
+}
+
+.project-page__sessions h2 {
+  padding-bottom: 8px;
+}
+
+.project-page__none {
+  padding: 14px 0;
+  color: var(--text-soft);
+  border-top: 1px solid var(--border-soft);
+}
+
+.project-page__session {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.project-page__open {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  min-height: 56px;
+  margin-left: -12px;
+  padding: 8px 12px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  text-align: left;
+}
+
+.project-page__open:hover {
+  background: var(--panel-2);
+}
+
+.project-page__open .side-icon {
+  color: var(--muted);
+}
+
+.project-page__title {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-page__when {
+  color: var(--muted);
+  font-size: 13.5px;
+  white-space: nowrap;
+}
+
+.project-page__when--running {
+  color: var(--accent);
+}
+
+.project-page__when--waiting {
+  color: var(--warn);
+}
+
+/* ---- what every session knows ---------------------------------------------- */
+
+.project-page__knows {
+  display: flex;
+  flex: 1 1 380px;
+  flex-direction: column;
+  min-width: 0;
+  padding: 20px 22px 14px;
+  background: var(--panel-2);
+  border-radius: 16px;
+}
+
+.project-page__knows > label {
+  margin: 12px -6px 22px;
+}
+
+.project-page__knows > .project-page__note {
+  margin: -14px 0 14px;
+}
+
+.project-page__rules {
+  display: block;
+  width: 100%;
+  height: 116px;
+  padding: 11px 14px;
+  color: var(--text);
+  background: var(--bg);
+  border: 0;
+  border-radius: 10px;
+  font-size: 14.5px;
+  line-height: 24px;
+  resize: vertical;
+}
+
+.project-page__files li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 36px;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.project-page__file {
+  overflow: hidden;
+  font-family: var(--mono);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-page__use {
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.project-page__files .icon-button,
+.project-page__session .menu-dots {
+  color: var(--muted);
+}
+
+.project-page__files .icon-button:hover {
+  color: var(--text);
+  background: var(--panel-3);
+}
+
+.project-page__add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.project-page__picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 36px;
+  margin-left: -10px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.project-page__picker:hover {
+  background: var(--panel-3);
+}
+
+.project-page__picker:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.project-page__sum {
+  flex: 1 1 200px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 19px;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.project-page__sum--warn {
+  color: var(--warn);
+}
+
+.project-page__readers {
+  margin-top: 14px;
+  padding-top: 14px;
+  color: var(--text-soft);
+  border-top: 1px solid var(--border-soft);
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.project-page__readers h3 {
+  padding-bottom: 6px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.project-page__readers li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  color: var(--text);
+}
+
+.project-page__readers .button {
+  margin-right: -10px;
+}
+
+.project-page__delete {
+  align-self: flex-start;
+  margin-left: -14px;
+  color: var(--muted);
+}
+
+.project-page__delete:hover:not(:disabled) {
+  color: var(--bad);
+}
+
+/* ---- the project of a chat -------------------------------------------------- */
+
+/* It stands beside the title. */
+.topbar__leading--project .topbar__heading {
+  flex: 0 1 auto;
+}
+
+.topbar__leading--project .menu-button {
+  flex: 0 1 auto;
+}
+
+/* ---- the files under an answer ----------------------------------------------- */
+
+.sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.sources__word {
+  padding-right: 4px;
+}
+
+.sources__file {
+  min-width: 0;
+  padding: 4px 8px;
+  color: var(--text-soft);
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.sources__file--opens:hover {
+  color: var(--text);
+  background: var(--panel-2);
+}
+
+.sources__gone {
+  color: var(--muted);
+  font-family: var(--sans);
+}
+
+@media (max-width: 600px) {
+  .project-page__scroll {
+    padding: 20px 16px 32px;
+  }
+
+  .project-page__bar + .project-page__scroll {
+    padding-top: 4px;
+  }
+
+  .project-page__bar {
+    padding: 12px 14px 0;
+  }
+
+  .project-page__knows {
+    flex-basis: 100%;
+    padding: 18px 16px 12px;
+  }
+
+  .project-page__sessions {
+    flex-basis: 100%;
+  }
+
+  /* The time goes under a title that needs the whole line. */
+  .project-page__open {
+    grid-template-columns: 22px minmax(0, 1fr);
+    gap: 0 14px;
+  }
+
+  .project-page__open .side-icon {
+    grid-row: span 2;
+  }
+
+  .project-page__title {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .project-page__when {
+    grid-column: 2;
+  }
+}

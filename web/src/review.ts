@@ -19,8 +19,10 @@ import type {
   ReviewFolder,
   ReviewInstall,
   ReviewItem,
+  ReviewLook,
   ReviewParts,
   ReviewStay,
+  ReviewView,
 } from "./types.ts";
 
 // ---- readers ---------------------------------------------------------------
@@ -193,16 +195,47 @@ export function readMatters(value: unknown): readonly ReviewFile[] {
   return list(value, readFile) ?? [];
 }
 
+function readView(item: Record<string, unknown>): ReviewView | null {
+  const name = text(item["name"]);
+  const hash = text(item["hash"]);
+  return name.length === 0
+    ? null
+    : {
+        name,
+        width: count(item["width"]),
+        ...(/^[0-9a-f]+$/.test(hash) ? { hash, picture_width: count(item["picture_width"]), picture_height: count(item["picture_height"]) } : {}),
+      };
+}
+
+/** Without a reason and without a screen it says nothing. */
+function readLook(value: unknown): ReviewLook | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const look: ReviewLook = filled({
+    why: text(value["why"]),
+    output: text(value["output"]),
+    page: text(value["page"]),
+    found: texts(value["found"]),
+    notes: texts(value["notes"]),
+    views: list(value["views"], readView),
+    millis: count(value["millis"]) || undefined,
+  });
+  return look.why === undefined && look.views === undefined ? null : look;
+}
+
 export function readReview(value: unknown): Review | null {
   if (!isRecord(value)) {
     return null;
   }
   const check = readCheck(value["check"]);
+  const look = readLook(value["look"]);
   return {
     added: count(value["added"]),
     removed: count(value["removed"]),
     packages: count(value["packages"]),
     ...(check !== null ? { check } : {}),
+    ...(look !== null ? { look } : {}),
     ...filled({
       stopped: text(value["stopped"]),
       by_user: value["by_user"] === true,
@@ -628,6 +661,35 @@ export function checkFacts(check: ReviewCheck, byUser = false): CheckFacts {
   };
 }
 
+/** What a look at the page of the changes saw. */
+export interface LookFacts {
+  readonly tone: "warn" | "plain";
+  readonly head: string;
+  /** The last lines of an app that did not start. */
+  readonly output: string;
+  readonly found: readonly string[];
+  readonly notes: readonly string[];
+  readonly pictures: readonly { readonly hash: string; readonly name: string; readonly width: number; readonly height: number }[];
+}
+
+/** lookFacts has no good result: a look proves nothing. */
+export function lookFacts(look: ReviewLook): LookFacts {
+  const views = look.views ?? [];
+  const found = look.found ?? [];
+  const seen = look.why === undefined;
+  const on = views.map((view) => `${view.name} (${view.width} wide)`).join(" and ");
+  return {
+    tone: !seen || found.length > 0 ? "warn" : "plain",
+    head: seen ? `Looked at the page ${look.page ?? "/"} in a browser, on ${on}, ${shortTime(look.millis ?? 0)}` : `Nobody looked at the page: ${look.why}`,
+    output: withoutColors(look.output ?? "").replace(/\n+$/, ""),
+    found,
+    notes: look.notes ?? [],
+    pictures: views.flatMap((view) =>
+      view.hash === undefined ? [] : [{ hash: view.hash, name: `The page on ${view.name}`, width: view.picture_width ?? 0, height: view.picture_height ?? 0 }],
+    ),
+  };
+}
+
 /** One command that ran without these changes or some of them. */
 export interface CommandFact {
   readonly command: string;
@@ -674,6 +736,7 @@ export interface ReviewFacts {
   readonly alerts: readonly string[];
   readonly check: CheckFacts | null;
   readonly notTested: string;
+  readonly look: LookFacts | null;
   readonly built: readonly BuiltFacts[];
   readonly packages: readonly FactRow[];
   /** What stops or limits the yes: conflicts, and what is never kept. */
@@ -707,6 +770,7 @@ export function reviewFacts(review: Review, canKeep: boolean): ReviewFacts {
     alerts,
     check: review.check === undefined ? null : checkFacts(review.check, review.by_user === true),
     notTested: review.check === undefined ? (review.not_tested ?? "").trim() || (canKeep ? "Not tested." : "") : "",
+    look: review.look === undefined ? null : lookFacts(review.look),
     built: builtFacts(review.built),
     packages: packageRows(review),
     lists: filledLists([
@@ -895,6 +959,9 @@ export function waitingText(question: Question): string {
   }
   if (isWebSearchQuestion(question)) {
     return "Asks to search the web";
+  }
+  if (question.shared !== undefined) {
+    return "Asks about your files";
   }
   return isLocalServiceQuestion(question) ? "Asks about a service" : (WAITS[question.kind] ?? "Waits for your answer");
 }

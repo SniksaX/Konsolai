@@ -124,9 +124,10 @@ func TestFollowProcesses(t *testing.T) {
 	}
 }
 
-// The larger one is stopped, and the other goes on.
+// The larger one is stopped, and the other goes on. The small one takes some MB
+// more than its size, and the large one only starts while half of the limit is free.
 func TestTwoShareTheLimit(t *testing.T) {
-	ways(t, 100<<20, func(t *testing.T, g *Group) {
+	ways(t, 160<<20, func(t *testing.T, g *Group) {
 		small := command("exec "+self(t), "GROW_MB=40", "GROW_HOLD=1")
 		out, err := small.StdoutPipe()
 		if err != nil {
@@ -136,11 +137,11 @@ func TestTwoShareTheLimit(t *testing.T) {
 		if _, err := io.ReadFull(out, make([]byte, len(grow.Full))); err != nil {
 			t.Fatal(err)
 		}
-		large := command("exec "+self(t), "GROW_MB=90", "GROW_HOLD=1") // alone it would fit
+		large := command("exec "+self(t), "GROW_MB=140", "GROW_HOLD=1") // alone it would fit
 		second := start(t, g, large)
 		_ = large.Wait()
 		stop := second.End()
-		if stop == nil || !stop.shared() || stop.Used >= 100<<20 { // a late look finds it full, but below the limit
+		if stop == nil || !stop.shared() || stop.Used >= 160<<20 { // a late look finds it full, but below the limit
 			t.Fatalf("stop %+v", stop)
 		}
 		if first.stop != nil || unix.Kill(first.pid, 0) != nil {
@@ -353,46 +354,169 @@ func TestLowMemory(t *testing.T) {
 	}
 }
 
-// The small limit stops the command and not an app that runs beside it.
-func TestLowMemoryStopsTheCommand(t *testing.T) {
-	for _, systemd := range []bool{true, false} {
-		t.Run(map[bool]string{true: "systemd", false: "processes"}[systemd], func(t *testing.T) {
-			now, get := free(100 << 10)
-			g := New(Options{NoSystemd: !systemd, Max: 80 << 20, Free: get}) // so the small limit is 80 MB
-			if g.Systemd() != systemd {
-				t.Skip("no systemd for the user here: " + g.why)
-			}
-			if g.cg != nil {
-				t.Cleanup(g.cg.close)
-			}
-			app := command("exec "+self(t), "GROW_MB=20", "GROW_HOLD=1")
-			out, err := app.StdoutPipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			running, err := g.Start(context.Background(), app, App)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = unix.Kill(-running.pid, unix.SIGKILL); _ = app.Wait(); running.End() })
+// besideApp runs a test on a computer that is low on memory, so that a command
+// gets 80 MB, beside an app of 20 MB that started before. grow lets the app grow
+// by more MB, and full waits until it did.
+func besideApp(t *testing.T, more int, test func(t *testing.T, g *Group, app *Job, grow, full func())) {
+	ways(t, 80<<20, func(t *testing.T, g *Group) {
+		now, get := free(100 << 10)
+		g.free = get
+		cmd := command(self(t)+" & read -r; GROW_MB="+strconv.Itoa(more)+" exec "+self(t), "GROW_MB=20", "GROW_HOLD=1")
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		app, err := g.Start(context.Background(), cmd, App)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = unix.Kill(-app.pid, unix.SIGKILL); _ = cmd.Wait(); app.End() })
+		full := func() {
 			if _, err := io.ReadFull(out, make([]byte, len(grow.Full))); err != nil {
 				t.Fatal(err)
 			}
-			now.Store(600 << 20)
-			cmd := command("exec "+self(t), "GROW_MB=200")
-			j := start(t, g, cmd)
-			_ = cmd.Wait()
-			stop := j.End()
-			if stop == nil || !stop.Small || stop.Limit != 80<<20 || !strings.HasPrefix(stop.Error(), "Stopped at 80 MB of memory after ") || !strings.Contains(stop.Error(), "low on memory") {
-				t.Errorf("stop %+v", stop)
+		}
+		full()
+		now.Store(600 << 20)
+		test(t, g, app, func() {
+			if _, err := io.WriteString(in, "\n"); err != nil {
+				t.Fatal(err)
 			}
-			if running.stop != nil || unix.Kill(running.pid, 0) != nil {
-				t.Error("the app was stopped too")
-			}
-			if j.dir != "" && cgroupNumber(g.cg.run+"/memory.events", "oom_kill") > 0 {
-				t.Error("the kernel was faster")
-			}
+		}, full)
+	})
+}
+
+// stopOf is why a job was stopped, while it can still run.
+func stopOf(j *Job) *Stop {
+	j.g.mu.Lock()
+	defer j.g.mu.Unlock()
+	return j.stop
+}
+
+// The small limit stops the command and not an app that runs beside it, also when
+// the app took more since the command started and everything together is full
+// before the command has its 80 MB. The reason is the same.
+func TestLowMemoryStopsTheCommand(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		more  int
+		least int64
+	}{{"idle", 0, 60}, {"grown", 50, 5}} {
+		t.Run(c.name, func(t *testing.T) {
+			besideApp(t, c.more, func(t *testing.T, g *Group, app *Job, grow, full func()) {
+				cmd := command("read -r; exec "+self(t), "GROW_MB=200")
+				in, err := cmd.StdinPipe()
+				if err != nil {
+					t.Fatal(err)
+				}
+				j := start(t, g, cmd)
+				if c.more > 0 {
+					grow()
+					full()
+				}
+				_, _ = io.WriteString(in, "\n")
+				_ = cmd.Wait()
+				stop := j.End()
+				if stop == nil || !stop.Small || stop.Limit < c.least<<20 || stop.Limit > 80<<20 { // a late look finds more
+					t.Fatalf("stop %+v", stop)
+				}
+				if want := "Stopped at " + Size(stop.Limit) + " of memory after "; !strings.HasPrefix(stop.Error(), want) || !strings.Contains(stop.Error(), "Your PC is low on memory") {
+					t.Error(stop.Error())
+				}
+				if !strings.Contains(stop.Model(), "do not change the code because of it") {
+					t.Error(stop.Model())
+				}
+				if j.dir != "" && cgroupNumber(g.cg.run+"/memory.events", "oom_kill") > 0 {
+					t.Error("the kernel was faster")
+				}
+				// The app goes on, also once the memory of the command is free.
+				time.Sleep(5 * lookSoon)
+				if stop := stopOf(app); stop != nil || unix.Kill(app.pid, 0) != nil {
+					t.Errorf("the app was stopped too: %+v", stop)
+				}
+			})
 		})
+	}
+}
+
+// The limit for everything stays: an app that is too much for it without the
+// command is stopped as before, after the command and with its own reason.
+func TestLowMemoryStillLimitsTheApp(t *testing.T) {
+	besideApp(t, 180, func(t *testing.T, g *Group, app *Job, grow, _ func()) {
+		cmd := command("sleep 20")
+		j := start(t, g, cmd)
+		g.mu.Lock()
+		limit := g.limit
+		g.mu.Unlock()
+		grow()
+		_ = cmd.Wait()
+		if stop := j.End(); stop == nil || !stop.Small {
+			t.Errorf("the command: %+v", stop)
+		}
+		var stop *Stop
+		for until := time.Now().Add(20 * time.Second); stop == nil && time.Now().Before(until); time.Sleep(lookSoon) {
+			stop = stopOf(app)
+		}
+		if stop == nil || stop.Small || stop.Limit != limit || stop.All < limit {
+			t.Errorf("the app: %+v, with a limit of %d", stop, limit)
+		}
+	})
+}
+
+// A limit of its own counts for all processes of a job, long before the limit for
+// everything. What runs beside it goes on.
+func TestStartWithin(t *testing.T) {
+	ways(t, 2<<30, func(t *testing.T, g *Group) {
+		beside := start(t, g, command("sleep 30"))
+		if beside.max != 0 {
+			t.Fatalf("a limit of its own: %d", beside.max)
+		}
+		// Neither of the two reaches 100 MB.
+		cmd := command("setsid "+self(t)+" & "+self(t)+"; wait", "GROW_MB=80", "GROW_HOLD=1")
+		j, err := g.StartWithin(context.Background(), cmd, Sandboxed, 100<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if j.dir != "" {
+			high, _ := os.ReadFile(j.dir + "/memory.high")
+			most, _ := os.ReadFile(j.dir + "/memory.max")
+			if string(high) != "113246208\n" || string(most) != "121634816\n" {
+				t.Errorf("the kernel's limits are %s and %s", high, most)
+			}
+		}
+		_ = cmd.Wait()
+		stop := j.End()
+		if stop == nil || stop.Limit != 100<<20 || stop.Small || stop.Scarce || !strings.HasPrefix(stop.Error(), "Stopped at 100 MB of memory after ") {
+			t.Errorf("stop %+v", stop)
+		}
+		if beside.stop != nil || unix.Kill(beside.pid, 0) != nil {
+			t.Error("what ran beside it was stopped too")
+		}
+	})
+}
+
+// It gets what is left with room for one more command, and does not start when
+// that is less than half.
+func TestStartWithinNeedsRoom(t *testing.T) {
+	now, get := free(2048 + 256 + 400)
+	g := New(Options{NoSystemd: true, Max: 8 << 30, Free: get})
+	cmd := command("true")
+	j, err := g.StartWithin(context.Background(), cmd, Sandboxed, 700<<20)
+	if err != nil || j.max != 400<<20 {
+		t.Fatalf("%+v %v", j, err)
+	}
+	_ = cmd.Wait()
+	j.End()
+	var none *NoRoom
+	for _, mb := range []int64{2048 + 256 + 349, 600} {
+		now.Store(mb << 20)
+		if _, err := g.StartWithin(context.Background(), command("true"), Sandboxed, 700<<20); !errors.As(err, &none) {
+			t.Errorf("with %d MB: %v", mb, err)
+		}
 	}
 }
 
