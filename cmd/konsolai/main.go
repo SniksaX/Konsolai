@@ -25,6 +25,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/intent"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/look"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/pictures"
 	"github.com/SniksaX/Konsolai/internal/rag"
@@ -200,6 +201,7 @@ func parseArgs(args []string) (invocation, error) {
 }
 
 func main() {
+	look.Main() // in the sandbox this program looks at a page, and does nothing else
 	os.Exit(run())
 }
 
