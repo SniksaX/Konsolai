@@ -11,6 +11,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/configsvc"
+	"github.com/SniksaX/Konsolai/internal/look"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 )
 
@@ -196,5 +197,38 @@ func TestDoctorAndStatusShowTheSandbox(t *testing.T) {
 	run("set", "sandbox", "auto", "--session")
 	if !svc.Snapshot().SandboxOff() {
 		t.Fatal("--session now reaches the turn: update docs/configuration.md")
+	}
+}
+
+// /doctor says why no turn looks at its page.
+func TestDoctorPageLook(t *testing.T) {
+	was := findLook
+	t.Cleanup(func() { findLook = was })
+	sees := true
+	for name, c := range map[string]struct {
+		look, flow  string
+		state       sandbox.State
+		why         string
+		main        string
+		mark        string
+		detail, fix string
+	}{
+		"on":         {"auto", "auto", sandbox.Active, "", "sees", "✓", "a turn that changes a page opens it in /usr/bin/chromium; sees gets the pictures", ""},
+		"text only":  {"auto", "try_first", sandbox.Active, "", "blind", "✓", "a turn that changes a page opens it in /usr/bin/chromium; you get the pictures, the main model gets text", ""},
+		"off":        {"off", "auto", sandbox.Active, "", "sees", "!", "off: agent.look is off", "/set look auto"},
+		"plan first": {"auto", "plan_first", sandbox.Active, "", "sees", "!", "off: agent.flow is plan_first, and only a turn that works first looks at its page", "/set flow auto"},
+		"no sandbox": {"auto", "auto", sandbox.Container, "", "sees", "!", "off: it needs the sandbox", ""},
+		"no browser": {"auto", "auto", sandbox.Active, "there is no Chromium: install chromium", "sees", "!", "off: there is no Chromium: install chromium", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			findLook = func(config.Config) (look.Tools, string) { return look.Tools{Browser: "/usr/bin/chromium"}, c.why }
+			prof := config.Builtin()
+			prof.Agent.Look, prof.Agent.Flow, prof.Roles.Main = c.look, c.flow, c.main
+			prof.Models = map[string]config.Model{"sees": {Vision: &sees}, "blind": {}}
+			env := &Env{Profile: prof, Sandbox: NewSandboxInfo(newFakeEngine(sandbox.Status{State: c.state}), "", func() bool { return false })}
+			if got, want := lookCheck(context.Background(), env), (doctorCheck{c.mark, "page look", c.detail, c.fix}); got != want {
+				t.Errorf("got  %+v\nwant %+v", got, want)
+			}
+		})
 	}
 }
