@@ -52,9 +52,12 @@ type Group struct {
 	// max is the setting, and limit what counts since the last start.
 	max, limit int64
 	scarce     bool
-	jobs       map[*Job]bool
-	watching   bool
-	wake       chan struct{}
+	// tight says that the last start was a command that got only a small limit of
+	// its own, because the computer is low on memory.
+	tight    bool
+	jobs     map[*Job]bool
+	watching bool
+	wake     chan struct{}
 	// scanned is when all programs were looked through.
 	scanned time.Time
 }
@@ -308,7 +311,7 @@ func (g *Group) makeRoom(kind Kind) (own int64, err error) {
 			limit = max(limit, g.limit)
 		}
 	}
-	g.limit, g.scarce = limit, scarce
+	g.limit, g.scarce, g.tight = limit, scarce, own > 0
 	if g.cg != nil {
 		g.cg.setLimit(g.cg.run, limit)
 	}
@@ -397,7 +400,7 @@ func (g *Group) watch() {
 	}
 }
 
-// look measures once and stops what uses the most at the limit. It returns the
+// look measures once and stops what is too much at the limit. It returns the
 // time to the next look, or 0 when nothing is left to watch.
 func (g *Group) look() time.Duration {
 	g.mu.Lock()
@@ -408,7 +411,7 @@ func (g *Group) look() time.Duration {
 		return 0
 	}
 	from := time.Now()
-	all, each := g.measure()
+	all, used := g.measure()
 	took := time.Since(from)
 	if g.scanned.After(from) && listsChildren() {
 		took = 0 // the next looks are quick ones
@@ -416,31 +419,26 @@ func (g *Group) look() time.Duration {
 	stopping, left := false, g.limit-all
 	for j := range g.jobs {
 		if j.stop == nil && j.max > 0 {
-			used := each(j)
-			if left = min(left, j.max-used); used >= j.max {
-				j.stop = &Stop{Used: used, All: used, Limit: j.max, After: time.Since(j.began), Scarce: j.small, Small: j.small}
+			if left = min(left, j.max-used[j]); used[j] >= j.max {
+				j.stop = &Stop{Used: used[j], All: used[j], Limit: j.max, After: time.Since(j.began), Scarce: j.small, Small: j.small}
 			}
 		}
 		if j.stop != nil {
-			// It is on its way out, so it does not count for the others.
+			// It is on its way out, so it does not count for the others: that is
+			// what it had when all were measured, not what is left of it now.
 			stopping = true
 			j.kill()
-			all -= each(j)
+			all -= used[j]
 		}
 	}
 	if all >= g.limit {
-		var most *Job
-		used := int64(-1)
-		for j := range g.jobs {
-			if j.stop == nil {
-				if n := each(j); n > used {
-					most, used = j, n
-				}
+		if j := g.next(used); j != nil {
+			j.stop = &Stop{Used: used[j], All: all, Limit: g.limit, After: time.Since(j.began), Scarce: g.scarce}
+			if g.tight && j.small {
+				// The others left it less than its own limit: it got what it had.
+				j.stop.All, j.stop.Limit, j.stop.Small = used[j], used[j], true
 			}
-		}
-		if most != nil {
-			most.stop = &Stop{Used: used, All: all, Limit: g.limit, After: time.Since(most.began), Scarce: g.scarce}
-			most.kill()
+			j.kill()
 			stopping = true
 		}
 	}
@@ -451,11 +449,38 @@ func (g *Group) look() time.Duration {
 	return max(min(max(pause, lookSoon), lookLate), 3*took)
 }
 
-// measure returns the memory of everything together, and a function for that of
-// one job.
-func (g *Group) measure() (all int64, each func(*Job) int64) {
+// next is what is stopped when everything together reaches the limit: the one that
+// uses the most. On a computer that is low on memory it is the command. An app
+// that ran before is only stopped when it is too much without the command.
+func (g *Group) next(used map[*Job]int64) (most *Job) {
+	for j := range g.jobs {
+		if j.stop != nil {
+			continue
+		}
+		if g.tight && j.small && j.runs() {
+			return j
+		}
+		if most == nil || used[j] > used[most] {
+			most = j
+		}
+	}
+	return most
+}
+
+// runs reports whether a process of it is left, which is not so between its end
+// and End.
+func (j *Job) runs() bool {
+	if j.dir != "" {
+		return cgroupNumber(j.dir+"/cgroup.events", "populated") > 0
+	}
+	return len(j.known) > 0
+}
+
+// measure returns the memory of everything together, and that of each job.
+func (g *Group) measure() (all int64, each map[*Job]int64) {
+	each = map[*Job]int64{}
 	if len(g.jobs) == 0 {
-		return 0, func(*Job) int64 { return 0 }
+		return 0, each
 	}
 	loose := []*Job{} // without a control group
 	for j := range g.jobs {
@@ -463,27 +488,29 @@ func (g *Group) measure() (all int64, each func(*Job) int64) {
 			loose = append(loose, j)
 		}
 	}
-	counted := map[*Job]int64{}
 	if len(loose) > 0 {
 		if time.Since(g.scanned) >= scanEvery || !listsChildren() {
-			counted = countProcesses(findProcesses(loose), g.limit)
+			each = countProcesses(findProcesses(loose), g.limit)
 			g.scanned = time.Now()
 		} else {
-			counted = countProcesses(followProcesses(loose), g.limit)
+			each = countProcesses(followProcesses(loose), g.limit)
 		}
 	}
-	for _, n := range counted {
+	for _, n := range each {
 		all += n
 	}
 	if len(loose) < len(g.jobs) {
-		all += g.cg.used(g.cg.run)
-	}
-	return all, func(j *Job) int64 {
-		if j.dir != "" {
-			return g.cg.used(j.dir)
+		// The kernel gives one number at a time. The lower one of before and after
+		// counts: what grows or ends meanwhile must not add to the others.
+		before := g.cg.used(g.cg.run)
+		for j := range g.jobs {
+			if j.dir != "" {
+				each[j] = g.cg.used(j.dir)
+			}
 		}
-		return counted[j]
+		all += min(before, g.cg.used(g.cg.run))
 	}
+	return all, each
 }
 
 func (j *Job) kill() {
