@@ -14,7 +14,7 @@ import { Glyph } from "../glyphs";
 import { CopyButton } from "./CodeBlock";
 import { DiffBlock } from "./DiffBlock";
 import { EndLine } from "./EndLine";
-import { ChangeField, ChangeForm, Lines, ReviewAnswers, TONE_GLYPH, useChangeText } from "./QuestionCards";
+import { ChangeField, ChangeForm, Lines, LookRow, ReviewAnswers, TONE_GLYPH, useChangeText } from "./QuestionCards";
 import { IconChevron, IconRefresh } from "../icons";
 import "../styles/changes.css";
 
@@ -276,6 +276,19 @@ function KeepBar({
               </span>
             </div>
           ) : null}
+          {facts?.look?.tone === "warn" ? (
+            <div className="keep-bar__check">
+              <Glyph name="warn" />
+              <span>
+                {facts.look.head}
+                {facts.look.found.map((line, index) => (
+                  <span key={`${index}-${line}`} className="keep-bar__more">
+                    {line}
+                  </span>
+                ))}
+              </span>
+            </div>
+          ) : null}
           {onAnswer === undefined ? <p>Answer this question in the chat.</p> : groups ? <p>To keep only some of them, answer in the chat.</p> : null}
         </div>
         {onAnswer !== undefined ? <ReviewAnswers head={head} change={change} answering={answering} onAnswer={onAnswer} /> : null}
@@ -370,7 +383,7 @@ function PartlyBlock({ commands }: { readonly commands: CommandFacts }): React.R
 }
 
 /** MoreFacts is everything that the card in the chat has no room for. */
-function MoreFacts({ facts, waiting }: { readonly facts: ReviewFacts; readonly waiting: boolean }): React.ReactElement {
+function MoreFacts({ facts, waiting, question }: { readonly facts: ReviewFacts; readonly waiting: boolean; readonly question: string }): React.ReactElement {
   const packages = facts.links.length > 0 || facts.locks.length > 0 || facts.more.length > 0;
   const lists = facts.lists.filter((list) => list.tone === null);
   return (
@@ -391,6 +404,11 @@ function MoreFacts({ facts, waiting }: { readonly facts: ReviewFacts; readonly w
         </section>
       ) : null}
       {waiting && facts.check !== null ? <CheckBlock check={facts.check} /> : null}
+      {waiting && facts.look !== null ? (
+        <section className="chg-block" aria-label="The look at the page">
+          <LookRow look={facts.look} question={question} />
+        </section>
+      ) : null}
       {waiting && facts.partly !== null ? <PartlyBlock commands={facts.partly} /> : null}
       {lists.length > 0 || facts.caches.length > 0 || facts.stays !== null ? (
         <section className="chg-block" aria-label="What stays out">
@@ -805,7 +823,7 @@ function ChangesPage({
                   {item.facts.more > 0 ? <p>and {item.facts.more} more</p> : null}
                 </section>
               ))}
-              {facts !== null ? <MoreFacts facts={facts} waiting={waiting !== null} /> : null}
+              {facts !== null ? <MoreFacts facts={facts} waiting={waiting !== null} question={waiting?.question_id ?? ""} /> : null}
               {rest.map(files)}
             </div>
           </div>
