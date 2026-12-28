@@ -180,6 +180,10 @@ type carry struct {
 	whole bool
 	// held says that the work can come back, see Config.Hold.
 	held bool
+	// look is the last look at the page, or nil. looks counts them since the user
+	// last wanted something changed.
+	look  *looked
+	looks int
 }
 
 // Held is a try-first turn whose work the user did not keep. With its Box it is
@@ -193,10 +197,14 @@ type Held struct {
 // nextRound clears what counts against one round only.
 func (s *runState) nextRound() {
 	s.stall, s.explore, s.consecFail, s.prepRejects, s.userRejects = 0, 0, 0, 0, 0
-	s.prepRejectKey, s.userRejectKey, s.check = "", "", ""
+	s.prepRejectKey, s.userRejectKey = "", ""
 	s.noteSent, s.toolsGone, s.goneNoteAdded, s.refused, s.shellFail, s.markupNudged = false, false, false, false, false, false
-	s.checkNoted, s.appRefused, s.start = false, false, nil
-	s.readonlyAfterNote, s.work = 0, 0
+	s.checkNoted, s.appRefused = false, false
+	s.readonlyAfterNote = 0
+	if s.afterLook == "" {
+		// Nobody asked the user before a round after a look, so its time goes on.
+		s.check, s.start, s.look, s.work = "", nil, nil, 0
+	}
 	s.fails = nil
 	clear(s.seenFail)
 }
