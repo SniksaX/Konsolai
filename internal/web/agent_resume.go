@@ -166,7 +166,7 @@ func (s *Server) runAgentTurn(tctx context.Context, lt *liveTurn, prepared Agent
 	if cancelled {
 		exitCode, status = 130, event.StatusAborted
 	}
-	end := &turnEnd{status: status, exitCode: exitCode, reason: "", durationMS: timeSinceMS(lt.startedAt)}
+	end := &turnEnd{status: status, exitCode: exitCode, reason: "", durationMS: max(0, timeSinceMS(lt.startedAt)-lt.waitedFor().Milliseconds())}
 	if strings.TrimSpace(res.Reason) != "" {
 		end.reason = sanitizeReason(res.Reason)
 	}
