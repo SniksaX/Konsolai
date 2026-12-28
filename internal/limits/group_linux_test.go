@@ -124,9 +124,10 @@ func TestFollowProcesses(t *testing.T) {
 	}
 }
 
-// The larger one is stopped, and the other goes on.
+// The larger one is stopped, and the other goes on. The small one takes some MB
+// more than its size, and the large one only starts while half of the limit is free.
 func TestTwoShareTheLimit(t *testing.T) {
-	ways(t, 100<<20, func(t *testing.T, g *Group) {
+	ways(t, 160<<20, func(t *testing.T, g *Group) {
 		small := command("exec "+self(t), "GROW_MB=40", "GROW_HOLD=1")
 		out, err := small.StdoutPipe()
 		if err != nil {
@@ -136,11 +137,11 @@ func TestTwoShareTheLimit(t *testing.T) {
 		if _, err := io.ReadFull(out, make([]byte, len(grow.Full))); err != nil {
 			t.Fatal(err)
 		}
-		large := command("exec "+self(t), "GROW_MB=90", "GROW_HOLD=1") // alone it would fit
+		large := command("exec "+self(t), "GROW_MB=140", "GROW_HOLD=1") // alone it would fit
 		second := start(t, g, large)
 		_ = large.Wait()
 		stop := second.End()
-		if stop == nil || !stop.shared() || stop.Used >= 100<<20 { // a late look finds it full, but below the limit
+		if stop == nil || !stop.shared() || stop.Used >= 160<<20 { // a late look finds it full, but below the limit
 			t.Fatalf("stop %+v", stop)
 		}
 		if first.stop != nil || unix.Kill(first.pid, 0) != nil {
