@@ -36,6 +36,10 @@ const (
 	// waitTurn is the time between two tries to start while another command has
 	// the only place.
 	waitTurn = 100 * time.Millisecond
+	// lateFor is how long the memory of a command that is gone may still be in the
+	// sum without counting. The kernel frees it a moment later when another
+	// program, such as top, was just reading that process.
+	lateFor = time.Second
 )
 
 // Group is what shares one limit. The zero value is not usable, see New.
@@ -60,6 +64,10 @@ type Group struct {
 	wake     chan struct{}
 	// scanned is when all programs were looked through.
 	scanned time.Time
+	// late is the memory that the control groups had when they were removed, and
+	// lateUntil when it counts again if it is still there, as shared memory can be.
+	late      int64
+	lateUntil time.Time
 }
 
 // New returns a group of its own, for tests. See Shared.
@@ -362,7 +370,17 @@ func (g *Group) forget() {
 
 func (j *Job) empty() bool {
 	if j.dir != "" {
-		return os.Remove(j.dir) == nil || !exists(j.dir)
+		had := j.g.cg.used(j.dir)
+		if os.Remove(j.dir) != nil {
+			return !exists(j.dir)
+		}
+		if now := time.Now(); had > 0 {
+			if now.After(j.g.lateUntil) {
+				j.g.late = 0
+			}
+			j.g.late, j.g.lateUntil = j.g.late+had, now.Add(lateFor)
+		}
+		return true
 	}
 	for pid, start := range j.known {
 		if p, ok := readProcess(pid); ok && p.start == start {
@@ -417,30 +435,35 @@ func (g *Group) look() time.Duration {
 		took = 0 // the next looks are quick ones
 	}
 	stopping, left := false, g.limit-all
+	var running []*Job
 	for j := range g.jobs {
-		if j.stop == nil && j.max > 0 {
+		runs := j.runs()
+		if runs && j.stop == nil && j.max > 0 {
 			if left = min(left, j.max-used[j]); used[j] >= j.max {
 				j.stop = &Stop{Used: used[j], All: used[j], Limit: j.max, After: time.Since(j.began), Scarce: j.small, Small: j.small}
 			}
 		}
 		if j.stop != nil {
-			// It is on its way out, so it does not count for the others: that is
-			// what it had when all were measured, not what is left of it now.
 			stopping = true
 			j.kill()
-			all -= used[j]
 		}
+		if runs && j.stop == nil {
+			running = append(running, j)
+			continue
+		}
+		// It is on its way out, so it does not count for the others: that is what it
+		// had when all were measured, not what is left of it now.
+		all -= used[j]
 	}
-	if all >= g.limit {
-		if j := g.next(used); j != nil {
-			j.stop = &Stop{Used: used[j], All: all, Limit: g.limit, After: time.Since(j.began), Scarce: g.scarce}
-			if g.tight && j.small {
-				// The others left it less than its own limit: it got what it had.
-				j.stop.All, j.stop.Limit, j.stop.Small = used[j], used[j], true
-			}
-			j.kill()
-			stopping = true
+	if all >= g.limit && len(running) > 0 {
+		j := g.next(running, used)
+		j.stop = &Stop{Used: used[j], All: all, Limit: g.limit, After: time.Since(j.began), Scarce: g.scarce}
+		if g.tight && j.small {
+			// The others left it less than its own limit: it got what it had.
+			j.stop.All, j.stop.Limit, j.stop.Small = used[j], used[j], true
 		}
+		j.kill()
+		stopping = true
 	}
 	if stopping {
 		return lookSoon
@@ -452,15 +475,13 @@ func (g *Group) look() time.Duration {
 // next is what is stopped when everything together reaches the limit: the one that
 // uses the most. On a computer that is low on memory it is the command. An app
 // that ran before is only stopped when it is too much without the command.
-func (g *Group) next(used map[*Job]int64) (most *Job) {
-	for j := range g.jobs {
-		if j.stop != nil {
-			continue
-		}
-		if g.tight && j.small && j.runs() {
+func (g *Group) next(running []*Job, used map[*Job]int64) *Job {
+	most := running[0]
+	for _, j := range running {
+		if g.tight && j.small {
 			return j
 		}
-		if most == nil || used[j] > used[most] {
+		if used[j] > used[most] {
 			most = j
 		}
 	}
@@ -502,13 +523,18 @@ func (g *Group) measure() (all int64, each map[*Job]int64) {
 	if len(loose) < len(g.jobs) {
 		// The kernel gives one number at a time. The lower one of before and after
 		// counts: what grows or ends meanwhile must not add to the others.
-		before := g.cg.used(g.cg.run)
+		together, jobs := g.cg.used(g.cg.run), int64(0)
 		for j := range g.jobs {
 			if j.dir != "" {
 				each[j] = g.cg.used(j.dir)
+				jobs += each[j]
 			}
 		}
-		all += min(before, g.cg.used(g.cg.run))
+		together = min(together, g.cg.used(g.cg.run))
+		if time.Now().Before(g.lateUntil) {
+			together -= min(g.late, max(0, together-jobs))
+		}
+		all += together
 	}
 	return all, each
 }
