@@ -12,6 +12,10 @@
 
 ### Fixed
 - An MCP server that does not answer is no longer tried again at every message. Before, one that hangs cost every message 10 seconds or more. Konsolai leaves it alone for 5 minutes, says so, and tries it at once when a message names it or with `/mcp test`. A server that crashed twice comes back the same way, without a new start of Konsolai.
+- Ctrl+C in `konsolai web` waits up to 5 seconds until the running turns have stored their end, then the database closes. Before, it closed while a turn still used it: the session could keep an old state, and the program could end with a crash report. A second Ctrl+C still ends at once.
+- A notice that arrives while you press Enter is always shown. Before, the box of the sent line could take it away with it.
+- The spinner of a running command no longer writes into its output when the terminal takes the output slowly.
+- Ctrl+C at the last check with `--plain` leaves its `^C` on a line of its own, also on a busy PC.
 - The libraries for Postgres, Markdown, YAML and system calls are up to date. That closes security holes of the Postgres library and of `golang.org/x/text`, which it uses for the password of the database.
 
 ## v1.0.1
