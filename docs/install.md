@@ -10,7 +10,7 @@ The short way for Linux is in the [README](../README.md#install). This page has 
 | bubblewrap | The sandbox on Linux | The package `bubblewrap`. Without it every command of the model asks first, also one that only looks. See [Without a sandbox](#without-a-sandbox). |
 | git | Commits, and leaving out what git ignores | The package `git`. |
 | Postgres with pgvector | Sessions that stay | Optional, see [Keep your sessions](#keep-your-sessions). |
-| Chromium | PDF and Mermaid export | Optional. `KONSOLAI_CHROME` names another one. |
+| Chromium | PDF and Mermaid export, and the look at a changed page | Optional. `KONSOLAI_CHROME` names another one. |
 | `pdftotext` | PDF files that a project shares | Optional, and only with the sandbox. The package `poppler-utils`, on Arch Linux `poppler`. |
 | `wl-copy`, `xclip` or `xsel` | `/copy` in the terminal | Optional. |
 
