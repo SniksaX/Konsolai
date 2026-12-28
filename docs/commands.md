@@ -183,6 +183,8 @@ In the REPL on a terminal with colors `/status` also shows the counts that the s
 
 `/status` and `/doctor` add a `sandbox` row: `active` with the method, or `no sandbox` with the reason. `/doctor` adds the fix. The footer shows `no sandbox` as long as the model's commands run without one. A `memory limit` row says how much all commands and apps may use, and whether systemd keeps it or the weaker way.
 
+`/doctor` adds a `page look` row: the browser with which a turn looks at the page it changed and whether the main model gets the pictures, or why nobody looks (turned off, `plan_first`, no sandbox, no browser).
+
 ## Slash commands
 
 The `name` cell is `Command.DisplayNames`. The `args` cell lists `Arg.Name`; optional args are in brackets. The `description` cell is `Command.Summary`. Order is `commands.Default()`. `TestDocsSlashTable` fails when this table drifts.
