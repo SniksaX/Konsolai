@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,34 +24,15 @@ var migrationFS embed.FS
 const (
 	minServerVersion = 130000
 	EmbeddingDim     = 1024
-	// projectsVersion is the first migration after v1.0.
-	projectsVersion = 25
-	// UpgradeVariable allows migrate to change a database that v1.0 uses. It is
-	// no config key: v1.0 does not start with a key that it does not know.
-	UpgradeVariable = "KONSOLAI_DATABASE_UPGRADE"
 )
 
-// UpgradeError refuses to change a database of an older Konsolai.
-type UpgradeError struct {
-	// Version is the last migration of the database.
-	Version int
-}
-
-func (e *UpgradeError) Error() string {
-	return fmt.Sprintf("this database belongs to an older Konsolai (schema %d), and this version would change it. Nothing was changed. "+
-		"Use another database, or make a copy first and start again with %s=true", e.Version, UpgradeVariable)
-}
-
-// checkUpgrade reads only. A new database and one that has projects are fine.
-func (s *Store) checkUpgrade(ctx context.Context, tx pgx.Tx) error {
-	var version int
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(max(version), 0) FROM schema_migrations`).Scan(&version); err != nil {
-		return fmt.Errorf("store: schema version: %w", err)
+// Updated is the line for the user when opening the database changed one that an
+// older Konsolai used, or "".
+func (s *Store) Updated() string {
+	if s == nil || s.updatedFrom == 0 {
+		return ""
 	}
-	if version == 0 || version >= projectsVersion || s.allowUpgrade || os.Getenv(UpgradeVariable) == "true" {
-		return nil
-	}
-	return &UpgradeError{Version: version}
+	return fmt.Sprintf("The database was updated for this version of Konsolai (schema %d to %d).", s.updatedFrom, s.updatedTo)
 }
 
 func (s *Store) migrate(ctx context.Context) error {
@@ -86,8 +66,9 @@ func (s *Store) migrate(ctx context.Context) error {
 	)`); err != nil {
 		return fmt.Errorf("store: schema_migrations: %w", err)
 	}
-	if err := s.checkUpgrade(qctx, tx); err != nil {
-		return err // the rollback also takes back an empty schema_migrations
+	var before int
+	if err := tx.QueryRow(qctx, `SELECT COALESCE(max(version), 0) FROM schema_migrations`).Scan(&before); err != nil {
+		return fmt.Errorf("store: schema version: %w", err)
 	}
 
 	entries, err := fs.ReadDir(migrationFS, "migrations")
@@ -102,6 +83,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	}
 	sort.Strings(names)
 
+	last := 0 // the last one that was applied now
 	for _, name := range names {
 		version, err := migrationVersion(name)
 		if err != nil {
@@ -138,10 +120,14 @@ func (s *Store) migrate(ctx context.Context) error {
 		if _, err := tx.Exec(qctx, "INSERT INTO schema_migrations (version) VALUES ($1)", version); err != nil {
 			return fmt.Errorf("store: record %s: %w", name, err)
 		}
+		last = version
 		trace.Info("store", "migration applied", "version", version, "file", name, "ms", time.Since(appliedAt).Milliseconds())
 	}
 	if err := tx.Commit(qctx); err != nil {
 		return fmt.Errorf("store: commit migrate: %w", err)
+	}
+	if before > 0 && last > 0 {
+		s.updatedFrom, s.updatedTo = before, last
 	}
 	return nil
 }
