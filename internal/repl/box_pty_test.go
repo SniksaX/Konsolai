@@ -385,27 +385,63 @@ func TestNoticeStormOnPTY(t *testing.T) {
 	b.gone("typed", "z")
 	b.send("\r")
 	b.gone("sent", "GOT=\"abc")
+	next, all := b.storm()
+	flat := noSpaces(strings.Join(all, ""))
+	if next < 20 || strings.Count(flat, noSpaces(want)) != 2 || strings.Count(flat, "─tryfirst─") > 1 {
+		t.Fatalf("%d notices\n%s", next, strings.Join(all, "\n"))
+	}
+}
+
+// A notice that comes while Enter is pressed is shown, also for an empty line.
+func TestNoticeAtEnterOnPTY(t *testing.T) {
+	b := startBox(t, 24, 80, "BOX_STORM=1", "BOX_LAST_ROW=1")
+	const lines = 15
+	last := "start two"
+	for i := range lines {
+		// Keys that come before the next box is open are no keys for it.
+		for deadline := time.Now().Add(2 * ptyTimeout()); ; time.Sleep(5 * time.Millisecond) {
+			b.mu.Lock()
+			all := b.term.All()
+			b.mu.Unlock()
+			if _, below, sent := strings.Cut(all, last); sent && strings.Contains(below, "› ask anything") {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("no box after %q\n%s", last, all)
+			}
+		}
+		b.send(fmt.Sprintf("\r\rline%d\r", i))
+		last = fmt.Sprintf("GOT=\"line%d\"", i)
+	}
+	b.gone("sent", last)
+	next, all := b.storm()
+	flat := noSpaces(strings.Join(all, ""))
+	if next < lines || strings.Count(flat, "GOT=") != lines || strings.Count(flat, "─tryfirst─") > 1 {
+		t.Fatalf("%d notices\n%s", next, strings.Join(all, "\n"))
+	}
+}
+
+// storm stops the program and returns how many notices are on the screen, and
+// its rows. It fails when one is missing.
+func (b *boxTerm) storm() (count int, rows []string) {
+	b.t.Helper()
 	time.Sleep(100 * time.Millisecond)
 	b.signal(syscall.SIGSTOP)
 	time.Sleep(100 * time.Millisecond)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	all := strings.Split(b.term.All(), "\n")
-	next := 0
-	for _, l := range all {
+	rows = strings.Split(b.term.All(), "\n")
+	for _, l := range rows {
 		var n int
 		if _, err := fmt.Sscanf(l, "storm %d", &n); err != nil {
 			continue
 		}
-		if n != next {
-			t.Fatalf("notice %d after %d\n%s", n, next-1, strings.Join(all, "\n"))
+		if n != count {
+			b.t.Fatalf("notice %d after %d\n%s", n, count-1, strings.Join(rows, "\n"))
 		}
-		next++
+		count++
 	}
-	flat := noSpaces(strings.Join(all, ""))
-	if next < 20 || strings.Count(flat, noSpaces(want)) != 2 || strings.Count(flat, "─tryfirst─") > 1 {
-		t.Fatalf("%d notices\n%s", next, strings.Join(all, "\n"))
-	}
+	return count, rows
 }
 
 // Text that another part repaints above the box leaves the box whole.
