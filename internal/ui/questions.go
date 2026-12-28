@@ -428,6 +428,9 @@ func reviewFrame(q interaction.Question) drawn {
 			return hang("  ", []seg{{"!", asWarn}, plain(" ")}, strings.TrimSpace(r.NotTested), nil, width)
 		})
 	}
+	if r.Look != nil {
+		f.blocks = append(f.blocks, lookBlock(r.Look))
+	}
 	f.blocks = append(f.blocks, filesBlock(r))
 	f.blocks = append(f.blocks, listed("Other parts of the installed packages, not shown, you approved them:", asMuted, partLines(r.Parts)))
 	if len(r.Locks) > 0 {
@@ -545,6 +548,44 @@ func checkBlock(c *interaction.ReviewCheck, byUser bool) block {
 		}
 		for _, n := range c.Notes {
 			below(n, asWarn)
+		}
+		return out
+	}
+}
+
+// lookBlock says what was looked at and what was found, or why nobody looked. It
+// has no mark for a good result: a look proves nothing.
+func lookBlock(l *interaction.ReviewLook) block {
+	mark, head := seg{"·", asMuted}, ""
+	switch {
+	case l.Why != "":
+		mark, head = seg{"!", asWarn}, "Nobody looked at the page: "+l.Why
+	default:
+		var on []string
+		for _, v := range l.Views {
+			on = append(on, fmt.Sprintf("%s (%d wide)", v.Name, v.Width))
+		}
+		head = "Looked at the page " + l.Page + " in a browser, on " + strings.Join(on, " and ") + ", " + shortTime(time.Duration(l.Millis)*time.Millisecond)
+	}
+	if len(l.Found) > 0 {
+		mark = seg{"!", asWarn}
+	}
+	return func(width int) []string {
+		out := hang("  ", []seg{mark, plain(" ")}, head, nil, width)
+		below := func(text string, style func(string) string) {
+			out = append(out, hang("    ", []seg{plain("  ")}, text, style, width)...)
+		}
+		if l.Output != "" {
+			for _, line := range strings.Split(strings.TrimRight(l.Output, "\n"), "\n") {
+				bar := asSubtle("│ ")
+				out = append(out, hang("  "+bar, []seg{plain("  "), {"│ ", asSubtle}}, line, asMuted, width)...)
+			}
+		}
+		for _, f := range l.Found {
+			below(f, asWarn)
+		}
+		for _, n := range l.Notes {
+			below(n, asMuted)
 		}
 		return out
 	}
