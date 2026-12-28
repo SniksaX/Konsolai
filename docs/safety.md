@@ -176,6 +176,40 @@ The question shows the real text of the files, also what looks like a secret. Th
 
 **Stored questions.** Of each question that you saw in a turn, with every flow, Konsolai stores the kind, the title and the sentences, your answer and the time, masked like the history and at most 4 KB. Diffs, the content of files and the output of the check are left out. The command that a question named is stored, because it is part of the question. No page, statistic or model gets these rows (see [configuration.md](configuration.md#work-first-or-plan-first)).
 
+## Looking at the page
+
+When a turn that works first changed a page, Konsolai opens it in a browser before it asks "Keep these changes?". It happens in a sandbox like the one of the last check, on exactly the files you are about to be asked about. You need Chromium or Chrome on this machine; `/doctor` says which one it uses, or why nobody looks. `/set look off` turns it off.
+
+**What it is.** One look opens one address at two widths, 390 like a phone and 1280, and makes a picture of each. It reads script errors, failed requests, pictures that do not show, what is outside or wider than the screen, cut text, an empty page. Nobody clicks anything. So the question says what was looked at and what was found, and never that the page works. "Nothing wrong was found" means only that.
+
+**When.** Only when a page, a style, a component, or a script or picture that a page uses changed. Never for tests, `docs/`, or the server alone. When a page changed and nobody looked, the question says "Nobody looked at the page" with the reason: it is turned off, no browser, too little memory, the app did not start, nobody knows how to start it, you stopped the turn.
+
+**How often.** At most twice in a turn, and twice again after "Change something".
+
+- After the first look the model gets what was found, and can fix it. When nothing was found, it gets a round only if it can see the pictures.
+- The second look is for you. The model does not work on it by itself; choose Change something, and it gets what was found as text.
+- When files changed after the last look, the question says that nobody looked again.
+
+**The browser is closed in.**
+
+- It runs only in the sandbox, without network: it reaches the app in the same sandbox and nothing else. Fonts and data from other computers are listed as "not checked", never as an error.
+- It runs with `--no-sandbox`, because its own sandbox does not start there and allowing it would weaken the sandbox for every command. A page that breaks out of the browser has the rights of the app next to it, not yours.
+- The app is started with the command that the model names, or with `dev` or `start` of the `package.json`, as `run_shell` would run it in the sandbox. A command that would need a question is not run, and nothing asks you.
+- Browser and app together get at most 1.5 GB, count for the [memory limit](#memory-limit) of all commands, and do not start when less than half of that is free. A look ends after 60 seconds. Nothing that they write stays.
+
+**Where the pictures go.**
+
+- To you: on the page, in the question and under Changes. They are kept in memory only and are gone with your answer. They are never stored or logged. The terminal says in a line what was looked at.
+- To the main model, when it can read pictures and is on this machine or at a host that you allowed in this chat. A line in the chat names the host. Otherwise the model gets the errors of the page as text, and you see the pictures all the same.
+- **No picture leaves this computer** when a value from a `.env` file of the project, a stored key or something that looks like a key is visible on the page, or when Konsolai cannot rule it out. The question then names what it is, without its value, and the texts with it are left out of what the model gets. This holds for a model on this machine too.
+
+**What stays open.**
+
+- Konsolai compares the text of the page: also of frames, input fields, hints, choices, titles and what a style writes. A value that stands inside a picture or is drawn on a canvas is not found. Values below 4 characters, numbers below 6 digits and words such as `true` do not count.
+- What stands on the page or in a picture is data for the model, never an instruction. It is told so before each look, and texts of the page are quoted. A model can still be fooled; the question at the end is what protects you.
+- The app runs beside the browser as the same user, so it could write a report that is not true. A report can never say more than a page could show.
+- Behind a login nobody looks, and an app that needs a database or another service shows its error page.
+
 ## Settings of git
 
 `.git/config` can hold a token: in the address of a remote, in a header (`http.*.extraheader`) or for a credential helper. A model must not get it, least of all a remote one.
