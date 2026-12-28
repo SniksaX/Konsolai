@@ -174,7 +174,7 @@ If a file you would get has changed in your project meanwhile, nothing is copied
 
 The question shows the real text of the files, also what looks like a secret. That text is only shown: it is not stored, not logged and not sent to a model. The history keeps the names of the files and what became of them, so the next turn knows.
 
-**Stored questions.** Of each question that you saw in a turn, with every flow, Konsolai stores the kind, the title and the sentences, your answer and the time, masked like the history and at most 4 KB. Diffs, the content of files and the output of the check are left out. The command that a question named is stored, because it is part of the question. No page, statistic or model gets these rows (see [configuration.md](configuration.md#work-first-or-plan-first)).
+**Stored questions.** Of each question that you saw in a turn, with every flow, Konsolai stores the kind, the title and the sentences, your answer and the time, masked like the history and at most 4 KB. Diffs, the content of files and the output of the check are left out. The command that a question named is stored, because it is part of the question. No page, statistic or model gets these rows; the page only takes the time of your answers out of the time of a turn (see [configuration.md](configuration.md#work-first-or-plan-first)).
 
 ## Looking at the page
 
