@@ -10,6 +10,7 @@
 
 ### Fixed
 - An MCP server that does not answer is no longer tried again at every message. Before, one that hangs cost every message 10 seconds or more. Konsolai leaves it alone for 5 minutes, says so, and tries it at once when a message names it or with `/mcp test`. A server that crashed twice comes back the same way, without a new start of Konsolai.
+- The libraries for Postgres, Markdown, YAML and system calls are up to date. That closes security holes of the Postgres library and of `golang.org/x/text`, which it uses for the password of the database.
 
 ## v1.0.1
 
