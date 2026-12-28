@@ -58,6 +58,7 @@ agent
   agent.think_act              plan_step
   agent.approve                ask
   agent.flow                   auto
+  agent.look                   auto
   agent.plan.act_low           false
   agent.plan.act_high          true
   agent.plan.build             true
