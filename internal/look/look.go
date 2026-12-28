@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,9 +33,39 @@ const (
 // Chromium.
 type Tools struct{ Self, Browser string }
 
+// ready says that this program answers to Word.
+var ready bool
+
+// Main ends the program after a look when it was started for one in the box.
+// Without it no turn of this program looks: a test, for example, would run
+// itself again.
+func Main() {
+	if len(os.Args) == 3 && os.Args[1] == Word {
+		os.Exit(Inside(os.Args[2], os.Stdout))
+	}
+	ready = true
+}
+
+// Page is the address in the app that a model named. Another computer in it
+// does not count.
+func Page(named string) string {
+	u, err := url.Parse(strings.TrimSpace(named))
+	if err != nil || len(named) > 500 {
+		return ""
+	}
+	at := url.URL{Path: "/" + strings.TrimLeft(u.Path, "/"), RawQuery: u.RawQuery, Fragment: u.Fragment}
+	if at.String() == "/" {
+		return ""
+	}
+	return at.String()
+}
+
 // Find returns the tools. why says in plain words why nobody can look, or is "".
 // chromium finds the browser.
 func Find(chromium func() (string, error)) (t Tools, why string) {
+	if !ready {
+		return t, "this program cannot look at pages"
+	}
 	self, err := os.Executable()
 	if err == nil {
 		_, err = os.Stat(self)
