@@ -59,7 +59,14 @@ func boxChild() {
 		go func() {
 			for i := 0; ; i++ {
 				fmt.Fprintf(ui.BackgroundWriter(os.Stderr), "storm %d\n", i)
-				time.Sleep(3 * time.Millisecond)
+				// The next one waits until this one is drawn. A computer that is
+				// busy would else draw notices only, and never read a key.
+				for waits := true; waits; {
+					time.Sleep(3 * time.Millisecond)
+					r.box.mu.Lock()
+					waits = len(r.box.notes) > 0
+					r.box.mu.Unlock()
+				}
 			}
 		}()
 	}
