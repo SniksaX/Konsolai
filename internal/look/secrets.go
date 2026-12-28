@@ -131,12 +131,13 @@ func (r *Report) Hide(secrets []Secret) (why string) {
 	}
 	hide(&r.Failed)
 	hide(&r.Output)
-	unread := false
+	unread, moved := false, false
 	for i := range r.Views {
 		v := &r.Views[i]
 		found(v.Words)
-		unread = unread || v.Unread
-		v.Words = ""
+		found(v.Before)
+		unread, moved = unread || v.Unread, moved || v.Moved
+		v.Words, v.Before = "", ""
 		hide(&v.URL)
 		hide(&v.Title)
 		for j := range v.Findings {
@@ -157,9 +158,11 @@ func (r *Report) Hide(secrets []Secret) (why string) {
 		names = append(names[:3], "more")
 		fallthrough
 	case len(names) > 0:
-		return "a secret value is visible on the page or cannot be ruled out: " + strings.Join(names, ", ")
+		return "a secret value is on the page or cannot be ruled out: " + strings.Join(names, ", ")
 	case unread:
 		return "the text of the page could not be read, so nobody knows whether it shows a secret value"
+	case moved:
+		return "the page did not hold still for the picture, so nobody knows whether it shows a secret value"
 	}
 	return ""
 }
