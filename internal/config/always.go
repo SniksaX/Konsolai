@@ -96,6 +96,12 @@ func changeAlways(profile, host string, add bool) error {
 	return WriteAtomic(path, append(body, '\n'))
 }
 
+// HostAllowed reports that the user allowed this host in the chat, or always.
+func (c Config) HostAllowed(chat, host string) bool {
+	asked, agreed, _ := remoteDecision().ChatSnapshot(chat, host)
+	return c.Privacy.AllowRemote && (agreed || !asked && c.alwaysAllowed(host))
+}
+
 // alwaysAllowed reports a stored yes for a host. It is an answer on the web
 // page, so a terminal and a run that cannot ask do not use it.
 func (c Config) alwaysAllowed(host string) bool {
