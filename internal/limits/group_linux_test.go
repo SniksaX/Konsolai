@@ -396,6 +396,59 @@ func TestLowMemoryStopsTheCommand(t *testing.T) {
 	}
 }
 
+// A limit of its own counts for all processes of a job, long before the limit for
+// everything. What runs beside it goes on.
+func TestStartWithin(t *testing.T) {
+	ways(t, 2<<30, func(t *testing.T, g *Group) {
+		beside := start(t, g, command("sleep 30"))
+		if beside.max != 0 {
+			t.Fatalf("a limit of its own: %d", beside.max)
+		}
+		// Neither of the two reaches 100 MB.
+		cmd := command("setsid "+self(t)+" & "+self(t)+"; wait", "GROW_MB=80", "GROW_HOLD=1")
+		j, err := g.StartWithin(context.Background(), cmd, Sandboxed, 100<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if j.dir != "" {
+			high, _ := os.ReadFile(j.dir + "/memory.high")
+			most, _ := os.ReadFile(j.dir + "/memory.max")
+			if string(high) != "113246208\n" || string(most) != "121634816\n" {
+				t.Errorf("the kernel's limits are %s and %s", high, most)
+			}
+		}
+		_ = cmd.Wait()
+		stop := j.End()
+		if stop == nil || stop.Limit != 100<<20 || stop.Small || stop.Scarce || !strings.HasPrefix(stop.Error(), "Stopped at 100 MB of memory after ") {
+			t.Errorf("stop %+v", stop)
+		}
+		if beside.stop != nil || unix.Kill(beside.pid, 0) != nil {
+			t.Error("what ran beside it was stopped too")
+		}
+	})
+}
+
+// It gets what is left with room for one more command, and does not start when
+// that is less than half.
+func TestStartWithinNeedsRoom(t *testing.T) {
+	now, get := free(2048 + 256 + 400)
+	g := New(Options{NoSystemd: true, Max: 8 << 30, Free: get})
+	cmd := command("true")
+	j, err := g.StartWithin(context.Background(), cmd, Sandboxed, 700<<20)
+	if err != nil || j.max != 400<<20 {
+		t.Fatalf("%+v %v", j, err)
+	}
+	_ = cmd.Wait()
+	j.End()
+	var none *NoRoom
+	for _, mb := range []int64{2048 + 256 + 349, 600} {
+		now.Store(mb << 20)
+		if _, err := g.StartWithin(context.Background(), command("true"), Sandboxed, 700<<20); !errors.As(err, &none) {
+			t.Errorf("with %d MB: %v", mb, err)
+		}
+	}
+}
+
 // Commands run one at a time then. The next one waits, also for a command that
 // started before, but not for an app.
 func TestLowMemoryOneAtATime(t *testing.T) {
