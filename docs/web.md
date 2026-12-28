@@ -192,4 +192,4 @@ A session detail is paged: the newest 200 messages first (up to 500 per page), o
 
 ## Stopping
 
-Ctrl+C shuts the server down cleanly: every active turn is cancelled, pending questions are released, the listener closes and the command exits 0. When changes wait for an answer or could still be brought back, one line says how many sessions lose them. A second Ctrl+C exits immediately with 130.
+Ctrl+C shuts the server down cleanly: every active turn is cancelled, pending questions are released, the listener closes and the command exits 0. It waits up to 5 seconds until the cancelled turns have stored their end. When one takes longer it says so and exits all the same; what was stored before is kept. When changes wait for an answer or could still be brought back, one line says how many sessions lose them. A second Ctrl+C exits immediately with 130.
