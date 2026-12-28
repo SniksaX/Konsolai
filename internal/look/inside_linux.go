@@ -20,6 +20,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/SniksaX/Konsolai/internal/sandbox"
 )
 
 //go:embed page.js
@@ -45,6 +47,10 @@ const (
 // runs as the same user in the same box, so it can end this process or write a
 // report of its own: read trusts nothing in it.
 func Inside(job string, out io.Writer) int {
+	if !inBox() {
+		fmt.Fprintln(os.Stderr, "konsolai: this is only for the sandbox")
+		return 2
+	}
 	l := &looker{began: time.Now()}
 	if err := json.Unmarshal([]byte(job), &l.job); err != nil {
 		return 2
@@ -53,6 +59,18 @@ func Inside(job string, out io.Writer) int {
 	go l.measure(out)
 	l.finish(out, l.run())
 	return 0
+}
+
+// inBox reports that this process runs in the box and that the box has no
+// network. The browser starts without a sandbox of its own, so it must never
+// start anywhere else.
+func inBox() bool {
+	self, err := os.Readlink("/proc/self/exe")
+	if err != nil || self != sandbox.ProgramsDir+"/"+program {
+		return false
+	}
+	links, err := net.Interfaces()
+	return err == nil && !slices.ContainsFunc(links, func(i net.Interface) bool { return i.Flags&net.FlagLoopback == 0 && i.Flags&net.FlagUp != 0 })
 }
 
 type looker struct {
@@ -224,11 +242,12 @@ func (l *looker) startBrowser() string {
 		"--disable-gpu", "--disable-dev-shm-usage", "--disable-extensions", "--disable-background-networking", "--disable-component-update",
 		"--disable-sync", "--disable-breakpad", "--disable-default-apps", "--no-first-run", "--no-default-browser-check", "--no-pings",
 		"--hide-scrollbars", "--mute-audio", "--ignore-certificate-errors", "--password-store=basic", "--use-mock-keychain",
-		"--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication",
+		"--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication,IsolateSandboxedIframes",
+		"--disable-site-isolation-trials", // words sees no frame in another process
 		"--js-flags=--max-old-space-size=512", "--renderer-process-limit=2",
-	}
-	if !l.job.Sandbox {
-		args = append(args, "--no-sandbox")
+		// Its own sandbox needs user namespaces, which the box forbids to every
+		// program. See inBox.
+		"--no-sandbox",
 	}
 	cmd := exec.Command(l.job.Browser, append(args, "about:blank")...)
 	cmd.Stdout, cmd.Stderr = &l.log, &l.log
@@ -574,13 +593,84 @@ func (v *view) look(width, height, tall, scale int, phone bool) {
 	if err != nil {
 		return
 	}
+	// Before and after the picture, because the page can change meanwhile.
+	before, readBefore := v.words()
 	full := min(max(page.Result.Value.Height, height), tall)
 	var shot struct{ Data []byte }
 	_ = v.call("Page.captureScreenshot", map[string]any{"format": "jpeg", "quality": 80, "captureBeyondViewport": true,
 		"clip": map[string]any{"x": 0, "y": 0, "width": width, "height": full, "scale": 1}}, &shot, 2*askTime)
+	after, readAfter := v.words()
 	v.mu.Lock()
-	v.Picture = shot.Data
+	v.Picture, v.Words, v.Unread = shot.Data, before, !readBefore || !readAfter
+	if after != before {
+		v.Words += "\n" + after
+	}
 	v.mu.Unlock()
+}
+
+// words is all text that the page draws, also in frames, in closed parts of
+// other elements, in fields and from the style. ok is false when that is not all
+// of it.
+func (v *view) words() (text string, ok bool) {
+	var snap struct {
+		Strings   []string
+		Documents []struct {
+			Title int
+			Nodes struct {
+				InputValue, TextValue            struct{ Value []int }
+				ParentIndex, NodeName, NodeValue []int
+				Attributes                       [][]int // names and values in turn
+				ContentDocumentIndex             struct{ Index []int }
+			}
+			// Text is what is drawn, after the style changed it.
+			Layout struct{ Text []int }
+		}
+	}
+	if err := v.call("DOMSnapshot.captureSnapshot", map[string]any{"computedStyles": []string{}}, &snap, askTime); err != nil {
+		return "", false
+	}
+	var b strings.Builder
+	missing := false
+	at := func(i int) string {
+		if i >= 0 && i < len(snap.Strings) {
+			return snap.Strings[i]
+		}
+		return ""
+	}
+	add := func(i int) { b.WriteString(at(i) + "\n") }
+	for _, d := range snap.Documents {
+		add(d.Title)
+		for _, i := range d.Layout.Text {
+			add(i)
+		}
+		n := d.Nodes
+		for _, i := range append(n.InputValue.Value, n.TextValue.Value...) {
+			add(i)
+		}
+		// The document of a frame in another process is not there.
+		for i, name := range n.NodeName {
+			if slices.Contains([]string{"IFRAME", "FRAME", "FENCEDFRAME"}, at(name)) && !slices.Contains(n.ContentDocumentIndex.Index, i) {
+				missing = true
+			}
+		}
+		// The snapshot leaves out what a select box and an empty field show.
+		for i, parent := range n.ParentIndex {
+			if parent >= 0 && parent < len(n.NodeName) && i < len(n.NodeValue) && at(n.NodeName[parent]) == "OPTION" {
+				add(n.NodeValue[i])
+			}
+		}
+		for _, pairs := range n.Attributes {
+			for i := 0; i+1 < len(pairs); i += 2 {
+				if slices.Contains([]string{"placeholder", "value", "label", "alt"}, at(pairs[i])) {
+					add(pairs[i+1])
+				}
+			}
+		}
+	}
+	if text = b.String(); len(text) > maxWords {
+		return "", false
+	}
+	return text, !missing
 }
 
 // settle waits until the page is loaded and quiet, or for the time limits.
