@@ -43,6 +43,14 @@ func TestHide(t *testing.T) {
 	if why := unread.Hide(nil); !strings.Contains(why, "could not be read") {
 		t.Error(why)
 	}
+	moved := Report{Views: []View{{}, {Moved: true}}}
+	if why := moved.Hide(nil); !strings.Contains(why, "did not hold still") {
+		t.Error(why)
+	}
+	gone := Report{Views: []View{{Before: "a test here"}}}
+	if why := gone.Hide(secrets); !strings.Contains(why, "WORD") || gone.Views[0].Before != "" {
+		t.Error(why)
+	}
 	if why := (&Report{Views: []View{{}}}).Hide([]Secret{{Name: "a file that could not be read"}}); why == "" {
 		t.Error("a file that nobody could read is no reason")
 	}

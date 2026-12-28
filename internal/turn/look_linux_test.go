@@ -167,7 +167,7 @@ func TestLookSecretOnThePage(t *testing.T) {
 	if len(b.last()) != 1 || len(b.bodies) != 3 {
 		t.Fatalf("asked %s, %d requests, %s", b.user.kinds(), len(b.bodies), b.warnings())
 	}
-	const why = "No picture left this computer: a secret value is visible on the page or cannot be ruled out: SHOP_CODE from .env."
+	const why = "No picture left this computer: a secret value is on the page or cannot be ruled out: SHOP_CODE from .env."
 	has(t, "the request after the look", b.bodies[2], "missing is not defined", why)
 	lacks(t, "the model's messages", b.model(), "data:image", value)
 	has(t, "the question", b.question(0), why)

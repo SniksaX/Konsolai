@@ -3,6 +3,7 @@ package ui
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -307,6 +308,32 @@ func TestTranscriptThinkingLine(t *testing.T) {
 			trWant(t, scr)
 		})
 	}
+}
+
+// The time of the live line stands still while a question is open, and starts
+// again with the next turn.
+func TestTranscriptTimeWithoutQuestions(t *testing.T) {
+	sink, scr, _ := trSink(t, 80)
+	clock := time.Unix(1_700_000_000, 0)
+	sink.tr.now = func() time.Time { return clock }
+	line := func(want string) {
+		t.Helper()
+		sink.Emit(event.Busy{ID: "m", Label: "thinking", On: true})
+		if out := strings.Join(scr.lines(), "\n"); !strings.Contains(out, trRow(80, " Thinking   "+want, "ctrl+c stops")) {
+			t.Errorf("want %s:\n%s", want, out)
+		}
+	}
+	line("0s")
+	for range 2 {
+		clock = clock.Add(18 * time.Second)
+		q := draw(io.Discard, drawn{}, true)
+		clock = clock.Add(4 * time.Minute)
+		q.release()
+	}
+	line("36s")
+	sink.Emit(event.TurnEnded{})
+	line("0s")
+	sink.Emit(event.TurnEnded{})
 }
 
 func TestTranscriptModelRetry(t *testing.T) {

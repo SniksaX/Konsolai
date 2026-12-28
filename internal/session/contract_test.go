@@ -120,6 +120,17 @@ func runContract(t *testing.T, svc Service) {
 	if _, _, err := svc.ListActionsPage(ctx, id, 10); err != nil {
 		t.Fatalf("list actions page: %v", err)
 	}
+	asked, err := Questions(ctx, svc, id)
+	if err != nil || len(asked) != 0 {
+		t.Fatalf("questions of a session without any: %+v %v", asked, err)
+	}
+	when := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	if err := svc.RecordAction(ctx, store.ActionIn{SessionID: id, Seq: 1, Tool: store.QuestionTool, Kind: "readonly", Decision: "approved", Duration: 439 * time.Second, StartedAt: when}); err != nil {
+		t.Fatal(err)
+	}
+	if asked, err = Questions(ctx, svc, id); err != nil || len(asked) != 1 || asked[0].DurationMS != 439_000 || !asked[0].StartedAt.Equal(when) {
+		t.Fatalf("questions %+v %v", asked, err)
+	}
 	if _, _, err := svc.ListFileChangesPage(ctx, id, 10); err != nil {
 		t.Fatalf("list changes page: %v", err)
 	}

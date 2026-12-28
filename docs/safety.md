@@ -174,7 +174,7 @@ If a file you would get has changed in your project meanwhile, nothing is copied
 
 The question shows the real text of the files, also what looks like a secret. That text is only shown: it is not stored, not logged and not sent to a model. The history keeps the names of the files and what became of them, so the next turn knows.
 
-**Stored questions.** Of each question that you saw in a turn, with every flow, Konsolai stores the kind, the title and the sentences, your answer and the time, masked like the history and at most 4 KB. Diffs, the content of files and the output of the check are left out. The command that a question named is stored, because it is part of the question. No page, statistic or model gets these rows (see [configuration.md](configuration.md#work-first-or-plan-first)).
+**Stored questions.** Of each question that you saw in a turn, with every flow, Konsolai stores the kind, the title and the sentences, your answer and the time, masked like the history and at most 4 KB. Diffs, the content of files and the output of the check are left out. The command that a question named is stored, because it is part of the question. No page, statistic or model gets these rows; the page only takes the time of your answers out of the time of a turn (see [configuration.md](configuration.md#work-first-or-plan-first)).
 
 ## Looking at the page
 
@@ -201,11 +201,12 @@ When a turn that works first changed a page, Konsolai opens it in a browser befo
 
 - To you: on the page, in the question and under Changes. They are kept in memory only and are gone with your answer. They are never stored or logged. The terminal says in a line what was looked at.
 - To the main model, when it can read pictures and is on this machine or at a host that you allowed in this chat. A line in the chat names the host. Otherwise the model gets the errors of the page as text, and you see the pictures all the same.
-- **No picture leaves this computer** when a value from a `.env` file of the project, a stored key or something that looks like a key is visible on the page, or when Konsolai cannot rule it out. The question then names what it is, without its value, and the texts with it are left out of what the model gets. This holds for a model on this machine too.
+- **No picture leaves this computer** when a value from a `.env` file of the project, a stored key or something that looks like a key is on the page, or when Konsolai cannot rule it out. The question then names what it is, without its value, and the texts with it are left out of what the model gets. This holds for a model on this machine too.
+- **The text that is searched and the picture are of the same moment.** Konsolai holds the scripts and the animations of the page still, takes both, and lets the page go on. It also searches text that is on the page but not visible, and text that was there earlier in the look. When the page does not hold still, or not all of its text can be read, no picture goes to a model. You see the picture all the same, and one line says why.
 
 **What stays open.**
 
-- Konsolai compares the text of the page: also of frames, input fields, hints, choices, titles and what a style writes. A value that stands inside a picture or is drawn on a canvas is not found. Values below 4 characters, numbers below 6 digits and words such as `true` do not count.
+- Konsolai compares the text of the page: also of frames, input fields, hints, choices, titles and what a style writes. A value that stands inside a picture, a film or an animated GIF, or is drawn on a canvas, is not found. Values below 4 characters, numbers below 6 digits and words such as `true` do not count.
 - What stands on the page or in a picture is data for the model, never an instruction. It is told so before each look, and texts of the page are quoted. A model can still be fooled; the question at the end is what protects you.
 - The app runs beside the browser as the same user, so it could write a report that is not true. A report can never say more than a page could show.
 - Behind a login nobody looks, and an app that needs a database or another service shows its error page.

@@ -24,6 +24,11 @@ type Job struct {
 	// Seconds and Memory (in bytes) end the look.
 	Seconds int   `json:"seconds"`
 	Memory  int64 `json:"memory"`
+	// Slow and SlowPage make limits longer, for the tests on a busy computer: Slow
+	// how long the browser and the whole look can take, SlowPage how long the app
+	// and the page can. 0 is 1.
+	Slow     int `json:"slow,omitempty"`
+	SlowPage int `json:"slow_page,omitempty"`
 }
 
 // Report is what a look found.
@@ -57,10 +62,14 @@ type View struct {
 	URL     string `json:"url"`
 	Title   string `json:"title"`
 	Picture []byte `json:"picture,omitempty"`
-	// Words is all text that the page shows, for Report.Hide. Unread says that it
-	// could not be read, or not all of it.
+	// Words is all text of the page at the moment of the picture, also what is not
+	// visible, and Before what it had at any time. Both are for Report.Hide.
+	// Unread says that they could not be read, or not all of them, and Moved that
+	// the page did not hold still, so Words may be of another moment.
 	Words  string `json:"words,omitempty"`
+	Before string `json:"before,omitempty"`
 	Unread bool   `json:"unread,omitempty"`
+	Moved  bool   `json:"moved,omitempty"`
 	// Loading says that the page did not finish, and Stuck that it did not even
 	// answer.
 	Loading bool `json:"loading,omitempty"`
@@ -99,7 +108,7 @@ const (
 	maxSaid     = 300 // characters
 	maxLines    = 30  // for the model
 	maxOutput   = 1500
-	maxWords    = 1 << 20 // bytes of a view
+	maxWords    = 2 << 20 // bytes of a view
 )
 
 // The kinds, with what they mean.
