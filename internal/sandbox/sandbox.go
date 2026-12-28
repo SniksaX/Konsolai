@@ -161,6 +161,9 @@ type Command struct {
 	// read-only in ProgramsDir, by the name they get there. They come from
 	// Konsolai, never from the model.
 	Programs map[string]string
+	// Memory is the most that the command and all that it starts may take, or 0
+	// for the limit of all commands alone. See limits.Group.StartWithin.
+	Memory int64
 	// Out receives stdout and stderr. When a Write blocks for seconds after
 	// the command ended, Run returns without it, and it may finish later.
 	Out io.Writer
@@ -336,8 +339,9 @@ type Check struct {
 	Stays []string
 	// Links are those PackageLinks keeps with them. The others are not there.
 	Links []string
-	// Programs is Command.Programs.
+	// Programs and Memory are those of Command.
 	Programs map[string]string
+	Memory   int64
 	Out      io.Writer
 }
 
