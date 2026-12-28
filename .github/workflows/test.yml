@@ -7,14 +7,14 @@ on:
     branches: [dev, prod]
   push:
     branches: [dev, prod]
-    tags: ["v*"]
 
 permissions:
   contents: read
 
+# A release tag is not in the list above: release.yml calls these tests for it
+# before it publishes, and a second run would only repeat them.
 # One run per ref: a new push cancels the previous run of the same ref. The
-# reusable call from release.yml runs under the caller workflow name, so the
-# direct tag run and the release-called run do not cancel each other.
+# call from release.yml runs under the name of that workflow.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -48,7 +48,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -129,7 +129,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -176,7 +176,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -225,7 +225,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -298,6 +298,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           BEFORE_SHA: ${{ github.event.before }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = "pull_request" ]; then
@@ -322,10 +323,12 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
           set -euo pipefail
           title="$PR_TITLE"
-          if [ "${#title}" -gt 72 ]; then
+          # Dependabot writes its own titles and cannot shorten them.
+          if [ "$PR_AUTHOR" != "dependabot[bot]" ] && [ "${#title}" -gt 72 ]; then
             echo "PR title is ${#title} characters; the [TYPE|SIZE] title line is at most 72" >&2
             exit 1
           fi
@@ -338,8 +341,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     # Pull requests run the reduced suite below on the 2-core hosted runner,
-    # where the full race suite is flaky under load; pushes, tags and the
-    # release workflow keep the full gating suite.
+    # where the full race suite is flaky under load; pushes and the call from
+    # release.yml for a tag keep the full gating suite. So does a start by hand:
+    # run it before a tag with "gh workflow run test.yml --ref dev".
     continue-on-error: ${{ github.event_name == 'pull_request' }}
     env:
       KONSOLAI_TEST_TIMEOUT_SCALE: "10"
@@ -364,7 +368,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -423,7 +427,7 @@ jobs:
           --rerun-fails=2 --rerun-fails-max-failures=5
           --rerun-fails-abort-on-data-race
           --rerun-fails-report="$RUNNER_TEMP/rerun-report.txt"
-          --packages="./internal/scout/... ./internal/turn/... ./internal/web/... ./internal/store/... ./internal/rag/... ./cmd/eval/..."
+          --packages="./internal/scout/... ./internal/turn/... ./internal/web/... ./internal/store/... ./internal/rag/... ./internal/llm/... ./internal/limits/... ./cmd/eval/..."
           -- -race -count=1 -timeout 45m
 
       - name: Report retried tests

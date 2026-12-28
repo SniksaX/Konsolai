@@ -1,3 +1,22 @@
+## v1.1.0
+
+### Added
+- **Projects**: sessions that belong together share files and rules, also a chat without a folder. Every folder with a coding session is a project by itself. `/project` in the terminal, `/api/projects` over the API, and the web page. Shared files are text, Markdown, code, pictures and the text of PDF files. Konsolai stores them in the database, never in your folder. Small files go to the model whole, large ones by search, and the usage has what they cost. Konsolai asks before they go to a remote model for the first time. Details in docs/projects.md.
+- A PDF can be a shared file. `pdftotext` reads its text in the sandbox, without network and with a limit for time and memory, and only the text is stored. A scan without text, a broken PDF and one with a password are refused. Without the sandbox or without the package `poppler-utils` the message says what to install.
+- Projects in the web page: the titles of the sidebar are the projects, with New project below Search. The page of a project has its folder, sessions, rules and files, saves by itself, and says how each file is used and how many tokens go with every message. A session moves from its own menu, a chat also from the name beside its title. Below an answer stand the shared files that the model really had, or that it had to go without them. Consumption shows what shared files took.
+- Web page: the page of a project shows which providers may read its files, and **Take back** ends that. The next message asks again, also in an open session. The question has a Stop button that ends the turn and sends nothing. A no holds in its session, also when another session says yes.
+- "Always for this host" is a third answer when the page asks about a remote model. It counts for every chat, also after a new start, until you take it back under Settings, Models. It never answers the question about shared files, a private MCP server, a session that ran on this machine or a web search, and the terminal still asks once after each start.
+- Database migration 0025 adds the tables of the projects and changes no row. Konsolai does not apply it to a database that v1.0 uses: `konsolai web` does not start, and the terminal goes on without the database, unless `KONSOLAI_DATABASE_UPGRADE=true` is set. Make a copy first. The way back is in docs/projects.md.
+
+### Fixed
+- An MCP server that does not answer is no longer tried again at every message. Before, one that hangs cost every message 10 seconds or more. Konsolai leaves it alone for 5 minutes, says so, and tries it at once when a message names it or with `/mcp test`. A server that crashed twice comes back the same way, without a new start of Konsolai.
+- The libraries for Postgres, Markdown, YAML and system calls are up to date. That closes security holes of the Postgres library and of `golang.org/x/text`, which it uses for the password of the database.
+
+## v1.0.1
+
+### Fixed
+- Konsolai is built with Go 1.27.5 instead of 1.27.1, also the Docker images. That closes security holes of the Go standard library. The program itself did not change.
+
 ## v1.0.0
 
 ### Added
@@ -40,13 +59,6 @@
 - When the saved model id is not on the server and the server offers exactly one model, the error on the web page has the button "Use this model": it saves the full id and sends the message again. The terminal shows the matching command, `/set model id <name> <id>`.
 - "Context window" in the model settings of the page, and `/set model context <name> <tokens>`. The page, `/set model` and `/doctor` say how large the window is and whether that comes from the settings, the server or the provider.
 - "Go on" after a lost connection: when a turn failed only because the connection to the model dropped, one button on the page, or `continue` in the terminal, goes on from the work so far.
-- **Projects**: sessions that belong together share files and rules, also a chat without a folder. Every folder with a coding session is a project by itself. `/project` in the terminal, `/api/projects` over the API, and the web page. Shared files are text, Markdown, code, pictures and the text of PDF files. Konsolai stores them in the database, never in your folder. Small files go to the model whole, large ones by search, and the usage has what they cost. Konsolai asks before they go to a remote model for the first time. Details in docs/projects.md.
-- A PDF can be a shared file. `pdftotext` reads its text in the sandbox, without network and with a limit for time and memory, and only the text is stored. A scan without text, a broken PDF and one with a password are refused. Without the sandbox or without the package `poppler-utils` the message says what to install.
-- Projects in the web page: the titles of the sidebar are the projects, with New project below Search. The page of a project has its folder, sessions, rules and files, saves by itself, and says how each file is used and how many tokens go with every message. A session moves from its own menu, a chat also from the name beside its title. Below an answer stand the shared files that the model really had, or that it had to go without them. Consumption shows what shared files took.
-- Web page: the page of a project shows which providers may read its files, and **Take back** ends that. The next message asks again, also in an open session. The question has a Stop button that ends the turn and sends nothing. A no holds in its session, also when another session says yes.
-- "Always for this host" is a third answer when the page asks about a remote model. It counts for every chat, also after a new start, until you take it back under Settings, Models. It never answers the question about shared files, a private MCP server, a session that ran on this machine or a web search, and the terminal still asks once after each start.
-- An MCP server that does not answer is no longer tried again at every message. Before, one that hangs cost every message 10 seconds or more. Konsolai leaves it alone for 5 minutes, says so, and tries it at once when a message names it or with `/mcp test`. A server that crashed twice comes back the same way, without a new start of Konsolai.
-- Database migration 0025 adds the tables of the projects and changes no row. Konsolai does not apply it to a database that v1.0 uses: `konsolai web` does not start, and the terminal goes on without the database, unless `KONSOLAI_DATABASE_UPGRADE=true` is set. Make a copy first. The way back is in docs/projects.md.
 
 ### Changed
 - Web page: the message box says "remote" or "this machine" next to the model, its menu has every model of the settings, and every answer comes from the model in the box. When that model fails or was removed from the settings, the turn stops and says so; no other model takes over. A new main model in Settings counts for new sessions; a session keeps its own.

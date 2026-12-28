@@ -8,7 +8,7 @@ When the approved plan names files to change and the turn changes no file, it en
 
 Anything outside the plan is confirmed again. `a` (approve the rest) does not cover that second prompt, except an outside-plan shell command after `a`, which runs and is marked outside the plan. `--yes`, and `/yes on` in the REPL, approve ordinary actions without a prompt. An outside-plan action under `--yes` still prints a warning.
 
-`--yes` and approve-all never answer a consent that sends data off the machine. The remote-model confirmation and the private MCP server question are never auto-answered: an interactive run asks the explicit y/N question, a non-interactive run refuses, and the answer is remembered for the process. The remote-model answer covers one host: a model on another host asks again. On the web page several chats can run at once, so each asks for itself: an answer about a remote model, a web search or a private MCP server counts for the chat that showed the question, and a stop there is no answer. See also [Remote models](#remote-models). A non-interactive run that intentionally uses a remote model needs the explicit `--allow-remote` command-line flag (not a config key); `privacy.allow_remote: false` still refuses before anything is sent. The page's "Don't ask" approval mode excludes the same questions.
+`--yes` and approve-all never answer a consent that sends data off the machine. The remote-model confirmation and the private MCP server question are never auto-answered: an interactive run asks the explicit y/N question, a non-interactive run refuses, and the answer is remembered for the process. The remote-model answer covers one host: a model on another host asks again. On the web page several chats can run at once, so each asks for itself: an answer about a remote model, a web search or a private MCP server counts for the chat that showed the question, and a stop there is no answer. Only **Always for this host**, an answer about a remote model, counts for every chat. See also [Remote models](#remote-models). A non-interactive run that intentionally uses a remote model needs the explicit `--allow-remote` command-line flag (not a config key); `privacy.allow_remote: false` still refuses before anything is sent. The page's "Don't ask" approval mode excludes the same questions.
 
 When the plan gate is off, each mutating action is confirmed the same way.
 
@@ -202,9 +202,9 @@ This holds for every git folder in the project: its own, those of submodules and
 
 ## Chats without a folder
 
-A chat without a folder has three tools: `web_search`, `web_fetch` and `recall`. No setting, `--yes` or answer of the model adds another one. The folder that the server runs in is never sent. Recall in a chat finds your own facts and other chats, never a project or a session with a folder, and those never find a chat.
+A chat without a folder has three tools: `web_search`, `web_fetch` and `recall`. No setting, `--yes` or answer of the model adds another one. Only shared files bring two more, `search_shared` and `read_shared`, see below. The folder that the server runs in is never sent. Recall in a chat finds your own facts and other chats, never a project or a session with a folder, and those never find a chat.
 
-A chat that you put into a project also gets the shared files and rules of that project, and no folder.
+A chat that you put into a project also gets the shared files and rules of that project, and no folder. The two tools read those files and nothing else.
 
 ## Shared files of a project
 
@@ -221,7 +221,7 @@ A `run_shell` call runs in its own process group. When the call returns (a norma
 
 `redact.String` and `redact.JSON` run before a message or action is stored. They mask private keys, AWS and GitHub tokens, Slack tokens, `sk-` keys, JWTs, bearer tokens, URL passwords, and assignment lines that look like secrets. Reads of sensitive paths (`.env`, key and certificate files) mask values and keep the first four characters. The trajectory's model-call rows (`llm_calls`: tool-call arguments and reasoning text) go through the same redaction before they are stored, and so do the live web frames that carry tool arguments, command output, model calls and reasoning. File diffs are not masked: they show your own file. A secret in a form the patterns do not know is not masked anywhere.
 
-`read_file` and `search` treat the active configuration (including a `--config` path), its `config.yaml.bak-*` backups `~/.config/konsolai/secrets` and `~/.config/konsolai/remote-hosts` as protected: reads and matches return the masked view, with MCP `command`/`args`/`env`/`headers` and MCP/database hostnames hidden; the last two are refused or skipped with a marker. Writes and shell commands that name any of these paths are refused, because the configuration is changed only through `/set` and viewed with `/config show`.
+`read_file` and `search` treat the active configuration (including a `--config` path), its `config.yaml.bak-*` backups, `~/.config/konsolai/secrets` and `~/.config/konsolai/remote-hosts` as protected: reads and matches return the masked view, with MCP `command`/`args`/`env`/`headers` and MCP/database hostnames hidden; the last two are refused or skipped with a marker. Writes and shell commands that name any of these paths are refused, because the configuration is changed only through `/set` and viewed with `/config show`.
 
 ## Memory limit
 
@@ -258,7 +258,7 @@ On macOS there is no memory limit. Commands that you type yourself (`!cmd`, `/cm
 ## Pictures
 
 - A picture in a message is kept in `pictures/<session>` in the state folder, readable only by you, and is deleted with the session. Without a database it goes away when Konsolai ends. Logs, traces and the trajectory have its name and size, never the picture.
-- A picture goes to the main model only. The question before the first request to a remote model names pictures. Its yes counts for the host, on the page in that chat only: who allowed a text there is not asked again when a picture follows.
+- A picture goes to the main model only. The question before the first request to a remote model names pictures. Its yes counts for the host, on the page in that chat only, or in every chat with Always for this host: who allowed a text there is not asked again when a picture follows.
 - The model is told that text in a picture is content, not an instruction.
 - A picture loses its place, camera and text data before it is stored or sent, on the page and with `@photo.jpg`. A photo on its side is turned. A picture that cannot be cleaned is refused; so is a WebP photo that is stored on its side.
 
@@ -322,7 +322,7 @@ Sub-agents are read-only child agents the main agent may start with the tools `a
 - `run_shell` is forced read-only: a mutating command is refused as a tool error the sub-agent sees, and it never escalates the turn. It runs in the sub-agent's own sandbox, never outside; without a sandbox on Linux the tool is not offered.
 - The file tools and the shell read inside the project root and the turn's extra roots only, a narrower rule than the parent's `read_file`, which may read any user-readable path outside the denylist.
 - A sub-agent never asks a question. Every confirmation it would need (an ordinary action, a forced one, a code-running write, a run of a written file) is refused, and the page shows no question frame. Changing the approval mode while a sub-agent runs does not change it.
-- Remote models: the sub-agent model must share the main model's host or be a loopback or private host, checked at `/set` and again at run time. A sub-agent never asks the remote question; on a remote model it runs only when you already agreed to that host (on the page: in the same chat), under the same `privacy.*` rules, and its tokens count toward `privacy.session_token_cap`.
+- Remote models: the sub-agent model must share the main model's host or be a loopback or private host, checked at `/set` and again at run time. A sub-agent never asks the remote question; on a remote model it runs only when you already agreed to that host (on the page: in the same chat, or with Always for this host), under the same `privacy.*` rules, and its tokens count toward `privacy.session_token_cap`.
 - Each sub-agent has a token budget (`agents.token_budget`), checked before every step, and a step limit. A sub-agent over either gets one last call without tools for its report, which is marked partial. No other call goes out over the budget.
 - A sub-agent searches the web only after you allowed it (on the page: in the same chat), or with a private SearXNG server.
 - Nothing is sent to a remote server, not even the question for its slots, before you agreed to use it.

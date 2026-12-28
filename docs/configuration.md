@@ -10,7 +10,7 @@ The active file is `--config`, then `KONSOLAI_CONFIG`, then `$XDG_CONFIG_HOME/ko
 
 `--profile NAME` selects the profile. If that flag is empty, `KONSOLAI_PROFILE` is used, then `default_profile`, then the built-in name `default`.
 
-Every change goes through `/set`. A new setting is one entry in `internal/config/keys.go`. The agent's file tools and shell guard refuse to write the active file, its `config.yaml.bak-*` backups and the secrets file: `write_file`, `edit_file` and `export_doc` refuse a protected path with the `/set` pointer, `run_shell` refuses a command that mentions them, and `read_file` returns a masked view (MCP `command`/`args`/`env`/`headers` hidden, MCP and database hosts masked; a secrets read is refused). `/config show` prints the configuration for the user at the terminal; a database password and literal MCP env/header values stay masked.
+Every change goes through `/set`. A new setting is one entry in `internal/config/keys.go`. The agent's file tools and shell guard refuse to write the active file, its `config.yaml.bak-*` backups, the secrets file and `remote-hosts` beside it: `write_file`, `edit_file` and `export_doc` refuse a protected path with the `/set` pointer, `run_shell` refuses a command that mentions them, and `read_file` returns a masked view (MCP `command`/`args`/`env`/`headers` hidden, MCP and database hosts masked; a read of the last two is refused). `/config show` prints the configuration for the user at the terminal; a database password and literal MCP env/header values stay masked.
 
 ```sh
 konsolai /set
@@ -312,7 +312,7 @@ Since v0.9.0 a sub-agent has a readable, session-unique name from its task (rena
 
 Every key applies from the next turn. Since v0.9.0 the limit is per endpoint. `models.<name>.max_concurrent` is deprecated: it still counts when `agents.max_parallel` is unset (the smallest value among the endpoint's models), and the trace log (`KONSOLAI_TRACE`) notes it once per process. `/set model add` still stores it. The limit is adaptive: it is halved (minimum 1) on a 429 or a timeout and grows back by one after a run of successes, never above the configured value. A budget of 20000 tokens, the old default, was gone after about three steps in a larger project; the public host default is not measured. The results are in [performance.md](performance.md).
 
-The sub-agent model must be a configured model on the main model's host, or on a loopback or private host. `/set` refuses another public host, and the check runs again when a turn starts sub-agents, so a hand-edited file cannot route sub-agents to a host the remote consent did not cover. A sub-agent never asks the remote question: on a remote model it runs only when you already agreed to that host (on the page: in the same chat), under the same `privacy.*` rules and the same `privacy.session_token_cap` as the main agent.
+The sub-agent model must be a configured model on the main model's host, or on a loopback or private host. `/set` refuses another public host, and the check runs again when a turn starts sub-agents, so a hand-edited file cannot route sub-agents to a host the remote consent did not cover. A sub-agent never asks the remote question: on a remote model it runs only when you already agreed to that host (on the page: in the same chat, or with Always for this host), under the same `privacy.*` rules and the same `privacy.session_token_cap` as the main agent.
 
 ```sh
 konsolai /set agents on
