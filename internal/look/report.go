@@ -24,8 +24,6 @@ type Job struct {
 	// Seconds and Memory (in bytes) end the look.
 	Seconds int   `json:"seconds"`
 	Memory  int64 `json:"memory"`
-	// Sandbox lets Chromium try its own sandbox. Only for the measurement.
-	Sandbox bool `json:"sandbox,omitempty"`
 }
 
 // Report is what a look found.
@@ -59,6 +57,10 @@ type View struct {
 	URL     string `json:"url"`
 	Title   string `json:"title"`
 	Picture []byte `json:"picture,omitempty"`
+	// Words is all text that the page shows, for Report.Hide. Unread says that it
+	// could not be read, or not all of it.
+	Words  string `json:"words,omitempty"`
+	Unread bool   `json:"unread,omitempty"`
 	// Loading says that the page did not finish, and Stuck that it did not even
 	// answer.
 	Loading bool `json:"loading,omitempty"`
@@ -96,6 +98,8 @@ const (
 	maxFindings = 12  // of one kind and view
 	maxSaid     = 300 // characters
 	maxLines    = 30  // for the model
+	maxOutput   = 1500
+	maxWords    = 1 << 20 // bytes of a view
 )
 
 // The kinds, with what they mean.
@@ -125,33 +129,49 @@ func (r Report) Text() string {
 	if r.Failed != "" {
 		fmt.Fprintf(&b, "Nobody looked at the page: %s.\n", r.Failed)
 		if r.Output != "" {
-			fmt.Fprintf(&b, "The end of the output: %s\n", quote(r.Output, 1500))
+			fmt.Fprintf(&b, "The end of the output: %s\n", quote(r.Output, maxOutput))
 		}
 		return b.String()
 	}
+	for _, v := range r.Views {
+		fmt.Fprintf(&b, "%s, %d wide: %s, title %s\n", v.Name, v.Width, quote(v.URL, 200), quote(v.Title, 100))
+	}
+	wrong, open := r.Lines()
+	if len(wrong) == 0 {
+		b.WriteString("Nothing wrong was found.\n")
+	}
+	for _, l := range append(wrong, open...) {
+		b.WriteString("- " + l + "\n")
+	}
+	if r.Output != "" {
+		fmt.Fprintf(&b, "The end of the output of the app: %s\n", quote(r.Output, maxOutput))
+	}
+	return b.String()
+}
+
+// Lines are what can be wrong, and what nobody could check.
+func (r Report) Lines() (wrong, open []string) {
 	type line struct {
 		says  string
 		views []string
 	}
-	var lines []*line
-	add := func(view, says string) {
-		if i := slices.IndexFunc(lines, func(l *line) bool { return l.says == says }); i >= 0 {
-			if !slices.Contains(lines[i].views, view) {
-				lines[i].views = append(lines[i].views, view)
-			}
-			return
+	var bad, rest []*line
+	add := func(to *[]*line, view, says string) {
+		if i := slices.IndexFunc(*to, func(l *line) bool { return l.says == says }); i < 0 {
+			*to = append(*to, &line{says, []string{view}})
+		} else if l := (*to)[i]; !slices.Contains(l.views, view) {
+			l.views = append(l.views, view)
 		}
-		lines = append(lines, &line{says, []string{view}})
 	}
 	for _, v := range r.Views {
 		switch {
 		case v.Stuck:
-			add(v.Name, "The page does not answer. It may run in an endless loop.")
+			add(&bad, v.Name, "The page does not answer. It may run in an endless loop.")
 		case v.Loading:
-			add(v.Name, "The page did not finish loading in time. This is how it looked then.")
+			add(&bad, v.Name, "The page did not finish loading in time. This is how it looked then.")
 		}
 		if v.Login {
-			add(v.Name, "The page asks for a password. Nobody looked behind the login.")
+			add(&rest, v.Name, "The page asks for a password. Nobody looked behind the login.")
 		}
 		for _, k := range kinds {
 			for _, f := range v.Findings {
@@ -163,35 +183,31 @@ func (r Report) Text() string {
 					says += ": " + quote(f.Said, maxSaid)
 				}
 				if f.Note != "" {
-					says += " (" + f.Note + ")"
+					says += " (" + clean(f.Note, 150) + ")"
 				}
-				add(v.Name, says)
+				add(&bad, v.Name, says)
 			}
 		}
 		if v.More > 0 {
-			add(v.Name, fmt.Sprintf("%d more of the same kinds", v.More))
+			add(&bad, v.Name, fmt.Sprintf("%d more of the same kinds", v.More))
 		}
 		if len(v.Outside) > 0 {
-			add(v.Name, "Not checked, because the sandbox has no network: "+quote(strings.Join(v.Outside, ", "), maxSaid))
+			add(&rest, v.Name, "Not checked, because the sandbox has no network: "+quote(strings.Join(v.Outside, ", "), maxSaid))
+		}
+		if len(v.Picture) == 0 && !v.Stuck {
+			add(&rest, v.Name, "There is no picture of it.")
 		}
 	}
-	for _, v := range r.Views {
-		fmt.Fprintf(&b, "%s, %d wide: %s, title %s\n", v.Name, v.Width, quote(v.URL, 200), quote(v.Title, 100))
-	}
-	for i, l := range lines {
-		if i == maxLines {
-			fmt.Fprintf(&b, "- and %d more\n", len(lines)-i)
-			break
+	text := func(list []*line) (out []string) {
+		for i, l := range list {
+			if i == maxLines {
+				return append(out, fmt.Sprintf("and %d more", len(list)-i))
+			}
+			out = append(out, strings.Join(l.views, " and ")+": "+l.says)
 		}
-		fmt.Fprintf(&b, "- %s: %s\n", strings.Join(l.views, " and "), l.says)
+		return out
 	}
-	if len(lines) == 0 {
-		b.WriteString("Nothing wrong was found.\n")
-	}
-	if r.Output != "" {
-		fmt.Fprintf(&b, "The end of the output of the app: %s\n", quote(r.Output, 1500))
-	}
-	return b.String()
+	return text(bad), text(rest)
 }
 
 // quote puts a foreign text on one line, in quotes that it cannot close.
