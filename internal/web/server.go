@@ -957,7 +957,11 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 	// seq, so a reloaded conversation shows each turn's own footer. turn_stats
 	// stays the last turn's block for older pages.
 	if turns := s.turnStatsForSession(r.Context(), sess.ID, msgs, hasMore, acts, changes); len(turns) > 0 {
-		addTurnFlows(turns, beforeSeq, flows, changes, moreChanges || changesErr != nil)
+		asked, err := session.Questions(r.Context(), s.opts.Sessions, sess.ID)
+		if err != nil {
+			s.logHistoryError("the questions of a session", err)
+		}
+		addTurnFlows(turns, beforeSeq, flows, asked, changes, moreChanges || changesErr != nil)
 		s.addTurnShared(r.Context(), turns, beforeSeq, flows)
 		detail["turns"] = turns
 		detail["turn_stats"] = turns[len(turns)-1]
