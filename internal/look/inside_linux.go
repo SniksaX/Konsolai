@@ -27,14 +27,26 @@ import (
 //go:embed page.js
 var pageScript string
 
-const (
+//go:embed watch.js
+var watchScript string
+
+// world is where these scripts run, and teller how watch.js tells a text. The
+// page has neither.
+const world, teller = "look", "tellLook"
+
+// The limits. Inside makes them longer when the job says so.
+var (
 	appTime    = 20 * time.Second
 	loadTime   = 12 * time.Second
 	settleTime = 3 * time.Second
 	// stuckTime is how long a page can leave a simple question without an answer.
 	stuckTime = 5 * time.Second
-	quietTime = 400 * time.Millisecond
 	askTime   = 3 * time.Second
+	startTime = 15 * time.Second
+)
+
+const (
+	quietTime = 400 * time.Millisecond
 	// maxEvents is when the look stops to listen to the console of a page.
 	maxEvents = 2000
 	outputEnd = 8 << 10
@@ -54,6 +66,12 @@ func Inside(job string, out io.Writer) int {
 	l := &looker{began: time.Now()}
 	if err := json.Unmarshal([]byte(job), &l.job); err != nil {
 		return 2
+	}
+	for _, limit := range []*time.Duration{&appTime, &loadTime, &settleTime, &stuckTime} {
+		*limit = times(*limit, l.job.SlowPage)
+	}
+	for _, limit := range []*time.Duration{&askTime, &startTime} {
+		*limit = times(*limit, l.job.Slow)
 	}
 	time.AfterFunc(time.Duration(l.job.Seconds)*time.Second, func() { l.finish(out, "it took too long") })
 	go l.measure(out)
@@ -113,7 +131,9 @@ func (l *looker) finish(out io.Writer, failed string) {
 		}
 	}
 	r.Cost.All = time.Since(l.began).Milliseconds()
-	_ = json.NewEncoder(out).Encode(r)
+	text := json.NewEncoder(out)
+	text.SetEscapeHTML(false) // it would make a long text six times as long
+	_ = text.Encode(r)
 	os.Exit(0)
 }
 
@@ -263,7 +283,7 @@ func (l *looker) startBrowser() string {
 	l.mu.Lock()
 	l.b, l.pid = b, cmd.Process.Pid
 	l.mu.Unlock()
-	if err := b.call("", "Target.setDiscoverTargets", map[string]any{"discover": true}, nil, 15*time.Second); err != nil {
+	if err := b.call("", "Target.setDiscoverTargets", map[string]any{"discover": true}, nil, startTime); err != nil {
 		return "the browser does not start"
 	}
 	_ = b.call("", "Browser.setDownloadBehavior", map[string]any{"behavior": "deny", "eventsEnabled": true}, nil, askTime)
@@ -387,6 +407,14 @@ func outside(address string) (string, bool) {
 func (v *view) event(method string, params json.RawMessage) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if method == "Runtime.bindingCalled" {
+		var p struct{ Name, Payload string }
+		_ = json.Unmarshal(params, &p)
+		if p.Name == teller {
+			v.keep(p.Payload)
+		}
+		return
+	}
 	if v.over && method != "Page.javascriptDialogOpening" {
 		return
 	}
@@ -532,6 +560,17 @@ func (v *view) event(method string, params json.RawMessage) {
 	}
 }
 
+// keep adds a text that the page had. Nothing, or too much, says that nobody can
+// follow the page.
+func (v *view) keep(text string) {
+	if text == "" || len(v.Before)+len(text) > maxWords {
+		v.Unread = true
+		v.l.b.send(v.session, "Runtime.removeBinding", map[string]any{"name": teller})
+		return
+	}
+	v.Before += text + "\n"
+}
+
 func (v *view) call(method string, params, into any, limit time.Duration) error {
 	return v.l.b.call(v.session, method, params, into, limit)
 }
@@ -567,6 +606,11 @@ func (v *view) look(width, height, tall, scale int, phone bool) {
 			return
 		}
 	}
+	watch := fmt.Sprintf("%s(%s, %d)", strings.TrimSpace(watchScript), teller, maxWords)
+	if fail(v.call("Runtime.addBinding", map[string]any{"name": teller, "executionContextName": world}, nil, askTime)) ||
+		fail(v.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": watch, "worldName": world}, nil, askTime)) {
+		return
+	}
 	_ = v.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": height, "deviceScaleFactor": scale, "mobile": phone}, nil, askTime)
 	_ = v.call("Emulation.setTouchEmulationEnabled", map[string]any{"enabled": phone}, nil, askTime)
 	_ = v.call("Emulation.setEmulatedMedia", map[string]any{"features": []any{map[string]any{"name": "prefers-reduced-motion", "value": "reduce"}}}, nil, askTime)
@@ -589,11 +633,14 @@ func (v *view) look(width, height, tall, scale int, phone bool) {
 	} else {
 		v.facts(page.Result.Value, phone)
 	}
+	loads := v.loads
 	v.mu.Unlock()
 	if err != nil {
 		return
 	}
-	// Before and after the picture, because the page can change meanwhile.
+	// The text and the picture are of one moment. When the text is another one
+	// after the picture, the page did move.
+	held := v.hold()
 	before, readBefore := v.words()
 	full := min(max(page.Result.Value.Height, height), tall)
 	var shot struct{ Data []byte }
@@ -601,16 +648,52 @@ func (v *view) look(width, height, tall, scale int, phone bool) {
 		"clip": map[string]any{"x": 0, "y": 0, "width": width, "height": full, "scale": 1}}, &shot, 2*askTime)
 	after, readAfter := v.words()
 	v.mu.Lock()
-	v.Picture, v.Words, v.Unread = shot.Data, before, !readBefore || !readAfter
+	v.Picture, v.Words = shot.Data, before
+	v.Unread = v.Unread || !readBefore || !readAfter
+	v.Moved = !held || after != before || v.loads != loads
 	if after != before {
 		v.Words += "\n" + after
 	}
 	v.mu.Unlock()
+	v.goOn()
+}
+
+// hold stops the scripts and the animations of the page, and reports whether
+// that worked. No script gets a turn then, except one that waits for a request
+// and goes on: the debugger stops that at its next step. After hold nothing may
+// be evaluated in the page: it would wait too.
+func (v *view) hold() bool {
+	for _, step := range []struct {
+		method string
+		params any
+	}{
+		{"Debugger.enable", nil}, // it refuses while the scripts are off
+		{"Animation.enable", nil},
+		{"Emulation.setScriptExecutionDisabled", map[string]any{"value": true}},
+		{"Animation.setPlaybackRate", map[string]any{"playbackRate": 0}},
+		{"Debugger.pause", nil},
+	} {
+		if v.call(step.method, step.params, nil, askTime) != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// goOn ends hold. A page that loaded itself again and again stays without
+// scripts.
+func (v *view) goOn() {
+	v.mu.Lock()
+	off := v.loads >= maxLoads
+	v.mu.Unlock()
+	v.l.b.send(v.session, "Emulation.setScriptExecutionDisabled", map[string]any{"value": off})
+	v.l.b.send(v.session, "Animation.setPlaybackRate", map[string]any{"playbackRate": 1})
+	v.l.b.send(v.session, "Debugger.disable", nil)
 }
 
 // words is all text that the page draws, also in frames, in closed parts of
-// other elements, in fields and from the style. ok is false when that is not all
-// of it.
+// other elements, in fields and from the style, and then the text that is in the
+// page and not drawn now. ok is false when that is not all of it.
 func (v *view) words() (text string, ok bool) {
 	var snap struct {
 		Strings   []string
@@ -653,15 +736,19 @@ func (v *view) words() (text string, ok bool) {
 				missing = true
 			}
 		}
-		// The snapshot leaves out what a select box and an empty field show.
+		// The text of every element, shown or not. The snapshot also leaves out of
+		// Layout what a select box shows.
 		for i, parent := range n.ParentIndex {
-			if parent >= 0 && parent < len(n.NodeName) && i < len(n.NodeValue) && at(n.NodeName[parent]) == "OPTION" {
+			if parent < 0 || parent >= len(n.NodeName) || i >= len(n.NodeName) || i >= len(n.NodeValue) || at(n.NodeName[i]) != "#text" {
+				continue
+			}
+			if name := strings.ToUpper(at(n.NodeName[parent])); name != "SCRIPT" && name != "STYLE" {
 				add(n.NodeValue[i])
 			}
 		}
 		for _, pairs := range n.Attributes {
 			for i := 0; i+1 < len(pairs); i += 2 {
-				if slices.Contains([]string{"placeholder", "value", "label", "alt"}, at(pairs[i])) {
+				if name := at(pairs[i]); strings.HasPrefix(name, "data-") || slices.Contains([]string{"placeholder", "value", "label", "alt", "title", "aria-label"}, name) {
 					add(pairs[i+1])
 				}
 			}
@@ -728,13 +815,13 @@ func (v *view) ask(into any, width int) error {
 	v.mu.Lock()
 	frame := v.frame
 	v.mu.Unlock()
-	var world struct{ ExecutionContextID int }
-	if err := v.call("Page.createIsolatedWorld", map[string]any{"frameId": frame, "worldName": "look"}, &world, askTime); err != nil {
+	var made struct{ ExecutionContextID int }
+	if err := v.call("Page.createIsolatedWorld", map[string]any{"frameId": frame, "worldName": world}, &made, askTime); err != nil {
 		return err
 	}
 	var raw json.RawMessage
 	if err := v.call("Runtime.evaluate", map[string]any{"expression": pageScript + "(" + strconv.Itoa(maxFindings) + ")",
-		"contextId": world.ExecutionContextID, "returnByValue": true, "timeout": askTime.Milliseconds()}, &raw, askTime+time.Second); err != nil {
+		"contextId": made.ExecutionContextID, "returnByValue": true, "timeout": askTime.Milliseconds()}, &raw, askTime+time.Second); err != nil {
 		return err
 	}
 	return json.Unmarshal(raw, into)
