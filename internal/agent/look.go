@@ -158,7 +158,7 @@ func (cfg Config) lookAt(ctx context.Context, rec Recorder, c *carry, p sandbox.
 			l.notes = append(l.notes, send)
 		}
 		if c.looks > 1 && first != nil && first.told {
-			l.notes = append(l.notes, "The model got the look before this one, "+first.found()+".")
+			l.notes = append(l.notes, "The model got the look before this one. That one said: "+first.found()+".")
 		}
 		return false, nil
 	}
