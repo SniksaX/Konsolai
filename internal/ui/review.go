@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/SniksaX/Konsolai/internal/interaction"
@@ -155,7 +156,10 @@ func (i *Interactor) WatchCheck(ctx context.Context, command string) bool {
 	select {
 	case <-skipped:
 		if hookTTY() && spinnerOff.Load() {
-			fmt.Fprintln(out) // ends the ^C of the terminal, no spinner clears it
+			// Ends the ^C of the terminal, no spinner clears it. The terminal
+			// sends the signal first and prints ^C right after it.
+			time.Sleep(50 * time.Millisecond)
+			fmt.Fprintln(out)
 		}
 		return true
 	case <-ctx.Done():
