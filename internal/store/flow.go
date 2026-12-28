@@ -38,6 +38,32 @@ func WithoutFlow(rows []ActionRow) []ActionRow {
 	})
 }
 
+// maxQuestions is how many questions of a session are read at most.
+const maxQuestions = 1000
+
+// Questions returns when the newest questions of a session came and how long the
+// user took for each, in the order of the session. Their words are not read.
+func (s *Store) Questions(ctx context.Context, sessionID string) ([]ActionRow, error) {
+	ctx, cancel := s.withTimeout(ctx)
+	defer cancel()
+	rows, err := s.pool.Query(ctx, `
+		SELECT seq, tool, duration_ms, started_at FROM actions
+		WHERE session_id = $1::uuid AND tool = $2 AND started_at IS NOT NULL
+		ORDER BY seq DESC LIMIT $3`, sessionID, QuestionTool, maxQuestions)
+	if err != nil {
+		return nil, fmt.Errorf("store: questions: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (a ActionRow, err error) {
+		err = row.Scan(&a.Seq, &a.Tool, &a.DurationMS, &a.StartedAt)
+		return a, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("store: questions: %w", err)
+	}
+	slices.Reverse(out)
+	return out, nil
+}
+
 // LastArgs returns the arguments of the newest action row of one tool, nil when
 // the session has none.
 func (s *Store) LastArgs(ctx context.Context, sessionID, tool string) (json.RawMessage, error) {
