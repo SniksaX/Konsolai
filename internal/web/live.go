@@ -1372,6 +1372,10 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 	}
 
 	s.turnMu.Lock()
+	if s.refuseClosing(w) {
+		s.turnMu.Unlock()
+		return
+	}
 	// One turn per session: a second turn in the same session must wait for the
 	// first to stop, so a session's conversation is never written twice at once.
 	if req.SessionID != "" && s.turns[req.SessionID] != nil {
@@ -1456,8 +1460,8 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 	trace.Info("turn", "create", "turn", lt.id, "session", sessionID, "workspace", sessionCWD,
 		"profile", s.opts.Profile, "model", s.turnTraceModelID(req.Model))
 	s.registerTurnLocked(lt)
+	s.turnsRun.Go(func() { s.runTurn(tctx, req, lt) })
 	s.turnMu.Unlock()
-	go s.runTurn(tctx, req, lt)
 	writeJSON(w, http.StatusCreated, map[string]any{"turn_id": lt.id, "session_id": sessionID})
 }
 
