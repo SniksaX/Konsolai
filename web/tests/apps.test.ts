@@ -109,6 +109,12 @@ test("a note about the app is said once: by its step, or by the note when nothin
   assert.deepEqual(notes({ actions }), []);
 });
 
+test("a note about a look says what the agent got", () => {
+  const note = { seq: 3, role: "system", content: "Look at the page: Konsolai opened the page of these changes in a browser in the sandbox, and found 2 things. You got that.", html: null, tool_calls: null, tool_call_id: null, cwd: null };
+  const [turn] = buildConversation({ session: { ...BUILT, messages: [...BUILT.messages, note] } as unknown as SessionDetail, live: undefined, turnActive: false, now: 0 });
+  assert.deepEqual(turn?.notes, ["Konsolai opened the page of these changes in a browser in the sandbox, and found 2 things. The agent got that."]);
+});
+
 test("a stored start is a step too", () => {
   const actions = [{ seq: 2, tool: "start_app", target: "npm run dev", display: "npm run dev", kind: "shell", decision: "approved", is_error: false, duration_ms: 900, output: "", place: "host" }];
   const [turn] = buildConversation({ session: { ...BUILT, actions } as unknown as SessionDetail, live: undefined, turnActive: false, now: 0 });
