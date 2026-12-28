@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -46,7 +47,7 @@ func TestTurnFlow(t *testing.T) {
 		"past an older page": {acts: []store.ActionRow{flowRow(30, kept)}, before: 20, want: [2]string{"null", "null"}},
 	} {
 		turns := []turnStatsJSON{{UserSeq: 1}, {UserSeq: 10}}
-		addTurnFlows(turns, c.before, c.acts, c.changes, c.more)
+		addTurnFlows(turns, c.before, c.acts, nil, c.changes, c.more)
 		for i, want := range c.want {
 			if got, _ := json.Marshal(turns[i].Flow); string(got) != want {
 				t.Errorf("%s, turn %d:\n got %s\nwant %s", name, i+1, got, want)
@@ -157,9 +158,46 @@ func TestTurnTimeWithoutAnswers(t *testing.T) {
 		turns := turnStatsList([]store.Message{
 			{Seq: 1, Role: "user", CreatedAt: t0}, {Seq: 2, Role: "assistant", Content: "x", CreatedAt: t0.Add(20 * time.Second)},
 		}, 1, nil, nil, nil)
-		addTurnFlows(turns, 0, c.rows, nil, false)
+		addTurnFlows(turns, 0, c.rows, nil, nil, false)
 		if turns[0].DurationMS != c.want {
 			t.Errorf("%s: %d ms, want %d", name, turns[0].DurationMS, c.want)
+		}
+	}
+}
+
+// TestTurnTimeAfterAChange: a change that the user typed at the question is a
+// message of its own, so one turn is two on the page. Each has its own working
+// time, also when the changes came back later.
+func TestTurnTimeAfterAChange(t *testing.T) {
+	t0 := time.Date(2026, 12, 5, 14, 0, 0, 0, time.UTC)
+	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
+	action := func(seq int, tool string, start, took int, args string) store.ActionRow {
+		when := at(start)
+		return store.ActionRow{Seq: seq, Tool: tool, Args: []byte(args), StartedAt: &when, DurationMS: int64(took) * 1000}
+	}
+	question := func(seq, start, took int) store.ActionRow { return action(seq, store.QuestionTool, start, took, `{}`) }
+	// 36 s of work, 439 s until the change is typed, 20 s of work, 100 s for the yes.
+	msgs := []store.Message{
+		{Seq: 1, Role: "user", CreatedAt: at(0)}, {Seq: 2, Role: "assistant", Content: "x", CreatedAt: at(36)},
+		{Seq: 4, Role: "system", CreatedAt: at(475)}, {Seq: 5, Role: "user", CreatedAt: at(475)},
+		{Seq: 6, Role: "assistant", Content: "y", CreatedAt: at(495)}, {Seq: 8, Role: "system", CreatedAt: at(595)},
+	}
+	asked := []store.ActionRow{question(3, 36, 439), question(7, 495, 100)}
+	flow := action(9, store.FlowTool, 595, 0, `{"flow":"try_first","answer_ms":539000,"outcome":"kept"}`)
+	for name, c := range map[string]struct {
+		asked, flows []store.ActionRow
+		want         [2]int64
+	}{
+		"while it still works": {asked[:1], nil, [2]int64{36_000, 120_000}},
+		"at the end":           {asked, []store.ActionRow{flow}, [2]int64{36_000, 20_000}},
+		"brought back later": {append(slices.Clone(asked), question(10, 900, 50)), []store.ActionRow{flow,
+			action(11, store.FlowTool, 950, 0, `{"flow":"try_first","answer_ms":50000,"outcome":"kept","brought_back":true}`)}, [2]int64{36_000, 20_000}},
+		"a question from before the message": {append([]store.ActionRow{question(2, -10, 5)}, asked...), []store.ActionRow{flow}, [2]int64{36_000, 20_000}},
+	} {
+		turns := turnStatsList(msgs, 1, nil, nil, nil)
+		addTurnFlows(turns, 0, c.flows, c.asked, nil, false)
+		if got := [2]int64{turns[0].DurationMS, turns[1].DurationMS}; got != c.want {
+			t.Errorf("%s: %v ms, want %v", name, got, c.want)
 		}
 	}
 }
