@@ -66,20 +66,17 @@ A later kind of object, such as a team, can point to `shared_projects.id`. Nothi
 
 ### Update from v1.0
 
-This version does not touch a database that v1.0 uses:
+The first start applies the migration by itself, like every one before it, and says so in one line:
 
 ```
-this database belongs to an older Konsolai (schema 24), and this version would change it. Nothing was changed.
+The database was updated for this version of Konsolai (schema 24 to 25).
 ```
 
-`konsolai web` then does not start, and the terminal goes on without the database. Use another database, or make a copy and allow the update for one start:
+To be able to go back to exactly what you had, stop every Konsolai and make a copy first. This one is in the same Postgres; [install.md](install.md#update) has the command for the database in Docker and how the two change names:
 
 ```bash
-pg_dump "<your database.url>" > konsolai-before-projects.sql
-KONSOLAI_DATABASE_UPGRADE=true konsolai web
+createdb -T <database> <copy>
 ```
-
-The variable is needed once. It is not a key of `config.yaml`, because v1.0 does not start with a key that it does not know.
 
 ### Going back
 

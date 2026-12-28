@@ -52,7 +52,7 @@ func openSchema(t *testing.T) *Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Store{pool: pool, allowUpgrade: true}
+	s := &Store{pool: pool}
 	t.Cleanup(s.Close)
 	return s
 }

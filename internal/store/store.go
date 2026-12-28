@@ -39,8 +39,9 @@ type Store struct {
 	queryTimeout   time.Duration
 	migrateTimeout time.Duration
 	closed         bool
-	// allowUpgrade is UpgradeVariable for the tests.
-	allowUpgrade bool
+	// updatedFrom and updatedTo are the schema versions when opening it changed
+	// the database of an older Konsolai.
+	updatedFrom, updatedTo int
 
 	// deadMu guards deadCursor, where a capped CloseDeadOwnedSessions pass
 	// stopped (nil: start from the oldest row).

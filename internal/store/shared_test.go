@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -117,46 +118,32 @@ func TestMigration0025KeepsEverySession(t *testing.T) {
 	}
 }
 
-// A database that v1.0 uses is refused, and nothing in it changes.
-func TestOlderDatabaseIsRefused(t *testing.T) {
-	s := openSchema(t)
-	s.allowUpgrade = false
+// A database that v1.0 uses is updated at the first start, which says so once. A
+// new database says nothing.
+func TestOlderDatabaseIsUpdated(t *testing.T) {
 	ctx := context.Background()
+	s := openSchema(t)
 	applySchemaUpTo(t, s, 24)
 	id := oldSession(t, s, NewSession{Profile: "p", CWD: "/work/app", Mode: "code", Title: "old"})
-	before := tables(t, s)
-
-	for _, value := range []string{"", "false", "1"} {
-		t.Setenv(UpgradeVariable, value)
-		err := s.migrate(ctx)
-		var refused *UpgradeError
-		if !errors.As(err, &refused) || refused.Version != 24 || !strings.Contains(err.Error(), UpgradeVariable+"=true") {
-			t.Fatalf("%q: %v", value, err)
-		}
-	}
-	if v, err := s.SchemaVersion(ctx); err != nil || v != 24 || !reflect.DeepEqual(tables(t, s), before) {
-		t.Fatalf("schema %d %v, tables %v", v, err, tables(t, s))
-	}
-
-	t.Setenv(UpgradeVariable, "true")
 	if err := s.migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(UpgradeVariable, "")
-	if err := s.migrate(ctx); err != nil {
-		t.Fatalf("a database with projects is refused: %v", err)
+	last, err := LatestVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Updated(); got != fmt.Sprintf("The database was updated for this version of Konsolai (schema 24 to %d).", last) {
+		t.Errorf("%q", got)
 	}
 	if p, ok, err := s.SessionSharedProject(ctx, id); err != nil || !ok || p.Folder != "/work/app" {
 		t.Fatalf("%+v %v %v", p, ok, err)
 	}
-}
-
-func TestNewDatabaseNeedsNoUpgradeVariable(t *testing.T) {
-	s := openSchema(t)
-	s.allowUpgrade = false
-	t.Setenv(UpgradeVariable, "")
-	if err := s.migrate(context.Background()); err != nil {
-		t.Fatal(err)
+	again := &Store{pool: s.pool}
+	if err := again.migrate(ctx); err != nil || again.Updated() != "" {
+		t.Errorf("the second start: %q %v", again.Updated(), err)
+	}
+	if fresh := openTest(t); fresh.Updated() != "" {
+		t.Errorf("a new database: %q", fresh.Updated())
 	}
 }
 
