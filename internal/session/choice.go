@@ -62,3 +62,18 @@ func lastArgs(ctx context.Context, svc Service, id, tool string) (json.RawMessag
 	}
 	return nil, nil
 }
+
+// Questions returns when the questions of a session came and how long the user
+// took for each.
+func Questions(ctx context.Context, svc Service, id string) ([]store.ActionRow, error) {
+	if fast, ok := svc.(interface {
+		Questions(ctx context.Context, id string) ([]store.ActionRow, error)
+	}); ok {
+		return fast.Questions(ctx, id)
+	}
+	rows, err := svc.ListActions(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(slices.Clone(rows), func(r store.ActionRow) bool { return r.Tool != store.QuestionTool || r.StartedAt == nil }), nil
+}
