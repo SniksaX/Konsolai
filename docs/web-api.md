@@ -240,6 +240,7 @@ The pending question is `data` of the SSE `question` frame: `{"question_id","kin
 `review` (the end of a try-first turn):
 - `by_user`: the user stopped the turn; the question asks about the work so far. `stopped`: why the turn stopped early. `problem`: why the last yes copied nothing. `conflicts`: files that changed in the project too, so nothing can be copied.
 - `check`: `command`, `folder`, `again` (always; it ran again on exactly these files), `why` (why it did not), `result` (`passed`, `failed`, `unclear`), `text` (how it ended, in words), `exit` (always), `failed_before` (it passed now, and the same command failed earlier in this turn), `millis`, `output` (the last lines) and `notes` (sentences that weaken the result). Without a check, `not_tested` says why.
+- `look`: what Konsolai saw when it opened the page of the changes in a browser. `page` (the address in the app), `views` (one for each width: `name`, `width` and, with a picture, `hash`, `picture_width`, `picture_height`), `found` (what can be wrong), `notes` (what was not checked, and what the model got), `millis`. When nobody looked it has only `why`, `notes`, and `output` with the last lines of an app that did not start. It is absent when no page changed. The pictures come from `GET /api/questions/{question}/pictures/{hash}`.
 - `files`: `path`, `kind` (`changed`, `new`, `deleted`, `link`), `added` and `removed` (always), `files` (above zero for a folder, which has no diff), `test`, `approved` (the user already said yes to this file alone), `runs_later`, `matters` (why to look at it first, in words: `can run code later`, `808 lines`, or both with a comma; these files come first), `why` (why it needs a yes of its own) and `hidden` (why its diff is not shown).
 - `installs`, one for each approved install: `command`, `packages`, `files`, `programs` (always), `replaced`, `deleted`, `folders` (the same numbers for each folder, and `old`: packages that were there before) and `lock` (the lock files: `path`, `text`, `added`, `removed`, `approved`).
 - `parts`: other new things in folders of packages: `why`, `what`, `names`. `locks`: lock files that another command left. `stays`: folders of packages that are not copied: `path`, `why`, `text`, and `command`, which brings the packages. `left_out`: `path`, `text`. `links`: a sentence about links to other packages. `refused` (`path`, `text`) and `refused_parts` (as `parts`) are never kept.
@@ -264,6 +265,8 @@ Apps that a turn started, see [safety.md](safety.md#starting-an-app). They live 
 
 ### Pictures
 `GET /api/sessions/{id}/pictures/{hash}` → the picture, when a message of this session carries it, else `404`.
+
+`GET /api/questions/{question}/pictures/{hash}` → a picture of `review.look.views` as `image/jpeg`, with `Cache-Control: no-store`, while this question is open, else `404`. It is only in memory: no frame and no log has it.
 
 ## SSE
 

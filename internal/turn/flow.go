@@ -134,6 +134,9 @@ func recordFlow(ctx context.Context, cfg agent.Config, dec intent.Decision, runE
 		if cfg.Auto {
 			row["flow"] = "auto"
 		}
+		if st.Looks > 0 {
+			row["looks"], row["look_ms"] = st.Looks, st.LookTime.Milliseconds()
+		}
 		if st.Plans > 0 {
 			row["plans"], row["plan"] = st.Plans, st.Plan
 		}

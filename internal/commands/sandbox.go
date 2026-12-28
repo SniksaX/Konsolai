@@ -8,6 +8,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/limits"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
+	"github.com/SniksaX/Konsolai/internal/turn"
 )
 
 // SandboxInfo is what the frontends show about the shell sandbox. It joins the
@@ -136,6 +137,36 @@ func memoryLimitCheck(env *Env) doctorCheck {
 	c := doctorCheck{mark: "!", name: "memory limit", detail: g.Describe()}
 	if g.Systemd() {
 		c.mark = "✓"
+	}
+	return c
+}
+
+var findLook = turn.FindLook
+
+// lookCheck is the /doctor row of the look at a changed page. Without it a turn
+// does the same work, so nothing here is an error.
+func lookCheck(ctx context.Context, env *Env) doctorCheck {
+	c := doctorCheck{mark: "!", name: "page look"}
+	env.Sandbox.Wait(ctx)
+	switch {
+	case !env.Profile.Looks():
+		c.detail, c.fix = "off: agent.look is off", "/set look auto"
+	case !env.Profile.TryFirst():
+		c.detail, c.fix = "off: agent.flow is plan_first, and only a turn that works first looks at its page", "/set flow auto"
+	case !env.Sandbox.On():
+		c.detail = "off: it needs the sandbox"
+	default:
+		tools, why := findLook(env.Profile)
+		if why != "" {
+			c.detail = "off: " + why
+			break
+		}
+		c.mark, c.detail = "✓", "a turn that changes a page opens it in "+tools.Browser
+		if main := env.Profile.Roles.Main; env.Profile.ReadsPictures(main) {
+			c.detail += "; " + main + " gets the pictures"
+		} else {
+			c.detail += "; you get the pictures, the main model gets text"
+		}
 	}
 	return c
 }

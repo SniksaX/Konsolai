@@ -244,6 +244,38 @@
   font-size: 13px;
 }
 
+.check__note--found {
+  color: var(--text);
+}
+
+/* The page as the browser saw it. A tall picture shows its top. */
+.check__pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 0 4px 23px;
+}
+
+.look-picture {
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: zoom-in;
+}
+
+.look-picture__image {
+  display: block;
+  width: auto;
+  max-width: 288px;
+  height: 180px;
+  font-size: 12px;
+  object-fit: cover;
+  object-position: left top;
+}
+
 /* Files, packages and lock files, one row for each. */
 .facts,
 .fact-list ul,

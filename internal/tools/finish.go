@@ -12,8 +12,9 @@ import (
 )
 
 type finishTool struct {
-	// tryFirst offers the check argument, and startApps the start command.
-	tryFirst, startApps bool
+	// tryFirst offers the check argument, startApps the start command, and look
+	// the page that Konsolai opens in a try-first turn.
+	tryFirst, startApps, look bool
 }
 
 func (t *finishTool) setView(v fileView) { t.tryFirst = !v.box.Off() && v.box.TryFirst }
@@ -37,10 +38,24 @@ const tryFirstFinish = `,"check":{"type":"string","description":"The one command
 // startFinish names the command behind the button "Start it".
 const startFinish = `,"start_command":{"type":"string","description":"Only when the project is an app or a server that the user can start: the command that keeps it running, from the current directory, such as npm start or cd web && npm start. The user can start it with one click, so the summary does not repeat it."},"start_port":{"type":"integer","description":"The port that start_command answers on, when you know it."}`
 
+// lookFinish names the page that Konsolai looks at.
+const lookFinish = `,"page":{"type":"string","description":"Only when you changed how a page looks or works: its address in the app, such as /cart. Leave it out for the start page. Konsolai opens it in a browser in the sandbox before the user decides."}`
+
+// lookStart is startFinish for a turn that cannot start an app for the user.
+const lookStart = `,"start_command":{"type":"string","description":"Only when you changed a page that a server of the project shows: the command that keeps this server running, from the current directory, such as npm start or cd web && npm start. Konsolai runs it in the sandbox to look at the page."},"start_port":{"type":"integer","description":"The port that start_command answers on, when you know it."}`
+
+func (t *finishTool) looks() bool { return t.look && t.tryFirst }
+
 func (t *finishTool) Spec() llm.ToolSpec {
 	check := ""
 	if t.tryFirst {
 		check = tryFirstFinish
+	}
+	if t.looks() {
+		check += lookFinish
+		if !t.startApps {
+			check += lookStart
+		}
 	}
 	shape := AnswerShape
 	if t.startApps {
@@ -63,11 +78,19 @@ type finishArgs struct {
 	Check   string `json:"check"`
 	Start   string `json:"start_command"`
 	Port    int    `json:"start_port"`
+	Page    string `json:"page"`
 }
 
 type finishAction struct {
 	summary, check string
 	start          *StartCommand
+	look           *LookAt
+}
+
+// LookAt is how a finish call says to open the page that changed.
+type LookAt struct {
+	Page  string
+	Start StartCommand // Command is "" when the call names none
 }
 
 func (t *finishTool) Prepare(rawArgs string) (Action, error) {
@@ -81,11 +104,15 @@ func (t *finishTool) Prepare(rawArgs string) (Action, error) {
 		return nil, errors.New("tools: finish: summary is required")
 	}
 	a := &finishAction{summary: args.Summary, check: args.Check}
-	if cmd := strings.TrimSpace(args.Start); cmd != "" && t.startApps {
-		a.start = &StartCommand{Command: cmd, Port: args.Port}
-		if args.Port < 0 || args.Port > 65535 {
-			a.start.Port = 0
-		}
+	start := StartCommand{Command: strings.TrimSpace(args.Start), Port: args.Port}
+	if args.Port < 0 || args.Port > 65535 {
+		start.Port = 0
+	}
+	if start.Command != "" && t.startApps {
+		a.start = &start
+	}
+	if t.looks() {
+		a.look = &LookAt{Page: strings.TrimSpace(args.Page), Start: start}
 	}
 	return a, nil
 }
@@ -119,5 +146,5 @@ func (a *finishAction) Run(ctx context.Context) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	return Result{Output: a.summary, Final: true, Check: a.check, Start: a.start}, nil
+	return Result{Output: a.summary, Final: true, Check: a.check, Start: a.start, Look: a.look}, nil
 }

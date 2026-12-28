@@ -41,6 +41,8 @@ SANDBOX_LINE = "  sandbox: auto   # run the model's shell commands in a sandbox:
 MEMORY_LINE = '  memory_limit: ""   # most memory for all commands and apps together, such as 4GB; empty is half of the RAM'
 # The try-first flow adds one agent key, agent.flow, pinned the same way.
 FLOW_LINE = "  flow: auto   # show a plan for bigger work and ask at the end: auto | try_first | plan_first"
+# The look at a changed page adds agent.look, pinned the same way.
+LOOK_LINE = "  look: auto   # look at the page that a turn changed, in a browser in the sandbox: auto | off"
 # The price of cached tokens adds one optional model key. Only a written config
 # lists it while it is not set, so /config show stays the same.
 PRICE_CACHED_LINE = "      price_cached: null   # USD per million cached input tokens; null: they cost price_in"
@@ -78,6 +80,7 @@ ADDED_ONLY = {
         "  " + SANDBOX_LINE,
         "  " + MEMORY_LINE,
         "  " + FLOW_LINE,
+        "  " + LOOK_LINE,
     ] + ["  " + line for line in SEARCH_LINES] + ["  " + line for line in AGENTS_LINES],
     "internal/commands/testdata/config_show.golden": [
         "  extra_sensitive_paths: []   # extra write globs that need confirmation",
@@ -85,6 +88,7 @@ ADDED_ONLY = {
         SANDBOX_LINE,
         MEMORY_LINE,
         FLOW_LINE,
+        LOOK_LINE,
     ] + SEARCH_LINES + AGENTS_LINES,
     "internal/commands/testdata/set_menu.golden": [
         "  safety.extra_sensitive_paths []",
@@ -99,6 +103,7 @@ ADDED_ONLY = {
         "  safety.sandbox               auto",
         '  safety.memory_limit          ""',
         "  agent.flow                   auto",
+        "  agent.look                   auto",
         "  tools.web.search             exa",
         '  tools.web.searxng_url        ""',
     ],
@@ -129,6 +134,7 @@ SANDBOX_INSERT = re.compile(r" *sandbox: auto   # run the model's shell commands
 FLOW_INSERT = re.compile(
     r" *flow: auto   # show a plan for bigger work and ask at the end: auto \| try_first \| plan_first\\n"
 )
+LOOK_INSERT = re.compile(r" *look: auto   # look at the page that a turn changed, in a browser in the sandbox: auto \| off\\n")
 STICKY_INSERT = re.compile(
     r" *sticky_slots: auto   # give each agent its own server slot: auto \(when /slots answers\), on or off\\n"
 )
@@ -274,6 +280,7 @@ def main() -> int:
             stripped = AGENTS_INSERT.sub("", stripped, count=1)
             stripped = SANDBOX_INSERT.sub("", STICKY_INSERT.sub("", stripped, count=1), count=1)
             stripped = FLOW_INSERT.sub("", stripped, count=1)
+            stripped = LOOK_INSERT.sub("", stripped, count=1)
             stripped = PRICE_CACHED_INSERT.sub("", stripped, count=1)
             stripped = VISION_INSERT.sub("", stripped, count=1)
             stripped = SEARCH_INSERT.sub("", stripped, count=1)

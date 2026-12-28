@@ -820,6 +820,10 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		}
 		reg := r.Tools
 		starts := r.startsApps(req, dec, confirmer)
+		var looks *agent.LookOptions
+		if tryFirst {
+			looks = r.lookOptions(client)
+		}
 		opts := tools.Options{
 			ReadOnlyShell:       dec.Intent == intent.Lookup,
 			DocsTask:            dec.Task == intent.TaskDocs,
@@ -839,12 +843,13 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			Scratch:             scratch,
 			Box:                 box,
 			StartApps:           starts,
+			Look:                looks != nil && looks.Why == "",
 			SessionID:           sessionID,
 		}
 		if reg == nil {
 			reg = tools.NewRegistry(sg, toolOut, lister, memory.NewWebCache(mem), memory.NewFactStore(mem, r.Profile.Name, projectID, sessionID), opts)
 		}
-		opts.StartApps = false // the options go to the agents next, which start no app
+		opts.StartApps, opts.Look = false, false // the options go to the agents next, which start no app
 		reg = registryForRAG(reg, r.Profile.RAGEnabled())
 		var mcpOffered []string
 		var mcpTools []tools.Tool
@@ -1028,6 +1033,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		}
 		if tryFirst {
 			tryFirstConfig(&cfg, isGit(root))
+			cfg.Look = looks
 			if r.Profile.Auto() {
 				autoConfig(ctx, &cfg, root, req.plan)
 			}

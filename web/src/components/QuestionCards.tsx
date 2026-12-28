@@ -6,14 +6,16 @@ import { CLARIFY_TEXT_MAX, clarifyKeyAction, clarifyOptions, clarifyText } from 
 import { CHANGE_TEXT_MAX, groupNumbers, keepReviewDraft, reviewDraft } from "../answer";
 import { parseUnifiedDiff, plainName, splitDiffs } from "../diff";
 import { STILL_ASKS, accessFacts, countOf, fileRows, groupFiles, isLocalServiceQuestion, isWebSearchQuestion, reviewFacts, reviewHead } from "../review";
-import type { BuiltFacts, CheckFacts, FactList, FactRow, FileGroup, ReviewHead, Tone } from "../review";
+import type { BuiltFacts, CheckFacts, FactList, FactRow, FileGroup, LookFacts, ReviewHead, Tone } from "../review";
 import "../styles/ask.css";
 import { WithCode } from "./CodeBlock";
 import { CollapsibleText } from "./CollapsibleText";
 import { DiffBlock } from "./DiffBlock";
+import { PictureDialog, PictureImage } from "./Pictures";
 import { PlanOutline } from "./ShownPlan";
 import { Glyph } from "../glyphs";
 import type { GlyphName } from "../glyphs";
+import type { ShownPicture } from "../pictures";
 import { askReason } from "../shownPlan";
 import { IconInfo, IconWarning } from "../icons";
 
@@ -262,6 +264,47 @@ function CheckRow({ check }: { readonly check: CheckFacts }): React.ReactElement
   );
 }
 
+/** LookRow is what was looked at and found, with the pictures. The Changes page has the same. */
+export function LookRow({ look, question }: { readonly look: LookFacts; readonly question: string }): React.ReactElement {
+  const [opened, setOpened] = React.useState<ShownPicture | null>(null);
+  return (
+    <div className={cx("check", look.tone === "warn" && "check--warn")}>
+      <div className="check__head">
+        <Glyph name={look.tone === "warn" ? "warn" : "dot"} />
+        <span className="check__text">{look.head}</span>
+      </div>
+      {look.output.length > 0 ? (
+        <pre className="check__output" tabIndex={0} aria-label="The last lines the app printed">
+          {look.output}
+        </pre>
+      ) : null}
+      {look.found.map((line, index) => (
+        <p key={`${index}-${line}`} className="check__note check__note--found">
+          {line}
+        </p>
+      ))}
+      {look.pictures.length > 0 ? (
+        <div className="check__pictures">
+          {look.pictures.map(({ hash, name, width, height }) => {
+            const picture: ShownPicture = { src: `/api/questions/${encodeURIComponent(question)}/pictures/${hash}`, name, width, height };
+            return (
+              <button key={hash} type="button" className="look-picture" aria-label={`${name}, open it large`} onClick={() => { setOpened(picture); }}>
+                <PictureImage picture={picture} className="look-picture__image" />
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+      {look.notes.map((note) => (
+        <p key={note} className="check__note">
+          {note}
+        </p>
+      ))}
+      {opened !== null ? <PictureDialog picture={opened} onClose={() => { setOpened(null); }} /> : null}
+    </div>
+  );
+}
+
 function FactLists({ lists }: { readonly lists: readonly FactList[] }): React.ReactElement {
   return (
     <>
@@ -450,6 +493,7 @@ function ReviewCard({
               </div>
             </div>
           ) : null}
+          {facts.look !== null ? <LookRow look={facts.look} question={question.question_id} /> : null}
           <PlainRows label="Files and packages" rows={[...groupFiles(fileRows(safe)), ...facts.built.map(builtRow), ...facts.packages]} onOpen={onOpenFile} />
           {facts.stays !== null ? (
             <div className="fact-list fact-list--warn">

@@ -5,8 +5,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/look"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/testsupport/facts"
 	"github.com/SniksaX/Konsolai/internal/tools"
@@ -75,7 +77,11 @@ func fullProposal() (*carry, proposal) {
 	for i := range 14 {
 		cmds = append(cmds, commandRun{cmd: fmt.Sprintf("echo %d", 100+i), run: tools.ShellRun{Place: tools.InSandbox}, mark: "now"})
 	}
-	return &carry{state: &runState{runs: cmds}, yes: map[string]string{"package.json": seenAs(seen)}}, pr
+	seenPage := &looked{ran: true, mark: "old", page: "/cart?a=1", took: 3100 * time.Millisecond, notes: []string{"The model got no picture: it cannot read pictures."}, report: look.Report{Views: []look.View{
+		{Name: "phone", Width: 390, Findings: []look.Finding{{Kind: "error", Said: "missing is not defined"}, {Kind: "wide", Note: "by 40 pixels"}}, Outside: []string{"https://fonts.example"}},
+		{Name: "desktop", Width: 1280},
+	}}}
+	return &carry{look: seenPage, state: &runState{runs: cmds}, yes: map[string]string{"package.json": seenAs(seen)}}, pr
 }
 
 var fullCheck = checked{
@@ -96,9 +102,14 @@ func TestReviewHasEveryFact(t *testing.T) {
 	full := Config{}.lastQuestion(c, pr, fullCheck, "the step limit was reached (40 steps)", "slug.js (it changed meanwhile)", true)
 	proven := Config{}.lastQuestion(c, pr, provenCheck, "", "", false)
 	untested := Config{}.lastQuestion(c, pr, checked{text: "Not tested since the last edit: no test, build or script ran in this turn."}, "", "", false)
+	c.look = &looked{ran: true, mark: pr.p.Mark, chosen: pr.chosen(), why: "the app ended by itself", report: look.Report{Failed: "the app ended by itself", Output: "Error: no port"}}
+	broken := Config{}.lastQuestion(c, pr, provenCheck, "", "", false)
+	if !strings.Contains(broken.Detail, "Nobody looked at the page: the app ended by itself.\n  | Error: no port\n") {
+		t.Error(broken.Detail)
+	}
 	pr.p.Conflicts = []string{"slug.js", "a b.txt"}
 	conflict := Config{}.lastQuestion(c, pr, checked{}, "", "", false)
-	for name, q := range map[string]interaction.Question{"full": full, "proven": proven, "untested": untested, "conflict": conflict, "empty": Config{}.lastQuestion(c, proposal{}, checked{}, "", "", false)} {
+	for name, q := range map[string]interaction.Question{"full": full, "proven": proven, "untested": untested, "broken": broken, "conflict": conflict, "empty": Config{}.lastQuestion(c, proposal{}, checked{}, "", "", false)} {
 		if missing := facts.Question(q); len(missing) > 0 {
 			t.Errorf("%s: the facts do not say %q\n%s\n%s", name, missing, q.Title, q.Detail)
 		}
@@ -106,6 +117,12 @@ func TestReviewHasEveryFact(t *testing.T) {
 	// The other way round, the parts of the text did not get lost.
 	for _, want := range []string{"Nothing was copied: ", "Files:\n", "Build output:\n  client/dist, 2 files, made by npm run build\n  web/out, 1 file, made by make web, git ignores it\n", "Installed by ", "Other parts of", "Left by another", "Not copied: ", "To get the new packages", "Left out: ",
 		"Among them: ", "Not kept in any case:", "Links to other packages", "Commands of this turn", "With network or outside", "and 6 more"} {
+		if !strings.Contains(full.Detail, want) {
+			t.Errorf("no %q in\n%s", want, full.Detail)
+		}
+	}
+	for _, want := range []string{"Looked at the page /cart?a=1 in a browser, on phone (390 wide) and desktop (1280 wide), 3.1 s:\n  phone: Script error: \"missing is not defined\"\n",
+		"no network: \"https://fonts.example\"", "Files changed after this look, and nobody looked again."} {
 		if !strings.Contains(full.Detail, want) {
 			t.Errorf("no %q in\n%s", want, full.Detail)
 		}

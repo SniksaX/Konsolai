@@ -134,8 +134,10 @@ type Job struct {
 	tasks bool
 	// known are its processes, by the time they began, without a control group.
 	known map[int]uint64
-	// max is its own limit on a computer that is low on memory, or 0.
+	// max is its own limit, or 0. small says that it has one because the computer
+	// is low on memory.
 	max   int64
+	small bool
 	stop  *Stop
 	ended bool
 }
@@ -145,14 +147,33 @@ type Job struct {
 // free. On a computer that is low on memory it waits until no other command
 // runs, or ctx ends. See Turn for a command with a time limit.
 func (g *Group) Start(ctx context.Context, cmd *exec.Cmd, kind Kind) (*Job, error) {
+	return g.StartWithin(ctx, cmd, kind, 0)
+}
+
+// StartWithin is Start for something that gets at most this much memory for
+// itself, or what is left with leastRoom for another command. With less than half
+// of most, and on a computer that is low on memory, it does not start, and does
+// not wait. 0 is Start.
+func (g *Group) StartWithin(ctx context.Context, cmd *exec.Cmd, kind Kind, most int64) (*Job, error) {
 	g.prepare()
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if most > 0 {
+		if all, _ := g.measure(); g.low(all) {
+			return nil, &NoRoom{Free: g.free()}
+		}
+	}
 	own, err := g.waitRoom(ctx, kind, nil)
 	if err != nil {
 		return nil, err
 	}
-	j := &Job{g: g, kind: kind, max: own}
+	j := &Job{g: g, kind: kind, max: own, small: own > 0}
+	if most > 0 && !j.small {
+		all, _ := g.measure()
+		if j.max = min(most, g.limit-all-leastRoom); j.max < most/2 {
+			return nil, &NoRoom{Free: g.free()}
+		}
+	}
 	if g.cg != nil && g.cg.alive() {
 		folder, err := g.cg.add(j)
 		if err == nil {
@@ -320,7 +341,7 @@ func (j *Job) End() *Stop {
 	if j.stop == nil && j.dir != "" && cgroupNumber(j.dir+"/memory.events", "oom_kill") > 0 {
 		// The kernel was faster.
 		limit := cmp.Or(j.max, g.limit)
-		j.stop = &Stop{Used: limit, All: limit, Limit: limit, After: time.Since(j.began), Scarce: g.scarce, Small: j.max > 0}
+		j.stop = &Stop{Used: limit, All: limit, Limit: limit, After: time.Since(j.began), Scarce: g.scarce, Small: j.small}
 	}
 	g.forget()
 	return j.stop
@@ -397,7 +418,7 @@ func (g *Group) look() time.Duration {
 		if j.stop == nil && j.max > 0 {
 			used := each(j)
 			if left = min(left, j.max-used); used >= j.max {
-				j.stop = &Stop{Used: used, All: used, Limit: j.max, After: time.Since(j.began), Scarce: true, Small: true}
+				j.stop = &Stop{Used: used, All: used, Limit: j.max, After: time.Since(j.began), Scarce: j.small, Small: j.small}
 			}
 		}
 		if j.stop != nil {

@@ -26,6 +26,8 @@ func init() {
 	extraRoutes = append(extraRoutes, func(s *Server, mux *http.ServeMux) {
 		mux.HandleFunc("GET /api/sessions/{id}/pictures/{hash}", s.picture)
 		mux.HandleFunc("/api/sessions/{id}/pictures/{hash}", fileMethodNotAllowed)
+		mux.HandleFunc("GET /api/questions/{question}/pictures/{hash}", s.questionPicture)
+		mux.HandleFunc("/api/questions/{question}/pictures/{hash}", fileMethodNotAllowed)
 	})
 }
 
@@ -208,6 +210,41 @@ func (s *Server) picture(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cache-Control", "private, max-age=3600")
 	_, _ = w.Write(data)
+}
+
+// questionPicture serves a picture that a look at the changes took, while the
+// question that shows it is open. It is only in memory, and gone with the answer.
+func (s *Server) questionPicture(w http.ResponseWriter, r *http.Request) {
+	data := s.lookPicture(r.PathValue("question"), r.PathValue("hash"))
+	kind := pictures.TypeOf(data)
+	if kind == "" {
+		writeError(w, http.StatusNotFound, "not_found", "picture not found")
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", kind)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "no-store")
+	_, _ = w.Write(data)
+}
+
+func (s *Server) lookPicture(question, hash string) []byte {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	for _, lt := range s.turns {
+		lt.mu.Lock()
+		p := lt.pending[question]
+		lt.mu.Unlock()
+		if p == nil || p.q.Review == nil || p.q.Review.Look == nil {
+			continue
+		}
+		for _, v := range p.q.Review.Look.Views {
+			if v.Hash == hash && hash != "" {
+				return v.Picture
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Server) hasPicture(ctx context.Context, id, hash string) bool {

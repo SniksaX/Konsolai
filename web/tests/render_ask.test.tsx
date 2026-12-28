@@ -39,6 +39,11 @@ const REVIEW = {
     command: "npm run test", folder: "web/", again: false, why: "you skipped it", result: "failed",
     text: "in the sandbox, during the work, exit 1", exit: 1, output: "one line", notes: ["It also saw files that are not kept."],
   },
+  look: {
+    page: "/board?day=1", found: ["The page is wider than the phone: 612 of 390.", "The console has an error: \"x is not defined\""],
+    notes: ["The model got the pictures too.", "It also saw files that are not kept too."], millis: 1300,
+    views: [{ name: "phone", width: 390 }, { name: "desktop", width: 1280 }],
+  },
   files: [
     file("slug.js"),
     file("long.txt", { approved: true, hidden: "you approved its diff" }),
@@ -114,6 +119,7 @@ const lost = (facts: unknown, page: string, reworded: Record<string, readonly st
   said(facts).filter(([, text]) => !(reworded[text] ?? [text]).every((part) => has(page, part))).map(([at, text]) => `${at}: ${text}`);
 
 const REWORDED = {
+  "1300": ["1.3 s"],
   "lists 62 packages, all at registry.npmjs.org, 1 with an install script": ["lists 62 packages, all at registry.npmjs.org", "1 package runs code when it is installed"],
   "node_modules/.vite": ["in node_modules (.vite, .vitest-cache)"],
   "node_modules/.vitest-cache": ["in node_modules (.vite, .vitest-cache)"],
@@ -129,10 +135,31 @@ test("each fact of the last question is on the card or on the Changes page", () 
   assert.deepEqual(lost({ ...facts, commands }, cardOf(question) + changesOf(question), REWORDED), []);
 });
 
+test("a look: the pictures on the card and on the Changes page, also when nothing was found", () => {
+  const view = (name: string, width: number, hash: string): Record<string, unknown> => ({ name, width, hash, picture_width: width, picture_height: 900 });
+  const question = keep({ ...REVIEW, look: { page: "/", notes: ["Nothing wrong was found."], millis: 1300, views: [view("phone", 390, "ab12"), view("desktop", 1280, "cd34"), view("other", 1, "../x")] } });
+  const card = renderToString(React.createElement(QuestionCard, { question, answering: false, onAnswer: nothing } as never));
+  const changes = renderToString(React.createElement(ChangesView, { session: SESSION, onRefresh: nothing, onAnswer: nothing, question } as never));
+  for (const html of [card, changes]) {
+    assert.deepEqual([...html.matchAll(/<img[^>]*alt="([^"]*)"[^>]*>/g)].map((found) => found[1]), ["The page on phone", "The page on desktop"]);
+    assert.match(read(html), /Looked at the page \/ in a browser, on phone \(390 wide\) and desktop \(1280 wide\)/);
+    assert.match(read(html), /Nothing wrong was found\./);
+    assert.doesNotMatch(html, /check--ok[^>]*>[^>]*>[^>]*>[^>]*>Looked/);
+  }
+});
+
+test("nobody looked: the reason and what the app printed", () => {
+  const look = { why: "the app did not start", output: "Error: no port" };
+  const question = keep({ ...REVIEW, look });
+  assert.deepEqual(lost({ look }, cardOf(question)), []);
+  assert.deepEqual(lost({ look }, changesOf(question)), []);
+  assert.match(cardOf(question), /Nobody looked at the page: the app did not start/);
+});
+
 test("what decides is on the card alone", () => {
   const card = cardOf(keep(REVIEW));
-  const { stopped, problem, check, files, stays, refused, refused_parts } = REVIEW;
-  assert.deepEqual(lost({ stopped, problem, check, files, stays, refused, refused_parts }, card), []);
+  const { stopped, problem, check, look, files, stays, refused, refused_parts } = REVIEW;
+  assert.deepEqual(lost({ stopped, problem, check, look, files, stays, refused, refused_parts }, card, REWORDED), []);
   for (const want of ["node_modules 35 packages, 1 runs code when it is installed", "web/package-lock.json lock file, left by a command with network"]) {
     assert.ok(card.includes(want), want);
   }

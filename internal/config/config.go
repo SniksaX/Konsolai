@@ -172,6 +172,7 @@ type Agent struct {
 	Approve          string        `yaml:"approve"`
 	Flow             string        `yaml:"flow"`
 	flowSet          bool          // Flow is from the user, not the default
+	Look             string        `yaml:"look"`
 	Plan             PlanGate      `yaml:"plan"`
 	IdenticalRejects int           `yaml:"identical_rejects"`
 }
@@ -187,6 +188,10 @@ func (c Config) TryFirst() bool {
 func (c Config) Auto() bool {
 	return strings.EqualFold(strings.TrimSpace(c.Agent.Flow), "auto")
 }
+
+// Looks reports whether a turn may open the page that it changed in a browser.
+// Any word but auto turns it off, so a typo sends no picture.
+func (c Config) Looks() bool { return strings.EqualFold(strings.TrimSpace(c.Agent.Look), "auto") }
 
 // FlowSet reports whether the user chose the flow. Otherwise it is the default.
 func (c Config) FlowSet() bool { return c.Agent.flowSet }

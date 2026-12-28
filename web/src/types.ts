@@ -602,6 +602,27 @@ export interface ReviewBuilt {
 }
 
 /** The facts of the question at the end of a try-first turn. `detail` says the same as text. */
+/** What Konsolai saw when it opened the page of the changes, or why nobody looked. */
+export interface ReviewLook {
+  readonly why?: string;
+  /** The end of what the app wrote, when it did not start. */
+  readonly output?: string;
+  readonly page?: string;
+  readonly found?: readonly string[];
+  readonly notes?: readonly string[];
+  readonly views?: readonly ReviewView[];
+  readonly millis?: number;
+}
+
+/** The page on one screen. Without a hash there is no picture. */
+export interface ReviewView {
+  readonly name: string;
+  readonly width: number;
+  readonly hash?: string;
+  readonly picture_width?: number;
+  readonly picture_height?: number;
+}
+
 export interface Review {
   readonly stopped?: string;
   /** The user stopped the turn, and this asks about the work so far. */
@@ -609,6 +630,7 @@ export interface Review {
   readonly problem?: string;
   readonly check?: ReviewCheck;
   readonly not_tested?: string;
+  readonly look?: ReviewLook;
   readonly files?: readonly ReviewFile[];
   readonly built?: readonly ReviewBuilt[];
   readonly installs?: readonly ReviewInstall[];

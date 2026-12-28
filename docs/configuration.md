@@ -91,6 +91,7 @@ The `name` column is accepted by `/set` in place of a full key path. The `values
 | memory_limit | \<size\> \| auto | safety.memory_limit |
 | approve | ask \| in_plan \| all_safe | agent.approve |
 | flow | auto \| try_first \| plan_first | agent.flow |
+| look | auto \| off | agent.look |
 | plan | act_low\|act_high\|build on\|off | agent.plan.act_low, agent.plan.act_high, agent.plan.build |
 | trace | on \| off | ui.trace |
 | stats | on \| off | ui.stats |
@@ -280,7 +281,9 @@ A value other than these two is refused, also in the file, so a typo cannot chan
 
 The plan of `auto` is about the direction only. A yes allows no file, no command and no network. There are at most 3 plans in a turn, and none after the first change. In a folder without source files an act or build turn starts with a plan. After Stop nothing has changed, and `continue` shows the same plan again; a terminal without a database forgets that plan when it is closed. `auto` needs the same things as `try_first`; without them the turn plans first.
 
-Every act and build turn, and a lookup that asked you something, stores one row named `turn_flow` in the `actions` table with the flow, the steps, the questions, the working time, your answering time, the last check and what became of the changes. `args` holds them as JSON, so the two flows can be compared. The row of an `auto` turn also has `plans`, how many were shown, and `plan`, the last answer: `approved`, `changed` or `stopped`. The row of a lookup has no flow:
+`agent.look` (default `auto`) opens the page that such a turn changed in a browser in the sandbox before the question at the end; see [safety.md](safety.md#looking-at-the-page). `/set look off` turns it off, from the next turn. It needs Chromium or Chrome, or `KONSOLAI_CHROME` with the path of one. The first look can cost one more round of the model, with two pictures when the model reads pictures.
+
+Every act and build turn, and a lookup that asked you something, stores one row named `turn_flow` in the `actions` table with the flow, the steps, the questions, the working time, your answering time, the last check and what became of the changes. `args` holds them as JSON, so the two flows can be compared. The row of an `auto` turn also has `plans`, how many were shown, and `plan`, the last answer: `approved`, `changed` or `stopped`. `looks` and `look_ms` say how often Konsolai looked at the page of the changes and how long that took. The row of a lookup has no flow:
 
 ```sql
 SELECT args->>'flow' AS flow, count(*), avg((args->>'questions')::int) AS questions, avg((args->>'work_ms')::bigint) AS work_ms

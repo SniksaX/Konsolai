@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -304,6 +305,11 @@ func (l *layer) Run(ctx context.Context, c Command) (Outcome, error) {
 	if !contains(l.turn.Project, c.Dir) && !contains("/tmp", c.Dir) {
 		return Outcome{}, fmt.Errorf("sandbox: %s is outside the project", c.Dir)
 	}
+	for name := range c.Programs {
+		if name != filepath.Base(name) || strings.HasPrefix(name, ".") || c.Network {
+			return Outcome{}, fmt.Errorf("sandbox: %q cannot be shown to this command", name)
+		}
+	}
 	if err := l.fingerprintPlan(); err != nil {
 		return Outcome{}, err
 	}
@@ -440,6 +446,9 @@ func (l *layer) options(c Command, overlays []overlay) []string {
 	}
 	for _, m := range append(append([]mount(nil), l.ro...), l.extraRO...) {
 		a = append(a, "--ro-bind", m.src, m.dst)
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Programs)) {
+		a = append(a, "--ro-bind", c.Programs[name], ProgramsDir+"/"+name)
 	}
 	mountAt(l.projectOverlay())
 	for _, o := range l.folders {
@@ -610,7 +619,7 @@ func (l *layer) start(ctx context.Context, c Command) (Outcome, error) {
 	if l.probe {
 		err = cmd.Start()
 	} else {
-		job, err = l.e.limits.Start(ctx, cmd, limits.Sandboxed)
+		job, err = l.e.limits.StartWithin(ctx, cmd, limits.Sandboxed, c.Memory)
 	}
 	var noRoom *limits.NoRoom
 	switch {
