@@ -22,7 +22,7 @@ const (
 	MaxTime   = 60 * time.Second
 	MaxMemory = 1536 << 20
 	// maxReport is the most that comes out of the box.
-	maxReport = 12 << 20
+	maxReport = 24 << 20
 	// Word is the hidden first argument that makes this program run Inside.
 	Word = "__look"
 	// program is the name of this program in the box.
@@ -135,13 +135,18 @@ func (t Tools) Command(job Job) (line string, programs map[string]string) {
 		job.Browser = sandbox.ProgramsDir + "/browser/" + filepath.Base(file)
 	}
 	if job.Seconds == 0 {
-		job.Seconds = int(MaxTime/time.Second) - 5
+		job.Seconds = int(times(MaxTime, job.Slow)/time.Second) - 5
 	}
 	if job.Memory == 0 {
 		job.Memory = MaxMemory
 	}
 	text, _ := json.Marshal(job)
 	return "exec " + sandbox.ProgramsDir + "/" + program + " " + Word + " '" + strings.ReplaceAll(string(text), "'", `'\''`) + "'", programs
+}
+
+// times makes a limit longer. See Job.Slow.
+func times(limit time.Duration, slow int) time.Duration {
+	return limit * time.Duration(max(slow, 1))
 }
 
 // system says that the box shows this path anyway.
@@ -156,7 +161,7 @@ type Run func(ctx context.Context, line string, programs map[string]string, out 
 // Look looks at the app once. An error is only a stop of ctx: everything else
 // is in the report.
 func Look(ctx context.Context, tools Tools, job Job, run Run) (Report, error) {
-	limited, stop := context.WithTimeout(ctx, MaxTime)
+	limited, stop := context.WithTimeout(ctx, times(MaxTime, job.Slow))
 	defer stop()
 	out := &Output{stop: stop}
 	line, programs := tools.Command(job)
