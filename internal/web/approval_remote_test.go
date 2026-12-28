@@ -1,6 +1,8 @@
 package web_test
 
 import (
+	"encoding/json"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -43,6 +45,25 @@ func startRemoteApprovalServer(t *testing.T, allowRemote bool, replies ...llm.Me
 	}, replies...)
 }
 
+// remoteHosts calls a route that answers with the hosts that need no question.
+func (a *approvalServer) remoteHosts(method, path string) []string {
+	a.t.Helper()
+	req, err := http.NewRequest(method, a.base+path, nil)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	resp, err := a.browser.Do(req)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out struct{ Hosts []string }
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || resp.StatusCode != http.StatusOK {
+		a.t.Fatalf("%s %s: %d %v", method, path, resp.StatusCode, err)
+	}
+	return out.Hosts
+}
+
 // TestRemoteModelConfirmation covers the page-routed remote-model question: a
 // yes proceeds and counts for its chat, a no refuses the turn and counts for its
 // chat, and privacy.allow_remote=false refuses before any question.
@@ -77,6 +98,42 @@ func TestRemoteModelConfirmation(t *testing.T) {
 		tail2 := stream2.collectUntilClosed()
 		assertNoQuestion(t, tail2)
 		assertTurnEnd(t, tail2, 0, "finished")
+	})
+
+	t.Run("always counts for a new chat until it is taken back", func(t *testing.T) {
+		t.Setenv("HOME", t.TempDir())
+		server := startRemoteApprovalServer(t, true,
+			testsupport.ContentMessage("one"), testsupport.ContentMessage("two"), testsupport.ContentMessage("three"))
+		turnID, _ := e2ePostTurn(t, server, "hello", "", "")
+		stream := server.openEvents()
+		defer stream.close()
+		question, _ := nextQuestion(t, stream, "remote_confirm")
+		if !question.choiceDecision("always") {
+			t.Fatalf("choices %+v", question.Choices)
+		}
+		server.answerQuestion(turnID, question.QuestionID, "always")
+		assertTurnEnd(t, stream.collectUntilClosed(), 0, "finished")
+
+		e2ePostTurn(t, server, "another chat", "", "")
+		second := server.openEvents()
+		defer second.close()
+		tail := second.collectUntilClosed()
+		assertNoQuestion(t, tail)
+		assertTurnEnd(t, tail, 0, "finished")
+
+		hosts := server.remoteHosts("GET", "/api/remote-hosts")
+		if len(hosts) != 1 || !strings.HasPrefix(hosts[0], "0.0.0.0:") {
+			t.Fatalf("hosts %v", hosts)
+		}
+		if got := server.remoteHosts("DELETE", "/api/remote-hosts/"+url.PathEscape(hosts[0])); got == nil || len(got) != 0 {
+			t.Fatalf("hosts after taking it back %v", got)
+		}
+		turnID, _ = e2ePostTurn(t, server, "a third chat", "", "")
+		third := server.openEvents()
+		defer third.close()
+		question, _ = nextQuestion(t, third, "remote_confirm")
+		server.answerQuestion(turnID, question.QuestionID, "yes")
+		assertTurnEnd(t, third.collectUntilClosed(), 0, "finished")
 	})
 
 	t.Run("no refuses the turn and the next one of the chat", func(t *testing.T) {

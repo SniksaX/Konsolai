@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,7 +25,35 @@ var migrationFS embed.FS
 const (
 	minServerVersion = 130000
 	EmbeddingDim     = 1024
+	// projectsVersion is the first migration after v1.0.
+	projectsVersion = 25
+	// UpgradeVariable allows migrate to change a database that v1.0 uses. It is
+	// no config key: v1.0 does not start with a key that it does not know.
+	UpgradeVariable = "KONSOLAI_DATABASE_UPGRADE"
 )
+
+// UpgradeError refuses to change a database of an older Konsolai.
+type UpgradeError struct {
+	// Version is the last migration of the database.
+	Version int
+}
+
+func (e *UpgradeError) Error() string {
+	return fmt.Sprintf("this database belongs to an older Konsolai (schema %d), and this version would change it. Nothing was changed. "+
+		"Use another database, or make a copy first and start again with %s=true", e.Version, UpgradeVariable)
+}
+
+// checkUpgrade reads only. A new database and one that has projects are fine.
+func (s *Store) checkUpgrade(ctx context.Context, tx pgx.Tx) error {
+	var version int
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(max(version), 0) FROM schema_migrations`).Scan(&version); err != nil {
+		return fmt.Errorf("store: schema version: %w", err)
+	}
+	if version == 0 || version >= projectsVersion || s.allowUpgrade || os.Getenv(UpgradeVariable) == "true" {
+		return nil
+	}
+	return &UpgradeError{Version: version}
+}
 
 func (s *Store) migrate(ctx context.Context) error {
 	d := s.migrateTimeout
@@ -56,6 +85,9 @@ func (s *Store) migrate(ctx context.Context) error {
 		applied_at timestamptz NOT NULL DEFAULT now()
 	)`); err != nil {
 		return fmt.Errorf("store: schema_migrations: %w", err)
+	}
+	if err := s.checkUpgrade(qctx, tx); err != nil {
+		return err // the rollback also takes back an empty schema_migrations
 	}
 
 	entries, err := fs.ReadDir(migrationFS, "migrations")

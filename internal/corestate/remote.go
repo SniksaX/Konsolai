@@ -149,6 +149,20 @@ func (d *RemoteDecision) RememberChat(chat, host string, agreed bool) {
 	d.hosts[sessionHost{key, strings.ToLower(host)}] = agreed
 }
 
+// ForgetYes makes every chat that agreed to a host ask again. A no stays.
+func (d *RemoteDecision) ForgetYes(host string) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for key, agreed := range d.hosts {
+		if agreed && key.host == strings.ToLower(host) {
+			delete(d.hosts, key)
+		}
+	}
+}
+
 type sessionHost struct{ session, host string }
 
 // maxSessionAnswers bounds the answers for sessions. Beyond it a session is

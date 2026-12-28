@@ -3,6 +3,7 @@ package repl
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -1014,6 +1015,11 @@ func probeBackground(ctx context.Context, prof config.Profile, errw io.Writer, s
 			QueryTimeout:   prof.StoreQueryTimeout(),
 			MigrateTimeout: prof.StoreMigrateTimeout(),
 		})
+		var older *store.UpgradeError
+		if errors.As(err, &older) {
+			addWarn(st, p.Warn("the database belongs to an older Konsolai and is not used"))
+			return
+		}
 		if err != nil {
 			addWarn(st, p.Warn("database unreachable"))
 			return

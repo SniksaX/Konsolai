@@ -99,6 +99,7 @@ func (s *Server) workspacesHTTP(w http.ResponseWriter, r *http.Request) {
 	for _, path := range order {
 		group := groups[path]
 		sortWorkspaceSessions(group)
+		s.addProjects(r.Context(), group.sessions)
 		last := group.last
 		if last.IsZero() {
 			last = time.Now()

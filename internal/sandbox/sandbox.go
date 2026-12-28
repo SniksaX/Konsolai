@@ -114,6 +114,19 @@ type Turn struct {
 	// Since is when the turn began, or zero for the time of Open. A setting of the
 	// project that changed later is not the one the user started with.
 	Since time.Time
+	// Shared gives the shared files of the user's project, or is nil. Commands
+	// without network find them in SharedDir and cannot change them. It is called
+	// once, before the first such command.
+	Shared func(context.Context) ([]SharedFile, error)
+}
+
+// SharedDir is where a command finds the shared files.
+const SharedDir = "/box/shared"
+
+// SharedFile is one shared file. Name has no folder.
+type SharedFile struct {
+	Name string
+	Data []byte
 }
 
 // Command is one bash command line.

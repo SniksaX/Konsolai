@@ -699,6 +699,13 @@
   font-weight: 600;
 }
 
+.sx-hosts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 28px;
+}
+
 .sx-secret-row {
   display: flex;
   flex-direction: column;

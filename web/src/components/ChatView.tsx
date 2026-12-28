@@ -158,6 +158,8 @@ export interface ChatViewProps {
   readonly listMentions?: (workspace: string, query: string) => Promise<unknown>;
   /** Opens a file picked with @ (sent message or composer chip) in the right panel. */
   readonly onOpenMention?: (path: string) => void;
+  /** Opens the page of a project, from the shared files under an answer. */
+  readonly onOpenProject?: (id: number) => void;
   /** v0.9.0: the session's agents (stored runs carry their turn, live ones 0), for the lead's compact row. */
   readonly agents?: readonly LiveAgent[];
   /** v0.9.0: open the own view of one agent, or of every agent of a call. */
@@ -323,6 +325,7 @@ export function ChatView({
   mentionWorkspace,
   listMentions,
   onOpenMention,
+  onOpenProject,
   onOpenChange,
   flow = null,
   flowSaving = false,
@@ -600,6 +603,7 @@ export function ChatView({
             {...(turn.last && !turnActive && onGoOn !== undefined && (live?.outcome?.goOn ?? session.go_on) === true ? { onGoOn } : {})}
             {...(turn.last && !turnActive && onUseModel !== undefined ? { onUseModel, useModel: live?.outcome?.useModel ?? readUseModel(session.use_model) } : {})}
             {...(onOpenMention !== undefined ? { onOpenMention } : {})}
+            {...(onOpenProject !== undefined ? { onOpenProject } : {})}
             onOpenPicture={(picture: ShownPicture) => setOpened({ picture, session: sessionId })}
             {...(onOpenFile !== undefined ? { onOpenFile } : {})}
             {...(onStopAgent !== undefined ? { onStopAgent } : {})}

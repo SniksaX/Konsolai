@@ -22,6 +22,10 @@ const ChoiceTool = "session_choice"
 // kind, its words and the answer. No tool has this name, and no view shows it.
 const QuestionTool = "question"
 
+// SharedTool names the action row that says which shared files the model read in
+// a turn, or that it was not allowed to. No tool has this name.
+const SharedTool = "shared_files"
+
 // StoppedMeta is the meta of a command that was running when its turn was
 // stopped. It has no exit code.
 const StoppedMeta = "stopped"
@@ -29,7 +33,9 @@ const StoppedMeta = "stopped"
 // WithoutFlow leaves out the rows that no tool wrote, for a view of what a turn
 // did.
 func WithoutFlow(rows []ActionRow) []ActionRow {
-	return slices.DeleteFunc(slices.Clone(rows), func(r ActionRow) bool { return r.Tool == FlowTool || r.Tool == ChoiceTool || r.Tool == QuestionTool })
+	return slices.DeleteFunc(slices.Clone(rows), func(r ActionRow) bool {
+		return r.Tool == FlowTool || r.Tool == ChoiceTool || r.Tool == QuestionTool || r.Tool == SharedTool
+	})
 }
 
 // LastArgs returns the arguments of the newest action row of one tool, nil when

@@ -321,6 +321,9 @@ type turnStatsJSON struct {
 	// Flow says how an act or build turn ended. Absent when no row of it was
 	// loaded.
 	Flow *turnFlowJSON `json:"flow,omitempty"`
+	// Shared says which shared files of a project the model read. Absent when it
+	// had none.
+	Shared *turnSharedJSON `json:"shared,omitempty"`
 	// start is when the turn began.
 	start time.Time
 }

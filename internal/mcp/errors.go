@@ -7,7 +7,7 @@ import (
 
 var (
 	// ErrServerDown is returned after a server crashed twice: the manager
-	// restarts it once per process, then leaves it down.
+	// restarts it once, then leaves it alone for a while, see Manager.Retry.
 	ErrServerDown = errors.New("mcp: server is down")
 	// ErrResultTooLarge is returned when a tool result passes the raw size cap.
 	ErrResultTooLarge = errors.New("mcp: tool result is too large")

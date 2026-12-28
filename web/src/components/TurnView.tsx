@@ -31,6 +31,8 @@ import type { StoredClarify, StoredPlan } from "../conversation";
 import type { TurnView as LeadTurn } from "../conversation";
 import type { Picked } from "../pick";
 import type { ShownPicture } from "../pictures";
+import type { TurnShared } from "../shared";
+import { SharedLine } from "./SharedLine";
 import { PickCard } from "./PickCard";
 import { PictureImage } from "./Pictures";
 import { IconCheck, IconChevron, IconClock, IconCopy, IconFolder, IconInfo, IconRegenerate } from "../icons";
@@ -649,6 +651,8 @@ export interface TurnViewProps {
   readonly onOpenFile?: OpenFile | undefined;
   /** How the app started that the turn asked for. The answer was written before that. */
   readonly started?: Started | null | undefined;
+  /** Opens the page of a project, from the shared files under an answer. */
+  readonly onOpenProject?: ((id: number) => void) | undefined;
   /** What became of the turn's files, for the line under the answer. */
   readonly end?: TurnEnd | null | undefined;
   /** What an undo in this page did not take back. */
@@ -765,6 +769,7 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
           <MessageActions of="answer" text={turn.running ? "" : turn.answerText} {...actions} />
         </AnswerPanel>
       ) : null}
+      {hasAnswer && !turn.running && (turn.shared ?? null) !== null ? <SharedLine shared={turn.shared as TurnShared} onOpen={props.onOpenProject} /> : null}
       {turn.live ? liveTurnCards?.trailing : null}
       {stopped !== undefined ? <StoppedPlan plan={stopped.plan} /> : null}
       {props.started !== undefined && props.started !== null ? <StartedLine {...props.started} /> : null}

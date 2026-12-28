@@ -31,6 +31,10 @@ type UsageRow struct {
 	InputTokens  int
 	CachedTokens int // part of InputTokens; a call that does not say counts as 0
 	OutputTokens int
+	// SharedTokens is the estimated part of InputTokens that shared files took.
+	SharedTokens int
+	// ProjectID is the project of the session now, or 0.
+	ProjectID int64
 }
 
 // Usage returns the rows of one profile in these days, ordered by day, session
@@ -52,7 +56,8 @@ func (s *Store) Usage(ctx context.Context, profile string, days []UsageDay) ([]U
 				count(DISTINCT c.turn) AS turns,
 				SUM(COALESCE(c.prompt_tokens, 0)) AS input,
 				SUM(GREATEST(LEAST(COALESCE(c.cached_tokens, 0), COALESCE(c.prompt_tokens, 0)), 0)) AS cached,
-				SUM(COALESCE(c.completion_tokens, 0)) AS output
+				SUM(COALESCE(c.completion_tokens, 0)) AS output,
+				SUM(LEAST(COALESCE(c.shared_tokens, 0), COALESCE(c.prompt_tokens, 0))) AS shared
 			FROM unnest($2::text[], $3::timestamptz[], $4::timestamptz[]) AS d(day, first, next)
 			JOIN llm_calls c ON c.started_at >= d.first AND c.started_at < d.next
 			JOIN sessions s ON s.id = c.session_id AND s.profile = $1
@@ -65,7 +70,7 @@ func (s *Store) Usage(ctx context.Context, profile string, days []UsageDay) ([]U
 			ORDER BY session_id, model, created_at DESC, id DESC
 		)
 		SELECT u.day, u.session_id::text, s.title, s.kind, s.cwd, s.model, u.model, COALESCE(e.endpoint, ''),
-			u.turns, u.input, u.cached, u.output
+			u.turns, u.input, u.cached, u.output, u.shared, COALESCE(`+sessionProject+`, 0)
 		FROM used u
 		JOIN sessions s ON s.id = u.session_id
 		LEFT JOIN served e ON e.session_id = u.session_id AND e.model = u.model
@@ -78,7 +83,7 @@ func (s *Store) Usage(ctx context.Context, profile string, days []UsageDay) ([]U
 	for rows.Next() {
 		var r UsageRow
 		if err := rows.Scan(&r.Day, &r.SessionID, &r.Title, &r.Kind, &r.CWD, &r.SessionModel, &r.Model, &r.Endpoint,
-			&r.Turns, &r.InputTokens, &r.CachedTokens, &r.OutputTokens); err != nil {
+			&r.Turns, &r.InputTokens, &r.CachedTokens, &r.OutputTokens, &r.SharedTokens, &r.ProjectID); err != nil {
 			return nil, fmt.Errorf("store: scan usage: %w", err)
 		}
 		out = append(out, r)

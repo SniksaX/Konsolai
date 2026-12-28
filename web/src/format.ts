@@ -150,6 +150,9 @@ export function decisionLabel(decision: Decision): string {
   if (decision === "continue") {
     return "Continue";
   }
+  if (decision === "always") {
+    return "Always for this host";
+  }
   if (decision === "skip") {
     return "Skipped";
   }
@@ -163,7 +166,7 @@ export function decisionLabel(decision: Decision): string {
 }
 
 export function decisionTone(decision: Decision): "ok" | "warn" | "bad" | "muted" {
-  if (decision === "approve" || decision === "approve_all" || decision === "yes" || decision === "keep_some") {
+  if (decision === "approve" || decision === "approve_all" || decision === "yes" || decision === "always" || decision === "keep_some") {
     return "ok";
   }
   if (decision === "reject" || decision === "no") {

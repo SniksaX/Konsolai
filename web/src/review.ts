@@ -896,5 +896,8 @@ export function waitingText(question: Question): string {
   if (isWebSearchQuestion(question)) {
     return "Asks to search the web";
   }
+  if (question.shared !== undefined) {
+    return "Asks about your files";
+  }
   return isLocalServiceQuestion(question) ? "Asks about a service" : (WAITS[question.kind] ?? "Waits for your answer");
 }

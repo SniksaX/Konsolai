@@ -79,6 +79,8 @@ type Runner struct {
 	// decides how to handle a message. The page sets it: its message box names
 	// the model that answers.
 	MainAnswers bool
+	// NextProject is the project that the next new session goes into, or 0.
+	NextProject int64
 	// AskRemote asks before something of a session that runs on this machine
 	// goes to a remote model. Nil uses the question about the host.
 	AskRemote        func(ctx context.Context, q interaction.Question) (interaction.Answer, error)
@@ -272,7 +274,9 @@ type Request struct {
 	// without their bytes.
 	Pictures []llm.Picture
 	held     *heldTurn
-	plan     planBefore
+	// shared is the project of the session, or nil.
+	shared *sharedTurn
+	plan   planBefore
 	// pick is the block of the picked element, which Run takes off Text.
 	pick   string
 	picked *design.Picked

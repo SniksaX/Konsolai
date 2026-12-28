@@ -101,6 +101,15 @@
   cursor: pointer;
 }
 
+/* An entry that does something has no mark. */
+.menu__item--plain {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.menu-dots[aria-expanded="true"] {
+  background: var(--panel-3);
+}
+
 .menu__item:hover {
   background: var(--panel-2);
 }

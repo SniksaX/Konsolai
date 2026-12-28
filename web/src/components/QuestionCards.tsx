@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { Decision, PlanData, Question } from "../types";
+import type { Decision, PlanData, Question, SharedCard as SharedCardFacts } from "../types";
 import { cx, humanKind, reveal } from "../format";
 import { planPreviewAddsDetail, readPlan, readQuestionLoose } from "../live";
 import { CLARIFY_TEXT_MAX, clarifyKeyAction, clarifyOptions, clarifyText } from "../clarify";
@@ -610,6 +610,31 @@ function AccessCard({ question, answering, onAnswer }: { readonly question: Ques
   );
 }
 
+const SHARED_LABEL: Partial<Record<Decision, string>> = { no: "Answer without them", reject: "Answer without them", yes: "Yes, let it read them", approve: "Yes, let it read them" };
+
+/** SharedCard asks before the files of a project go to a remote host for the first time. */
+function SharedCard({ question, shared, answering, onAnswer, onStop }: { readonly question: Question; readonly shared: SharedCardFacts; readonly answering: boolean; readonly onAnswer: OnAnswer; readonly onStop: () => void }): React.ReactElement {
+  const title = `May ${shared.host} read the files of ${shared.project}?`;
+  return (
+    <AskCard
+      label={title}
+      title={title}
+      tone="warn"
+      busy={answering}
+      actions={<AnswerButtons answering={answering} buttons={[{ key: "stop", label: "Stop", main: false, onClick: onStop }, ...choiceButtons(question, onAnswer, SHARED_LABEL)]} />}
+    >
+      <p>
+        They leave this machine. A yes counts for every session of this project, also for files that you add later, until you take it back on the page of the project. A no counts for this chat only. The rules of the project go along either way.
+      </p>
+      <ul className="card__files" aria-label="Files of the project">
+        {shared.files.map((name) => (
+          <li key={name}>{name}</li>
+        ))}
+      </ul>
+    </AskCard>
+  );
+}
+
 // ---- the plan of Auto, and its app -----------------------------------------
 
 const BUILD_LABEL: Partial<Record<Decision, string>> = { reject: "Stop", change: "Change something", approve: "Build it" };
@@ -1046,13 +1071,15 @@ function remoteHost(title: string): string | undefined {
 
 const NOT_YET = "Nothing is sent until you approve this question.";
 const THIS_CHAT = "A yes counts for this chat only.";
+const ALL_CHATS = "\u201cAlways for this host\u201d counts for every chat of this page, also new ones, until you take it back in Settings, Models.";
 
-function whatLeaves(kind: Question["kind"], subject: string): readonly string[] {
+function whatLeaves(kind: Question["kind"], subject: string, always: boolean): readonly string[] {
   if (kind === "remote_confirm") {
     return [
       `Your prompts, project context, file contents and pictures go to ${subject}.`,
       "The model's answer comes back from that host.",
       THIS_CHAT,
+      ...(always ? [ALL_CHATS] : []),
       NOT_YET,
     ];
   }
@@ -1081,7 +1108,7 @@ function GenericCard({ question, answering, onAnswer, onStop }: { readonly quest
   const tag = localService ? "Local service unreachable" : search ? "Web search" : (QUESTION_TAG[kind] ?? (safeText(kind).length > 0 ? humanKind(kind) : "Question"));
   // The question for one session says itself what goes to the host.
   const ownText = search || (kind === "remote_confirm" && remoteHost(title) === undefined && detail.includes(" "));
-  const leaves = localService ? [] : ownText ? [detail, THIS_CHAT, NOT_YET] : whatLeaves(kind, remoteHost(title) ?? detail);
+  const leaves = localService ? [] : ownText ? [detail, THIS_CHAT, NOT_YET] : whatLeaves(kind, remoteHost(title) ?? detail, choices.some((choice) => choice.decision === "always"));
   const heading = title.length > 0 ? title : "Confirmation required";
   const isDiff = kind === "sensitive_write" && parseUnifiedDiff(detail).hasHunks;
   const numbered = kind === "sensitive_write" && safe.plain !== true;
@@ -1192,6 +1219,9 @@ export function QuestionCard({
     ) : (
       <KeepFilesCard question={question} answering={answering} onAnswer={onAnswer} />
     );
+  }
+  if (question.shared !== undefined) {
+    return <SharedCard question={question} shared={question.shared} answering={answering} onAnswer={onAnswer} onStop={onCancel} />;
   }
   if (question.kind === "host_command") {
     return <AccessCard question={readQuestionLoose(question)} answering={answering} onAnswer={onAnswer} />;

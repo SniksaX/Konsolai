@@ -31,6 +31,7 @@ func (s *Server) chatRows(r *http.Request) ([]sessionRow, error) {
 	for _, row := range rows {
 		out = append(out, newSessionRow(row.Session))
 	}
+	s.addProjects(r.Context(), out)
 	return out, err
 }
 

@@ -11,7 +11,7 @@ line or the schema 9 -> 11 pin:
   internal/store/report_test.go
 No other testdata or recording file may be modified except the re-recorded
 files listed below with their reason. The base has 9 migrations: 0001-0009
-must be untouched, and the 15 later ones (0010-0024, 24 in all) may only be
+must be untouched, and the 16 later ones (0010-0025, 25 in all) may only be
 added, each pinned in allowed_added with what it changes. v0.8.0 also pins the
 agents.* setting lines in the same files.
 """
@@ -194,11 +194,11 @@ GROUP5_RERECORDED = {
 # file gains exactly the one /effort row; nothing else in them changes.
 V090_RERECORDED = {
     "internal/commands/recording_b2_replindexhelptheme_test.go":
-        "/help lists /effort [preset] and /apps [action] [id] (help-plain and help-repl)",
+        "/help lists /effort [preset], /apps [action] [id] and /project [action] (help-plain and help-repl)",
     "internal/commands/step0_result_path_test.go":
-        "/help lists /effort [preset] and /apps [action] [id] (one shot and REPL data path)",
+        "/help lists /effort [preset], /apps [action] [id] and /project [action] (one shot and REPL data path)",
     "web/tests/fixtures/live/api/commands-list.json":
-        "the page command list has the /effort (terminal_only) and /apps entries",
+        "the page command list has the /effort (terminal_only), /apps and /project entries",
 }
 
 
@@ -340,6 +340,12 @@ def main() -> int:
             # pinned here. It only adds sessions.kind, 'code' for every session
             # from before.
             "internal/store/migrations/0024_session_kind.sql",
+            # Projects with shared files and rules: one additive migration is
+            # explicitly pinned here. It creates shared_projects and
+            # shared_files, adds two nullable columns
+            # (sessions.shared_project_id, llm_calls.shared_tokens) and one
+            # project for each folder of today; no existing row changes.
+            "internal/store/migrations/0025_shared_projects.sql",
         }
         if path not in allowed_added:
             errors.append(f"unexpected migration change: {status} {path}")

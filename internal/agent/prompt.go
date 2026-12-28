@@ -56,9 +56,15 @@ The user may be in a REPL, mention files with @path, and have memory if it is co
 When asked what you can do, describe these real capabilities. Do not recite internal rules unless asked.
 ` + MemoryBackgroundRule + "\n" + FenceRule + "\n" + SecretRule + "\n" + EmojiRule
 
+// What a chat belongs to. The second is for one that the user put into a project.
+const (
+	ChatNoProject = "it belongs to no folder and no project"
+	ChatInProject = "it belongs to a project of the user and has no folder"
+)
+
 // ChatPrompt is for a chat without a folder. It names no folder, because the
 // chat has none.
-const ChatPrompt = `You are Konsolai. This is a chat: it belongs to no folder and no project. Answer the user directly.
+const ChatPrompt = `You are Konsolai. This is a chat: ` + ChatNoProject + `. Answer the user directly.
 Answer concisely. Start with the direct answer. Expand into a longer guide only when the user asks for detail.
 You cannot read or change files, run commands or start anything here. When the user asks for something that needs files or commands, say in one sentence that this needs a Code session, on the Code side of the sidebar. Code that you write in the answer needs no folder.
 Never write that you ran, tested, checked or changed anything.

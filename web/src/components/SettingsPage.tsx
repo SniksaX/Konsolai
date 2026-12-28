@@ -92,6 +92,9 @@ export interface SettingsPageProps {
   readonly secrets: SecretsResponse | null;
   readonly profiles: ProfileInfo | null;
   readonly about: AboutResponse | null;
+  /** The hosts with "Always for this host"; null hides them. */
+  readonly remoteHosts?: readonly string[] | null;
+  readonly onTakeBackHost?: (host: string) => void;
   readonly section: SettingsSection;
   readonly onSection: (section: SettingsSection) => void;
   readonly onClose: () => void;
@@ -898,7 +901,39 @@ function ModelsView({
           </button>
         </div>
       </details>
+      {props.remoteHosts !== null && props.remoteHosts !== undefined ? <AlwaysHosts hosts={props.remoteHosts} onTakeBack={props.onTakeBackHost} /> : null}
     </div>
+  );
+}
+
+/** AlwaysHosts lists the hosts that a chat may use without a question. */
+function AlwaysHosts({ hosts, onTakeBack }: { readonly hosts: readonly string[]; readonly onTakeBack: SettingsPageProps["onTakeBackHost"] }): React.ReactElement {
+  return (
+    <section className="sx-hosts" aria-labelledby="sx-hosts-title">
+      <h2 className="sx-add-card__title" id="sx-hosts-title">
+        Hosts that every chat may use
+      </h2>
+      <p className="sx-note sx-note--muted">
+        {hosts.length === 0
+          ? "None. Konsolai asks in each chat before it sends something to a remote model. \u201cAlways for this host\u201d at that question puts the host here."
+          : "Every chat of this page sends its messages, project context, file contents and pictures there without a question. After you take a host back, the next message in every chat asks again."}
+      </p>
+      {hosts.length > 0 ? (
+        <ul className="sx-secret-rows">
+          {hosts.map((host) => (
+            <li key={host} className="sx-secret-row">
+              <div className="sx-secret-row__head">
+                <code className="sx-secret-name">{host}</code>
+                <button type="button" className="button button--small" aria-label={`Take back that every chat may use ${host}`} onClick={() => onTakeBack?.(host)}>
+                  Take back
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {hosts.length > 0 ? <p className="sx-note sx-note--muted">Shared files of a project and results of a private MCP server always have a question of their own.</p> : null}
+    </section>
   );
 }
 

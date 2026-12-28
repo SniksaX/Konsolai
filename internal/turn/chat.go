@@ -88,7 +88,8 @@ func (r *Runner) runChat(ctx context.Context, client *llm.Client, req Request, d
 		Busy:       r.ToolBusy,
 		Config:     r.Config,
 	}), r.Profile.RAGEnabled())
-	prompt := agent.ChatPrompt + "\n" + c.lang
+	reg = reg.Add(req.shared.tools()...)
+	prompt := chatPrompt(req.shared) + "\n" + c.lang
 	if _, ok := reg.Get(tools.WebSearchName); ok {
 		prompt += "\n" + agent.SearchRule
 	}
@@ -99,7 +100,7 @@ func (r *Runner) runChat(ctx context.Context, client *llm.Client, req Request, d
 		Out:               r.out(),
 		Err:               r.errw(),
 		Recorder:          c.rec,
-		History:           c.history,
+		History:           req.shared.around(c.history),
 		Prompt:            prompt,
 		ThinkingPolicy:    policyFor(*dec, r.Profile, c.think),
 		ThinkingMaxTokens: r.Profile.ThinkingMaxTokens(),
@@ -132,7 +133,7 @@ func (r *Runner) runChat(ctx context.Context, client *llm.Client, req Request, d
 	}
 	r.Serving = cfg.Serving
 	r.emitBadge(req, string(dec.Intent), false)
-	err := agent.Run(ctx, cfg, c.system, req.Text)
+	err := agent.Run(ctx, cfg, c.system+req.shared.system(true, false), req.Text)
 	return r.afterRun(ctx, cfg, err, c.mem, c.sessionID, "", req.Trace)
 }
 
