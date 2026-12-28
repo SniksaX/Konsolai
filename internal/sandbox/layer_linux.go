@@ -619,7 +619,7 @@ func (l *layer) start(ctx context.Context, c Command) (Outcome, error) {
 	if l.probe {
 		err = cmd.Start()
 	} else {
-		job, err = l.e.limits.Start(ctx, cmd, limits.Sandboxed)
+		job, err = l.e.limits.StartWithin(ctx, cmd, limits.Sandboxed, c.Memory)
 	}
 	var noRoom *limits.NoRoom
 	switch {
