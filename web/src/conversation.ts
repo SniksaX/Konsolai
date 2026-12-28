@@ -125,6 +125,9 @@ function isOutcome(message: Message): boolean {
 /** How the stored line about an app that Konsolai started, or did not start, begins. */
 const APP_PREFIX = "App of this project: ";
 
+/** How the stored line about a look at the page of the changes begins. */
+const LOOK_PREFIX = "Look at the page: ";
+
 /** An internal reminder is never the user's words: it is one muted note. */
 function reminderNote(message: Message): string {
   const content = text(message.content);
@@ -133,6 +136,9 @@ function reminderNote(message: Message): string {
   }
   if (content.startsWith(APP_PREFIX)) {
     return content.slice(APP_PREFIX.length).replace(/^It was not started/, "The app was not started");
+  }
+  if (content.startsWith(LOOK_PREFIX)) {
+    return content.slice(LOOK_PREFIX.length).replace(/ You got that\.$/, " The agent got that.");
   }
   if (content.includes(SHOW_PLAN_TOOL)) {
     return "the agent was reminded to show a plan";
