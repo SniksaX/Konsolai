@@ -76,8 +76,9 @@ type Stop struct {
 	After            time.Duration
 	// Scarce says that other programs left less than the usual limit.
 	Scarce bool
-	// Small says that the command had only smallRoom, because the computer is low
-	// on memory. That says little about its code.
+	// Small says that the command had only smallRoom, or what the apps beside it
+	// left of that, because the computer is low on memory. Limit is what it got
+	// then. That says little about its code.
 	Small bool
 }
 
