@@ -192,6 +192,7 @@ func TestTurnTimeAfterAChange(t *testing.T) {
 		"at the end":           {asked, []store.ActionRow{flow}, [2]int64{36_000, 20_000}},
 		"brought back later": {append(slices.Clone(asked), question(10, 900, 50)), []store.ActionRow{flow,
 			action(11, store.FlowTool, 950, 0, `{"flow":"try_first","answer_ms":50000,"outcome":"kept","brought_back":true}`)}, [2]int64{36_000, 20_000}},
+		"a question without a row":           {asked, []store.ActionRow{action(9, store.FlowTool, 595, 0, `{"flow":"try_first","answer_ms":544000,"outcome":"kept"}`)}, [2]int64{36_000, 15_000}},
 		"a question from before the message": {append([]store.ActionRow{question(2, -10, 5)}, asked...), []store.ActionRow{flow}, [2]int64{36_000, 20_000}},
 	} {
 		turns := turnStatsList(msgs, 1, nil, nil, nil)
@@ -199,6 +200,12 @@ func TestTurnTimeAfterAChange(t *testing.T) {
 		if got := [2]int64{turns[0].DurationMS, turns[1].DurationMS}; got != c.want {
 			t.Errorf("%s: %v ms, want %v", name, got, c.want)
 		}
+	}
+	// The first half is on an older page.
+	turns := turnStatsList(msgs[3:], 2, nil, nil, nil)
+	addTurnFlows(turns, 0, []store.ActionRow{flow}, asked, nil, false)
+	if len(turns) != 1 || turns[0].DurationMS != 20_000 {
+		t.Errorf("only the second half: %+v", turns)
 	}
 }
 
