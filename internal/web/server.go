@@ -236,6 +236,10 @@ type Server struct {
 	handlers  http.Handler
 
 	turnMu sync.Mutex
+	// closing is set by Shutdown: no turn starts any more. turnsRun counts the
+	// goroutines of the turns, which use the store until they end.
+	closing  bool
+	turnsRun sync.WaitGroup
 	// turns is the active turn per session id: one turn per session, at most
 	// maxTurns at once. recent keeps the last finished turns, bounded, so a
 	// reattaching page can still replay the turn it had open.
@@ -1024,19 +1028,45 @@ func (s *Server) trajectory(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 // Shutdown cancels every active turn and releases their pending questions, and
-// ends the changes that could still come back. The server stops listening; a
-// second signal is the caller's decision.
+// ends the changes that could still come back. No turn starts after it. The
+// server stops listening; a second signal is the caller's decision.
 func (s *Server) Shutdown() {
 	if s == nil {
 		return
 	}
 	s.turnMu.Lock()
+	s.closing = true
 	turns := s.activeTurnsLocked()
 	s.turnMu.Unlock()
 	for _, lt := range turns {
 		lt.stop(false)
 	}
 	turn.DropAllHeld()
+}
+
+// waitTurns waits after Shutdown until the turns have stored their end. It is
+// false when one still runs after the limit.
+func (s *Server) waitTurns(limit time.Duration) bool {
+	ended := make(chan struct{})
+	go func() {
+		s.turnsRun.Wait()
+		close(ended)
+	}()
+	select {
+	case <-ended:
+		return true
+	case <-time.After(limit):
+		return false
+	}
+}
+
+// refuseClosing answers a request for a turn while the server stops. The caller
+// holds turnMu.
+func (s *Server) refuseClosing(w http.ResponseWriter) bool {
+	if s.closing {
+		writeError(w, http.StatusServiceUnavailable, "busy", "Konsolai is stopping")
+	}
+	return s.closing
 }
 
 // waitingChanges counts the sessions whose changes wait for an answer or can

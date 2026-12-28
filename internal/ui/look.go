@@ -57,8 +57,9 @@ type BoxHooks struct {
 	// Erase removes the box of the line that was just read.
 	Erase func(line string)
 	// Above prints whole lines above the box and draws the box again, with what
-	// was typed. It reports false when no line is being read.
-	Above func(text string) bool
+	// was typed. When there is no box it runs print instead, and no box opens
+	// before that is done. It reports whether the box took the lines.
+	Above func(text string, print func()) bool
 }
 
 var (
@@ -109,19 +110,30 @@ func (b backgroundWriter) Write(p []byte) (int, error) {
 		return b.w.Write(p)
 	}
 	text := strings.TrimRight(string(p), "\n")
-	late.mu.Lock()
-	if late.open > 0 {
-		late.text, late.w = append(late.text, text), b.w
-		late.mu.Unlock()
-		return len(p), nil
-	}
-	late.mu.Unlock()
-	if above := boxHooks().Above; above != nil && above(text) {
+	if above := boxHooks().Above; above == nil {
+		WriteNotice(b.w, text)
+	} else if !holdNotice(b.w, text) && above(text, func() { WriteNotice(b.w, text) }) {
 		noted.Add(1)
-		return len(p), nil
 	}
-	aboveTurn(b.w, text)
 	return len(p), nil
+}
+
+// WriteNotice prints a notice where no input box is open.
+func WriteNotice(w io.Writer, text string) {
+	if !holdNotice(w, text) {
+		aboveTurn(w, text)
+	}
+}
+
+// holdNotice keeps a notice for later when a question is open that it would
+// break. It reports whether it did.
+func holdNotice(w io.Writer, text string) bool {
+	late.mu.Lock()
+	defer late.mu.Unlock()
+	if late.open > 0 {
+		late.text, late.w = append(late.text, text), w
+	}
+	return late.open > 0
 }
 
 // aboveTurn prints a notice above what a running turn draws.

@@ -86,7 +86,23 @@ func newSharedSite(t *testing.T, opts Options) sharedSite {
 	ConfigureConfig(ConfigWiring{Service: configsvc.New(configsvc.Options{Path: os.Getenv("KONSOLAI_CONFIG")})})
 	t.Cleanup(ResetConfigWiring)
 	opts.Sessions, opts.Profile = svc, "default"
-	return sharedSite{r5Start(t, opts), svc}
+	site := r5Start(t, opts)
+	// A turn still reads the store after StartTurn returned, so the store of the
+	// test closes only after the last one ended.
+	t.Cleanup(func() {
+		running := func() int {
+			site.srv.turnMu.Lock()
+			defer site.srv.turnMu.Unlock()
+			return len(site.srv.turns)
+		}
+		for until := time.Now().Add(time.Minute); running() > 0; time.Sleep(time.Millisecond) {
+			if time.Now().After(until) {
+				t.Error("a turn still runs")
+				return
+			}
+		}
+	})
+	return sharedSite{site, svc}
 }
 
 func TestSharedPDF(t *testing.T) {
