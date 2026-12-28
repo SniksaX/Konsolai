@@ -90,7 +90,7 @@ func TestLookAndFix(t *testing.T) {
 		t.Errorf("look: %+v", l)
 	}
 	has(t, "the question", b.question(0), "Looked at the page / in a browser, on phone (390 wide) and desktop (1280 wide)", "Nothing wrong was found. It was only opened: nobody clicked anything.",
-		"The model got the look before this one, 1 thing can be wrong.")
+		"The model got the look before this one. That one said: 1 thing can be wrong.")
 	stored := b.stored()
 	has(t, "the history", stored, "Look at the page: Konsolai opened the page of these changes in a browser in the sandbox, 1 thing can be wrong. You got that.")
 	lacks(t, "the history", stored, "missing is not defined", "untrusted_page", "base64")
