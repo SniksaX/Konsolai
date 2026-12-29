@@ -95,7 +95,7 @@ func TestLongTurnDoesNotForget(t *testing.T) {
 			t.Errorf("the last summary does not know way %d", n)
 		}
 	}
-	for _, want := range []string{"Goal: the request above.", "\nDone:\n", "`src/part3.txt`, ", "times, last at step", "\nTried:\n", "\nOpen:\n", "failed the last time it was called", "- you said: Step "} {
+	for _, want := range []string{"Goal: the request above.", "\nDone:\n", "`src/part3.txt`, ", "times, last at step", "\nTried:\n", "\nOpen:\n", "failed the last time it was called", ", you said: Step "} {
 		if !strings.Contains(last, want) {
 			t.Errorf("the last summary misses %q:\n%s", want, last)
 		}
@@ -191,5 +191,51 @@ func TestCopiedMarkIsRefused(t *testing.T) {
 	}
 	if got := rep.toolContent("1"); !strings.Contains(got, "send the whole text yourself") {
 		t.Fatalf("%q", got)
+	}
+}
+
+// After a summary the texts of the files are gone. A model that only reads them
+// again would fill the window until the steps run out, so the summary says it.
+func TestSummarySaysWhatWasReadAgain(t *testing.T) {
+	s, st := &runState{}, &Stats{}
+	n := noting{Recorder: NopRecorder{}, j: &s.did, st: st}
+	act := func(tool, path string) {
+		t.Helper()
+		st.Steps++
+		if err := n.Action(context.Background(), ActionRecord{Tool: tool, Args: json.RawMessage(jsonArgs(t, map[string]any{"path": path}))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	say := func(text, thought string) {
+		t.Helper()
+		if err := n.Message(context.Background(), llm.Message{Role: llm.RoleAssistant, Content: text, ReasoningContent: thought}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 4 {
+		act("read_file", "a.go")
+	}
+	act("edit_file", "a.go")
+	act("read_file", "a.go")
+	act("read_file", "b.go")
+	act("read_file", "a.go")
+	say("", "First "+strings.Repeat("long ", 100)+"thought: b.go has no test.")
+	got := s.turnSummary("goal", 8000)
+	if strings.Contains(got, "read the same files") {
+		t.Errorf("one file read again after a change is no circle:\n%s", got)
+	}
+	if !strings.Contains(got, "Read: b.go, a.go (6 times)") || !strings.Contains(got, "- step 8, you thought: ... long ") || !strings.Contains(got, "b.go has no test.") || strings.Contains(got, "First") {
+		t.Errorf("what it read or thought is not there:\n%s", got)
+	}
+	act("read_file", "b.go")
+	act("read_file", "a.go")
+	say("Now I read a.go.", "not this")
+	got = s.turnSummary("goal", 8000)
+	if !strings.Contains(got, "the same files 3 times again since step 5 and changed nothing") || !strings.Contains(got, "- step 10, you said: Now I read a.go.") || strings.Contains(got, "not this") {
+		t.Errorf("it does not say that nothing changed:\n%s", got)
+	}
+	act("write_file", "c.go")
+	if got = s.turnSummary("goal", 8000); strings.Contains(got, "read the same files") {
+		t.Errorf("after a change it starts again:\n%s", got)
 	}
 }
