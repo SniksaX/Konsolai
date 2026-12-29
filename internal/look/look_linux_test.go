@@ -81,7 +81,7 @@ func tryWith(t *testing.T, tools Tools, o sandbox.Options, project string, files
 			t.Fatal(err)
 		}
 	}
-	p, err := layer.Preview(ctx)
+	p, err := layer.Preview(ctx, true)
 	if err != nil {
 		t.Fatal(err)
 	}
