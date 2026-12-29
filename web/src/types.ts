@@ -258,6 +258,8 @@ export interface SessionAction {
   readonly started_at?: string;
   /** 0.7.1: refused by the plan gate; it runs once a plan is approved. */
   readonly waiting?: boolean;
+  /** The command already succeeded in this turn, so it was not repeated. */
+  readonly repeated?: boolean;
   /** v0.8.3: the model's short description of the call, when it gave one. */
   readonly description?: string;
   /** v0.8.3: the folder a shell call named; absent for the workspace root. */
@@ -625,6 +627,10 @@ export interface ReviewView {
 
 export interface Review {
   readonly stopped?: string;
+  /** It stopped the same way as before the last "go on". */
+  readonly same_again?: boolean;
+  /** Says of a turn that stopped early that nobody checked the whole. */
+  readonly not_whole?: string;
   /** The user stopped the turn, and this asks about the work so far. */
   readonly by_user?: boolean;
   readonly problem?: string;
@@ -782,6 +788,8 @@ export interface ToolRejectedData {
   readonly tool: string;
   readonly reason: string;
   readonly args?: string;
+  /** The command already succeeded in this turn, so it was not repeated. */
+  readonly repeated?: boolean;
 }
 
 export interface PlanData {
