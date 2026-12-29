@@ -490,7 +490,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	r.asked.to(rec)
 	trace := r.beginTrajectory(sessionID)
 	if trace != nil {
-		trace.window = r.LastWindow
+		trace.window = client.ContextWindow
 	}
 	r.trace.Store(trace)
 	defer r.endTrajectory()
