@@ -552,7 +552,11 @@ func (s *EventSink) transcriptEmit(e event.Event) bool {
 		}
 		title, where := st.cells(t.cols())
 		s.trBefore("step")
-		fmt.Fprintln(s.out, stepLine(t.cols(), seg{"✗", asError}, title, where, []seg{{"rejected", asWarn}}, 0))
+		mark, word := seg{"✗", asError}, seg{"rejected", asWarn}
+		if ev.Repeated {
+			mark, word = seg{"·", asMuted}, seg{"not repeated", asMuted}
+		}
+		fmt.Fprintln(s.out, stepLine(t.cols(), mark, title, where, []seg{word}, 0))
 		s.printTail(strings.TrimSpace(ev.Reason), tailLinesFailed)
 	case event.ToolOutput:
 		for _, st := range t.steps {
