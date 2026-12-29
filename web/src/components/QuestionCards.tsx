@@ -493,6 +493,7 @@ function ReviewCard({
               </div>
             </div>
           ) : null}
+          {facts.notWhole.length > 0 ? <p className="card__alert">{facts.notWhole}</p> : null}
           {facts.look !== null ? <LookRow look={facts.look} question={question.question_id} /> : null}
           <PlainRows label="Files and packages" rows={[...groupFiles(fileRows(safe)), ...facts.built.map(builtRow), ...facts.packages]} onOpen={onOpenFile} />
           {facts.stays !== null ? (
