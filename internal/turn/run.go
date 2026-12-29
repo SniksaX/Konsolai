@@ -1125,6 +1125,17 @@ func (r *Runner) afterRun(ctx context.Context, cfg agent.Config, err error, mem 
 		fmt.Fprintln(r.errw(), "konsolai: aborted")
 		return 3, "", tok, true
 	}
+	if errors.Is(err, agent.ErrStoppedKept) {
+		// The user saw the reason and kept the work, so this is no failure.
+		r.goOn = llm.ConnectionFailed(err)
+		var checks []store.ActionRow
+		if cfg.Stats != nil {
+			checks = checkRows(cfg.Stats.LastCheck, nil)
+		}
+		r.lastReason = redact.String(strings.TrimPrefix(err.Error(), "agent: ")) + lastCheckWords(checks, cwd) + " · nobody checked the whole"
+		fmt.Fprintf(r.errw(), "konsolai: %s\n", r.lastReason)
+		return ExitDoneWithWarnings, "", tok, true
+	}
 	var lastCheck *agent.CheckRun
 	if cfg.Stats != nil {
 		lastCheck = cfg.Stats.LastCheck
@@ -1829,7 +1840,7 @@ func failureReasonFor(err error, maxSteps int, checks []store.ActionRow, cwd str
 	case errors.Is(err, agent.ErrMaxSteps):
 		reason = stepLimitReason(maxSteps)
 	case errors.Is(err, agent.ErrRejected):
-		reason = "stopped after rejected actions"
+		reason = "stopped: it went round in circles"
 	case errors.Is(err, agent.ErrStalled):
 		reason = "stopped after steps with no new result"
 	case limitCode(err) != 0:
@@ -1842,16 +1853,21 @@ func failureReasonFor(err error, maxSteps int, checks []store.ActionRow, cwd str
 	if reason == "" {
 		return ""
 	}
-	if cmd, code, ok := lastCheck(checks, cwd); ok {
-		if len(checks) == 1 && checks[0].Meta == noTestsRan {
-			reason += fmt.Sprintf(" · no tests ran in the last check: %s (exit %d)", cmd, code)
-		} else if code == 0 {
-			reason += fmt.Sprintf(" · last check passed: %s (exit 0)", cmd)
-		} else {
-			reason += fmt.Sprintf(" · last check failed: %s (exit %d)", cmd, code)
-		}
+	return reason + lastCheckWords(checks, cwd)
+}
+
+// lastCheckWords is what a reason adds about the last check, or "".
+func lastCheckWords(checks []store.ActionRow, cwd string) string {
+	cmd, code, ok := lastCheck(checks, cwd)
+	switch {
+	case !ok:
+		return ""
+	case len(checks) == 1 && checks[0].Meta == noTestsRan:
+		return fmt.Sprintf(" · no tests ran in the last check: %s (exit %d)", cmd, code)
+	case code == 0:
+		return fmt.Sprintf(" · last check passed: %s (exit 0)", cmd)
 	}
-	return reason
+	return fmt.Sprintf(" · last check failed: %s (exit %d)", cmd, code)
 }
 
 // checkRows is the turn's own last check (from the agent's stats, turn-scoped
