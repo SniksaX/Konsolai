@@ -34,7 +34,7 @@ const (
 	// TryFirstExploreNote replaces the note that asks for a plan.
 	TryFirstExploreNote = "note: you have read enough to start. Make the first change now, or call finish if nothing has to change."
 	startNote           = "Nothing has changed yet, and nobody has to approve a plan. Do the work now with the tools. If nothing has to change, call finish and say why."
-	goOnNote            = "The user lets you go on with the same task: the limits start again. Your changes still wait in the sandbox. Do not repeat what failed or what already succeeded; try another way, or call finish and say what is missing."
+	goOnNote            = "The user lets you go on with the same task: the limits start again. Your changes still wait in the sandbox. Do not repeat what failed, or a command that already ran while nothing changed; try another way, or call finish and say what is missing."
 	mcpWaitsReason      = "in this turn the project's files wait in the sandbox, and an MCP server cannot see them; use write_file or edit_file"
 	mcpWhereReason      = "the folder of this MCP server is not known, so the file could be in the project, whose files wait in the sandbox in this turn; use write_file or edit_file, or give a full path outside the project"
 )
