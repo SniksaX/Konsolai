@@ -216,6 +216,15 @@ func TestTryFirstDismissedQuestion(t *testing.T) {
 	has(t, "the history", b.stored(), "dropped. The turn was stopped.")
 }
 
+// stoppedKept checks the end of a turn that stopped early and was kept.
+func (b *boxTurn) stoppedKept(why ...string) {
+	b.t.Helper()
+	if b.res.ExitCode != ExitDoneWithWarnings {
+		b.t.Errorf("exit %d %s", b.res.ExitCode, b.res.Reason)
+	}
+	has(b.t, "the reason", b.res.Reason, append(why, "stopped early, and the changes were kept", "nobody checked the whole")...)
+}
+
 // A limit asks too, with its reason and the last failure, and offers to go on.
 func TestTryFirstLimits(t *testing.T) {
 	e := boxEngine(t)
@@ -248,9 +257,7 @@ func TestTryFirstLimits(t *testing.T) {
 		}
 		b.run(calls...)
 		b.want("a.txt", "two\n")
-		if b.res.ExitCode != 5 {
-			t.Errorf("exit %d %s", b.res.ExitCode, b.res.Reason)
-		}
+		b.stoppedKept("the same command failed the same way 5 times")
 	})
 	t.Run("time", func(t *testing.T) {
 		old := actWorkLimit
@@ -259,9 +266,7 @@ func TestTryFirstLimits(t *testing.T) {
 		b := newTryTurn(t, e)
 		b.run(write("w", "a.txt", "two\n"), write("w2", "a.txt", "three\n"))
 		has(t, "the question", b.question(0), "Stopped: the time limit was reached")
-		if b.res.ExitCode != 4 {
-			t.Errorf("exit %d %s", b.res.ExitCode, b.res.Reason)
-		}
+		b.stoppedKept("the time limit was reached")
 	})
 	t.Run("steps", func(t *testing.T) {
 		b := newTryTurn(t, e)
@@ -270,10 +275,8 @@ func TestTryFirstLimits(t *testing.T) {
 			calls = append(calls, write(fmt.Sprint("w", i), "a.txt", fmt.Sprint(i, "\n")))
 		}
 		b.run(calls...)
-		has(t, "the question", b.question(0), "Stopped: the step limit was reached")
-		if b.res.ExitCode != 4 {
-			t.Errorf("exit %d %s", b.res.ExitCode, b.res.Reason)
-		}
+		has(t, "the question", b.question(0), "Stopped: the step limit was reached", "The turn stopped early, so nobody checked the whole.")
+		b.stoppedKept("the step limit was reached")
 	})
 }
 
@@ -673,9 +676,7 @@ func TestTryFirstLostSandbox(t *testing.T) {
 	b.want("a.txt", "two\n")
 	b.want("b.txt", "b\n")
 	b.want("c.txt", "(none)")
-	if b.res.ExitCode != 5 {
-		t.Errorf("exit %d %s", b.res.ExitCode, b.res.Reason)
-	}
+	b.stoppedKept("the sandbox was lost")
 }
 
 // Nothing changed means no question, also when the model only talks.
@@ -772,8 +773,9 @@ func TestTryFirstLostSandboxAtALook(t *testing.T) {
 		b.run(write("w", "a.txt", "two\n"), sh("s1", "echo b > b.txt"), write("w2", "a.txt", "three\n"), sh("s2", "cat fill-disk"))
 		has(t, "the question", b.question(0), "Stopped: the sandbox was lost", "+three", "b.txt")
 		b.want("a.txt", "three\n")
-		if b.res.ExitCode != 5 || len(b.bodies) != 4 {
-			t.Errorf("exit %d %s after %d requests", b.res.ExitCode, b.res.Reason, len(b.bodies))
+		b.stoppedKept("the sandbox was lost")
+		if len(b.bodies) != 5 {
+			t.Errorf("%d requests, want 4 and the closing answer", len(b.bodies))
 		}
 	})
 	t.Run("change", func(t *testing.T) {
@@ -815,9 +817,7 @@ func TestTryFirstSameFailureInALog(t *testing.T) {
 		calls = append(calls, write(fmt.Sprint("w", i), "a.txt", fmt.Sprint(i)), sh(fmt.Sprint("s", i), "sh t.sh"))
 	}
 	b.run(calls...)
-	if b.res.ExitCode != 5 || !strings.Contains(b.res.Reason, "same command failed the same way") {
-		t.Errorf("exit %d %s", b.res.ExitCode, b.res.Reason)
-	}
+	b.stoppedKept("same command failed the same way")
 }
 
 // A look that finds nothing is no failure of the work, and a falling number of
@@ -836,7 +836,7 @@ func TestTryFirstProgressIsNoSameFailure(t *testing.T) {
 	b.want("a.txt", "4")
 }
 
-// The exit code stands for the check that ran on the kept files.
+// The reason names the check that ran on the kept files.
 func TestTryFirstExitCodeOfTheLastCheck(t *testing.T) {
 	b := newTryTurn(t, boxEngine(t))
 	b.write("t.sh", "test -e /tmp/only-here\n", b.dir)
@@ -847,9 +847,7 @@ func TestTryFirstExitCodeOfTheLastCheck(t *testing.T) {
 	}
 	b.run(calls...)
 	has(t, "the question", b.question(0), "Stopped: the step limit was reached", "FAILED in the sandbox", "It passed during the work")
-	if b.res.ExitCode != 4 {
-		t.Errorf("exit %d %s, want 4: the check failed", b.res.ExitCode, b.res.Reason)
-	}
+	b.stoppedKept("the step limit was reached", "last check failed: sh t.sh (exit 1)")
 }
 
 // Every command of this table runs a check that fails, and ends with exit 0.
