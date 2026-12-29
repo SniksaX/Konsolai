@@ -274,7 +274,10 @@ type Config struct {
 	RequirePlan bool
 	// Clarify offers ask_clarification before the plan is proposed: the main
 	// agent of an act or build turn only, never a scout or a sub-agent.
-	Clarify     bool
+	Clarify bool
+	// Waits is a turn whose message wants a yes before anything changes: it has
+	// no tool that changes something, and it ends with the answer.
+	Waits       bool
 	Prompt      string
 	Temperature float64
 	Recorder    Recorder
@@ -1166,6 +1169,9 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				state.prepRejectKey = ""
 				state.prepRejects = 0
 				reason := "unknown tool " + call.Function.Name
+				if cfg.Waits {
+					reason = call.Function.Name + waitsReason
+				}
 				emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: reason})
 				st.Rejects++
 				tm := llm.Message{
