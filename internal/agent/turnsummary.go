@@ -111,6 +111,16 @@ func lastWords(out string, n int) string {
 	return inShort(strings.Join(last, " / "), deedResultMax)
 }
 
+// last is the last call of a tool, or an empty one.
+func (j *journal) last(tool string) deed {
+	for i := len(j.deeds) - 1; i >= 0; i-- {
+		if j.deeds[i].tool == tool {
+			return j.deeds[i]
+		}
+	}
+	return deed{}
+}
+
 // tried is what stands for all equal calls.
 type tried struct {
 	deed
