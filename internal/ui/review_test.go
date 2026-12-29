@@ -75,6 +75,19 @@ func TestReviewPrompt(t *testing.T) {
 	}
 }
 
+func TestReviewPromptAfterTheSameStop(t *testing.T) {
+	read, prompts := scriptedLines("n")
+	var out bytes.Buffer
+	q := reviewQuestion(true)
+	q.Review = &interaction.Review{Stopped: "it goes round in circles", SameAgain: true}
+	if _, err := NewInteractor(InteractorOptions{LineReader: read, Err: &out}).AskQuestion(context.Background(), q); err != nil {
+		t.Fatal(err)
+	}
+	if (*prompts)[0] != "choice [c/g/y/n]: " || !strings.Contains(out.String(), "[c] change something, [g] go on, ") {
+		t.Errorf("prompt %q after\n%s", (*prompts)[0], out.String())
+	}
+}
+
 // Without an editor the prompt goes to the same stream as the choices.
 func TestReviewChoicesWithoutEditor(t *testing.T) {
 	var out bytes.Buffer
