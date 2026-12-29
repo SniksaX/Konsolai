@@ -115,6 +115,7 @@ func (cfg Config) lookAt(ctx context.Context, rec Recorder, c *carry, p sandbox.
 	}
 
 	c.looks++
+	seen, built := pr.withBuilt(pr.recheck())
 	open := cfg.Look.Look
 	if open == nil {
 		open = look.Look
@@ -122,7 +123,7 @@ func (cfg Config) lookAt(ctx context.Context, rec Recorder, c *carry, p sandbox.
 	busy := startBusy(cfg, "look", "looking at the page")
 	start := time.Now()
 	report, err := open(ctx, cfg.Look.Tools, job, func(ctx context.Context, line string, programs map[string]string, out *look.Output) error {
-		check := pr.recheck()
+		check := seen
 		check.Line, check.Dir = "cd "+quoteWord(dir)+" && "+line, cfg.Guard.Root()
 		check.Programs, check.Memory, check.Out = programs, look.MaxMemory, out
 		_, _, err := cfg.Box.Recheck(ctx, check)
@@ -133,6 +134,9 @@ func (cfg Config) lookAt(ctx context.Context, rec Recorder, c *carry, p sandbox.
 		return false, err
 	}
 	l := &looked{ran: true, mark: p.Mark, chosen: pr.chosen(), page: orStart(job.Path), took: time.Since(start)}
+	if built != "" {
+		l.notes = append(l.notes, "It also saw the build output in "+built+", which is not kept unless you name it.")
+	}
 	secret := report.Hide(secrets)
 	l.report, l.why = report, report.Failed
 	c.st.Looks, c.st.LookTime = c.st.Looks+1, c.st.LookTime+l.took
@@ -457,6 +461,29 @@ func (pr proposal) recheck() (c sandbox.Check) {
 	}
 	c.Links, c.Without = pr.links, pr.without
 	return c
+}
+
+// withBuilt adds the build output that is not kept to c. folders names it, or is
+// "" when there is none.
+func (pr proposal) withBuilt(c sandbox.Check) (with sandbox.Check, folders string) {
+	var names []string
+	c.Files, c.Folders = slices.Clone(c.Files), slices.Clone(c.Folders)
+	for _, x := range pr.extras {
+		if x.Folder == "" || slices.ContainsFunc(pr.also, func(a sandbox.Extra) bool { return a.Folder == x.Folder }) {
+			continue
+		}
+		names = append(names, x.Folder)
+		for _, h := range x.Offers {
+			c.Files = append(c.Files, h.Path)
+		}
+		if x.Entry != nil {
+			c.Folders = append(c.Folders, x.Entry.Path)
+		}
+	}
+	if len(names) == 0 {
+		return c, ""
+	}
+	return c, shortList(names)
 }
 
 // chosen tells two choices of the same files apart.
