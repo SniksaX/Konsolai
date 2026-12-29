@@ -427,8 +427,9 @@ type Stats struct {
 	Plans int
 	Plan  string
 	// LastCheck is the turn's last command that checked something (see
-	// safety.ReadCheck), or nil when nothing did since the last change.
-	LastCheck *CheckRun
+	// safety.ReadCheck), or nil when nothing did since the last change. lastRun is
+	// one that counts only when finish names it.
+	LastCheck, lastRun *CheckRun
 	// Start is how the user can start the app of this turn, or nil.
 	Start *tools.StartCommand
 }
@@ -448,10 +449,23 @@ func (c *CheckRun) Passed() bool { return c != nil && c.ExitCode == 0 && !c.NoTe
 // noteCheck keeps the last check of the work in LastCheck.
 func (s *Stats) noteCheck(cmd string, kind tools.ActionKind, r tools.Result, oldCode bool) {
 	// One whose output was cut before any test showed can have run none.
-	if c := safety.ReadCheck(cmd); c.Runs && c.Shown && !oldCode && !(r.Cut && *r.ExitCode == 0) {
-		s.LastCheck = &CheckRun{Cmd: cmd, ExitCode: *r.ExitCode, Step: s.Steps, NoTests: r.NoTests || c.Lists}
-	} else if kind != tools.ReadOnly {
-		s.LastCheck = nil // it may have changed what was checked
+	c := safety.ReadCheck(cmd)
+	ran := &CheckRun{Cmd: cmd, ExitCode: *r.ExitCode, Step: s.Steps, NoTests: r.NoTests || c.Lists}
+	switch counts := c.Runs && c.Shown && !oldCode && !(r.Cut && *r.ExitCode == 0); {
+	case counts && c.Known:
+		s.LastCheck, s.lastRun = ran, nil
+	case kind != tools.ReadOnly:
+		s.LastCheck, s.lastRun = nil, nil // it may have changed what was checked
+		if counts && !c.Inline {
+			s.lastRun = ran
+		}
+	}
+}
+
+// named takes the last command as the check when finish names it.
+func (s *Stats) named(check string) {
+	if s.lastRun != nil && foldSpace(s.lastRun.Cmd) == foldSpace(check) {
+		s.LastCheck, s.lastRun = s.lastRun, nil
 	}
 }
 
@@ -1832,13 +1846,13 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			if result.Change != nil && !result.IsError {
 				// A changed file makes the same command a new check.
 				clear(state.shellOK)
-				st.LastCheck = nil
+				st.LastCheck, st.lastRun = nil, nil
 			}
 			if result.Draft != "" && !result.IsError {
 				// The same command is a new check, and so is a listing.
 				clear(state.shellOK)
 				clear(state.seenRead)
-				st.LastCheck = nil
+				st.LastCheck, st.lastRun = nil, nil
 			}
 			if result.Change != nil {
 				change := *result.Change
@@ -1894,6 +1908,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			}
 			if result.Final {
 				state.finished(result)
+				st.named(cfg.namedCheck(result.Check).cmd)
 				text := trimLeadingBlanks(result.Output)
 				if before, ok := cfg.answerStands(ctx, state); ok {
 					storeFinishSummary(ctx, rec, &msgs, before)
