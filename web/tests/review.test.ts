@@ -46,7 +46,7 @@ function question(kind: string, more: Partial<Question> = {}, decisions: readonl
 
 test("readReview: every fact of the server gets through", () => {
   const full = {
-    stopped: "time", problem: "disk", not_tested: "Not tested.", added: 3, removed: 1, packages: 2, links: "1 link", size: ["1 file"], conflicts: ["a.js: changed"],
+    stopped: "time", same_again: true, not_whole: "nobody", problem: "disk", not_tested: "Not tested.", added: 3, removed: 1, packages: 2, links: "1 link", size: ["1 file"], conflicts: ["a.js: changed"],
     check: { command: "npm test", folder: "web/", again: false, why: "network", result: "failed", text: "FAILED", exit: 2, millis: 5, output: "no", notes: ["n"] },
     files: [{ path: "a.js", kind: "new", added: 3, removed: 1, files: 4, deleted: 5, test: true, approved: true, runs_later: true, matters: "can run code later, 808 lines", why: "w", scripts: "s", hidden: "h" }],
     built: [{ folder: "dist", files: 1, command: "npm run build", names: ["dist/a.js"] }],
@@ -264,6 +264,8 @@ test("the facts of the last question", () => {
   assert.deepEqual(reviewFacts(stopped, true).alerts, []);
   assert.deepEqual(reviewFacts(stopped, false).alerts, ["Stopped: time is up."]);
   assert.deepEqual(reviewFacts({ ...stopped, conflicts: ["a.js"], problem: "a.js changed" }, true).alerts, ["Nothing was copied: a.js changed", "Stopped: time is up."]);
+  assert.equal(reviewFacts(stopped, true).notWhole, "");
+  assert.equal(reviewFacts({ ...stopped, not_whole: "nobody checked the whole" }, true).notWhole, "nobody checked the whole");
   const stay = { path: "v", why: "w", command: "npm ci" };
   assert.deepEqual(reviewFacts({ ...EMPTY, stays: [{ ...stay, text: "one" }, { ...stay, text: "two" }, { ...stay, text: "three", command: "go mod vendor" }] }, true).stays, {
     texts: ["one", "two", "three"], command: "npm ci && go mod vendor",
@@ -283,6 +285,7 @@ test("the title and the buttons: keeping is the main answer only when nothing sp
     [{ check: failed }, ALL, "bad", "The check failed. Keep the changes so far?", "Keep nothing, Change something, Keep anyway, Go on*"],
     [{ check: check(), stopped: "time is up" }, ALL, "bad", "Stopped: time is up. Keep the changes so far?", "Keep nothing, Change something, Keep anyway, Go on*"],
     [{ check: failed, stopped: "time is up" }, NO_GO, "bad", "Stopped: time is up. Keep the changes so far?", "Keep nothing, Keep anyway, Change something*"],
+    [{ check: check(), stopped: "a circle", same_again: true }, ALL, "bad", "Stopped: a circle. Keep the changes so far?", "Keep nothing, Keep anyway, Go on, Change something*"],
     [{ conflicts: ["a.js"] }, NO_KEEP, "bad", "Your project changed too, so nothing can be copied. Change something, or drop the changes?", "Keep nothing, Change something*"],
     [{}, NO_KEEP, "warn", "No file is left to keep. Change something, or drop the changes?", "Keep nothing, Change something*"],
     [null, NO_GO, "ask", "The title of the server", "Keep nothing, Change something, Keep all*"],
