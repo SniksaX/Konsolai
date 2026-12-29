@@ -238,6 +238,8 @@ export function readReview(value: unknown): Review | null {
     ...(look !== null ? { look } : {}),
     ...filled({
       stopped: text(value["stopped"]),
+      same_again: value["same_again"] === true,
+      not_whole: text(value["not_whole"]),
       by_user: value["by_user"] === true,
       problem: text(value["problem"]),
       not_tested: text(value["not_tested"]),
@@ -736,6 +738,8 @@ export interface ReviewFacts {
   readonly alerts: readonly string[];
   readonly check: CheckFacts | null;
   readonly notTested: string;
+  /** Says of a turn that stopped early that nobody checked the whole. */
+  readonly notWhole: string;
   readonly look: LookFacts | null;
   readonly built: readonly BuiltFacts[];
   readonly packages: readonly FactRow[];
@@ -770,6 +774,7 @@ export function reviewFacts(review: Review, canKeep: boolean): ReviewFacts {
     alerts,
     check: review.check === undefined ? null : checkFacts(review.check, review.by_user === true),
     notTested: review.check === undefined ? (review.not_tested ?? "").trim() || (canKeep ? "Not tested." : "") : "",
+    notWhole: review.not_whole ?? "",
     look: review.look === undefined ? null : lookFacts(review.look),
     built: builtFacts(review.built),
     packages: packageRows(review),
@@ -810,7 +815,8 @@ export interface ReviewHead {
 /**
  * reviewHead picks the title, the edge and the buttons of the last question.
  * Keeping is never the main button after a failed check or a stopped turn, and
- * only an answer that the core offers gets a button. Keep nothing always works.
+ * going on is not after a turn that went on and stopped the same way. Only an
+ * answer that the core offers gets a button. Keep nothing always works.
  */
 export function reviewHead(question: Question): ReviewHead {
   const review = question.review;
@@ -838,7 +844,7 @@ export function reviewHead(question: Question): ReviewHead {
     }
   }
   const anyway = failed || byUser || stopped.length > 0;
-  const main: Decision = canKeep && !anyway ? "approve" : offers("continue") ? "continue" : "change";
+  const main: Decision = canKeep && !anyway ? "approve" : offers("continue") && review?.same_again !== true ? "continue" : "change";
   const order: readonly (readonly [Decision, string])[] = [
     ["reject", "Keep nothing"],
     ["change", "Change something"],
