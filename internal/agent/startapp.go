@@ -257,6 +257,9 @@ func (cfg Config) startKept(ctx context.Context, c *carry, stop error) error {
 		return stop
 	}
 	c.state.appArgs = ""
+	if c.unbuilt != "" {
+		cfg.say("the build output in " + c.unbuilt + " was not kept; an app that serves it needs a build first")
+	}
 	if err := cfg.startNow(ctx, c.state, &c.st, args); err != nil {
 		return err
 	}
