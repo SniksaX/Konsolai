@@ -392,6 +392,7 @@ const (
 	reasonDropped        = "The connection to the provider dropped and did not come back. The work so far stays."
 	reasonSilent         = "the model server stopped responding"
 	reasonUnreachable    = "the model server is unreachable"
+	reasonUnavailable    = "the model server is not available right now"
 	reasonStayedHere     = "nothing was sent to the remote model, as you chose"
 )
 
@@ -423,13 +424,13 @@ func turnReason(exitCode int, cancelled bool, captured string) string {
 }
 
 // canGoOn tells from the stored reason of the last turn that only the connection
-// to the model failed, for a page that was loaded after it. A turn that ends in
+// to the model or its server failed, for a page that was loaded after it. A turn that ends in
 // another way replaces or clears the reason.
 func canGoOn(reason string) bool {
 	if kept, ok := strings.CutPrefix(reason, keptAfterStop); ok { // the user kept the work of the turn
-		return strings.HasPrefix(kept, "the connection to the provider dropped") || strings.HasPrefix(kept, reasonSilent) || strings.HasPrefix(kept, reasonUnreachable)
+		return strings.HasPrefix(kept, "the connection to the provider dropped") || strings.HasPrefix(kept, reasonSilent) || strings.HasPrefix(kept, reasonUnreachable) || strings.HasPrefix(kept, reasonUnavailable)
 	}
-	return reason == reasonDropped || reason == reasonSilent || reason == reasonUnreachable
+	return reason == reasonDropped || reason == reasonSilent || reason == reasonUnreachable || reason == reasonUnavailable
 }
 
 // keptAfterStop begins the reason of a turn that stopped early and whose changes
@@ -452,6 +453,8 @@ func classifyTurnError(captured string) string {
 	switch {
 	case strings.Contains(lower, "connection to the provider dropped"):
 		return reasonDropped
+	case strings.HasPrefix(lower, "konsolai: "+reasonUnavailable):
+		return reasonUnavailable
 	case strings.HasPrefix(lower, "konsolai: the daily limit of"):
 		return dayLimitReason(line)
 	case strings.Contains(lower, "all its output on reasoning"):
