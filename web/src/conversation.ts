@@ -59,6 +59,9 @@ export interface TurnView {
   /** Seq of the turn's user message; null for the head of a paged session. */
   readonly userSeq: number | null;
   readonly userText: string;
+  /** When the user sent it, and when the answer came (RFC 3339); null: not known. */
+  readonly sentAt?: string | null;
+  readonly answeredAt?: string | null;
   /** The pictures of the user message. */
   readonly pictures?: readonly ShownPicture[];
   /** The element of the running app that went with it. */
@@ -104,6 +107,7 @@ export interface TurnView {
 interface StoredTurn {
   readonly userSeq: number | null;
   readonly userText: string;
+  readonly sentAt?: string | null;
   readonly pictures?: readonly ShownPicture[];
   /** The element of the running app that went with it. */
   readonly picked?: Picked | null;
@@ -228,6 +232,7 @@ function splitStoredTurns(session: SessionDetail): readonly StoredTurn[] {
     turns.push({
       userSeq: from,
       userText: text(user.content),
+      sentAt: storedTime(user),
       pictures: storedPictures(session.id, user.attachments),
       picked: readPicked(user.picked),
       messages: messages.slice(index + 1, nextIndex ?? messages.length),
@@ -238,6 +243,10 @@ function splitStoredTurns(session: SessionDetail): readonly StoredTurn[] {
     });
   });
   return turns;
+}
+
+function storedTime(message: Message | null | undefined): string | null {
+  return text(message?.created_at) || null;
 }
 
 /** finalAnswer is the turn's last assistant message with text and no tool call. */
@@ -350,6 +359,8 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
     key: turn.userSeq !== null ? `turn-${turn.userSeq}` : `turn-head-${index}`,
     userSeq: turn.userSeq,
     userText: turn.userText,
+    sentAt: turn.sentAt ?? null,
+    answeredAt: storedTime(answer),
     pictures: turn.pictures ?? [],
     picked: turn.picked ?? null,
     live: false,
@@ -444,7 +455,11 @@ export function agentAnswerView(live: LiveState, now: number): TurnAnswerView {
   return liveWorkView(live, running, outcome, [], liveDuration(live, running, now));
 }
 
-function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: boolean, now: number, last: boolean): TurnView {
+function isoTime(ms: number | null): string | null {
+  return ms === null || !Number.isFinite(ms) ? null : new Date(ms).toISOString();
+}
+
+function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: boolean, now: number, last: boolean, latest = base): TurnView {
   const running = turnActive || live.turn !== null;
   // "Start it" asks before it does anything, so there is no work yet.
   const asksToStart = live.question?.kind === "start_app" && live.activity.every((item) => item.tool === START_APP_TOOL);
@@ -469,10 +484,15 @@ function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: bool
   const fallback = failureReason === null && !atPlan ? text(live.fallbackSummary).trim() : "";
   const answerText = streamText.length > 0 ? streamText : !running ? fallback : "";
   const warningReason = outcome !== null && outcome.status === "done_with_warnings" ? sanitize(outcome.reason) || null : null;
+  const streaming = running && !reviewing && streamText.length > 0;
+  // The stored time comes first: after a reload the frames arrive once more, and later.
+  const stored = latest !== null ? storedTime(finalAnswer(latest.messages)) : null;
   return {
     key: base?.userSeq !== null && base?.userSeq !== undefined ? `turn-${base.userSeq}` : "turn-live",
     userSeq: base?.userSeq ?? null,
     userText: live.optimisticUser ?? base?.userText ?? "",
+    sentAt: base?.sentAt ?? isoTime(live.turnStartedAt),
+    answeredAt: streaming || streamText.length === 0 ? null : (stored ?? isoTime(live.answerAt ?? null)),
     pictures: live.optimisticPictures ?? base?.pictures ?? [],
     picked: live.optimisticPick ?? base?.picked ?? null,
     live: true,
@@ -482,7 +502,7 @@ function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: bool
     answerHtml: null,
     answerText,
     answerGenerated: streamText.length === 0 && answerText.length > 0,
-    streaming: running && !reviewing && streamText.length > 0,
+    streaming,
     failureReason,
     warningReason,
     files: changedPaths(fileChanges),
@@ -599,7 +619,7 @@ export function buildConversation(input: ConversationInput): readonly TurnView[]
   }
   const before = own >= 0 ? stored.slice(0, own) : stored;
   const views = before.map((turn, index) => storedTurnView(session, turn, index, false));
-  views.push(liveTurnView(live, own >= 0 ? (stored[own] as StoredTurn) : null, input.turnActive, input.now, true));
+  views.push(liveTurnView(live, own >= 0 ? (stored[own] as StoredTurn) : null, input.turnActive, input.now, true, own >= 0 ? lastStored : null));
   return views;
 }
 
