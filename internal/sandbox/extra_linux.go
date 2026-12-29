@@ -287,13 +287,14 @@ func (x *extras) key(e Entry) string {
 
 func (g *Extra) add(rel, diff string, hidden bool) {
 	g.Files++
-	if g.Folder == "" || len(g.Names) < maxExtraNames {
+	named := g.Folder == "" || len(g.Names) < maxExtraNames
+	if named {
 		g.Names = append(g.Names, rel)
 	}
 	switch {
 	case hidden:
 		g.NoDiff++
-	case len(g.Diff)+len(diff) <= maxBuiltDiff:
+	case named && len(g.Diff)+len(diff) <= maxBuiltDiff:
 		g.Diff += diff
 	}
 }
