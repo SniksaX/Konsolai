@@ -4,6 +4,8 @@
 - Web page: under every message and every answer stands when it was sent, such as `14:32`, or `28 Dec, 14:32` when it was not today, in the language and time zone of the browser. Messages in `GET /api/sessions/{id}` have `created_at`.
 
 ### Changed
+- Your own rules count more than the wish to work first. When a message asks to wait before any code is written, such as "Then wait for my confirmation before writing code", a turn with `auto` or `try_first` answers and changes nothing. A yes in the next message starts the work, without a second question about the plan. Details in docs/safety.md.
+- Errors 500 and 529 of a model provider are tried again like 502, 503 and 504, after 2, 5 and 15 seconds. When all tries fail, one sentence says that the model server is not available right now, and "Go on" goes on from there. Before, the turn stopped at once and showed the raw error. The fast model does not wait: the main model takes over at once.
 - Build output that commands made (`.next`, `.nuxt`, `.svelte-kit`, `dist`, `build`, `out`, `target`, `coverage`, `*.tsbuildinfo`) is one line in "Keep these changes?" and is not kept unless you select it, because a build makes it again. Before, a build could ask for its files one by one. The line says how many files no diff can show.
 - All other files that need a yes of their own are one list with the reason for each, not one question after the other. No file is kept without being named.
 - What test commands left, such as cookies, logs and saved responses, is a group of its own and is not kept unless you select it. The model is told to put such files into a scratch folder.
@@ -15,9 +17,11 @@
 
 ### Fixed
 - A long turn no longer forgets what it was doing. When the window gets full, the long texts of old `write_file`, `edit_file` and `run_shell` calls are shortened too, not only results. If older steps still have to go, a summary takes their place: the goal, what is done, what was tried with its result, and what is open.
-- A command that already succeeded and is not run again says so in its step. When the model goes round in circles, the question says that in plain words. "Go on" tells the model what it repeated and that it must try something else, and if it stops the same way again, "Change something" is the main button.
+- A command that already ran with exit 0 is not run again while nothing changed, and its step says so. The model reads the last lines of the output again and is no longer told to finish, because exit 0 does not mean that the app works. After a file changed, the same command runs again. When the model goes round in circles, the question says that in plain words. "Go on" tells the model what it repeated and that it must try something else, and if it stops the same way again, "Change something" is the main button.
 - "The session store failed" stands only for a real error of the database. Before, any error with the word "session" in it was shown like that, such as a conversation that no longer fits the window. The terminal of `konsolai web` now prints the real reason of a failed turn, without secrets.
 - A command with several lines is shown with its line breaks, not with `<U+000A>`. Other invisible characters are still marked.
+- Web page: the ring in the message box shows how full the window of a remote model really is. Before, the first turn after a start could count with 32,768 tokens and show 100% too early.
+- `PWD` is not a secret. Because it counted as one, the model got no picture of a page that showed the path of its folder. Also readable now are a path under a name that ends in `FILE`, `PATH`, `DIR` or `SOCK`, such as `SSH_AUTH_SOCK`, and a number under a name that ends in a time, such as `ACCESS_TOKEN_EXPIRE_MINUTES`. Any other value under such a name is still masked.
 
 ## v1.1.0
 
