@@ -64,6 +64,8 @@ type Runner struct {
 	lastStart *tools.StartCommand
 	// useModel is Result.UseModel of the running turn.
 	useModel *UseModel
+	// waited is the decision of the last turn when it waits for the user's yes.
+	waited *intent.Decision
 	// goOn is Result.GoOn of the running turn.
 	goOn bool
 	// windowSaid is the last session that sayWindowGuess spoke to.
@@ -278,6 +280,8 @@ type Request struct {
 	// shared is the project of the session, or nil.
 	shared *sharedTurn
 	plan   planBefore
+	// waits says that the message wants a yes before any code is written.
+	waits bool
 	// pick is the block of the picked element, which Run takes off Text.
 	pick   string
 	picked *design.Picked
