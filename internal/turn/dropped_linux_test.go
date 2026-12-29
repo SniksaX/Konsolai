@@ -75,7 +75,7 @@ func TestWorkStaysAfterTheConnection(t *testing.T) {
 	b.flaky(call(write("w", "a.txt", "two\n")), cutHere)
 	b.run()
 	b.want("a.txt", "two\n")
-	if b.res.ExitCode == 0 || !b.res.GoOn {
-		t.Errorf("exit %d, go on %v", b.res.ExitCode, b.res.GoOn)
+	if b.res.ExitCode != ExitDoneWithWarnings || !b.res.GoOn || !strings.HasPrefix(b.res.Reason, "stopped early, and the changes were kept: the connection to the provider dropped") {
+		t.Errorf("exit %d %s, go on %v", b.res.ExitCode, b.res.Reason, b.res.GoOn)
 	}
 }
