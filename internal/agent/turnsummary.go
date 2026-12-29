@@ -28,8 +28,12 @@ const (
 	deedWhatMax     = 200
 	deedResultMax   = 220
 	saidMax         = 600
+	thoughtMax      = 300
 	goalMax         = 2000
-	keepSaid        = 3
+	keepSaid        = 4
+	// rereadMin is how often the model reads files again, without a change in
+	// between, before the summary tells it so.
+	rereadMin = 3
 )
 
 // deed is one tool call of the turn, in short.
@@ -45,7 +49,22 @@ type deed struct {
 // journal is what a turn did, from its first step on.
 type journal struct {
 	deeds []deed
-	said  []string // the last texts of the model
+	said  []said // the last texts of the model
+}
+
+// said is what the model wrote in one step, or the end of what it thought when
+// it wrote nothing: that is where it notes what it found.
+type said struct {
+	step    int
+	text    string
+	thought bool
+}
+
+func (s said) line() string {
+	if s.thought {
+		return fmt.Sprintf("- step %d, you thought: %s", s.step, s.text)
+	}
+	return fmt.Sprintf("- step %d, you said: %s", s.step, s.text)
 }
 
 // noting is a recorder that also keeps the journal.
@@ -56,9 +75,15 @@ type noting struct {
 }
 
 func (n noting) Message(ctx context.Context, m llm.Message) error {
-	if text := strings.TrimSpace(m.Content); m.Role == llm.RoleAssistant && text != "" {
-		if n.j.said = append(n.j.said, inShort(text, saidMax)); len(n.j.said) > keepSaid {
-			n.j.said = n.j.said[1:]
+	if m.Role == llm.RoleAssistant {
+		s := said{step: n.st.Steps, text: inShort(m.Content, saidMax)}
+		if s.text == "" {
+			s.text, s.thought = lastPart(m.ReasoningContent, thoughtMax), true
+		}
+		if s.text != "" {
+			if n.j.said = append(n.j.said, s); len(n.j.said) > keepSaid {
+				n.j.said = n.j.said[1:]
+			}
 		}
 	}
 	return n.Recorder.Message(ctx, m)
@@ -94,6 +119,33 @@ func inShort(s string, limit int) string {
 	}
 	tail := limit / 3
 	return string(r[:limit-tail]) + " ... " + string(r[len(r)-tail:])
+}
+
+// lastPart is the end of s on one line, from the start of a word on.
+func lastPart(s string, limit int) string {
+	r := []rune(foldSpace(s))
+	if len(r) <= limit {
+		return string(r)
+	}
+	_, rest, _ := strings.Cut(string(r[len(r)-limit:]), " ")
+	return "... " + rest
+}
+
+// readAgain counts how often a file was read again since the last change.
+func (j *journal) readAgain() (again, since int) {
+	seen := map[string]bool{}
+	for _, d := range j.deeds {
+		switch {
+		case isFileWrite(d.tool) && d.ok:
+			clear(seen)
+			again, since = 0, d.step
+		case d.tool == "read_file" && d.ok && seen[d.what]:
+			again++
+		case d.tool == "read_file" && d.ok:
+			seen[d.what] = true
+		}
+	}
+	return again, since
 }
 
 // lastWords are the last lines of an output that say something.
@@ -230,6 +282,9 @@ func (s *runState) turnSummary(goal string, room int) string {
 
 	var seen []string
 	for _, t := range s.did.gather(func(d deed) bool { return isLook(d.tool) && d.ok && d.what != "" }) {
+		if t.times > 1 {
+			t.what += fmt.Sprintf(" (%d times)", t.times)
+		}
 		seen = append(seen, t.what)
 	}
 	if n := len(seen); n > 0 {
@@ -253,13 +308,17 @@ func (s *runState) turnSummary(goal string, room int) string {
 			open = append(open, "- `"+t.what+"` failed the last time it was called")
 		}
 	}
-	for _, text := range s.did.said {
-		open = append(open, "- you said: "+text)
+	for _, said := range s.did.said {
+		open = append(open, said.line())
 	}
 	if len(open) == 0 {
 		open = []string{"- check what is missing for the goal"}
 	}
 	section("Open:", open, room/4)
+	if again, since := s.did.readAgain(); again >= rereadMin {
+		parts = append(parts, fmt.Sprintf("You have read the same files %d times again since step %d and changed nothing. "+
+			"They do not fit in the window all at once. Do not read them all again: take the next open point, read only the lines that it needs, and make that change or run that command now.", again, since))
+	}
 	return strings.Join(parts, "\n\n")
 }
 
