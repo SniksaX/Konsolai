@@ -34,7 +34,7 @@ const (
 	// TryFirstExploreNote replaces the note that asks for a plan.
 	TryFirstExploreNote = "note: you have read enough to start. Make the first change now, or call finish if nothing has to change."
 	startNote           = "Nothing has changed yet, and nobody has to approve a plan. Do the work now with the tools. If nothing has to change, call finish and say why."
-	goOnNote            = "The user lets you go on with the same task: the limits start again. Your changes still wait in the sandbox. Do not repeat what failed; try another way, or call finish and say what is missing."
+	goOnNote            = "The user lets you go on with the same task: the limits start again. Your changes still wait in the sandbox. Do not repeat what failed or what already succeeded; try another way, or call finish and say what is missing."
 	mcpWaitsReason      = "in this turn the project's files wait in the sandbox, and an MCP server cannot see them; use write_file or edit_file"
 	mcpWhereReason      = "the folder of this MCP server is not known, so the file could be in the project, whose files wait in the sandbox in this turn; use write_file or edit_file, or give a full path outside the project"
 )
@@ -178,6 +178,11 @@ type carry struct {
 	byUser bool
 	// whole says that everything that waited is in the project.
 	whole bool
+	// stuck is the kind of the last stop in which the model brought nothing new,
+	// wentOn that the user let it go on after that, and again that it then
+	// stopped the same way.
+	stuck         error
+	wentOn, again bool
 	// held says that the work can come back, see Config.Hold.
 	held bool
 	// look is the last look at the page, or nil. looks counts them since the user
@@ -205,7 +210,7 @@ func (s *runState) nextRound() {
 		// Nobody asked the user before a round after a look, so its time goes on.
 		s.check, s.start, s.look, s.work = "", nil, nil, 0
 	}
-	s.fails = nil
+	s.fails, s.stuckOn, s.closed = nil, "", false
 	clear(s.seenFail)
 }
 
@@ -258,6 +263,8 @@ func (cfg Config) limitReason(err error) (reason string, goOn bool) {
 		return "the connection to the provider dropped and did not come back", true
 	case errors.Is(err, llm.ErrIdleTimeout):
 		return "the model server stopped responding", true
+	case llm.ConnectionFailed(err):
+		return "the model server is unreachable", true
 	case errors.As(err, new(*llm.DayLimitError)):
 		return err.Error(), false
 	case errors.Is(err, llm.ErrReasoningTruncated):
