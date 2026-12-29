@@ -282,10 +282,10 @@ test("reduceLive: a rejected tool is a compact rejected line", () => {
   assert.equal(state.activity[0]?.repeated, undefined);
 });
 
-test("reduceLive: a command that already succeeded says that it was not repeated", () => {
+test("reduceLive: a command that already ran says that it was not repeated", () => {
   const state = replay([
     frame("turn_started", { session: "s1" }),
-    frame("tool_rejected", { id: "c9", tool: "run_shell", reason: "this command already succeeded at step 2 with exit 0, so it was not repeated", args: "npm test", repeated: true }),
+    frame("tool_rejected", { id: "c9", tool: "run_shell", reason: "this command already ran at step 2 with exit 0, and it is not run again while nothing changed", args: "npm test", repeated: true }),
   ]);
   assert.equal(state.activity[0]?.repeated, true);
 });
