@@ -9,7 +9,8 @@ import (
 // Words such as session or sql in an error do not make it one of the database.
 func TestReasonIsNotGuessedFromWords(t *testing.T) {
 	for line, want := range map[string]string{
-		"konsolai: the conversation no longer fits the model's context; start a new session with `new`.": "the conversation no longer fits the model's context; start a new session with `new`.",
+		"konsolai: the conversation no longer fits the model's context; start a new session with `new`.":                                                                    "the conversation no longer fits the model's context; start a new session with `new`.",
+		`konsolai: the model server is not available right now. The work so far stays. Send "continue" to go on. (HTTP 529 at api.example: Overloaded, connection refused)`: "the model server is not available right now",
 		"konsolai: cannot read session.sql":            "cannot read session.sql",
 		"konsolai: npm run postgres ended with code 1": "npm run postgres ended with code 1",
 	} {
