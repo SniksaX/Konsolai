@@ -26,7 +26,7 @@ func TestTurnGoesRoundInCircles(t *testing.T) {
 		t.Fatalf("exit %d %s, asked %s\n%s", b.res.ExitCode, b.res.Reason, b.user.kinds(), b.model())
 	}
 	for i, q := range qs {
-		has(t, "the title", q.Title, "Stopped: it goes round in circles: the model asked 2 more times for a command that had already succeeded, `sh t.sh`.")
+		has(t, "the title", q.Title, "Stopped: it goes round in circles: the model asked 2 more times for a command that had already run while nothing changed, `sh t.sh`.")
 		if again := i == 1; q.Review.SameAgain != again || !q.ChoiceAllowed(interaction.ChoiceContinue) {
 			t.Errorf("question %d: again %v, choices %v", i, q.Review.SameAgain, q.Choices)
 		}
@@ -34,8 +34,8 @@ func TestTurnGoesRoundInCircles(t *testing.T) {
 			t.Errorf("question %d: %q", i, q.Review.NotWhole)
 		}
 	}
-	has(t, "the model's messages", b.model(), "so it was not repeated", "It ended with: the page answers 500", "look at what the program answered and at its log",
-		"You went round in circles. You asked again and again for this command, although it had already succeeded: sh t.sh", "take another way",
+	has(t, "the model's messages", b.model(), "is not run again while nothing changed.", "The last lines of its output then:", "the page answers 500",
+		"You went round in circles. You asked again and again for this command, although it had already run with exit 0 and nothing changed: sh t.sh", "take another way",
 		"The user kept the changes, and they are in the project now. You have no tools any more.")
 	b.stoppedKept("it goes round in circles")
 	b.want("a.txt", "two\n")
@@ -74,4 +74,17 @@ func TestTurnCircleAfterAChange(t *testing.T) {
 	}
 	lacks(t, "the model's messages", b.model(), "You went round in circles")
 	b.want("a.txt", "one\n")
+}
+
+// After a changed file the same command runs again, whether a tool or another
+// command changed it.
+func TestTurnRunsACommandAgainAfterAChange(t *testing.T) {
+	b := newTryTurn(t, boxEngine(t))
+	b.write("t.sh", "echo first answer\n", b.dir)
+	b.at(pick(interaction.ChoiceApprove, ""))
+	b.run(sh("c1", "sh t.sh"), sh("c2", "sh t.sh"), write("w", "t.sh", "echo second answer\n"), sh("c3", "sh t.sh"),
+		sh("s", "echo echo third answer > t.sh"), sh("c4", "sh t.sh"), finishCall("The answer changed."))
+	has(t, "the model's messages", b.model(), `is not run again while nothing changed.\nThe last lines of its output then:\nfirst answer`,
+		`exit_code: 0\nsecond answer`, `exit_code: 0\nthird answer`)
+	b.want("t.sh", "echo third answer\n")
 }
