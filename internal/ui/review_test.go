@@ -88,6 +88,22 @@ func TestReviewPromptAfterTheSameStop(t *testing.T) {
 	}
 }
 
+// A number keeps the changes and that build output too. A wrong one asks again.
+func TestReviewPromptExtras(t *testing.T) {
+	read, prompts := scriptedLines("3", "2")
+	var out bytes.Buffer
+	q := reviewQuestion(false)
+	q.Review = &interaction.Review{Extras: []interaction.ReviewExtra{{Folder: ".next", Files: 9, Command: "npm run build"}, {Folder: "out", Files: 1, Command: "npm run build"}}}
+	q.Choices = []interaction.Choice{interaction.ChoiceApprove, interaction.ChoiceChange, interaction.ChoiceKeepSome, interaction.ChoiceReject}
+	got, err := NewInteractor(InteractorOptions{LineReader: read, Err: &out}).AskQuestion(context.Background(), q)
+	if err != nil || got.Choice != interaction.ChoiceKeepSome || got.Text != "2" {
+		t.Errorf("%+v %v", got, err)
+	}
+	if len(*prompts) != 2 || (*prompts)[0] != "choice [y/c/n/1-2]: " || !strings.Contains(out.String(), "[1-2] keep all and that too") {
+		t.Errorf("prompts %q after\n%s", *prompts, out.String())
+	}
+}
+
 // Without an editor the prompt goes to the same stream as the choices.
 func TestReviewChoicesWithoutEditor(t *testing.T) {
 	var out bytes.Buffer
