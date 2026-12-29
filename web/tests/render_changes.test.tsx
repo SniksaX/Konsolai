@@ -302,7 +302,7 @@ test("build output has one name at the side, a box, and a closed row with the di
   // After the answer the files of the session say what was kept.
   const change = (seq: number, path: string): object => ({ seq, path, existed: false, diff: "@@ -0,0 +1 @@\n+x\n" });
   const kept = page({ session: { ...SESSION, file_changes: [change(2, "parse.go"), change(3, "dist/index.html"), change(4, "dist/a.js")] } as unknown as SessionDetail, reviewed: { question, decision: "approve" }, end: KEPT });
-  assert.equal(kept.split(">dist/index.html<").length, 2);
+  assert.equal(kept.split('class="chg-file" data-file="3-dist/index.html"').length, 2, "one row, as for every file");
   assert.equal(/checkbox|dist 3 files/.test(kept), false, kept);
 });
 
