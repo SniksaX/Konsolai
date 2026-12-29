@@ -1191,6 +1191,7 @@ func (r *Runner) afterRun(ctx context.Context, cfg agent.Config, err error, mem 
 		return 1, "", tok, true
 	}
 	if errors.Is(err, agent.ErrContextOverflow) {
+		r.lastReason = reasonOverflow
 		fmt.Fprintln(r.errw(), err.Error())
 		return 1, "", tok, true
 	}
@@ -1199,6 +1200,22 @@ func (r *Runner) afterRun(ctx context.Context, cfg agent.Config, err error, mem 
 		return 6, "", tok, true
 	}
 	return 1, "", tok, true
+}
+
+const (
+	reasonOverflow = "the conversation no longer fits the model's context; start a new session"
+	reasonStore    = "the session store failed"
+)
+
+// storeFailed reports an error of the database and says what it was, without
+// secrets. The page gets only the short reason.
+func (r *Runner) storeFailed(err error) bool {
+	if !store.Failed(err) {
+		return false
+	}
+	r.lastReason = reasonStore
+	fmt.Fprintf(r.errw(), "konsolai: %s: %s\n", reasonStore, redact.String(strings.Join(strings.Fields(err.Error()), " ")))
+	return true
 }
 
 const fastWindowFillPct = 60
@@ -1346,6 +1363,7 @@ func (r *Runner) runAnswerWithStored(ctx context.Context, main, client *llm.Clie
 			return 130, out, ptok, usedMain, ""
 		}
 		if errors.Is(streamErr, agent.ErrContextOverflow) {
+			r.lastReason = reasonOverflow
 			fmt.Fprintln(r.errw(), streamErr.Error())
 			return 1, out, ptok, usedMain, ""
 		}
