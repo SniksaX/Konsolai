@@ -191,6 +191,36 @@ func SecretKeyName(key string) bool {
 	return false
 }
 
+// Last words of a name that says where the secret is or how long it counts, not
+// what it is: DB_PASSWORD_FILE, SSH_AUTH_SOCK, ACCESS_TOKEN_EXPIRE_MINUTES.
+var (
+	placeWords = map[string]bool{"file": true, "path": true, "dir": true, "sock": true}
+	timeWords  = map[string]bool{"ttl": true, "expire": true, "expires": true, "expiry": true, "expiration": true, "timeout": true,
+		"seconds": true, "minutes": true, "hours": true, "days": true}
+)
+
+var (
+	absolutePath = regexp.MustCompile(`^(?:/|~?/[^/\s].*)$`)
+	shortNumber  = regexp.MustCompile(`^[0-9]{1,9}$`)
+)
+
+// NotSecret reports a value that is no secret although its name has the word of
+// one: the folder of the shell in PWD and OLDPWD, a path under a name that says
+// so, or a time under a name that says so. The value has to fit as well: any
+// other value under such a name counts as a secret, and so does DB_PWD.
+func NotSecret(name, value string) bool {
+	name, value = strings.Trim(name, "\"'`"), strings.TrimSpace(strings.Trim(value, "\"'`"))
+	if name == "PWD" || name == "OLDPWD" {
+		return absolutePath.MatchString(value)
+	}
+	cut := strings.LastIndexAny(name, "_-.")
+	if cut < 0 {
+		return false
+	}
+	last := strings.ToLower(name[cut+1:])
+	return placeWords[last] && absolutePath.MatchString(value) || timeWords[last] && shortNumber.MatchString(value)
+}
+
 // keyNameRe finds `key = value` and `key: value` with an optionally quoted key.
 // The value is a quoted string or one bare token; the caller decides whether
 // it is a literal.
@@ -220,7 +250,7 @@ func maskKeyNames(s string) string {
 				continue
 			}
 		}
-		if !SecretKeyName(key) || strings.HasPrefix(strings.Trim(value, "\"'"), "[REDACTED") {
+		if !SecretKeyName(key) || NotSecret(key, value) || strings.HasPrefix(strings.Trim(value, "\"'"), "[REDACTED") {
 			continue
 		}
 		if op == ":" && start > 0 && s[start-1] == ':' {
@@ -270,7 +300,7 @@ func String(s string) string {
 			s = maskKeyNames(s)
 			s = r.re.ReplaceAllStringFunc(s, func(m string) string {
 				sub := r.re.FindStringSubmatch(m)
-				if len(sub) == 3 && (kvMarker(sub[1]) || strings.HasPrefix(sub[2], "[REDACTED:") || !secretLookingValue(sub[2])) {
+				if len(sub) == 3 && (kvMarker(sub[1]) || NotSecret(strings.TrimRight(sub[1], "=: \t"), sub[2]) || strings.HasPrefix(sub[2], "[REDACTED:") || !secretLookingValue(sub[2])) {
 					return m
 				}
 				return r.re.ReplaceAllString(m, r.repl)
@@ -325,7 +355,7 @@ func redactObject(raw []byte) []byte {
 	}
 	for k, v := range obj {
 		masked := JSON(v)
-		if SecretKeyName(k) && jsonLiteral(v) && !wholeMarker(masked) {
+		if SecretKeyName(k) && jsonLiteral(v) && !wholeMarker(masked) && !NotSecret(k, string(v)) {
 			masked = []byte(`"[REDACTED:kv]"`)
 		}
 		obj[k] = json.RawMessage(masked)
