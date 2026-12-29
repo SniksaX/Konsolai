@@ -276,6 +276,7 @@ function KeepBar({
               </span>
             </div>
           ) : null}
+          {facts !== null && facts.notWhole.length > 0 ? <p className="card__alert">{facts.notWhole}</p> : null}
           {facts?.look?.tone === "warn" ? (
             <div className="keep-bar__check">
               <Glyph name="warn" />
