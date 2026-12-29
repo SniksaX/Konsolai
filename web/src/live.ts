@@ -187,6 +187,8 @@ export interface LiveState {
   readonly nowMs: number;
   /** v0.8 R13: wall-clock start of the followed turn (for elapsing labels). */
   readonly turnStartedAt: number | null;
+  /** When the last piece of the answer came. */
+  readonly answerAt?: number;
   /** How long the turn waited for the user until nowMs. It is not the turn's time. */
   readonly waitedMs: number;
   /** The id of the question that ended last. */
@@ -1772,7 +1774,7 @@ function applyFrame(
         existing !== undefined
           ? { ...existing, detail: text, duration_ms: start === null ? null : Math.max(0, now - start) }
           : trajectoryEvent("live-answer", "ASSISTANT", "model", "streaming answer", text, iso(now));
-      return { ...state, streamText: text, trajectory: upsertTrajectory(state.trajectory, answerEvent) };
+      return { ...state, streamText: text, answerAt: now, trajectory: upsertTrajectory(state.trajectory, answerEvent) };
     }
     case "answer_ended": {
       if (data === null) {
@@ -1805,6 +1807,7 @@ function applyFrame(
       return {
         ...state,
         streamText: text.length > 0 ? text : state.streamText,
+        answerAt: now,
         trajectory: upsertTrajectory(state.trajectory, answerEvent),
       };
     }
