@@ -176,7 +176,7 @@ func pageActionRows(acts []store.ActionRow, workspace string) []actionJSON {
 			startedAt = a.StartedAt.UTC().Format(time.RFC3339)
 		}
 		row := actionJSON{Seq: a.Seq, Tool: a.Tool, Kind: a.Kind,
-			Decision: a.Decision, IsError: a.IsError, Blocked: blocked, Denied: denied, Waiting: waiting,
+			Decision: a.Decision, IsError: a.IsError, Blocked: blocked, Denied: denied, Waiting: waiting, Repeated: a.Meta == store.RepeatedMeta,
 			Timeout: timeout, TimedOut: timeout, Reason: reason,
 			Output: output, ExitCode: exitCode, Command: actionCommand(a, workspace), DurationMS: a.DurationMS,
 			OutputTruncated: truncated, OutputBytes: total,
