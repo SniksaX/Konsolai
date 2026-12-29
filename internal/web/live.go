@@ -196,7 +196,7 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	if end.status == event.StatusFailed && res.UseModel != nil {
 		end.useModel, end.reason = res.UseModel, reasonWrongModel
 	}
-	end.goOn = end.status == event.StatusFailed && res.GoOn
+	end.goOn = (end.status == event.StatusFailed || end.exitCode == turn.ExitDoneWithWarnings) && res.GoOn
 	s.keepUseModel(lt.session, end.useModel)
 	if end.reason == "" && strings.TrimSpace(res.Reason) != "" {
 		end.reason = sanitizeReason(res.Reason)
@@ -409,8 +409,15 @@ func turnReason(exitCode int, cancelled bool, captured string) string {
 // to the model failed, for a page that was loaded after it. A turn that ends in
 // another way replaces or clears the reason.
 func canGoOn(reason string) bool {
+	if kept, ok := strings.CutPrefix(reason, keptAfterStop); ok { // the user kept the work of the turn
+		return strings.HasPrefix(kept, "the connection to the provider dropped") || strings.HasPrefix(kept, reasonSilent) || strings.HasPrefix(kept, reasonUnreachable)
+	}
 	return reason == reasonDropped || reason == reasonSilent || reason == reasonUnreachable
 }
+
+// keptAfterStop begins the reason of a turn that stopped early and whose changes
+// the user kept, see agent.ErrStoppedKept.
+const keptAfterStop = "stopped early, and the changes were kept: "
 
 // classifyTurnError maps the core's last error line to one short stable phrase.
 // Anything unrecognized is sanitized and truncated: a reason never carries a
