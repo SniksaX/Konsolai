@@ -46,6 +46,9 @@ func TestWhereTheWindowComesFrom(t *testing.T) {
 			c.SetProviderWindow(tc.provider)
 			c.PinContext(tc.settings)
 			turn := c.Copy()
+			if n, _ := turn.Window(); tc.provider > 0 && tc.settings == 0 && n != tc.provider {
+				t.Errorf("before the server was asked it is %d", n)
+			}
 			if _, err := turn.ResolveModel(context.Background()); err != nil {
 				t.Fatal(err)
 			}
