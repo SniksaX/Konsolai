@@ -152,7 +152,11 @@ func pageMessageRows(msgs []store.Message) []messageJSON {
 		} else {
 			calls = json.RawMessage("[]")
 		}
-		out = append(out, messageJSON{Seq: m.Seq, Role: m.Role, Content: content,
+		at := ""
+		if !m.CreatedAt.IsZero() {
+			at = m.CreatedAt.UTC().Format(time.RFC3339)
+		}
+		out = append(out, messageJSON{Seq: m.Seq, Role: m.Role, Content: content, CreatedAt: at,
 			HTML: renderMarkdown(content), ToolCalls: calls, ToolCallID: m.ToolCallID, CWD: m.CWD, Attachments: m.Attachments, Picked: picked,
 			ContentTruncated: truncated, ContentBytes: total})
 	}
