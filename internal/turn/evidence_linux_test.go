@@ -79,8 +79,8 @@ func TestTurnNetworkCheckIsNoProof(t *testing.T) {
 	}
 }
 
-// The exit code and the reason name a passed check only when the last question
-// does.
+// The reason names a passed check only when the last question does. The user kept
+// the changes, so the turn is not failed.
 func TestTurnReasonAgreesWithTheQuestion(t *testing.T) {
 	e := boxEngine(t)
 	check := shLent("c", "sh t.sh", ".")
@@ -88,20 +88,20 @@ func TestTurnReasonAgreesWithTheQuestion(t *testing.T) {
 		engine sandbox.Engine
 		answer func(b *boxTurn)
 		calls  []llm.Message
-		exit   int
+		passed bool
 	}{
-		"counts": {e, nil, []llm.Message{check}, 7},
+		"counts": {e, nil, []llm.Message{check}, true},
 		"left out": {e, func(b *boxTurn) { b.user.answer = notTheHook },
-			[]llm.Message{sh("m", "printf 'all:\\n\\ttrue\\n' > lefthook.yml"), check}, 4},
+			[]llm.Message{sh("m", "printf 'all:\\n\\ttrue\\n' > lefthook.yml"), check}, false},
 		"conflict": {e, func(b *boxTurn) {
 			b.at(func(interaction.Question) interaction.Answer {
 				b.write("a.txt", "mine\n", b.dir)
 				return interaction.Answer{Choice: interaction.ChoiceApprove}
 			}, pick(interaction.ChoiceChange, "again"), pick(interaction.ChoiceApprove, ""))
-		}, []llm.Message{write("w2", "b.txt", "x\n"), check, finishWith("f", "sh t.sh")}, 4},
+		}, []llm.Message{write("w2", "b.txt", "x\n"), check, finishWith("f", "sh t.sh")}, false},
 		"lost sandbox": {lostEngine{Engine: e}, func(b *boxTurn) {
 			b.at(pick(interaction.ChoiceChange, "go on"), pick(interaction.ChoiceApprove, ""))
-		}, []llm.Message{check, sh("s", "cat fill-disk")}, 4},
+		}, []llm.Message{check, sh("s", "cat fill-disk")}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newTryTurn(t, tc.engine)
@@ -111,8 +111,8 @@ func TestTurnReasonAgreesWithTheQuestion(t *testing.T) {
 			}
 			b.run(untilTheLimit(append([]llm.Message{write("w", "a.txt", "two\n")}, tc.calls...)...)...)
 			passed := strings.Contains(b.res.Reason, "last check passed")
-			if b.res.ExitCode != tc.exit || passed != (tc.exit == 7) {
-				t.Errorf("exit %d %s, want %d\n%s", b.res.ExitCode, b.res.Reason, tc.exit, b.question(len(b.last())-1))
+			if b.res.ExitCode != ExitDoneWithWarnings || passed != tc.passed {
+				t.Errorf("exit %d %s, want a passed check %v\n%s", b.res.ExitCode, b.res.Reason, tc.passed, b.question(len(b.last())-1))
 			}
 		})
 	}
@@ -184,7 +184,7 @@ func TestTurnSkippedCheckSawMore(t *testing.T) {
 	b.want("lefthook.yml", "(none)")
 	b.want("a.txt", "two\n")
 	has(t, "the question", b.question(0), "Check, not rechecked: you skipped it", "It also saw files that are not kept.")
-	if b.res.ExitCode == 7 || strings.Contains(b.res.Reason, "last check passed") {
+	if strings.Contains(b.res.Reason, "last check passed") {
 		t.Errorf("exit %d, %s", b.res.ExitCode, b.res.Reason)
 	}
 }
