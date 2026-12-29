@@ -179,6 +179,27 @@ test("a try that did not run is muted and opens its text, live and after a reloa
   }
 });
 
+test("a command that already succeeded says so, also when it ended the turn, live and after a reload", () => {
+  const REASON = "this command already succeeded at step 2 with exit 0, so it was not repeated";
+  const empty = { ...session([]), messages: [], turns: [] } as unknown as SessionDetail;
+  let live = beginTurn("s1", NOW);
+  for (const [type, data] of [
+    ["turn_started", { session: "s1", intent: "act", model: "m" }],
+    ["tool_rejected", { id: "c4", tool: "run_shell", reason: REASON, args: "npm test", target: "npm test", repeated: true }],
+    ["turn_ended", { status: "failed", exit_code: 5 }],
+  ] as const) {
+    live = reduceLive(live, { type, data }, { now: NOW });
+  }
+  const stored = { ...TRIED, repeated: true, output: REASON, reason: REASON };
+  for (const turns of [
+    buildConversation({ session: empty, live, turnActive: false, now: NOW }),
+    buildConversation({ session: session([stored]), turnActive: false, now: NOW }),
+  ]) {
+    const row = turns[turns.length - 1]?.work?.rows[0];
+    assert.deepEqual([row?.status, row?.chip], ["not_run", "already succeeded, not repeated"]);
+  }
+});
+
 test("the refused call that ended the turn stays an error with its reason, live and after a reload", () => {
   const empty = { ...session([]), messages: [], turns: [] } as unknown as SessionDetail;
   const first = { ...TRIED, seq: 2, call_id: "c2" };
