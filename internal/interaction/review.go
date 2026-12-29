@@ -6,6 +6,12 @@ package interaction
 type Review struct {
 	// Stopped says why the turn stopped early, or is "".
 	Stopped string `json:"stopped,omitempty"`
+	// SameAgain says that it stopped the same way as before the last "go on", so
+	// that going on again is no good answer.
+	SameAgain bool `json:"same_again,omitempty"`
+	// NotWhole says of a turn that stopped early that nobody checked the whole,
+	// or is "".
+	NotWhole string `json:"not_whole,omitempty"`
 	// ByUser says that the user stopped it, and is asked about the work so far.
 	ByUser bool `json:"by_user,omitempty"`
 	// Problem says why the last yes copied nothing, or is "".
