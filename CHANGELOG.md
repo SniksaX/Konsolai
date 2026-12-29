@@ -1,3 +1,24 @@
+## v1.1.1
+
+### Added
+- Web page: under every message and every answer stands when it was sent, such as `14:32`, or `28 Dec, 14:32` when it was not today, in the language and time zone of the browser. Messages in `GET /api/sessions/{id}` have `created_at`.
+
+### Changed
+- Build output that commands made (`.next`, `.nuxt`, `.svelte-kit`, `dist`, `build`, `out`, `target`, `coverage`, `*.tsbuildinfo`) is one line in "Keep these changes?" and is not kept unless you select it, because a build makes it again. Before, a build could ask for its files one by one. The line says how many files no diff can show.
+- All other files that need a yes of their own are one list with the reason for each, not one question after the other. No file is kept without being named.
+- What test commands left, such as cookies, logs and saved responses, is a group of its own and is not kept unless you select it. The model is told to put such files into a scratch folder.
+- "Passed" stands only for a test, a build, a type check, a linter, or a script that the model names as the check. Inline code such as `node -e` never counts. A turn that stopped early says that nobody checked the whole.
+- The last check runs without build output. If it needs some, it runs a second time with it, and the question says that a build is needed first.
+- After "Keep anyway" a turn that stopped early is not "failed" any more. It ends with exit code 7 and one short answer: what works, what does not, what was not tested.
+- The `deepseek` preset has a context window of 400,000 tokens. A `context` in your config stays.
+- For programs that use the web API: `review.built` is now `review.extras`, and a yes does not keep it. `keep_some` with the numbers does. New are `same_again` and `not_whole` in `review` and `repeated` on a step. Details in docs/web-api.md.
+
+### Fixed
+- A long turn no longer forgets what it was doing. When the window gets full, the long texts of old `write_file`, `edit_file` and `run_shell` calls are shortened too, not only results. If older steps still have to go, a summary takes their place: the goal, what is done, what was tried with its result, and what is open.
+- A command that already succeeded and is not run again says so in its step. When the model goes round in circles, the question says that in plain words. "Go on" tells the model what it repeated and that it must try something else, and if it stops the same way again, "Change something" is the main button.
+- "The session store failed" stands only for a real error of the database. Before, any error with the word "session" in it was shown like that, such as a conversation that no longer fits the window. The terminal of `konsolai web` now prints the real reason of a failed turn, without secrets.
+- A command with several lines is shown with its line breaks, not with `<U+000A>`. Other invisible characters are still marked.
+
 ## v1.1.0
 
 ### Added
