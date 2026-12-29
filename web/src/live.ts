@@ -56,6 +56,8 @@ export interface LiveActivity {
   readonly durationNs: number | null;
   readonly reason: string | null;
   readonly inPlan: boolean;
+  /** The command already succeeded in this turn, so it was not repeated. */
+  readonly repeated?: boolean;
   /** Wall-clock start of a running tool (the server's start time when sent). */
   readonly startedAtMs?: number | null;
   /** 0.7.1 A5: the server display target (path, command, pattern or URL). */
@@ -1926,6 +1928,7 @@ function applyFrame(
         durationNs: null,
         reason: reason.length > 0 ? reason : null,
         inPlan: false,
+        ...(data["repeated"] === true ? { repeated: true } : {}),
         startedAtMs: existing?.startedAtMs ?? now,
         ...(target.length > 0 ? { target } : {}),
         ...(path.length > 0 ? { path } : {}),
