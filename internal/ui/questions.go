@@ -401,6 +401,8 @@ func reviewFrame(q interaction.Question) drawn {
 	switch {
 	case r.ByUser:
 		list[0], list[1] = list[1], list[0]
+	case r.SameAgain:
+		list = append(list[2:], list[1], list[0]) // going on brought the same
 	case last:
 		list = append(list[1:], list[0])
 	}
@@ -427,6 +429,9 @@ func reviewFrame(q interaction.Question) drawn {
 		f.blocks = append(f.blocks, func(width int) []string {
 			return hang("  ", []seg{{"!", asWarn}, plain(" ")}, strings.TrimSpace(r.NotTested), nil, width)
 		})
+	}
+	if r.NotWhole != "" {
+		f.blocks = append(f.blocks, say(asWarn, r.NotWhole))
 	}
 	if r.Look != nil {
 		f.blocks = append(f.blocks, lookBlock(r.Look))
