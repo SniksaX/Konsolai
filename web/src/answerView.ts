@@ -280,8 +280,8 @@ export const WAITING_CHIP = "waiting for plan approval";
 export const ASKING_CHIP = "waiting for your answer";
 /** A refused try that the model solved by itself. */
 export const NOT_RUN_CHIP = "not run";
-/** A command that already succeeded, and nothing changed since. */
-export const REPEATED_CHIP = "already succeeded, not repeated";
+/** A command that already ran with exit 0, and nothing changed since. */
+export const REPEATED_CHIP = "already ran, not repeated";
 
 /**
  * outcomeChip is the one status mapping for live and stored rows (0.7.1 A15):
