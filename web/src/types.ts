@@ -593,10 +593,21 @@ export interface ReviewCommand {
   readonly partly?: boolean;
 }
 
-/** One folder of build output, such as "client/dist". Its files are not in the files of the review. */
-export interface ReviewBuilt {
+/**
+ * One folder of build output, such as ".next", or what test commands left. Its
+ * files are not in the files of the review, and it is kept only when the answer
+ * keep_some has its number, which counts from 1.
+ */
+export interface ReviewExtra {
   readonly folder: string;
+  /** It is what test commands left, and names has every file. */
+  readonly tests?: boolean;
   readonly files: number;
+  /** How many of them no diff can show. */
+  readonly no_diff?: number;
+  /** How many more cannot be copied in any case. */
+  readonly left?: number;
+  readonly network?: boolean;
   readonly command: string;
   readonly names: readonly string[];
   /** Git ignores the folder, so its files are in no diff of git. */
@@ -638,7 +649,7 @@ export interface Review {
   readonly not_tested?: string;
   readonly look?: ReviewLook;
   readonly files?: readonly ReviewFile[];
-  readonly built?: readonly ReviewBuilt[];
+  readonly extras?: readonly ReviewExtra[];
   readonly installs?: readonly ReviewInstall[];
   readonly parts?: readonly ReviewParts[];
   readonly locks?: readonly ReviewItem[];
