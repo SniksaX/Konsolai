@@ -279,6 +279,15 @@ test("reduceLive: a rejected tool is a compact rejected line", () => {
   const event = state.trajectory.find((item) => item.id === "live-tool-c9");
   assert.equal(event?.duration_ms, 0);
   assert.match(event?.result ?? "", /rejected/);
+  assert.equal(state.activity[0]?.repeated, undefined);
+});
+
+test("reduceLive: a command that already succeeded says that it was not repeated", () => {
+  const state = replay([
+    frame("turn_started", { session: "s1" }),
+    frame("tool_rejected", { id: "c9", tool: "run_shell", reason: "this command already succeeded at step 2 with exit 0, so it was not repeated", args: "npm test", repeated: true }),
+  ]);
+  assert.equal(state.activity[0]?.repeated, true);
 });
 
 test("reduceLive: questions show, dedupe and survive a replay", () => {
