@@ -49,6 +49,9 @@ func (u UseModel) line(host string) string {
 // modelFailed shows a model error. The result of the turn names the model that
 // would help.
 func (r *Runner) modelFailed(endpoint string, err error, trace bool) {
+	if r.storeFailed(err) {
+		return // the model has no part in it
+	}
 	fmt.Fprintln(r.errw(), ModelErrorLine(endpoint, err, trace))
 	r.useModel, r.goOn = useModelFrom(err), llm.ConnectionFailed(err)
 }
