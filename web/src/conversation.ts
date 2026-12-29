@@ -397,6 +397,7 @@ function liveWorkView(
       summary: item.summary,
       status: item.status,
       reason: item.reason,
+      ...(item.repeated === true ? { repeated: true } : {}),
       ...(item.target !== undefined ? { target: item.target } : {}),
       ...(item.path !== undefined ? { path: item.path } : {}),
       ...(item.exitCode !== undefined ? { exitCode: item.exitCode } : {}),
