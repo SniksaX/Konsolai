@@ -30,7 +30,7 @@ test("build output does not count, and a file that the agent wrote does", () => 
   const own = { ...session(rows, [1]), actions: [{ tool: "write_file", path: "build/hand.js" }, { tool: "read_file", path: ".next/x.js" }] } as unknown as SessionDetail;
   assert.equal(changedFileCount(own), 4);
   assert.equal(changedFileCount(null, undefined, [{ path: "dist/a.js", isNew: true }, { path: "b.js", isNew: true }] as never), 1);
-  const review = { added: 0, removed: 0, packages: 0, files: [{ path: "slug.js", kind: "changed", added: 1, removed: 0 }], built: [{ folder: "dist", files: 1, command: "make", names: ["dist/a.js"] }] } as Review;
+  const review = { added: 0, removed: 0, packages: 0, files: [{ path: "slug.js", kind: "changed", added: 1, removed: 0 }], extras: [{ folder: "dist", files: 1, command: "make", names: ["dist/a.js"] }] } as Review;
   assert.equal(changedFileCount(null, review), 1);
 });
 
