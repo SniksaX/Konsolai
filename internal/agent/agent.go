@@ -563,9 +563,9 @@ type runState struct {
 	markupNudged      bool
 	stall             int
 	seenResult        map[string]struct{}
-	// shellOK maps a run_shell command that succeeded this turn (whitespace
-	// normalized, with its cwd) to its step; a file change clears it.
-	shellOK map[string]int
+	// shellOK has the run_shell commands that ended with exit 0 in this turn
+	// (whitespace normalized, with their cwd); a file change clears it.
+	shellOK map[string]okRun
 	// did is what the turn did so far, for the summary of a long turn.
 	did journal
 	// stuckOn says to the model what it repeated when the round ended in a
@@ -637,7 +637,7 @@ func newRunState(cfg Config) *runState {
 		written:      make(map[string]string),
 		kept:         make(map[string]string),
 		seenFail:     make(map[string]struct{}),
-		shellOK:      make(map[string]int),
+		shellOK:      make(map[string]okRun),
 		seenRead:     make(map[string]struct{}),
 		planApproved: cfg.ResumePlan,
 		planFiles:    cfg.PlanFiles,
@@ -1184,10 +1184,9 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			}
 			repeatedOK, told := false, ""
 			if err == nil && call.Function.Name == "run_shell" {
-				if step, dup := state.shellOK[shellOKKey(action, cfg.Guard)]; dup {
-					cmd, _ := commandOf(action)
+				if ran, dup := state.shellOK[shellOKKey(action, cfg.Guard)]; dup {
 					var reason string
-					reason, told = state.repeated(step, cmd)
+					reason, told = ran.repeated()
 					err, repeatedOK = errors.New(reason), true
 				}
 			}
@@ -1249,8 +1248,8 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				if state.prepRejects >= identicalRejectLimit(cfg) {
 					what := shortArgSummary(call.Function.Arguments)
 					if repeatedOK {
-						return state.circle(fmt.Sprintf("the model asked %d more times for a command that had already succeeded, %s", state.prepRejects, shownCmd(what)),
-							"You asked again and again for this command, although it had already succeeded: "+inShort(what, deedWhatMax))
+						return state.circle(fmt.Sprintf("the model asked %d more times for a command that had already run while nothing changed, %s", state.prepRejects, shownCmd(what)),
+							"You asked again and again for this command, although it had already run with exit 0 and nothing changed: "+inShort(what, deedWhatMax))
 					}
 					return state.circle(fmt.Sprintf("the model made the same call %d times, and it was refused each time: %s %s", state.prepRejects, call.Function.Name, shownCmd(what)),
 						fmt.Sprintf("You made the same call %d times, and it was refused each time: %s %s. The reason: %s", state.prepRejects, call.Function.Name, inShort(what, deedWhatMax), inShort(cause, deedResultMax)))
@@ -1831,11 +1830,11 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 						// Any other command that is not only a look makes earlier checks
 						// new again: it may have changed files, caches or installed tools.
 						key := shellOKKey(action, cfg.Guard)
-						maps.DeleteFunc(state.shellOK, func(k string, _ int) bool { return k != key })
+						maps.DeleteFunc(state.shellOK, func(k string, _ okRun) bool { return k != key })
 					}
 					if *result.ExitCode == 0 && !result.IsError {
 						if _, seen := state.shellOK[shellOKKey(action, cfg.Guard)]; !seen {
-							state.shellOK[shellOKKey(action, cfg.Guard)] = st.Steps
+							state.shellOK[shellOKKey(action, cfg.Guard)] = okRun{step: st.Steps, tail: ranTail(result.Output)}
 						}
 					}
 				}
