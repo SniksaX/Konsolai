@@ -550,6 +550,8 @@ type runState struct {
 	// shellOK maps a run_shell command that succeeded this turn (whitespace
 	// normalized, with its cwd) to its step; a file change clears it.
 	shellOK map[string]int
+	// did is what the turn did so far, for the summary of a long turn.
+	did journal
 	// kept maps files that commands changed in the project to their names.
 	kept map[string]string
 	// The rest is for a try-first turn. runs are its commands, and check is the
@@ -704,6 +706,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 		cfg.Box.SetPlan(state.planFiles)
 	}
 	st := &c.st
+	rec = noting{Recorder: rec, j: &state.did, st: st}
 
 	if cfg.PlanAgain != "" && state.plans == 0 && cfg.showPlanOffered(state) {
 		var err error
@@ -834,12 +837,10 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 		if state.searchOff {
 			stepSpecs = slices.DeleteFunc(slices.Clone(stepSpecs), func(s llm.ToolSpec) bool { return s.Function.Name == tools.WebSearchName })
 		}
-		_, maxTok, elide, err := cfg.prepCall(msgs, stepSpecs, &state.readSpans, state.seenRead)
-		if err != nil {
+		var maxTok int
+		var err error
+		if msgs, userIdx, maxTok, err = cfg.prepFit(msgs, stepSpecs, userIdx, task, state); err != nil {
 			return err
-		}
-		if cfg.Trace && elide.Count > 0 {
-			fmt.Fprintln(cfg.Err, FormatElide(elide, cfg.Client.ContextWindow()))
 		}
 		opts.MaxTokens = maxTok
 		busy := startBusy(cfg, "agent-step", label)
@@ -855,8 +856,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			fmt.Fprintf(cfg.Err, "reasoning_effort not supported with tools; using %s for this model (retried once)\n", cfg.Client.LastReasoningFallback())
 		}
 		if errors.Is(err, llm.ErrTruncated) {
-			msgs = aggressiveTrim(msgs, userIdx)
-			userIdx = lastUserTask(msgs, task+cfg.Pick)
+			msgs, userIdx = cfg.compact(msgs, userIdx, task, state)
 			est := cfg.Client.EstimatePromptTokens(msgs, stepSpecs)
 			window := cfg.Client.ContextWindow()
 			room := window - est - contextSafety
@@ -937,12 +937,8 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				stepSpecs = specs
 			}
 			label = "thinking"
-			_, maxTok, elide, err = cfg.prepCall(msgs, stepSpecs, &state.readSpans, state.seenRead)
-			if err != nil {
+			if msgs, userIdx, maxTok, err = cfg.prepFit(msgs, stepSpecs, userIdx, task, state); err != nil {
 				return err
-			}
-			if cfg.Trace && elide.Count > 0 {
-				fmt.Fprintln(cfg.Err, FormatElide(elide, cfg.Client.ContextWindow()))
 			}
 			opts.MaxTokens = maxTok
 			busy = startBusy(cfg, "agent-step", label)
@@ -955,8 +951,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			modelElapsed = time.Since(t0)
 			busy.Stop()
 			if errors.Is(err, llm.ErrTruncated) {
-				msgs = aggressiveTrim(msgs, userIdx)
-				userIdx = lastUserTask(msgs, task+cfg.Pick)
+				msgs, userIdx = cfg.compact(msgs, userIdx, task, state)
 				est := cfg.Client.EstimatePromptTokens(msgs, stepSpecs)
 				window := cfg.Client.ContextWindow()
 				room := window - est - contextSafety
@@ -1164,6 +1159,9 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				continue
 			}
 			action, err := tool.Prepare(call.Function.Arguments)
+			if err == nil && copiesElided(call.Function.Name, call.Function.Arguments) {
+				err = errElidedArgs
+			}
 			repeatedOK := false
 			if err == nil && call.Function.Name == "run_shell" {
 				if step, dup := state.shellOK[shellOKKey(action, cfg.Guard)]; dup {
@@ -2139,6 +2137,10 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 	msgs = append(msgs, llm.Message{Role: llm.RoleUser, Content: MaxStepsNote})
 	_ = rec.Message(ctx, llm.Message{Role: llm.RoleSystem, Content: MaxStepsNote})
 	_, maxTok, elide, prepErr := PrepareCall(cfg.Client, msgs, nil, cfg.Intent)
+	if errors.Is(prepErr, ErrContextOverflow) {
+		msgs, userIdx = cfg.compact(msgs, userIdx, task, state)
+		_, maxTok, elide, prepErr = PrepareCall(cfg.Client, msgs, nil, cfg.Intent)
+	}
 	if prepErr != nil {
 		return prepErr
 	}
