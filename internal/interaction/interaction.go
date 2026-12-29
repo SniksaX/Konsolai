@@ -369,7 +369,8 @@ func KeepFilesQuestion(title, detail string, groups []string) Question {
 }
 
 // ReviewQuestion is the KeepFiles question at the end of a try-first turn. It
-// has no groups: a yes keeps everything that diff and detail show.
+// has no groups: a yes keeps everything that diff and detail show, except the
+// Extras of its Review. keep_some does the same and keeps those extras too.
 func ReviewQuestion(title, detail, diff string, choices []Choice) Question {
 	return Question{Kind: KeepFiles, Title: title, Detail: detail, Diff: diff, Choices: choices, Default: ChoiceReject}
 }
@@ -398,13 +399,21 @@ func (q Question) KeptGroups(a Answer) []int {
 	return nil
 }
 
+// groups counts what the numbers of keep_some can name.
+func (q Question) groups() int {
+	if q.Review != nil {
+		return len(q.Review.Extras)
+	}
+	return len(q.Options)
+}
+
 // groupNumbers reads "1,3" or "1 3" as indexes, sorted and without doubles.
 func (q Question) groupNumbers(text string) ([]int, error) {
 	var groups []int
 	for _, f := range strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ' ' }) {
 		n, err := strconv.Atoi(f)
-		if err != nil || n < 1 || n > len(q.Options) {
-			return nil, fmt.Errorf("%q is not one of the numbers 1 to %d", f, len(q.Options))
+		if err != nil || n < 1 || n > q.groups() {
+			return nil, fmt.Errorf("%q is not one of the numbers 1 to %d", f, q.groups())
 		}
 		groups = append(groups, n-1)
 	}
