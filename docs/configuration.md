@@ -199,7 +199,12 @@ A model entry can name the environment variable that holds its bearer key: `api_
 
 A model also accepts `max_tokens_field` (`max_tokens` or `max_completion_tokens`), `send_temperature` (default true; some providers reject the field), `context` (the size of the context window in tokens, at least 4096; see below), and optional `price_in` / `price_out` in USD per million tokens.
 
-`context` is how much text a model can work with. While it is not set, or `0`, Konsolai takes the number that the server reports, then the one of the provider's preset, found by the address of the endpoint. If nobody says it, Konsolai works with 32,768 tokens and says so once in the session, in `/doctor` and in the model settings, because long work can stop there. `/set model context <name> <tokens>` stores the number, and `default` in place of it unsets it. `/set model` shows the number and where it comes from.
+`context` is how much text a model can work with. While it is not set, or `0`, Konsolai takes the number that the server reports, then the one of the provider's preset, found by the address of the endpoint. If nobody says it, Konsolai works with 32,768 tokens and says so once in the session, in `/doctor` and in the model settings, because long work can stop there. `/set model context <name> <tokens>` stores the number, and `default` in place of it unsets it. `/set model` shows the number and where it comes from. The preset of DeepSeek says 400,000. Its models take more, but each step sends everything again, so a very full window costs more.
+
+When a long turn fills the window, Konsolai makes room, and the turn goes on:
+
+- Above `context.elide_trigger` (0.6 of the window) the long texts of the older steps get shorter, the oldest first, down to `context.elide_target` (0.4): what tools gave back, and what the model sent, which is the content of `write_file`, the two texts of `edit_file`, and a long command. The call keeps the name of its file and says how much was left out. The files in your project do not change.
+- When that is not enough, the older steps go and a summary takes their place: the goal, what is done, what was tried with its result, and what is open. Konsolai writes it from what really ran. No model is asked for it, so it costs nothing.
 
 `price_cached` is the price of the input tokens that the provider served from its cache, also in USD per million. While it is not set (absent or `null`), these tokens cost `price_in`; `0` means they are free. `/set model price_in|price_out|price_cached <name> <usd>` stores a price, and `/set model price_cached <name> off` unsets it.
 
