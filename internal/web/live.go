@@ -744,7 +744,7 @@ func questionFields(p *pendingQuestion) map[string]any {
 	// The same as detail, as facts. Both are the real text and never masked.
 	if p.q.Review != nil {
 		fields["review"] = p.q.Review
-		if diff := p.q.Diff + p.q.Review.BuiltDiff; diff != "" {
+		if diff := p.q.Diff + p.q.Review.ExtraDiff; diff != "" {
 			fields["diff"] = diff
 		}
 	}
