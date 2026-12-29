@@ -8,7 +8,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 )
 
-const alreadySucceeded = "this command already succeeded at step 1 with exit 0; if the task is done, call finish"
+const alreadySucceeded = "this command already succeeded at step 1 with exit 0, so it was not repeated"
 
 // TestRepeatedSuccessfulCommandIsAnswered: a command identical (or identical
 // after whitespace) to one that already succeeded this turn does not run
@@ -31,7 +31,7 @@ func TestRepeatedSuccessfulCommandIsAnswered(t *testing.T) {
 		}
 	}
 	got := rejectedEvents(rec)
-	if len(got) != 2 || got[0].Reason != alreadySucceeded {
+	if len(got) != 2 || got[0].Reason != alreadySucceeded || !got[0].Repeated {
 		t.Fatalf("tool_rejected %+v", got)
 	}
 	if strings.Contains(rep.toolContent("3"), "already failed") {
