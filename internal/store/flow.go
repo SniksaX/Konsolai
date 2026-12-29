@@ -30,6 +30,10 @@ const SharedTool = "shared_files"
 // stopped. It has no exit code.
 const StoppedMeta = "stopped"
 
+// RepeatedMeta is the meta of a command that already succeeded in its turn and
+// was not repeated.
+const RepeatedMeta = "repeated"
+
 // WithoutFlow leaves out the rows that no tool wrote, for a view of what a turn
 // did.
 func WithoutFlow(rows []ActionRow) []ActionRow {
