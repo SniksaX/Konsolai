@@ -172,6 +172,8 @@ export interface Message {
   readonly content_truncated?: boolean;
   /** Original byte size, present with content_truncated. */
   readonly content_bytes?: number;
+  /** When it was stored (RFC 3339); absent when the server does not know it. */
+  readonly created_at?: string;
   /** The pictures of a user message; absent without any. */
   readonly attachments?: readonly Attachment[];
   /** The element of the running app that went with a user message, see readPicked. */
