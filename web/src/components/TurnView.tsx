@@ -171,7 +171,7 @@ function rowMark(row: WorkRow): { readonly name: GlyphName; readonly label: stri
     return { name: "run", label: "running" };
   }
   if (row.status === "not_run") {
-    return { name: "dot", label: "not run" };
+    return { name: "dot", label: row.chip ?? "not run" };
   }
   return row.status === "ok" ? { name: "ok", label: "done" } : row.status === "waiting" ? { name: "warn", label: "waiting" } : { name: "bad", label: "failed" };
 }
