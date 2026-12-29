@@ -782,6 +782,8 @@ type messageJSON struct {
 	// A tool result is capped in the API view only; the stored row is untouched.
 	ContentTruncated bool `json:"content_truncated"`
 	ContentBytes     int  `json:"content_bytes"`
+	// CreatedAt is when it was stored (RFC 3339); absent when nobody knows it.
+	CreatedAt string `json:"created_at,omitempty"`
 }
 
 type actionJSON struct {
