@@ -255,6 +255,7 @@ func (cfg Config) review(ctx context.Context, c *carry, stop error) (live contex
 	c.dropLookPictures()
 	c.state.afterLook = ""
 	reason, goOn := cfg.limitReason(stop)
+	c.stoppedBy(stop)
 	problem := ""
 	for {
 		if c.byUser {
@@ -353,6 +354,9 @@ func (cfg Config) review(ctx context.Context, c *carry, stop error) (live contex
 			switch {
 			case c.byUser:
 				stop = context.Canceled
+			case reason != "":
+				cfg.closing(ctx, rec, c, stop, reason)
+				stop = stoppedKept(reason, stop)
 			case stop == nil && len(pr.out) > 0:
 				stop = ErrRefused
 			}
@@ -434,7 +438,8 @@ func (cfg Config) goOn(ctx context.Context, rec Recorder, c *carry, conflicts []
 		c.msgs = append(c.msgs, m)
 		_ = rec.Message(ctx, stored)
 	}
-	note := goOnNote
+	note := goOnNote + c.stuckNote()
+	c.wentOn = text == ""
 	if text != "" {
 		note = "The user saw the changes and wants something changed. All changes still wait in the sandbox, and nothing is in the project yet."
 	}
@@ -462,7 +467,10 @@ func (cfg Config) goOn(ctx context.Context, rec Recorder, c *carry, conflicts []
 		c.userIdx = len(c.msgs) - 1
 	}
 	clear(c.state.seenRead)
-	clear(c.state.shellOK)
+	if text != "" || len(conflicts) > 0 || c.stuck != ErrRejected {
+		// After a circle nothing changed, so the same command stays refused.
+		clear(c.state.shellOK)
+	}
 }
 
 // resume goes on with held work after a new message of the user, which leads the
@@ -728,6 +736,9 @@ func seenAs(h sandbox.Held) string {
 	sum := sha256.Sum256([]byte(h.Approval + "\x00" + h.Reason + "\x00" + h.Diff + "\x00" + h.Show + "\x00" + string(h.Before)))
 	return hex.EncodeToString(sum[:])
 }
+
+// notWhole is what the question says of a turn that stopped early.
+const notWhole = "The turn stopped early, so nobody checked the whole."
 
 const maxListed = 30
 
@@ -1048,6 +1059,10 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, pro
 	if check.facts == nil {
 		facts.NotTested = check.text
 	}
+	facts.SameAgain = c.again && !c.byUser
+	if reason != "" || c.byUser {
+		facts.NotWhole = notWhole
+	}
 	var b, diffs strings.Builder
 	part := func(title string, lines []string) {
 		if len(lines) == 0 {
@@ -1067,6 +1082,7 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, pro
 		line("Nothing was copied: " + problem)
 	}
 	line(check.text)
+	line(facts.NotWhole)
 	line(lookText(facts.Look))
 
 	shown := map[string]bool{}
