@@ -25,6 +25,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/pictures"
 	"github.com/SniksaX/Konsolai/internal/redact"
+	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/tools"
@@ -205,6 +206,9 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 		end.reason = turnReason(end.exitCode, cancelled, sink.errorText())
 	}
 	s.persistTurnReason(tctx, lt.session, end.status, end.reason)
+	if end.status == event.StatusFailed {
+		s.logTurnFailure(lt, end.reason, sink.errorText())
+	}
 	endLevel := trace.LevelInfo
 	if end.status == "failed" {
 		endLevel = trace.LevelError
@@ -262,6 +266,19 @@ func (s *Server) logTurnPanic(lt *liveTurn, value any) {
 		logw = os.Stderr
 	}
 	fmt.Fprintf(logw, "konsolai web: turn %s panicked: %v\n%s\n", lt.id, value, debug.Stack())
+}
+
+// logTurnFailure writes to the terminal of the server why a turn failed. The page
+// has only a short phrase; here stands what the core said last, without secrets.
+func (s *Server) logTurnFailure(lt *liveTurn, reason, said string) {
+	const most = 5
+	lines := strings.Split(strings.TrimSpace(said), "\n")
+	lines = lines[max(0, len(lines)-most):]
+	text := sandbox.Visible(redact.String(sandbox.NoColors(strings.Join(lines, "\n"))))
+	if text == "" {
+		text = reason
+	}
+	fmt.Fprintf(s.configLogWriter(), "konsolai web: turn %s failed: %s\n", lt.id, strings.ReplaceAll(text, "\n", "\n  "))
 }
 
 // maxRetainedTurns bounds the finished turns whose rings stay replayable, so a
@@ -463,8 +480,6 @@ func classifyTurnError(captured string) string {
 		return "aborted"
 	case strings.Contains(lower, "model server returned an error"):
 		return "the model server returned an error"
-	case strings.Contains(lower, "session"), strings.Contains(lower, "sql"), strings.Contains(lower, "postgres"):
-		return "the session store failed"
 	}
 	return sanitizeReason(line)
 }
