@@ -267,6 +267,8 @@ func (cfg Config) limitReason(err error) (reason string, goOn bool) {
 		return "the connection to the provider dropped and did not come back", true
 	case errors.Is(err, llm.ErrIdleTimeout):
 		return "the model server stopped responding", true
+	case llm.IsUnavailable(err):
+		return "the model server is not available right now", true
 	case llm.ConnectionFailed(err):
 		return "the model server is unreachable", true
 	case errors.As(err, new(*llm.DayLimitError)):
