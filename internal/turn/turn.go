@@ -31,7 +31,8 @@ import (
 
 // ExitDoneWithWarnings is the exit code of a turn that stopped (stall rule or
 // step limit) after its most recent check passed: the work is likely done, but
-// the model never called finish.
+// the model never called finish. A turn that stopped early and whose changes the
+// user kept ends with it too.
 const ExitDoneWithWarnings = 7
 
 type ThinkMode int
