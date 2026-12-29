@@ -42,28 +42,30 @@ func stoppedKept(reason string, stop error) error {
 // circleCmdMax bounds a command in the reason of a stop.
 const circleCmdMax = 90
 
-// repeated is what the model reads when it asks for a command that already
-// succeeded. The first line is also the reason in the step of the user.
-func (s *runState) repeated(step int, cmd string) (reason, told string) {
-	reason = fmt.Sprintf("this command already succeeded at step %d with exit 0, so it was not repeated", step)
-	told = reason + ".\n"
-	if ended := s.did.lastOK(cmd); ended != "" {
-		told += "It ended with: " + ended + "\n"
-	}
-	return reason, told + "Nothing changed since then, so it would say the same again. If the task is done, call finish. If something is still wrong, this command does not show it: " +
-		"look at what the program answered and at its log, change the code, or test it in another way."
+// okRun is a command that ended with exit 0: its step and the end of its output.
+type okRun struct {
+	step int
+	tail string
 }
 
-// lastOK is the end of the output of a command that succeeded.
-func (j *journal) lastOK(cmd string) string {
-	what := inShort(cmd, deedWhatMax)
-	for i := len(j.deeds) - 1; i >= 0; i-- {
-		if d := j.deeds[i]; d.tool == "run_shell" && d.ok && d.what == what {
-			_, last, _ := strings.Cut(d.result, ": ")
-			return last
-		}
+// repeated is what the model reads when it asks again for a command that ran
+// with exit 0 while nothing changed. Exit 0 says nothing about whether the work
+// is right, so it gets the output again and no advice to finish. The first line
+// is also the reason in the step of the user.
+func (r okRun) repeated() (reason, told string) {
+	reason = fmt.Sprintf("this command already ran at step %d with exit 0, and it is not run again while nothing changed", r.step)
+	if r.tail == "" {
+		return reason, reason + ".\nIt had no output then."
 	}
-	return ""
+	return reason, reason + ".\nThe last lines of its output then:\n" + r.tail
+}
+
+// ranTail is the end of what a command said, without the line of its exit code.
+func ranTail(output string) string {
+	if first, rest, _ := strings.Cut(output, "\n"); strings.HasPrefix(first, "exit_code: ") {
+		output = rest
+	}
+	return lastLines(output)
 }
 
 // circle ends a round that asks for the same thing again and again. why is for
