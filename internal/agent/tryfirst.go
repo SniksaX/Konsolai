@@ -46,7 +46,9 @@ MCP servers and background agents see the project without your changes.
 A command with network sees them only when you name them. To add a dependency, call run_shell with needs "network" and list in files the changed files that the command reads or writes, such as package.json and package-lock.json. The user is asked every time. A check with network counts only when it got all your changes.
 Do not change a test only to make it pass. If a test is wrong, say so in the summary.
 Do not commit: the user can ask for that after keeping the changes.
-In finish, set check to the one command that shows best that the result works, exactly as you ran it with run_shell and without network. Run it as one plain command or a chain with && only: after a semicolon or ||, or inside if, the exit code does not show whether it passed, and it does not count. "2>&1 | tail -20" at the end is fine, for a check and for an install: the exit code is still that of the command in front, so do not run it again only to have it without tail. Only tail with a line count is read like that; after any other pipe it does not count. It runs again before the user decides. Say in the summary only what you saw; the user sees the result of that run.`
+In finish, set check to the one command that shows best that the result works, exactly as you ran it with run_shell and without network. Run it as one plain command or a chain with && only: after a semicolon or ||, or inside if, the exit code does not show whether it passed, and it does not count. "2>&1 | tail -20" at the end is fine, for a check and for an install: the exit code is still that of the command in front, so do not run it again only to have it without tail. Only tail with a line count is read like that; after any other pipe it does not count. It runs again before the user decides. A test, a build, a type check or a linter counts as a check, and so does a script of the project that you name there. Code in the command line, such as node -e or python -c, never counts: write a small test file instead. Say in the summary only what you saw; the user sees the result of that run.
+Put cookies, logs, saved responses and other files that only your tests need into the scratch folder: run that command, such as curl, with cwd "scratch". They do not belong in the project.
+Build output such as dist, build, .next, target or coverage is not kept unless the user asks for it, because a build makes it again. Never put source files there.`
 
 // TryFirstPrompt turns the prompt of a plan-first turn into the one of a
 // try-first turn: every line about plans and export goes.
@@ -178,6 +180,8 @@ type carry struct {
 	byUser bool
 	// whole says that everything that waited is in the project.
 	whole bool
+	// unbuilt names the build output that was not kept, or is "".
+	unbuilt string
 	// stuck is the kind of the last stop in which the model brought nothing new,
 	// wentOn that the user let it go on after that, and again that it then
 	// stopped the same way.
