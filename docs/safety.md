@@ -109,6 +109,8 @@ With `agent.flow: auto`, the default, or `try_first`, an act or build turn has n
 
 **A plan first, with `auto`.** `try_first` never does this. The question "Build it like this?" can come before the first change. It never answers itself, also not with `--yes`, and a yes gives no permission: the network, the machine and the changes at the end are asked about as always. After Stop nothing was started and nothing has changed.
 
+**When your message says to wait.** With `auto` and `try_first`, a message such as "Then wait for my confirmation before writing code" or "No code before I say yes" gets an answer and nothing else. That turn has no tool that changes a file, runs a command or installs something, so nothing is asked at its end. A yes in your next message ("yes", "go ahead", "ok, but on port 4000") starts the work without a second question about the plan. `continue` after a failed turn still waits. Konsolai recognizes this in English and French when it is about the code as a whole; "wait before starting the server" is about one step only. For other words and languages the model has the same rule in its instructions.
+
 **During the turn**
 
 - What `write_file` and `edit_file` change in the project waits in the sandbox too, and every file tool and offline command sees it. A write outside the project folder asks and writes directly, as with a plan.
