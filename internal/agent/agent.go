@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/staging"
+	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
 
@@ -465,7 +467,7 @@ var (
 	ErrMaxSteps        = errors.New("agent: max steps exceeded")
 	ErrNoAnswer        = errors.New("agent: no answer")
 	ErrNoPlan          = errors.New("agent: the model did not call propose_plan after the nudge")
-	ErrRejected        = errors.New("agent: the same rejected call was repeated")
+	ErrRejected        = errors.New("agent: it goes round in circles")
 	ErrRefused         = errors.New("agent: the action was refused")
 	ErrContextOverflow = errors.New("konsolai: the conversation no longer fits the model's context; start a new session with `new`.")
 )
@@ -552,6 +554,10 @@ type runState struct {
 	shellOK map[string]int
 	// did is what the turn did so far, for the summary of a long turn.
 	did journal
+	// stuckOn says to the model what it repeated when the round ended in a
+	// circle. closed says that the turn already ended with an answer.
+	stuckOn string
+	closed  bool
 	// kept maps files that commands changed in the project to their names.
 	kept map[string]string
 	// The rest is for a try-first turn. runs are its commands, and check is the
@@ -1162,11 +1168,13 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			if err == nil && copiesElided(call.Function.Name, call.Function.Arguments) {
 				err = errElidedArgs
 			}
-			repeatedOK := false
+			repeatedOK, told := false, ""
 			if err == nil && call.Function.Name == "run_shell" {
 				if step, dup := state.shellOK[shellOKKey(action, cfg.Guard)]; dup {
-					err = fmt.Errorf("this command already succeeded at step %d with exit 0; if the task is done, call finish", step)
-					repeatedOK = true
+					cmd, _ := commandOf(action)
+					var reason string
+					reason, told = state.repeated(step, cmd)
+					err, repeatedOK = errors.New(reason), true
 				}
 			}
 			if err != nil {
@@ -1198,9 +1206,12 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				} else if decodeErr {
 					cause = argumentError(tool.Spec(), call.Function.Arguments, err)
 				}
-				emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: cause, Args: shortArgSummary(call.Function.Arguments)})
+				emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: cause, Args: shortArgSummary(call.Function.Arguments), Repeated: repeatedOK})
 				st.Rejects++
-				content := "error: " + cause
+				content, meta := "error: "+cause, ""
+				if repeatedOK {
+					content, meta = "error: "+told, store.RepeatedMeta
+				}
 				failKey := call.Function.Name + "\x00" + call.Function.Arguments
 				if failKey == state.prepRejectKey {
 					state.prepRejects++
@@ -1220,9 +1231,15 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				}
 				msgs = append(msgs, tm)
 				_ = rec.Message(ctx, tm)
-				_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Decision: decision, IsError: true, Output: tm.Content, ToolCallID: call.ID})
+				_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Decision: decision, IsError: true, Meta: meta, Output: tm.Content, ToolCallID: call.ID})
 				if state.prepRejects >= identicalRejectLimit(cfg) {
-					return fmt.Errorf("%w: %s, %d times", ErrRejected, call.Function.Name, state.prepRejects)
+					what := shortArgSummary(call.Function.Arguments)
+					if repeatedOK {
+						return state.circle(fmt.Sprintf("the model asked %d more times for a command that had already succeeded, %s", state.prepRejects, shownCmd(what)),
+							"You asked again and again for this command, although it had already succeeded: "+inShort(what, deedWhatMax))
+					}
+					return state.circle(fmt.Sprintf("the model made the same call %d times, and it was refused each time: %s %s", state.prepRejects, call.Function.Name, shownCmd(what)),
+						fmt.Sprintf("You made the same call %d times, and it was refused each time: %s %s. The reason: %s", state.prepRejects, call.Function.Name, inShort(what, deedWhatMax), inShort(cause, deedResultMax)))
 				}
 				continue
 			}
@@ -1490,7 +1507,9 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 							state.userRejectKey, state.userRejects = rejectKey, 1
 						}
 						if state.userRejects >= identicalRejectLimit(cfg) {
-							return fmt.Errorf("%w: %s, rejected %d times", ErrRejected, call.Function.Name, state.userRejects)
+							what := shortArgSummary(call.Function.Arguments)
+							return state.circle(fmt.Sprintf("the model asked %d times for what you had refused: %s %s", state.userRejects, call.Function.Name, shownCmd(what)),
+								fmt.Sprintf("You asked %d times for something that the user refused: %s %s", state.userRejects, call.Function.Name, inShort(what, deedWhatMax)))
 						}
 						continue
 					case interaction.Quit:
@@ -2047,6 +2066,9 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			return err // before the model says that all is done
 		}
 		if sameFails >= sameFailStop {
+			if d := state.did.last("run_shell"); d.what != "" {
+				state.stuckOn = "This command failed the same way " + strconv.Itoa(sameFails) + " times: " + d.what + ". It ended with " + d.result
+			}
 			return fmt.Errorf("%w %d times", ErrSameFailure, sameFails)
 		}
 		if stepProgress {
@@ -2173,6 +2195,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				fmt.Fprintln(cfg.Out)
 			}
 			emit(cfg, event.AnswerEnded{Text: text, Kind: event.AnswerFinal})
+			state.closed = true
 			final := llm.Message{Role: llm.RoleAssistant, Content: text}
 			msgs = append(msgs, final)
 			_ = rec.Message(ctx, final)
