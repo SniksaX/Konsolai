@@ -376,6 +376,9 @@ func reviewFrame(q interaction.Question) drawn {
 		f.tone, f.title = asError, "Your project changed too, so nothing can be copied. Change something, or drop the changes?"
 	case !canKeep:
 		f.tone, f.title = asWarn, "No file is left to keep. Change something, or drop the changes?"
+		if len(r.Extras) > 0 {
+			f.title = "Only build output or what tests left is there. Keep any of it?"
+		}
 	case r.ByUser:
 		f.tone, f.title = asWarn, "You stopped it. What about the work so far?"
 	case r.Stopped != "":
@@ -411,6 +414,9 @@ func reviewFrame(q interaction.Question) drawn {
 			f.keys = append(f.keys, k.key)
 		}
 	}
+	if q.ChoiceAllowed(interaction.ChoiceKeepSome) {
+		f.keys = append(f.keys, fkey{extraNumbers(q), keepTooLabel(q), "keep too"})
+	}
 	f.counts = reviewCounts(r)
 
 	if r.Problem != "" {
@@ -436,7 +442,7 @@ func reviewFrame(q interaction.Question) drawn {
 	if r.Look != nil {
 		f.blocks = append(f.blocks, lookBlock(r.Look))
 	}
-	f.blocks = append(f.blocks, filesBlock(r))
+	f.blocks = append(f.blocks, filesBlock(r), extrasBlock(r))
 	f.blocks = append(f.blocks, listed("Other parts of the installed packages, not shown, you approved them:", asMuted, partLines(r.Parts)))
 	if len(r.Locks) > 0 {
 		var locks []frow
@@ -490,7 +496,7 @@ func checkBlock(c *interaction.ReviewCheck, byUser bool) block {
 	}
 	name := c.Command
 	// A command can look like a result. Then it stands on a line of its own.
-	odd := strings.ContainsAny(name, "#\"'") || strings.Contains(name, ": ") || len(name) > 120
+	odd := strings.ContainsAny(name, "#\"'\n") || strings.Contains(name, ": ") || len(name) > 120
 	if odd {
 		name = "The check"
 	}
@@ -535,7 +541,9 @@ func checkBlock(c *interaction.ReviewCheck, byUser bool) block {
 			out = append(out, hang("  ", []seg{plain("  ")}, text, style, width)...)
 		}
 		if odd {
-			below(c.Command, asAccent)
+			for _, l := range strings.Split(c.Command, "\n") {
+				below(l, asAccent)
+			}
 		}
 		if result != "" {
 			if byUser {
@@ -602,13 +610,6 @@ func filesBlock(r *interaction.Review) block {
 	for _, f := range r.Files {
 		list = append(list, fileRow(f))
 	}
-	for _, b := range r.Built {
-		text := count(b.Files, "file", "files") + ", made by " + b.Command
-		if b.Ignored {
-			text += ", git ignores it"
-		}
-		list = append(list, frow{name: b.Folder, text: text})
-	}
 	for _, in := range r.Installs {
 		var folders []frow
 		for _, f := range in.Folders {
@@ -654,6 +655,44 @@ func filesBlock(r *interaction.Review) block {
 		return files
 	}
 	return join(files, say(asMuted, "Among them: "+r.Links+"."))
+}
+
+// extrasBlock lists what is kept only when the user types its number.
+func extrasBlock(r *interaction.Review) block {
+	var built, tests []frow
+	for i, x := range r.Extras {
+		text := count(x.Files, "file", "files") + ", made by " + x.Command
+		if x.Network {
+			text += " with network"
+		}
+		if x.Ignored {
+			text += ", git ignores it"
+		}
+		switch {
+		case x.NoDiff == x.Files && x.Files == 1:
+			text += ", no diff can show it"
+		case x.NoDiff > 0:
+			text += fmt.Sprintf(", no diff can show %d of them", x.NoDiff)
+		}
+		if x.Left > 0 {
+			text += fmt.Sprintf(", %d more cannot be copied", x.Left)
+		}
+		row := frow{name: fmt.Sprintf("%d  %s", i+1, x.Folder), text: text}
+		if x.Tests {
+			row.below = strings.Join(x.Names, ", ")
+			tests = append(tests, row)
+		} else {
+			built = append(built, row)
+		}
+	}
+	var out []block
+	if len(built) > 0 {
+		out = append(out, say(asMuted, "Not kept, because a build makes it again. Type its number to keep it too:"), rows(built...))
+	}
+	if len(tests) > 0 {
+		out = append(out, say(asMuted, "Left by test commands, not kept. Type its number to keep it too:"), rows(tests...))
+	}
+	return join(out...)
 }
 
 func lockText(l interaction.ReviewItem) string {
