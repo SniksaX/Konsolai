@@ -337,8 +337,8 @@ func TestTeamIsOff(t *testing.T) {
 	if res.ExitCode == 0 || b.near.hits+b.far.hits != 0 {
 		t.Errorf("exit %d, %d and %d requests", res.ExitCode, b.near.hits, b.far.hits)
 	}
-	if config.Builtin().Agent.Team {
-		t.Error("teams are on by default")
+	if !config.Builtin().Agent.Team {
+		t.Error("teams are off by default")
 	}
 }
 
