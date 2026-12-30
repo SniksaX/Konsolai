@@ -144,21 +144,55 @@ func Without(touched []string, read Read) (p Place, ok bool) {
 
 // script is the command that starts the app of a package.json, or "".
 func script(dir string, read Read) string {
-	text, ok := read(path.Join(dir, "package.json"))
-	var pkg struct{ Scripts map[string]string }
-	if !ok || json.Unmarshal(text, &pkg) != nil {
-		return ""
-	}
+	scripts := scriptsOf(dir, read)
 	for _, name := range starts {
-		if strings.TrimSpace(pkg.Scripts[name]) == "" {
-			continue
+		if strings.TrimSpace(scripts[name]) != "" {
+			return runner(dir, read) + name
 		}
-		for file, run := range map[string]string{"bun.lock": "bun run ", "bun.lockb": "bun run ", "pnpm-lock.yaml": "pnpm run ", "yarn.lock": "yarn run "} {
-			if _, there := read(path.Join(dir, file)); there {
-				return run + name
-			}
+	}
+	return ""
+}
+
+// runner is how the package manager of dir runs a script.
+func runner(dir string, read Read) string {
+	for file, run := range map[string]string{"bun.lock": "bun run ", "bun.lockb": "bun run ", "pnpm-lock.yaml": "pnpm run ", "yarn.lock": "yarn run "} {
+		if _, there := read(path.Join(dir, file)); there {
+			return run
 		}
-		return "npm run " + name
+	}
+	return "npm run "
+}
+
+// devServer matches a program that builds the pages itself, each time they are
+// asked for.
+var devServer = regexp.MustCompile(`(?:^|[\s/])(?:next|nuxt|nuxi|astro|remix|react-router|gatsby|vinxi)\s+(?:dev|develop)\b|(?:^|[\s/])vite(?:\s+(?:dev|serve|-.*))?\s*$|react-scripts\s+start|(?:^|[\s/])ng\s+serve|webpack(?:-dev-server|\s+serve)`)
+
+// runsScript finds the name of the script in a command of a package manager.
+var runsScript = regexp.MustCompile(`^\s*(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?([\w:.-]+)`)
+
+func scriptsOf(dir string, read Read) map[string]string {
+	text, _ := read(path.Join(dir, "package.json"))
+	var pkg struct{ Scripts map[string]string }
+	_ = json.Unmarshal(text, &pkg)
+	return pkg.Scripts
+}
+
+// Dev reports a command that starts the dev server of the package.json in dir.
+func Dev(command, dir string, read Read) bool {
+	if m := runsScript.FindStringSubmatch(command); m != nil {
+		return slices.Contains([]string{"dev", "start:dev", "develop"}, m[1]) || devServer.MatchString(scriptsOf(dir, read)[m[1]])
+	}
+	return devServer.MatchString(command)
+}
+
+// Built is the command that starts the app of a package.json from its build
+// output, or "".
+func Built(dir string, read Read) string {
+	scripts := scriptsOf(dir, read)
+	for _, name := range []string{"start", "preview"} {
+		if text := strings.TrimSpace(scripts[name]); text != "" && !devServer.MatchString(text) {
+			return runner(dir, read) + name
+		}
 	}
 	return ""
 }
