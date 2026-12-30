@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/redact"
@@ -97,8 +98,10 @@ func (a Agreement) owner(rel string) string {
 
 // Task is one part of the job.
 type Task struct {
-	ID     string   `json:"id"`
-	Worker string   `json:"worker"`
+	ID     string `json:"id"`
+	Worker string `json:"worker"`
+	// Title says in a few words what it is, for people.
+	Title  string   `json:"title,omitempty"`
 	Goal   string   `json:"goal"`
 	Needs  []string `json:"needs,omitempty"`
 	Status Status   `json:"status"`
@@ -110,9 +113,10 @@ type Task struct {
 	// cannot be joined.
 	Report string   `json:"report,omitempty"`
 	Files  []string `json:"files,omitempty"`
-	// Notes says that its worker reads the web. Its report is all it makes, and
-	// nothing is joined.
+	// Notes says that its worker changes no files. Its report is all it makes, and
+	// nothing is joined. Web says that the worker reads what strangers write.
 	Notes bool     `json:"notes,omitempty"`
+	Web   bool     `json:"web,omitempty"`
 	Left  []string `json:"left,omitempty"`
 	// Base is the commit of what was joined when the worker's copy was made.
 	// Started says that there is a copy; Base can still be "", when nothing was
@@ -125,6 +129,23 @@ type Task struct {
 	Next string `json:"next,omitempty"`
 	// Conflicts are files that came back with two versions in them.
 	Conflicts []string `json:"conflicts,omitempty"`
+	// Added and Removed count the changed lines of Files.
+	Added   int `json:"added,omitempty"`
+	Removed int `json:"removed,omitempty"`
+	// Spans are the times at which its worker worked on it.
+	Spans []Span `json:"spans,omitempty"`
+	// Caught counts how often a join found that it does not fit the others.
+	Caught int `json:"caught,omitempty"`
+}
+
+// Span is a stretch of work. To is zero while it lasts.
+type Span struct {
+	What string `json:"what,omitempty"`
+	Task string `json:"task,omitempty"`
+	// Red is a check that failed.
+	Red  bool      `json:"red,omitempty"`
+	From time.Time `json:"from"`
+	To   time.Time `json:"to,omitzero"`
 }
 
 // News is something the lead has to know.
@@ -164,6 +185,20 @@ type State struct {
 	Green bool `json:"green,omitempty"`
 	// Closed is set when the run is over.
 	Closed bool `json:"closed,omitempty"`
+	// Halted says which limit paused the whole run, or is "".
+	Halted string `json:"halted,omitempty"`
+	// Report is the last answer of the lead.
+	Report string `json:"report,omitempty"`
+	// Began is the start of the run, and Lead are the steps of the lead: the
+	// agreement, the checks and the end.
+	Began time.Time `json:"began,omitzero"`
+	Lead  []Span    `json:"lead_spans,omitempty"`
+}
+
+func (k *Task) endSpan() {
+	if n := len(k.Spans); n > 0 && k.Spans[n-1].To.IsZero() {
+		k.Spans[n-1].To = time.Now()
+	}
 }
 
 func (s *State) task(id string) *Task {
