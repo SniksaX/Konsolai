@@ -156,6 +156,7 @@ func (s *Server) listTeams(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body["defaults"], body["max_workers"], body["servers"] = team.DefaultLimits, team.MaxWorkers, mcpServers(cfg)
+	body["hosts"] = remoteModels(cfg)
 	if why, fix := s.teamsMissing(); why != "" {
 		body["why"], body["fix"] = why, fix
 	}
@@ -188,6 +189,18 @@ func (s *Server) listTeams(w http.ResponseWriter, r *http.Request) {
 	}
 	body["teams"] = out
 	writeJSON(w, http.StatusOK, body)
+}
+
+// remoteModels are the hosts of the models that run elsewhere, by the name of the model
+// in the settings. A card says with them where the project goes.
+func remoteModels(cfg config.Config) map[string]string {
+	hosts := map[string]string{}
+	for name, m := range cfg.Models {
+		if m.Remote() {
+			hosts[name] = strings.ToLower(config.URLHost(m.Endpoint))
+		}
+	}
+	return hosts
 }
 
 // teamsMissing says why no team can start here and what helps, or "".
