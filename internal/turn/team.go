@@ -43,6 +43,9 @@ type TeamRun struct {
 	Stored bool
 }
 
+// byTeam reports a turn that somebody else than the main model does.
+func (req Request) byTeam() bool { return req.Team != nil || req.General != nil }
+
 // TeamRunsDir holds the runs of the teams in one project.
 func TeamRunsDir(project string) string {
 	sum := sha256.Sum256([]byte(project))
