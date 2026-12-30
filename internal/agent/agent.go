@@ -590,6 +590,8 @@ type runState struct {
 	before string
 	// fails counts equal failures of the same command.
 	fails map[string]int
+	// built is the last build that passed, or nil. See Config.builtNow.
+	built *build
 	// failedWith has every failure that the model saw, see newFailure.
 	failedWith map[string]bool
 	// work is the time of the model and the tools in this round.
