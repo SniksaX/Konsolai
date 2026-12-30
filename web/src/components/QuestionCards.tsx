@@ -720,7 +720,7 @@ function SharedCard({ question, shared, answering, onAnswer, onStop }: { readonl
       actions={<AnswerButtons answering={answering} buttons={[{ key: "stop", label: "Stop", main: false, onClick: onStop }, ...choiceButtons(question, onAnswer, SHARED_LABEL)]} />}
     >
       <p>
-        They leave this machine. A yes counts for every session of this project, also for files that you add later, until you take it back on the page of the project. A no counts for this chat only. The rules of the project go along either way.
+        They leave this machine. A yes counts for every session of this project, also for files that you add later, until you take it back on the page of the project. A no counts for this chat only. What you wrote about the project goes along either way.
       </p>
       <ul className="card__files" aria-label="Files of the project">
         {shared.files.map((name) => (
