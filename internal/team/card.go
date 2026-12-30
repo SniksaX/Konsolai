@@ -250,6 +250,17 @@ func (c Card) Check(k Known) error {
 	return nil
 }
 
+// ProjectModels are the models of the members that see the project, each once.
+func (c Card) ProjectModels() []string {
+	var out []string
+	for _, m := range c.members() {
+		if !m.web(nil) && !slices.Contains(out, m.Model) {
+			out = append(out, m.Model)
+		}
+	}
+	return out
+}
+
 // checkServers holds the MCP servers of a member to the same rule as its tools: nobody
 // has private data and text of strangers in one hand. A server that only the user and
 // their team write to shows private data.
