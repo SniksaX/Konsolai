@@ -11,7 +11,7 @@ line or the schema 9 -> 11 pin:
   internal/store/report_test.go
 No other testdata or recording file may be modified except the re-recorded
 files listed below with their reason. The base has 9 migrations: 0001-0009
-must be untouched, and the 15 later ones (0010-0024, 24 in all) may only be
+must be untouched, and the 16 later ones (0010-0025, 25 in all) may only be
 added, each pinned in allowed_added with what it changes. v0.8.0 also pins the
 agents.* setting lines in the same files.
 """
@@ -41,6 +41,8 @@ SANDBOX_LINE = "  sandbox: auto   # run the model's shell commands in a sandbox:
 MEMORY_LINE = '  memory_limit: ""   # most memory for all commands and apps together, such as 4GB; empty is half of the RAM'
 # The try-first flow adds one agent key, agent.flow, pinned the same way.
 FLOW_LINE = "  flow: auto   # show a plan for bigger work and ask at the end: auto | try_first | plan_first"
+# The look at a changed page adds agent.look, pinned the same way.
+LOOK_LINE = "  look: auto   # look at the page that a turn changed, in a browser in the sandbox: auto | off"
 # So does the switch for teams, agent.team.
 TEAM_LINE = "  team: false   # offer /team in the terminal: a lead and workers share one job"
 # The price of cached tokens adds one optional model key. Only a written config
@@ -53,6 +55,24 @@ SEARCH_LINES = [
     "    search: exa   # who searches the web: exa | searxng | off",
     '    searxng_url: ""   # address of a SearXNG server for searxng',
 ]
+# A dropped connection gets three extra tries: one default and two comments
+# changed. The old and the new lines are pinned.
+RETRY_OLD = [
+    "  retries: 1   # extra attempts after a retriable model error",
+    "  retry_wait_ms: 2000   # pause before a model retry",
+]
+RETRY_NEW = [
+    "  retries: 3   # extra tries after a dropped connection or an unavailable model server",
+    "  retry_wait_ms: 2000   # pause before the first extra try; later ones wait longer",
+]
+REPLACED = {
+    "config.example.yaml": (["  " + line for line in RETRY_OLD], ["  " + line for line in RETRY_NEW]),
+    "internal/commands/testdata/config_show.golden": (RETRY_OLD, RETRY_NEW),
+    "internal/commands/testdata/set_menu.golden": (
+        ["  llm.retries                  1"],
+        ["  llm.retries                  3"],
+    ),
+}
 ADDED_ONLY = {
     "config.example.yaml": [
         PRICE_CACHED_LINE,
@@ -62,6 +82,7 @@ ADDED_ONLY = {
         "  " + SANDBOX_LINE,
         "  " + MEMORY_LINE,
         "  " + FLOW_LINE,
+        "  " + LOOK_LINE,
         "  " + TEAM_LINE,
     ] + ["  " + line for line in SEARCH_LINES] + ["  " + line for line in AGENTS_LINES],
     "internal/commands/testdata/config_show.golden": [
@@ -70,6 +91,7 @@ ADDED_ONLY = {
         SANDBOX_LINE,
         MEMORY_LINE,
         FLOW_LINE,
+        LOOK_LINE,
         TEAM_LINE,
     ] + SEARCH_LINES + AGENTS_LINES,
     "internal/commands/testdata/set_menu.golden": [
@@ -85,6 +107,7 @@ ADDED_ONLY = {
         "  safety.sandbox               auto",
         '  safety.memory_limit          ""',
         "  agent.flow                   auto",
+        "  agent.look                   auto",
         "  agent.team                   false",
         "  tools.web.search             exa",
         '  tools.web.searxng_url        ""',
@@ -116,6 +139,7 @@ SANDBOX_INSERT = re.compile(r" *sandbox: auto   # run the model's shell commands
 FLOW_INSERT = re.compile(
     r" *flow: auto   # show a plan for bigger work and ask at the end: auto \| try_first \| plan_first\\n"
 )
+LOOK_INSERT = re.compile(r" *look: auto   # look at the page that a turn changed, in a browser in the sandbox: auto \| off\\n")
 TEAM_INSERT = re.compile(r" *team: false   # offer /team in the terminal: a lead and workers share one job\\n")
 STICKY_INSERT = re.compile(
     r" *sticky_slots: auto   # give each agent its own server slot: auto \(when /slots answers\), on or off\\n"
@@ -153,6 +177,17 @@ MCP_RECORDED_NEW = [
     "\t\"set.mcp.add.http\":     {Out: \"added docs (http, trust ask)\\nrestart required: docs connects the next time Konsolai starts\\n\", Err: \"\", Code: 0},",
 ]
 
+# The model table says where the size of a context window comes from, pinned the
+# same way.
+MODELS_RECORDED_OLD = [
+    "\t\"models.default\":       {Out: \"now: /set model\\n› default  main  127.0.0.1:9  m  ctx 0  down\\n  embed  not configured\\n  rerank  not configured\\n\", Err: \"\", Code: 0},",
+    "\t\"models.roles\":         {Out: \"now: /set model\\n› alt  fast  127.0.0.1:9  alt  ctx 0  down\\n› default  main  127.0.0.1:9  m  ctx 0  down\\n  embed  not configured\\n  rerank  not configured\\n\", Err: \"\", Code: 0},",
+]
+MODELS_RECORDED_NEW = [
+    "\t\"models.default\":       {Out: \"now: /set model\\n› default  main  127.0.0.1:9  m  ctx 32768 (not known, a guess)  down\\n  embed  not configured\\n  rerank  not configured\\n\", Err: \"\", Code: 0},",
+    "\t\"models.roles\":         {Out: \"now: /set model\\n› alt  fast  127.0.0.1:9  alt  ctx 32768 (not known, a guess)  down\\n› default  main  127.0.0.1:9  m  ctx 32768 (not known, a guess)  down\\n  embed  not configured\\n  rerank  not configured\\n\", Err: \"\", Code: 0},",
+]
+
 
 # v0.8.3 group 5 (REPL transcript): the files re-recorded under the group's
 # approved unfreeze, each with its reason. No other testdata or recording file
@@ -171,11 +206,11 @@ GROUP5_RERECORDED = {
 # file gains exactly the one /effort row; nothing else in them changes.
 V090_RERECORDED = {
     "internal/commands/recording_b2_replindexhelptheme_test.go":
-        "/help lists /effort [preset] and /apps [action] [id] (help-plain and help-repl)",
+        "/help lists /effort [preset], /apps [action] [id] and /project [action] (help-plain and help-repl)",
     "internal/commands/step0_result_path_test.go":
-        "/help lists /effort [preset] and /apps [action] [id] (one shot and REPL data path)",
+        "/help lists /effort [preset], /apps [action] [id] and /project [action] (one shot and REPL data path)",
     "web/tests/fixtures/live/api/commands-list.json":
-        "the page command list has the /effort (terminal_only) and /apps entries",
+        "the page command list has the /effort (terminal_only), /apps and /project entries",
 }
 
 
@@ -207,7 +242,9 @@ def main() -> int:
 
     for path, allowed in ADDED_ONLY.items():
         removed, got = diff_lines(path)
-        if removed:
+        old_lines, new_lines = REPLACED.get(path, ([], []))
+        allowed = allowed + new_lines
+        if removed != old_lines:
             errors.append(f"{path}: unexpected removed lines {removed}")
         if sorted(got) != sorted(allowed):
             errors.append(f"{path}: added lines {got} are not exactly {allowed}")
@@ -228,16 +265,16 @@ def main() -> int:
             errors.append(f"{path}: unexpected setup additions {extras}")
             continue
         if path == "internal/commands/step0_recordings_test.go":
-            for line in MCP_RECORDED_NEW:
+            for line in MCP_RECORDED_NEW + MODELS_RECORDED_NEW:
                 if line in got:
                     got.remove(line)
                 else:
-                    errors.append(f"{path}: pinned MCP recorded line is missing: {line[:60]}")
-            for line in MCP_RECORDED_OLD:
+                    errors.append(f"{path}: pinned recorded line is missing: {line[:60]}")
+            for line in MCP_RECORDED_OLD + MODELS_RECORDED_OLD:
                 if line in removed:
                     removed.remove(line)
                 else:
-                    errors.append(f"{path}: pinned MCP base line is not the one removed: {line[:60]}")
+                    errors.append(f"{path}: pinned base line is not the one removed: {line[:60]}")
         if len(removed) != count or len(got) != count:
             errors.append(f"{path}: expected {count} changed lines, got {len(removed)}/{len(got)}")
             continue
@@ -249,11 +286,14 @@ def main() -> int:
             stripped = AGENTS_INSERT.sub("", stripped, count=1)
             stripped = SANDBOX_INSERT.sub("", STICKY_INSERT.sub("", stripped, count=1), count=1)
             stripped = FLOW_INSERT.sub("", stripped, count=1)
+            stripped = LOOK_INSERT.sub("", stripped, count=1)
             stripped = TEAM_INSERT.sub("", stripped, count=1)
             stripped = PRICE_CACHED_INSERT.sub("", stripped, count=1)
             stripped = VISION_INSERT.sub("", stripped, count=1)
             stripped = SEARCH_INSERT.sub("", stripped, count=1)
             stripped = MEMORY_INSERT.sub("", stripped, count=1)
+            for before, after in zip(RETRY_OLD, RETRY_NEW):
+                stripped = stripped.replace(after + "\\n", before + "\\n", 1)
             if stripped != old:
                 errors.append(f"{path}: change is not only the inserted safety and agents lines")
 
@@ -314,6 +354,12 @@ def main() -> int:
             # pinned here. It only adds sessions.kind, 'code' for every session
             # from before.
             "internal/store/migrations/0024_session_kind.sql",
+            # Projects with shared files and rules: one additive migration is
+            # explicitly pinned here. It creates shared_projects and
+            # shared_files, adds two nullable columns
+            # (sessions.shared_project_id, llm_calls.shared_tokens) and one
+            # project for each folder of today; no existing row changes.
+            "internal/store/migrations/0025_shared_projects.sql",
         }
         if path not in allowed_added:
             errors.append(f"unexpected migration change: {status} {path}")

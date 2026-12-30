@@ -21,6 +21,9 @@ export interface UsageRow {
   readonly output_tokens: number;
   /** USD, or null when the model has no price. */
   readonly cost: number | null;
+  /** The part of the input that was shared files of a project, and its part of the cost. */
+  readonly shared_tokens: number;
+  readonly shared_cost: number | null;
   readonly local: boolean;
 }
 
@@ -118,6 +121,7 @@ export function readUsage(value: unknown): UsageAnswer {
     if (row["cost"] !== null && (cost === null || cost < 0)) {
       throw wrong(`row ${index + 1} has no cost`);
     }
+    const sharedCost = readNumber(row["shared_cost"]);
     return {
       day,
       session_id: session,
@@ -130,6 +134,9 @@ export function readUsage(value: unknown): UsageAnswer {
       output_tokens: count("output_tokens"),
       // A model on this machine costs nothing, with or without a price.
       cost: row["local"] ? 0 : cost,
+      // An older server counts none.
+      shared_tokens: row["shared_tokens"] === undefined ? 0 : count("shared_tokens"),
+      shared_cost: row["local"] ? 0 : sharedCost,
       local: row["local"],
     };
   });
@@ -147,6 +154,9 @@ export interface UsageSum {
   readonly cost: number | null;
   /** How many models have no price, so the cost leaves them out. */
   readonly unpriced: number;
+  /** The part of the input that was shared files, and its part of the cost. */
+  readonly shared: number;
+  readonly sharedCost: number | null;
 }
 
 export function sumRows(rows: readonly UsageRow[]): UsageSum {
@@ -162,6 +172,8 @@ export function sumRows(rows: readonly UsageRow[]): UsageSum {
     tokens: input + output,
     cost: rows.length > 0 && unpriced.length === rows.length ? null : add((row) => row.cost ?? 0),
     unpriced: new Set(unpriced.map((row) => row.model)).size,
+    shared: add((row) => row.shared_tokens),
+    sharedCost: rows.some((row) => row.shared_tokens > 0 && row.shared_cost !== null) ? add((row) => row.shared_cost ?? 0) : null,
   };
 }
 
@@ -285,6 +297,14 @@ export function costText(cost: number | null): string {
 /** cachedText is the share of the tokens that came from the cache. */
 export function cachedText(sum: UsageSum): string {
   return `${sum.input > 0 ? Math.round((sum.cached / sum.input) * 100) : 0}%`;
+}
+
+/** sharedText is what the shared files of projects took, such as "120K tokens, $0.02", or "" for nothing. */
+export function sharedText(sum: UsageSum): string {
+  if (sum.shared === 0) {
+    return "";
+  }
+  return `${tokensText(sum.shared)} tokens${sum.sharedCost === null ? "" : `, ${costText(sum.sharedCost)}`}`;
 }
 
 /** unpricedText says what a cost leaves out, or "" when it is complete. */

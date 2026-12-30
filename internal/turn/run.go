@@ -44,10 +44,10 @@ func (r *Runner) RunTurn(ctx context.Context, req Request) (ended Result) {
 	// by the running turn only; agents run with their own state.
 	r.runMu.Lock()
 	defer r.runMu.Unlock()
-	r.useModel = nil
+	r.useModel, r.goOn = nil, false
 	defer func() {
 		if ended.ExitCode != 0 {
-			ended.UseModel = r.useModel
+			ended.UseModel, ended.GoOn = r.useModel, r.goOn
 		}
 	}()
 	// One immutable profile per turn: the service snapshot is copied and the
@@ -155,6 +155,8 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	setLiveOptions(r.Client, r.Profile, r.Profile.Roles.Main)
 	setLiveOptions(r.FastClient, r.Profile, r.Profile.Roles.Fast)
+	r.limitSpending(r.Client, r.Profile.Roles.Main)
+	r.limitSpending(r.FastClient, r.Profile.Roles.Fast)
 	if r.MCPRuntime != nil {
 		r.MCPRuntime.SetRuntime(r.Runtime)
 	}
@@ -168,7 +170,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	// The remote gate runs on the client that is actually about to call, so a
 	// turn served only by local models never prompts. Refusals still happen
 	// before that client's request (llm.Client calls the policy first).
-	r.session = remoteSession{ctx: ctx, id: cmp.Or(req.SessionID, req.ResumeSession)}
+	r.beginRemoteSession(ctx, cmp.Or(req.SessionID, req.ResumeSession))
 	if r.session.id == "" && req.New {
 		r.ranLocal = false
 	}
@@ -306,9 +308,13 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	case req.held != nil:
 		dec, continued = req.held.dec, true
 		dec.Reason = "held"
-	case !req.FullHistory:
-		dec, continued = r.continueDecision(req.Text)
+	default:
+		dec, continued = r.agreed(ctx, mem, cmp.Or(req.SessionID, req.ResumeSession), req)
+		if !continued && !req.FullHistory {
+			dec, continued = r.continueDecision(req.Text)
+		}
 	}
+	r.waited, req.waits = nil, req.held == nil && intent.AsksToWait(req.Text)
 	if !continued && req.Intent == "" && r.lastIntent == "" && IsContinue(req.Text) {
 		dec, continued = storedContinue(ctx, mem, cmp.Or(req.SessionID, req.ResumeSession), req.ReuseUserMessage)
 	}
@@ -337,14 +343,14 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 				dec, routeErr = DecideIntentFloorWithError(ctx, routeClient, req.Intent, routed, req.New, routerCands, inRepo, r.Profile.Router.ActionVerbs, r.Profile.Router.Targets, prevCtx, mcpRouterLines(r.Profile))
 			}
 		}
-		if routeErr != nil && llm.IsDeadHostError(routeErr) {
-			// The router host is dead: the answer call would hit the same host, so
-			// stop here instead of adding a second provider call sequence (B4).
+		if routeErr != nil && (llm.IsDeadHostError(routeErr) || llm.IsDropped(routeErr)) {
+			// The router host is dead, or its connection drops again and again: the
+			// answer call would hit the same host, so stop here instead of adding a second provider call sequence (B4).
 			endpoint := r.Profile.MainEndpoint()
 			if routeClient != nil {
 				endpoint = routeClient.Endpoint()
 			}
-			fmt.Fprintln(r.errw(), ModelErrorLine(endpoint, routeErr, req.Trace))
+			r.modelFailed(endpoint, routeErr, req.Trace)
 			// The frontend may have pre-created the session (the web page does), so
 			// close it with the failed status the normal end path would write.
 			endPrecreatedSession(ctx, mem, req.SessionID, 1)
@@ -363,9 +369,12 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		// The agent has the messages of that turn, and adds this one to them.
 	} else if dec.Reason == "continue-promise" && r.lastUser != "" {
 		req.Text = r.lastUser
+		req.waits = intent.AsksToWait(req.Text)
 		r.lastPromise = false
 	} else if dec.Reason == "contradict-claim" && r.lastUser != "" {
 		req.Text = intent.WithPreviousExchange(spoken, r.lastUser, r.lastAssistant)
+	} else if dec.Reason == "agreed" {
+		req.Text, req.plan.agreed = strings.TrimSpace(req.Text)+"\n\n"+agreedNote, true
 	} else if dec.Reason == "clarification" {
 		req.Text = intent.WithPreviousExchange(req.Text, r.lastUser, r.lastAssistant)
 	} else {
@@ -420,6 +429,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		// Before the arguments of older calls are shortened.
 		req.plan.stopped, _ = agent.StoppedPlan(history)
 		req.plan.agreed = agent.AgreedPlan(history)
+		req.waits = waitsAgain(history)
 	}
 	r.setStatSession(sessionID)
 	r.setRemoteSession(sessionID)
@@ -473,9 +483,12 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	if sessionID == "" && len(history) == 0 && !req.isChat() {
 		sessionID = CreateSession(ctx, mem, r.Profile, projectID, cwd, string(dec.Intent), req.Text)
+		r.putIntoProject(ctx, mem, sessionID)
 	}
 	r.setStatSession(sessionID)
 	r.setRemoteSession(sessionID)
+	r.sayWindowGuess(client, sessionID)
+	defer func() { r.sayWindowGuess(client, sessionID) }() // a remote server can be asked only by the first call
 	if !req.ReuseUserMessage {
 		r.savePictures(sessionID, req.Pictures)
 	}
@@ -490,7 +503,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	r.asked.to(rec)
 	trace := r.beginTrajectory(sessionID)
 	if trace != nil {
-		trace.window = r.LastWindow
+		trace.window = client.ContextWindow
 	}
 	r.trace.Store(trace)
 	defer r.endTrajectory()
@@ -502,6 +515,20 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	var store agent.Recorder = tap
 	if req.ReuseUserMessage && !req.BringBack {
 		store = newReuseUserRecorder(tap)
+	}
+	req.shared = r.loadShared(ctx, mem, sessionID, client, req.Text, !req.BringBack)
+	r.session.stopped = r.session.stopped || ctx.Err() != nil
+	history = r.withoutShared(req.shared, history)
+	known, knew := req.shared.known(), loadKnown(ctx, mem, sessionID)
+	history = withProjectNote(history, knew, known)
+	req.shared.count(client, history, dec.Intent != intent.Answer || req.isChat())
+	if trace != nil {
+		trace.shared = req.shared.inCall
+	}
+	if dec.Intent == intent.Answer && req.Intent == "" && !req.isChat() && req.shared.needsSearch(ctx, req.Text) {
+		// An answer has no tools, and what the user asks is in a large file.
+		dec.Intent = intent.Lookup
+		r.setStatIntent(string(dec.Intent))
 	}
 	if client.ReadsPictures() {
 		history = loadPictures(sessionID, history, client.ContextWindow())
@@ -518,6 +545,10 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	if usedMain && ptok > 0 {
 		r.LastPromptTokens = ptok
+	}
+	req.shared.record(ctx, rec)
+	if known != knew && answer != "" && !req.BringBack {
+		recordKnown(ctx, rec, known)
 	}
 	r.lastCode = code
 	r.lastIntent = dec.Intent
@@ -668,6 +699,15 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		return r.runChat(ctx, client, req, dec, chatTurn{system: snap.Model.String() + facts, lang: lang, history: history, rec: rec,
 			mem: mem, sessionID: sessionID, confirmer: confirmer, storedText: storedText, think: thinkMode, plan: plan})
 	}
+	if req.waits && (dec.Intent == intent.Answer || dec.Intent == intent.Lookup) {
+		// The code comes after the yes, so this is the first half of a build.
+		build := *dec
+		build.Intent = intent.Build
+		if on, _ := r.tryFirst(req, &build, confirmer); on {
+			dec.Intent = intent.Build
+			r.setStatIntent(string(dec.Intent))
+		}
+	}
 	if dec.Intent == intent.Answer {
 		prompt := agent.AnswerPrompt + "\n" + lang
 		if tools.NewSearch(r.Profile) != nil {
@@ -679,8 +719,9 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		answerClient := client
 		answerRole := "main"
 		// The low preset keeps answers on the main model.
-		if !plan.mainOnly && !r.MainAnswers && !needsMain(req, history) {
-			if fc := r.fastAnswer(ctx, *dec, snap, history, req.Text, prompt, req.Trace); fc != nil {
+		prompt += req.shared.system(false, false)
+		if !plan.mainOnly && !r.MainAnswers && !needsMain(req, history) && !r.sharedNeedsMain(ctx, req.shared) {
+			if fc := r.fastAnswer(ctx, *dec, snap, history, req.Text, prompt+req.shared.text(), req.Trace); fc != nil {
 				answerClient = fc
 				answerRole = "fast"
 			}
@@ -699,6 +740,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			// The answer already stored the user message; the escalated run
 			// replays the same request without a second row.
 			rec = newReuseUserRecorder(rec)
+			req.shared.count(client, history, true)
 		} else {
 			r.lastPromise = intent.ClaimsAction(answer)
 			if r.lastPromise {
@@ -755,13 +797,14 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 	// use under the OS temp dir, removed when the turn ends.
 	scratch := tools.NewScratch()
 	defer func() { _ = scratch.Remove() }()
-	search := tools.NewSearch(r.Profile) // one for the turn: a no counts to its end
+	search := r.webSearch() // one for the turn: a no counts to its end
 	var afterStop func(bool) (context.Context, bool)
 	if req.AfterStop != nil {
 		afterStop = func(atQuestion bool) (context.Context, bool) {
 			next, ok := req.AfterStop(atQuestion)
 			if ok {
 				ctx = next // for the rest of this function too
+				r.session.ctx = next
 				scouts.SetContext(next)
 				board.Stop() // the agents stop with the work
 			}
@@ -770,16 +813,26 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 	}
 	why, offer := r.offerScouts(ctx, client, req, plan, sessionID, cwd, root)
 	offer = offer && r.agentsMayGoRemote()
+	if req.shared.hasFiles() && !r.sharedMayGo(ctx, req.shared, r.Profile.AgentsModel(), req.shared.files, false) {
+		offer = false // the lead could tell them what is in the files
+	}
+	agentSystem := snap.String() + req.shared.rules()
 	for attempt := 0; attempt < 2; attempt++ {
 		var box *staging.Box
 		tryFirst, planWhy := r.tryFirst(req, dec, confirmer)
+		mode := dec.Intent // what the turn may do
 		if req.held != nil {
 			box, tryFirst, planWhy = req.held.box, true, ""
 			req.held.used = true
 		} else {
+			if tryFirst && req.waits {
+				// The user's own rule counts more than to work first.
+				mode, tryFirst = intent.Lookup, false
+			}
 			// A lookup keeps nothing, so its box starts empty and ends with it.
-			box = r.openBox(ctx, sg, dec.Intent == intent.Lookup, tryFirst)
+			box = r.openBox(ctx, sg, mode == intent.Lookup, tryFirst, req.shared.forBox())
 		}
+		waits := mode != dec.Intent
 		current = box
 		var work *agent.Held
 		boxHeld := false
@@ -802,9 +855,13 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			r.warnLine("no sandbox here: " + box.Reason + "; every command asks")
 		}
 		reg := r.Tools
-		starts := r.startsApps(req, dec, confirmer)
+		starts := !waits && r.startsApps(req, dec, confirmer)
+		var looks *agent.LookOptions
+		if tryFirst {
+			looks = r.lookOptions(client)
+		}
 		opts := tools.Options{
-			ReadOnlyShell:       dec.Intent == intent.Lookup,
+			ReadOnlyShell:       mode == intent.Lookup,
 			DocsTask:            dec.Task == intent.TaskDocs,
 			Request:             request,
 			OnWebFetch:          onWeb,
@@ -822,12 +879,13 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			Scratch:             scratch,
 			Box:                 box,
 			StartApps:           starts,
+			Look:                looks != nil && looks.Why == "",
 			SessionID:           sessionID,
 		}
 		if reg == nil {
 			reg = tools.NewRegistry(sg, toolOut, lister, memory.NewWebCache(mem), memory.NewFactStore(mem, r.Profile.Name, projectID, sessionID), opts)
 		}
-		opts.StartApps = false // the options go to the agents next, which start no app
+		opts.StartApps, opts.Look = false, false // the options go to the agents next, which start no app
 		reg = registryForRAG(reg, r.Profile.RAGEnabled())
 		var mcpOffered []string
 		var mcpTools []tools.Tool
@@ -841,7 +899,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			// G2(b): a private MCP server's results need the same explicit
 			// consent as a remote model, so --yes/approve-all never passes the
 			// gate: only the explicit confirmation hook can say yes.
-			if extra, hidden, unloaded, mcpErr := r.MCPRuntime.ToolsForCatalog(ctx, string(dec.Intent), r.MCPRuntime.mainRemote(), false, r.MCPPrivateConfirm); mcpErr == nil {
+			if extra, hidden, unloaded, mcpErr := r.MCPRuntime.ToolsForCatalog(ctx, r.chat(), string(mode), r.Profile.Main().Remote(), false, r.MCPPrivateConfirm); mcpErr == nil {
 				mcpUnloaded = unloaded
 				for _, mt := range extra {
 					mcpOffered = append(mcpOffered, mt.Spec().Function.Name)
@@ -858,7 +916,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		if scouts == nil && offer {
 			base := r.scoutBase(scout.Config{
 				Guard: sg, Files: lister, WebCache: memory.NewWebCache(mem), Options: opts,
-				RAG: r.Profile.RAGEnabled(), MCP: mcpTools, Sink: r.Sink, System: snap.String(), Lang: lang,
+				RAG: r.Profile.RAGEnabled(), MCP: mcpTools, Sink: r.Sink, System: agentSystem, Lang: lang,
 				MaxSteps: r.Profile.MaxStepsFor("lookup"), Temperature: r.Profile.TemperatureFor("lookup"),
 				ModelCall: modelCallEvent, CallTrace: r.agentCallTrace(ctx), Waiting: waiting,
 			}, r.servingModel(ctx, client, "main"))
@@ -871,7 +929,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		if board == nil && offer {
 			base := r.scoutBase(scout.Config{
 				Guard: sg, Files: lister, WebCache: memory.NewWebCache(mem), Options: opts,
-				RAG: r.Profile.RAGEnabled(), MCP: mcpTools, Sink: r.Sink, System: snap.String(), Lang: lang,
+				RAG: r.Profile.RAGEnabled(), MCP: mcpTools, Sink: r.Sink, System: agentSystem, Lang: lang,
 				MaxSteps: r.Profile.MaxStepsFor("lookup"), Temperature: r.Profile.TemperatureFor("lookup"),
 				ModelCall: modelCallEvent, CallTrace: r.agentCallTrace(ctx), Waiting: waiting,
 			}, r.servingModel(ctx, client, "main"))
@@ -884,6 +942,11 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			if finish, ok := reg.Get("finish"); ok {
 				reg = reg.Replace("finish", scout.FinishTool(finish, board))
 			}
+		}
+		sharedNames := []string{}
+		if list := req.shared.tools(); len(list) > 0 {
+			reg = reg.Add(list...)
+			sharedNames = []string{tools.SearchSharedName, tools.ReadSharedName}
 		}
 		var scoutNames []string
 		if scouts != nil {
@@ -902,7 +965,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			Confirmer:         confirmer,
 			Out:               r.out(),
 			Recorder:          rec,
-			History:           history,
+			History:           req.shared.around(history),
 			AutoApprove:       req.Yes || r.Profile.Agent.Approve == "all_safe",
 			Approve:           r.Profile.Agent.Approve,
 			Prompt:            agent.ActPrompt + "\n" + lang,
@@ -911,7 +974,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			PlanThink:         r.Profile.PlanThink(),
 			Trace:             req.Trace,
 			SessionID:         sessionID,
-			Intent:            string(dec.Intent),
+			Intent:            string(mode),
 			RouterTime:        routerTime,
 			Err:               r.errw(),
 			Plain:             req.Plain,
@@ -939,6 +1002,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			cfg.PlanCmds = cmds
 			cfg.PlanText = text
 		}
+		facts := facts + req.shared.system(true, box != nil && !box.Off() && req.shared.hasFiles())
 		sys := snap.String() + facts
 		if len(extras) > 0 {
 			sys += "\nAlso allowed this turn (named by the user): " + safety.DisplayRoots(extras, home)
@@ -947,12 +1011,12 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		if inSubproject(cwd, root) {
 			sub = "\n" + agent.SubprojectNote
 		}
-		switch dec.Intent {
+		switch mode {
 		case intent.Lookup:
 			// Group 4: include the legacy scout in the registry so an old
 			// recorded call still decodes, but hide it from the offered specs
 			// when the board replaced it.
-			names := append(append(lookupToolNames(r.Profile.RAGEnabled()), mcpOffered...), scoutNames...)
+			names := append(append(lookupToolNames(r.Profile.RAGEnabled()), mcpOffered...), append(scoutNames, sharedNames...)...)
 			if board != nil {
 				names = append(names, scout.ToolName)
 			}
@@ -964,6 +1028,9 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			cfg.MaxSteps = plan.steps(r.Profile, "lookup")
 			cfg.ExploreBudget = r.Profile.ExploreBudgetFor("lookup", string(dec.Task))
 			cfg.ExploreNote = agent.ExploreNoteLookup
+			if waits {
+				waitConfig(&cfg, lang+sub)
+			}
 		case intent.Build:
 			cfg.Prompt = agent.CodePrompt + "\n" + lang + "\n" + agent.ScopeRule + sub
 			cfg.MaxSteps = plan.steps(r.Profile, "build")
@@ -980,12 +1047,12 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		}
 		// Group 4: on every intent the legacy blocking scout is hidden from the
 		// offered specs while the non-blocking board tools take its place.
-		if board != nil && dec.Intent != intent.Lookup {
+		if board != nil && mode != intent.Lookup {
 			cfg.Tools = cfg.Tools.Hide(scout.ToolName)
 		}
 		// v0.8.2: the main agent of an act or build turn may ask one clarifying
 		// question before its plan; scouts and lookup or answer turns never can.
-		cfg.Clarify = dec.Intent == intent.Act || dec.Intent == intent.Build
+		cfg.Clarify = mode == intent.Act || mode == intent.Build
 		// Tools kept from this turn are named to the model: which server, how
 		// many, why, and the command that offers them.
 		if note := tools.MCPHiddenNote(mcpHidden); note != "" {
@@ -1005,6 +1072,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		}
 		if tryFirst {
 			tryFirstConfig(&cfg, isGit(root))
+			cfg.Look = looks
 			if r.Profile.Auto() {
 				autoConfig(ctx, &cfg, root, req.plan)
 			}
@@ -1033,7 +1101,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 
 		cfg.Serving = r.servingModel(ctx, client, "main")
 		r.Serving = cfg.Serving
-		cfg.OnToolsOffered = offeredToolsTracer(dec.Intent, cfg.RequirePlan)
+		cfg.OnToolsOffered = offeredToolsTracer(mode, cfg.RequirePlan)
 		err = agent.Run(ctx, cfg, sys, req.Text)
 		if dec.Intent == intent.Lookup && errors.Is(err, tools.ErrLookupMutating) {
 			// Once at most, also after a step up from answer: it is no lookup then.
@@ -1059,6 +1127,10 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			err = agent.ErrNothingChanged
 		}
 		recordFlow(ctx, cfg, *dec, err)
+		if waits && err == nil {
+			waiting := *dec
+			r.waited = &waiting
+		}
 		r.lastStart = startOf(cfg, err)
 		if tryFirst {
 			r.lastOutcome = cfg.Stats.Outcome
@@ -1095,6 +1167,17 @@ func (r *Runner) afterRun(ctx context.Context, cfg agent.Config, err error, mem 
 	if errors.Is(err, agent.ErrAborted) {
 		fmt.Fprintln(r.errw(), "konsolai: aborted")
 		return 3, "", tok, true
+	}
+	if errors.Is(err, agent.ErrStoppedKept) {
+		// The user saw the reason and kept the work, so this is no failure.
+		r.goOn = llm.ConnectionFailed(err)
+		var checks []store.ActionRow
+		if cfg.Stats != nil {
+			checks = checkRows(cfg.Stats.LastCheck, nil)
+		}
+		r.lastReason = redact.String(strings.TrimPrefix(err.Error(), "agent: ")) + lastCheckWords(checks, cwd) + " · nobody checked the whole"
+		fmt.Fprintf(r.errw(), "konsolai: %s\n", r.lastReason)
+		return ExitDoneWithWarnings, "", tok, true
 	}
 	var lastCheck *agent.CheckRun
 	if cfg.Stats != nil {
@@ -1151,6 +1234,7 @@ func (r *Runner) afterRun(ctx context.Context, cfg agent.Config, err error, mem 
 		return 1, "", tok, true
 	}
 	if errors.Is(err, agent.ErrContextOverflow) {
+		r.lastReason = reasonOverflow
 		fmt.Fprintln(r.errw(), err.Error())
 		return 1, "", tok, true
 	}
@@ -1159,6 +1243,22 @@ func (r *Runner) afterRun(ctx context.Context, cfg agent.Config, err error, mem 
 		return 6, "", tok, true
 	}
 	return 1, "", tok, true
+}
+
+const (
+	reasonOverflow = "the conversation no longer fits the model's context; start a new session"
+	reasonStore    = "the session store failed"
+)
+
+// storeFailed reports an error of the database and says what it was, without
+// secrets. The page gets only the short reason.
+func (r *Runner) storeFailed(err error) bool {
+	if !store.Failed(err) {
+		return false
+	}
+	r.lastReason = reasonStore
+	fmt.Fprintf(r.errw(), "konsolai: %s: %s\n", reasonStore, redact.String(strings.Join(strings.Fields(err.Error()), " ")))
+	return true
 }
 
 const fastWindowFillPct = 60
@@ -1246,7 +1346,7 @@ func (r *Runner) runAnswerWithStored(ctx context.Context, main, client *llm.Clie
 		storedUser.Content = storedText + req.pick
 	}
 	msgs := []llm.Message{system}
-	msgs = append(msgs, SanitizeAnswerHistory(history)...)
+	msgs = append(msgs, req.shared.around(SanitizeAnswerHistory(history))...)
 	msgs = append(msgs, user)
 	_ = rec.Message(ctx, storedUser)
 
@@ -1283,7 +1383,7 @@ func (r *Runner) runAnswerWithStored(ctx context.Context, main, client *llm.Clie
 	// draws nothing, so the core never owns the panel here.
 	if streamErr == nil && strings.TrimSpace(out) == "" && len(calls) == 0 && !gate.released {
 		gate.reset()
-		call.msgs = []llm.Message{system, user}
+		call.msgs = append(append([]llm.Message{system}, req.shared.around(nil)...), user)
 		out, calls, usage, streamErr = streamAnswer(ctx, client, call)
 		cut = errors.Is(streamErr, llm.ErrTruncated)
 	}
@@ -1306,6 +1406,7 @@ func (r *Runner) runAnswerWithStored(ctx context.Context, main, client *llm.Clie
 			return 130, out, ptok, usedMain, ""
 		}
 		if errors.Is(streamErr, agent.ErrContextOverflow) {
+			r.lastReason = reasonOverflow
 			fmt.Fprintln(r.errw(), streamErr.Error())
 			return 1, out, ptok, usedMain, ""
 		}
@@ -1474,19 +1575,32 @@ func streamAnswer(ctx context.Context, client *llm.Client, call answerCall) (str
 	// terminal and headless ordered event lists are unchanged.
 	var progress func(llm.Progress)
 	var onReasoning func(string)
+	flushReasoning := func() {}
+	var emitter *event.ModelStatusEmitter
 	if event.WantsLiveEvents(sink) {
-		emitter, liveProgress := agent.TrackModelStatus(sink, nil)
-		if emitter != nil {
-			emitter.Start()
-			defer emitter.Stop()
-		}
-		progress = liveProgress
-		var flushReasoning func()
+		emitter, progress = agent.TrackModelStatus(sink, nil)
+		emitter.Start()
+		defer emitter.Stop()
 		onReasoning, flushReasoning = agent.TrackReasoning(sink, nil)
 		defer flushReasoning()
 	}
 	busy("thinking")
 	first := true
+	onRetry := func(rt llm.Retry) {
+		// The new answer starts from nothing.
+		filter = llm.ThinkFilter{}
+		collected.Reset()
+		if g, ok := outw.(*answerGate); ok && !g.released {
+			g.hold.Reset()
+		}
+		flushReasoning()
+		if sink != nil {
+			sink.Emit(agent.RetryEvent(rt))
+			first = true
+			busy("thinking")
+		}
+		emitter.Start()
+	}
 	var consider streamConsiderer
 	if c, ok := outw.(streamConsiderer); ok {
 		consider = c
@@ -1519,6 +1633,7 @@ func streamAnswer(ctx context.Context, client *llm.Client, call answerCall) (str
 		ReasoningRetryTokens: call.retryTokens,
 		Trace:                call.trace,
 		OnReasoning:          onReasoning,
+		OnRetry:              onRetry,
 		OnProgress: func(p llm.Progress) {
 			busySet(agent.ProgressLabel("thinking", p))
 			if progress != nil {
@@ -1558,6 +1673,9 @@ func streamAnswer(ctx context.Context, client *llm.Client, call answerCall) (str
 	}
 	if err != nil {
 		busyStop()
+		if llm.IsDropped(err) {
+			return "", nil, usage, err // half an answer is none
+		}
 		return collected.String(), nil, usage, err
 	}
 	out := strings.TrimLeft(collected.String(), "\r\n")
@@ -1783,7 +1901,7 @@ func failureReasonFor(err error, maxSteps int, checks []store.ActionRow, cwd str
 	case errors.Is(err, agent.ErrMaxSteps):
 		reason = stepLimitReason(maxSteps)
 	case errors.Is(err, agent.ErrRejected):
-		reason = "stopped after rejected actions"
+		reason = "stopped: it went round in circles"
 	case errors.Is(err, agent.ErrStalled):
 		reason = "stopped after steps with no new result"
 	case limitCode(err) != 0:
@@ -1796,16 +1914,21 @@ func failureReasonFor(err error, maxSteps int, checks []store.ActionRow, cwd str
 	if reason == "" {
 		return ""
 	}
-	if cmd, code, ok := lastCheck(checks, cwd); ok {
-		if len(checks) == 1 && checks[0].Meta == noTestsRan {
-			reason += fmt.Sprintf(" · no tests ran in the last check: %s (exit %d)", cmd, code)
-		} else if code == 0 {
-			reason += fmt.Sprintf(" · last check passed: %s (exit 0)", cmd)
-		} else {
-			reason += fmt.Sprintf(" · last check failed: %s (exit %d)", cmd, code)
-		}
+	return reason + lastCheckWords(checks, cwd)
+}
+
+// lastCheckWords is what a reason adds about the last check, or "".
+func lastCheckWords(checks []store.ActionRow, cwd string) string {
+	cmd, code, ok := lastCheck(checks, cwd)
+	switch {
+	case !ok:
+		return ""
+	case len(checks) == 1 && checks[0].Meta == noTestsRan:
+		return fmt.Sprintf(" · no tests ran in the last check: %s (exit %d)", cmd, code)
+	case code == 0:
+		return fmt.Sprintf(" · last check passed: %s (exit 0)", cmd)
 	}
-	return reason
+	return fmt.Sprintf(" · last check failed: %s (exit %d)", cmd, code)
 }
 
 // checkRows is the turn's own last check (from the agent's stats, turn-scoped

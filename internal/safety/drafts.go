@@ -114,11 +114,21 @@ func BuildFolders(rel string) (out []string) {
 			continue
 		}
 		switch path.Base(rel[:i]) {
-		case "dist", "build", "out", ".next", ".nuxt", ".svelte-kit", "coverage":
+		case "dist", "build", "out", "target", ".next", ".nuxt", ".svelte-kit", "coverage":
 			out = append(out, rel[:i])
 		}
 	}
 	return out
+}
+
+// OnlyBuilt reports a folder of build output with a name that nobody gives to a
+// folder of his own.
+func OnlyBuilt(dir string) bool {
+	switch path.Base(dir) {
+	case ".next", ".nuxt", ".svelte-kit":
+		return true
+	}
+	return false
 }
 
 // CoverageReport reports a file that the tools for test coverage write into a

@@ -54,6 +54,7 @@ func e2eRawTail(b []byte) string {
 var (
 	e2eBinOnce sync.Once
 	e2eBin     string
+	e2eBinDir  string // TestMain removes it
 	e2eBinErr  error
 )
 
@@ -68,6 +69,7 @@ func e2eKonsolai(t *testing.T) string {
 			e2eBinErr = err
 			return
 		}
+		e2eBinDir = dir
 		e2eBin = filepath.Join(dir, "konsolai")
 		cmd := exec.Command("go", "build", "-o", e2eBin, ".")
 		out, err := cmd.CombinedOutput()

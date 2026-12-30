@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for check-commit-msg.sh merge handling. Uses a temporary git repository.
+# Tests for check-commit-msg.sh: merges and Dependabot. Uses a temporary git repository.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -15,6 +15,7 @@ unset $(git rev-parse --local-env-vars)
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.test
 export GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.test
+unset PR_AUTHOR
 
 git -C "${tmp:?}" init -q -b master
 if [[ "$(git -C "$tmp" rev-parse --absolute-git-dir)" != "$(cd "$tmp" && pwd -P)/.git" ]]; then
@@ -99,6 +100,25 @@ if "$check" "$tmp/invalid-msg" >/dev/null 2>&1; then
 else
 	pass "single mode rejects an invalid message"
 fi
+
+# Titles over 72 characters: only a commit by Dependabot in a pull request that
+# Dependabot opened, and the [TYPE|SIZE] rule stays.
+bot='dependabot[bot]'
+long="[UPDATE|MINOR] bump example.test/a/library/with/a/long/name from 1.8.0 to 1.9.0 in the go group"
+try() { # try <pass|fail> <who opened the pull request> <who wrote the commit> <message> <name>
+	git -C "$tmp" checkout -q --detach "$base"
+	GIT_AUTHOR_NAME="$3" git -C "$tmp" commit -q --allow-empty -m "$4"
+	local got=pass out
+	out=$(cd "$tmp" && PR_AUTHOR="$2" COMMIT_LINE_CAP_BASE="$base" COMMIT_TITLE_CAP_BASE="$base" "$check" --range "$base..HEAD" 2>&1) || got=fail
+	if [[ $got == "$1" ]]; then pass "$5"; else fail "$5: $out"; fi
+}
+try pass "$bot" "$bot" "$long" "a long title of Dependabot in its own pull request"
+try fail "$bot" "$bot" "bump a library" "Dependabot needs [TYPE|SIZE] too"
+try fail "$bot" Test "$long" "a long title of somebody else in a pull request of Dependabot"
+try fail Test "$bot" "$long" "a long title with a borrowed name in the pull request of somebody else"
+try fail "" "$bot" "$long" "a long title with a borrowed name on a push"
+try fail dependabot "$bot" "$long" "a user with a similar name"
+try fail Test Test "$long" "a long title of somebody else"
 
 if [[ $failures -ne 0 ]]; then
 	echo "$failures test(s) failed"

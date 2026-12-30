@@ -54,7 +54,9 @@ func draw(w io.Writer, d drawn, oneKey bool) *openQuestion {
 	if oneKey || boxHooks().Above == nil {
 		notices = holdNotices()
 	}
+	counted := func() {}
 	q.release = func() {
+		counted() // before the live line comes back
 		asking.Add(-1)
 		free()
 		notices()
@@ -64,6 +66,9 @@ func draw(w io.Writer, d drawn, oneKey bool) *openQuestion {
 		s.endText()
 		s.trBefore("question")
 		s.mu.Unlock()
+		t := s.tr
+		from := t.now()
+		counted = func() { t.waited.Add(int64(t.now().Sub(from))) }
 	} else if boxHooks().Above == nil { // the prompt loop leaves an empty line itself
 		fmt.Fprintln(w)
 	}
@@ -444,6 +449,10 @@ func (i *Interactor) lookReview(ctx context.Context, q interaction.Question, w i
 			ans = interaction.Answer{Choice: interaction.ChoiceChange, Text: valid}
 			lines := hang("  ", []seg{{"›", asAccent}, plain(" ")}, valid, nil, LookWidth())
 			return strings.Join(lines, "\n"), true
+		}
+		if numbers := extraAnswer(q, text); numbers != "" {
+			ans = interaction.Answer{Choice: interaction.ChoiceKeepSome, Text: numbers}
+			return "", true // what follows says it
 		}
 		choice := reviewChoice(q, text)
 		if choice == "" {

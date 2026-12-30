@@ -97,6 +97,9 @@ func (cfg *Config) completeWithModelStatus(ctx context.Context, msgs []llm.Messa
 	if cfg.OnToolsOffered != nil {
 		cfg.OnToolsOffered(specs)
 	}
+	if cfg.Sink != nil {
+		opts.OnRetry = func(r llm.Retry) { cfg.Sink.Emit(RetryEvent(r)) }
+	}
 	if !event.WantsLiveEvents(cfg.Sink) {
 		return cfg.Client.Complete(ctx, msgs, specs, opts)
 	}
@@ -118,15 +121,21 @@ func (cfg *Config) completeWithModelStatus(ctx context.Context, msgs []llm.Messa
 			onReasoning(text)
 		}
 	}
-	if emitter != nil {
+	opts.OnRetry = func(r llm.Retry) {
+		flushReasoning()
+		cfg.Sink.Emit(RetryEvent(r))
 		emitter.Start()
 	}
+	emitter.Start()
 	msg, usage, err := cfg.Client.Complete(ctx, msgs, specs, opts)
 	flushReasoning()
-	if emitter != nil {
-		emitter.Stop()
-	}
+	emitter.Stop()
 	return msg, usage, err
+}
+
+// RetryEvent is what a frontend hears of an extra try.
+func RetryEvent(r llm.Retry) event.ModelRetry {
+	return event.ModelRetry{Reason: r.Why(), Attempt: r.Attempt, Of: r.Of, WaitMS: r.Wait.Milliseconds()}
 }
 
 // TrackModelStatus is the frontend seam for one streaming model call outside the

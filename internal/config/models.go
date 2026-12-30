@@ -128,7 +128,7 @@ func applyModelFields(m *Model, n *yaml.Node, full string) error {
 				return err
 			}
 			m.SendTemperature = &b
-		case "price_in", "price_out", "price_cached":
+		case "price_in", "price_out", "price_cached", "day_limit":
 			if kn.Value == "price_cached" && isNull(vn) {
 				continue
 			}
@@ -144,6 +144,8 @@ func applyModelFields(m *Model, n *yaml.Node, full string) error {
 				m.PriceIn = v
 			case "price_out":
 				m.PriceOut = v
+			case "day_limit":
+				m.DayLimit = v
 			default:
 				m.PriceCached = &v
 			}
@@ -268,8 +270,24 @@ func validateModels(c Config) error {
 		if !ValidPrice(m.PriceIn) || !ValidPrice(m.PriceOut) || m.PriceCached != nil && !ValidPrice(*m.PriceCached) {
 			return fmt.Errorf("config: models.%s prices must be >= 0", name)
 		}
+		if problem := m.DayLimitProblem(); problem != "" {
+			return fmt.Errorf("config: models.%s.%s", name, problem)
+		}
 	}
 	return nil
+}
+
+// DayLimitProblem says why the day_limit of a model cannot work, or "".
+func (m Model) DayLimitProblem() string {
+	switch {
+	case !ValidPrice(m.DayLimit):
+		return "day_limit must be a number >= 0"
+	case m.DayLimit > 0 && !m.Remote():
+		return "day_limit is only for a remote model: one on this machine costs nothing"
+	case m.DayLimit > 0 && m.PriceIn <= 0 && m.PriceOut <= 0:
+		return "day_limit needs the prices of the model: set price_in and price_out"
+	}
+	return ""
 }
 
 // ModelFor finds the entry of a recorded call. id is the model id the server was
@@ -537,6 +555,9 @@ func writeModels(b *strings.Builder, c Config, indent int, mask bool) {
 		}
 		fmt.Fprintf(b, "%s    context: %d   # 0 uses the server context window\n", pad, m.Context)
 		fmt.Fprintf(b, "%s    notes: %s   # optional note\n", pad, yamlScalar(m.Notes))
+		if m.DayLimit > 0 {
+			fmt.Fprintf(b, "%s    day_limit: %s   # the most USD this model may cost in a day\n", pad, formatPrice(m.DayLimit))
+		}
 		if m.MaxConcurrent > 0 {
 			// Written only when set, so a config that never added a model with
 			// /set model add renders exactly as before.

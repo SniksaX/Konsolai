@@ -391,14 +391,24 @@ func (q *Quiet) Write(p []byte) (int, error) {
 	if q == nil || len(p) == 0 {
 		return len(p), nil
 	}
+	return q.forward(nil, p)
+}
+
+// forward writes p to w, if there is one, without a spinner. None starts until
+// w has taken the bytes, however long that takes.
+func (q *Quiet) forward(w io.Writer, p []byte) (n int, err error) {
 	q.mu.Lock()
+	defer q.mu.Unlock()
 	if q.stop != nil {
 		q.stop()
 		q.stop = nil
 	}
+	n = len(p)
+	if w != nil {
+		n, err = w.Write(p)
+	}
 	q.last = hookNow()
-	q.mu.Unlock()
-	return len(p), nil
+	return n, err
 }
 
 // Tee stops the spinner before forwarding each write to w.
@@ -412,13 +422,13 @@ type stopWriter struct {
 }
 
 func (s stopWriter) Write(p []byte) (int, error) {
-	if s.q != nil {
-		_, _ = s.q.Write(p)
+	switch {
+	case s.q != nil && len(p) > 0:
+		return s.q.forward(s.w, p)
+	case s.w != nil:
+		return s.w.Write(p)
 	}
-	if s.w == nil {
-		return len(p), nil
-	}
-	return s.w.Write(p)
+	return len(p), nil
 }
 
 func (q *Quiet) Stop() {

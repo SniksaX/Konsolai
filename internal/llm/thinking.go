@@ -1,0 +1,180 @@
+package llm
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+)
+
+// The ways a provider is told not to think, for one request.
+const (
+	// ThinkingOffToggle is thinking: {"type": "disabled"} (DeepSeek).
+	ThinkingOffToggle = "thinking"
+	// ThinkingOffReasoning is reasoning: {"enabled": false} (OpenRouter, Together).
+	ThinkingOffReasoning = "reasoning"
+	// ThinkingOffEffort is reasoning_effort: "none".
+	ThinkingOffEffort = "effort"
+)
+
+// muchMoreRoom is the least reasoning room of the second try after a reply that
+// was cut off during its reasoning.
+const muchMoreRoom = 32768
+
+// unknownOutput stands for the output of a call without a cap.
+const unknownOutput = 8192
+
+// strayReasoning is what a model that was told not to think may still spend.
+const strayReasoning = 64
+
+// answerNow asks for the answer when a model cannot be told not to think.
+const answerNow = "Answer now. Keep any reasoning to a few sentences."
+
+// SetThinkingOff sets how this provider switches thinking off for one request.
+// An empty style means that there is no known way.
+func (c *Client) SetThinkingOff(style string) {
+	if c == nil {
+		return
+	}
+	switch style {
+	case ThinkingOffToggle, ThinkingOffReasoning, ThinkingOffEffort:
+	default:
+		style = ""
+	}
+	c.mu.Lock()
+	c.thinkingOff = style
+	c.mu.Unlock()
+}
+
+// offStyle is how to switch thinking off, or "" when the provider has no way or
+// refused it for this model.
+func (c *Client) offStyle() string {
+	c.mu.Lock()
+	style := c.thinkingOff
+	c.mu.Unlock()
+	if style == "" || c.llmPolicy().AlwaysThinks(c.policyKey()) {
+		return ""
+	}
+	return style
+}
+
+func (c *Client) policyKey() string { return toolChoiceKey(c.baseURL, c.ModelID()) }
+
+// switchesOff is the style this call sends to keep the model from thinking, or
+// "". A model that was never seen to think is sent nothing: some providers
+// refuse the field for it.
+func (c *Client) switchesOff(opts ChatOptions) string {
+	if opts.Thinking || opts.ModelDecides {
+		return ""
+	}
+	if _, reasons := c.reasoningBudget(); !reasons {
+		return ""
+	}
+	return c.offStyle()
+}
+
+// refusesThinkingOff reports a provider that does not take the switch.
+func refusesThinkingOff(err error) bool {
+	var he *HTTPError
+	if !errors.As(err, &he) || (he.Status != http.StatusBadRequest && he.Status != http.StatusUnprocessableEntity) {
+		return false
+	}
+	body := strings.ToLower(he.Body)
+	return !strings.Contains(body, "reasoning_content") && (strings.Contains(body, "reasoning") || strings.Contains(body, "thinking"))
+}
+
+// refusesRoom reports that much more room is not to be had: the provider does not
+// give it, or the daily limit of the model does not allow it.
+func refusesRoom(err error) bool {
+	var he *HTTPError
+	var limit *DayLimitError
+	return errors.As(err, &he) && he.Status == http.StatusBadRequest || errors.As(err, &limit) && limit.Err == nil
+}
+
+// wantsReasoningBack reports a provider that asks for the reasoning of earlier
+// tool calls, which a call without thinking never had.
+func wantsReasoningBack(err error) bool {
+	var he *HTTPError
+	return errors.As(err, &he) && he.Status == http.StatusBadRequest && strings.Contains(strings.ToLower(he.Body), "reasoning_content")
+}
+
+// cutError is a reply that has an outcome of its own, but whose reasoning left
+// no room for the answer or that has no answer at all. The next try is better.
+type cutError struct {
+	outcome error  // what the call returns when no try is left
+	empty   bool   // the reply ended normally with reasoning only
+	trace   func() // the trace of the reply, for that case
+}
+
+func (e *cutError) Error() string { return ErrReasoningTruncated.Error() }
+func (e *cutError) Unwrap() error { return ErrReasoningTruncated }
+
+// cutByReasoning checks a finished reply. written is the number of characters
+// of the answer and the tool calls.
+func cutByReasoning(finish string, msg Message, usage Usage, reasoningModel, thinking bool, ratio float64) error {
+	reasoned := usage.ReasoningTokens
+	var filter ThinkFilter
+	answer := filter.Write(msg.Content)
+	answer = strings.TrimSpace(answer + filter.Flush())
+	if inline := len(strings.TrimSpace(msg.Content)) - len(answer); inline > 0 && reasoned == 0 {
+		reasoned = estimateReasoningTokens(inline, ratio) // <think> inside the text
+	}
+	written := len(answer)
+	for _, tc := range msg.ToolCalls {
+		written += len(tc.Function.Name) + len(tc.Function.Arguments)
+	}
+	if finish != "length" {
+		if written == 0 && finish != "" && reasoned > 0 {
+			return &cutError{empty: true}
+		}
+		return nil
+	}
+	if written == 0 && (reasoningModel || reasoned > 0) {
+		// The reasoning tokens ate the whole max_completion_tokens budget.
+		return ErrReasoningTruncated
+	}
+	total := usage.CompletionTokens
+	if total == 0 {
+		total = reasoned + estimateReasoningTokens(written, ratio)
+	}
+	if reasoned > 0 && reasoned*2 >= total {
+		if thinking {
+			return &cutError{}
+		}
+		return &cutError{outcome: ErrTruncated}
+	}
+	return nil
+}
+
+// roomTries is how many tries follow a reply that was cut off during its
+// reasoning: one with much more room and one without thinking.
+const roomTries = 2
+
+// nextAfterCut prepares the options of the next try after such a reply, and the
+// messages to add to it. It reports false when no try is left.
+func (c *Client) nextAfterCut(msgs []Message, tools []ToolSpec, opts ChatOptions, cut error) (ChatOptions, []Message, bool) {
+	if opts.lastTry {
+		return opts, msgs, false
+	}
+	var ce *cutError
+	empty := errors.As(cut, &ce) && ce.empty
+	if !opts.moreRoom && !empty {
+		more := opts
+		more.moreRoom = true
+		if c.outputTokens(msgs, tools, more) > c.outputTokens(msgs, tools, opts) {
+			return more, msgs, true
+		}
+	}
+	last := opts
+	last.lastTry = true
+	last.Thinking, last.ModelDecides, last.ThinkingBudget = false, false, 0
+	if c.switchesOff(last) != "" || c.sendThinkKwargs {
+		if c.switchesOff(opts) == "" && (opts.Thinking || !c.sendThinkKwargs) {
+			last.moreRoom = false
+			return last, msgs, true
+		}
+	}
+	// The model cannot be told not to think, or thinks all the same.
+	last.moreRoom = true
+	msgs = Normalize(append(append([]Message(nil), msgs...), Message{Role: RoleUser, Content: answerNow}))
+	return last, msgs, true
+}

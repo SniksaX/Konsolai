@@ -1520,6 +1520,9 @@ func TestPromptNotes(t *testing.T) {
 	if !strings.Contains(CodePrompt, "Only state results you observed in tool output in THIS turn") {
 		t.Fatal("code honesty")
 	}
+	if !strings.Contains(CodePrompt, testRule) || !strings.Contains(AutoPrompt(TryFirstPrompt(CodePrompt)), testRule) {
+		t.Fatal("code: a new test stays, and nothing is called committed")
+	}
 	if !strings.Contains(LookupPrompt, "never with web_fetch") {
 		t.Fatal("lookup web_fetch")
 	}

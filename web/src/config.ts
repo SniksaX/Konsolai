@@ -221,8 +221,10 @@ export function readConfigModel(value: unknown): ConfigModel | null {
     price_in: typeof record["price_in"] === "number" ? (readNumber(record["price_in"]) ?? undefined) : undefined,
     price_out: typeof record["price_out"] === "number" ? (readNumber(record["price_out"]) ?? undefined) : undefined,
     price_cached: typeof record["price_cached"] === "number" ? (readNumber(record["price_cached"]) ?? undefined) : undefined,
+    day_limit: typeof record["day_limit"] === "number" ? (readNumber(record["day_limit"]) ?? undefined) : undefined,
     vision: readBool(record["vision"]) ?? undefined,
     context: typeof record["context"] === "number" ? (readNumber(record["context"]) ?? undefined) : undefined,
+    provider_context: typeof record["provider_context"] === "number" ? (readNumber(record["provider_context"]) ?? undefined) : undefined,
   };
 }
 
@@ -282,6 +284,15 @@ export function probeStatusText(value: unknown): string {
   return latency !== null && latency >= 0 ? `${label} · ${latency} ms` : label;
 }
 
+/**
+ * reportedContext reads from a probe what the server says about the context
+ * window: its size, 0 when it does not say it, null when it was not asked.
+ */
+export function reportedContext(value: unknown): number | null {
+  const size = isRecord(value) && typeof value["context"] === "number" ? readNumber(value["context"]) : null;
+  return size !== null && size >= 0 ? size : null;
+}
+
 /** patchModelLocally applies roles/key changes to the local model list. */
 export function patchModelLocally(
   models: ConfigModelsResponse | null,
@@ -339,8 +350,10 @@ export async function saveModelAndReload(
     ...(model.price_out !== undefined ? { price_out: model.price_out } : {}),
     // null takes the price away; 0 is a price.
     price_cached: model.price_cached ?? null,
+    ...(model.day_limit !== undefined ? { day_limit: model.day_limit } : {}),
     // null: the server decides by the model again.
     vision: model.vision ?? null,
+    ...(model.context !== undefined ? { context: model.context } : {}),
   });
   return reloadModels(client);
 }

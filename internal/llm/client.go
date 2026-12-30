@@ -3,6 +3,7 @@ package llm
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/corestate"
@@ -76,6 +76,7 @@ var (
 
 const (
 	defaultIdleTimeout   = 120 * time.Second
+	defaultRetries       = 3
 	defaultRetryWait     = 2 * time.Second
 	progressPeriod       = 200 * time.Millisecond
 	defaultContextWindow = 32768
@@ -101,33 +102,39 @@ func (e *HTTPError) Error() string {
 }
 
 type Client struct {
-	baseURL            string
-	model              string
-	modelName          string
-	http               *http.Client
-	idleTimeout        time.Duration
-	retryWait          time.Duration
-	rateWait           func(time.Duration)
-	onRateLimit        func(int)
-	mu                 sync.Mutex
-	contextWindow      int
-	windowReady        bool
-	tokensPerChar      float64
-	fallbackWindow     int
-	sendThinkKwargs    bool
-	windowPinned       bool
-	retries            int
+	baseURL         string
+	model           string
+	modelName       string
+	http            *http.Client
+	idleTimeout     time.Duration
+	retryWait       time.Duration
+	rateWait        func(time.Duration)
+	onRateLimit     func(int)
+	mu              sync.Mutex
+	contextWindow   int
+	windowReady     bool
+	windowFrom      WindowSource
+	providerWindow  int
+	tokensPerChar   float64
+	fallbackWindow  int
+	sendThinkKwargs bool
+	windowPinned    bool
+	retries         int
+	// fast is the optional small model, whose step the main model takes over.
+	fast               bool
 	onCall             func(CallInfo)
 	apiKey             func() (string, error)
 	maxTokensField     string
 	sendTemperature    bool
 	policy             func() error
 	onUsage            func(Usage)
+	spendGuard         func(model string, input, output int) (done func(), err error)
 	probeTimeout       time.Duration
 	remoteProbeTimeout time.Duration
 	thinkingMode       string
 	reasoningHeadroom  int
 	reasoningKnown     bool
+	thinkingOff        string
 	reasoningEffort    string
 	vision             bool
 	// hookMu guards the optional per-turn hooks (pre-request policy, usage
@@ -337,7 +344,7 @@ func New(baseURL, model string) *Client {
 		http:            newHTTPClient(0),
 		idleTimeout:     defaultIdleTimeout,
 		retryWait:       defaultRetryWait,
-		retries:         1,
+		retries:         defaultRetries,
 		contextWindow:   defaultContextWindow,
 		tokensPerChar:   defaultTokensPerChar,
 		fallbackWindow:  defaultContextWindow,
@@ -359,11 +366,14 @@ func (c *Client) Child() *Client {
 	}
 	c.mu.Lock()
 	window, ready, perChar, fallback, pinned, model := c.contextWindow, c.windowReady, c.tokensPerChar, c.fallbackWindow, c.windowPinned, c.model
+	from, provider := c.windowFrom, c.providerWindow
+	headroom, reasons, off := c.reasoningHeadroom, c.reasoningKnown, c.thinkingOff
 	c.mu.Unlock()
 	profile, traceModel := c.traceIdentity()
 	rateWait, onRateLimit := c.rateLimitHandlers()
 	child := &Client{
 		vision:             c.ReadsPictures(),
+		spendGuard:         c.spending(),
 		baseURL:            c.baseURL,
 		model:              model,
 		modelName:          c.modelName,
@@ -374,17 +384,23 @@ func (c *Client) Child() *Client {
 		onRateLimit:        onRateLimit,
 		contextWindow:      window,
 		windowReady:        ready,
+		windowFrom:         from,
+		providerWindow:     provider,
 		tokensPerChar:      perChar,
 		fallbackWindow:     fallback,
 		sendThinkKwargs:    c.sendThinkKwargs,
 		windowPinned:       pinned,
 		retries:            c.retries,
+		fast:               c.fast,
 		apiKey:             c.apiKey,
 		maxTokensField:     c.maxTokensField,
 		sendTemperature:    c.sendTemperature,
 		probeTimeout:       c.probeTimeout,
 		remoteProbeTimeout: c.remoteProbeTimeout,
 		thinkingMode:       c.thinkingMode,
+		reasoningHeadroom:  headroom,
+		reasoningKnown:     reasons,
+		thinkingOff:        off,
 		reasoningEffort:    c.reasoningEffort,
 		traceProfile:       profile,
 		traceModel:         traceModel,
@@ -404,6 +420,7 @@ func (c *Client) Child() *Client {
 func NewFast(baseURL, model string) *Client {
 	c := New(baseURL, model)
 	c.sendThinkKwargs = false
+	c.fast = true
 	c.contextWindow = defaultFastWindow
 	c.fallbackWindow = defaultFastWindow
 	return c
@@ -641,11 +658,12 @@ func (c *Client) PinContext(n int) {
 	c.contextWindow = n
 	c.windowReady = true
 	c.windowPinned = true
+	c.windowFrom = WindowFromSettings
 	c.mu.Unlock()
 }
 
-// SetRetry sets extra attempts and the pause between them.
-// n < 0 keeps the current count. A zero client still retries once.
+// SetRetry sets how many extra tries a call gets that failed on its way, and
+// the pause before the first one (see retryPause). n < 0 keeps the count.
 func (c *Client) SetRetry(n int, wait time.Duration) {
 	if c == nil {
 		return
@@ -801,20 +819,6 @@ func (c *Client) observePrompt(msgs []Message, usage Usage) {
 	c.mu.Unlock()
 }
 
-func (c *Client) setWindow(n int) {
-	if n <= 0 {
-		n = defaultContextWindow
-	}
-	c.mu.Lock()
-	if c.windowPinned {
-		c.mu.Unlock()
-		return
-	}
-	c.contextWindow = n
-	c.windowReady = true
-	c.mu.Unlock()
-}
-
 func (c *Client) SetIdleTimeout(d time.Duration) {
 	if d > 0 {
 		c.idleTimeout = d
@@ -822,7 +826,7 @@ func (c *Client) SetIdleTimeout(d time.Duration) {
 }
 
 // ResolveModel returns the configured model, or the one model advertised by
-// /models when the id is empty, and reads its context window (fallback 32768).
+// /models when the id is empty, and finds its context window (see setWindow).
 // An ambiguous or mismatched list fails with the served ids instead of making
 // up an id the server does not serve.
 func (c *Client) ResolveModel(ctx context.Context) (string, error) {
@@ -845,7 +849,7 @@ func (c *Client) ResolveModel(ctx context.Context) (string, error) {
 	req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, c.baseURL+"/models", nil)
 	if err != nil {
 		if want != "" {
-			c.setWindow(defaultContextWindow)
+			c.setWindow(0, false)
 			return want, nil
 		}
 		return "", fmt.Errorf("llm: build models request: %w", err)
@@ -853,7 +857,7 @@ func (c *Client) ResolveModel(ctx context.Context) (string, error) {
 	key, aerr := c.authorize(req)
 	if aerr != nil {
 		if want != "" {
-			c.setWindow(defaultContextWindow)
+			c.setWindow(0, false)
 			return want, nil
 		}
 		return "", &ProbeError{Kind: ProbeAuthFailed, Endpoint: c.baseURL, Err: aerr}
@@ -861,7 +865,7 @@ func (c *Client) ResolveModel(ctx context.Context) (string, error) {
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
 		if want != "" {
-			c.setWindow(defaultContextWindow)
+			c.setWindow(0, true)
 			return want, nil
 		}
 		return "", &ProbeError{Kind: probeTransportKind(fetchCtx, err), Endpoint: c.baseURL, Err: fmt.Errorf("llm: list models: %w", err)}
@@ -870,7 +874,7 @@ func (c *Client) ResolveModel(ctx context.Context) (string, error) {
 	if resp.StatusCode != http.StatusOK {
 		herr := httpErrorKey(resp, key)
 		if want != "" {
-			c.setWindow(defaultContextWindow)
+			c.setWindow(0, false)
 			return want, nil
 		}
 		kind := ProbeHTTPError
@@ -883,21 +887,23 @@ func (c *Client) ResolveModel(ctx context.Context) (string, error) {
 		Data []struct {
 			ID          string `json:"id"`
 			MaxModelLen int    `json:"max_model_len"`
-			Meta        struct {
+			// ContextLength is what OpenRouter sends.
+			ContextLength int `json:"context_length"`
+			Meta          struct {
 				NCtx int `json:"n_ctx"`
 			} `json:"meta"`
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		if want != "" {
-			c.setWindow(defaultContextWindow)
+			c.setWindow(0, false)
 			return want, nil
 		}
 		return "", fmt.Errorf("llm: decode models: %w", err)
 	}
 	if len(body.Data) == 0 {
 		if want != "" {
-			c.setWindow(defaultContextWindow)
+			c.setWindow(0, false)
 			return want, nil
 		}
 		return "", errors.New("llm: server advertises no models; set the model id")
@@ -939,23 +945,18 @@ func (c *Client) ResolveModel(ctx context.Context) (string, error) {
 		win = chosen.Meta.NCtx
 	}
 	if win <= 0 {
-		win = c.propsNCtx(ctx)
+		win = chosen.ContextLength
 	}
 	if win <= 0 {
-		win = c.fallbackWindow
-		if win <= 0 {
-			win = defaultContextWindow
-		}
+		win = c.propsNCtx(ctx)
 	}
+	c.setWindow(win, false)
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.model == "" {
 		c.model = chosen.ID
 	}
-	c.contextWindow = win
-	c.windowReady = true
-	id := c.model
-	c.mu.Unlock()
-	return id, nil
+	return c.model, nil
 }
 
 // servedIDList lists the served ids for one error, capped so a provider with
@@ -1009,7 +1010,12 @@ func (c *Client) propsNCtx(ctx context.Context) int {
 }
 
 type ChatOptions struct {
-	Thinking       bool
+	// Thinking asks the model to think. Without it the provider is told not to,
+	// for this call only, where it has a way to say so.
+	Thinking bool
+	// ModelDecides sends no such word when Thinking is off: the model keeps its
+	// own way, as a step in the middle of a piece of work does.
+	ModelDecides   bool
 	Temperature    float64
 	TopP           float64
 	MaxTokens      int
@@ -1019,6 +1025,9 @@ type ChatOptions struct {
 	// whole text once for a non-streamed reply). It is display only (v0.8.3)
 	// and never changes the call result.
 	OnReasoning func(string)
+	// OnRetry hears of every extra try after a call that failed on its way,
+	// before the wait. What onDelta and OnReasoning got of that call is void.
+	OnRetry     func(Retry)
 	IdleTimeout time.Duration
 	// ToolChoice is "" (auto), "required", or a function name sent as a named tool_choice.
 	ToolChoice string
@@ -1026,11 +1035,11 @@ type ChatOptions struct {
 	// chat_template_kwargs receive it as thinking_budget. Others get it
 	// added to MaxTokens.
 	ThinkingBudget int
-	// ReasoningRetryTokens is the smallest total cap of the one retry after a
-	// reply that was all reasoning. 0 keeps the cap plus the headroom.
+	// ReasoningRetryTokens is the smallest total cap of the try with much more
+	// room after a reply that was cut off during its reasoning.
 	ReasoningRetryTokens int
-	// reasoningRetry marks that retry.
-	reasoningRetry bool
+	// moreRoom marks that try, and lastTry the one without thinking.
+	moreRoom, lastTry bool
 	// Trace observes one completed model call (F9 deeper trajectory). It is
 	// called once per successful completion, after the response is read; a nil
 	// callback disables the measurement. It must never affect the call result.
@@ -1088,6 +1097,7 @@ type chatRequest struct {
 	MaxTokens          int                 `json:"max_tokens,omitempty"`
 	ChatTemplateKwargs *chatTemplateKwargs `json:"chat_template_kwargs,omitempty"`
 	Thinking           *thinkingToggle     `json:"thinking,omitempty"`
+	Reasoning          *reasoningToggle    `json:"reasoning,omitempty"`
 	ReasoningEffort    string              `json:"reasoning_effort,omitempty"`
 	Tools              []ToolSpec          `json:"tools,omitempty"`
 	ToolChoice         json.RawMessage     `json:"tool_choice,omitempty"`
@@ -1096,18 +1106,25 @@ type chatRequest struct {
 	IDSlot             *int                `json:"id_slot,omitempty"`
 }
 
+type completeChoice struct {
+	Message      Message `json:"message"`
+	FinishReason string  `json:"finish_reason"`
+}
+
 type completeResponse struct {
-	Choices []struct {
-		Message Message `json:"message"`
-	} `json:"choices"`
-	Usage *usageJSON `json:"usage"`
-	Error *struct {
+	Choices []completeChoice `json:"choices"`
+	Usage   *usageJSON       `json:"usage"`
+	Error   *struct {
 		Message string `json:"message"`
 	} `json:"error"`
 }
 
 type thinkingToggle struct {
 	Type string `json:"type"`
+}
+
+type reasoningToggle struct {
+	Enabled bool `json:"enabled"`
 }
 
 type chatTemplateKwargs struct {
@@ -1241,6 +1258,9 @@ func (c *Client) chatPayload(r chatRequest) map[string]any {
 	if r.Thinking != nil {
 		m["thinking"] = r.Thinking
 	}
+	if r.Reasoning != nil {
+		m["reasoning"] = r.Reasoning
+	}
 	if r.ReasoningEffort != "" {
 		m["reasoning_effort"] = r.ReasoningEffort
 	}
@@ -1264,13 +1284,9 @@ func (c *Client) chatPayload(r chatRequest) map[string]any {
 
 func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec, opts ChatOptions, onDelta func(string) error) (Message, Usage, error) {
 	msgs = RepairToolCalls(Normalize(msgs))
-	extra := 1
-	if c != nil {
-		extra = c.retries
-		if extra < 0 {
-			extra = 0
-		}
-	}
+	// The slots of retries that change the request. A call that failed on its way
+	// is counted by tries.
+	extra := 0
 	// A forced tool_choice always keeps one slot for the single auto retry:
 	// providers that reject tool_choice in thinking mode cost a 400 first.
 	if strings.TrimSpace(opts.ToolChoice) != "" && strings.ToLower(opts.ToolChoice) != "auto" {
@@ -1285,7 +1301,9 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 	var msg Message
 	var usage Usage
 	var err error
-	var gotBytes bool
+	tries := 0
+	roomTry := 0
+	asked := opts
 	deadRetries := 0
 	skipWait := false
 	// lim is nil unless agents are enabled: then every attempt holds one slot
@@ -1312,17 +1330,8 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 	}
 	for attempt := 0; attempt <= extra; attempt++ {
 		if attempt > 0 && !skipWait {
-			wait := c.retryWait
-			if wait <= 0 {
-				wait = defaultRetryWait
-			}
-			t := time.NewTimer(wait)
-			select {
-			case <-ctx.Done():
-				t.Stop()
-				return Message{}, Usage{}, ctx.Err()
-			case <-t.C:
-				t.Stop()
+			if werr := pause(ctx, c.retryPause(1)); werr != nil {
+				return Message{}, Usage{}, werr
 			}
 		}
 		skipWait = false
@@ -1334,7 +1343,8 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 				return Message{}, Usage{}, aerr
 			}
 		}
-		msg, usage, err, gotBytes = c.completeAttempt(ctx, msgs, tools, opts, onDelta)
+		off := c.switchesOff(opts)
+		msg, usage, err = c.completeAttempt(ctx, msgs, tools, opts, onDelta)
 		if lim != nil {
 			// The slot is released before any retry wait.
 			lim.Release()
@@ -1346,8 +1356,8 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 			retryable := false
 			if isDeadHostError(err) {
 				retryable = deadRetries == 0
-			} else if attempt < extra && shouldRetry(err, gotBytes) {
-				retryable = true
+			} else {
+				retryable = tries < c.retriesFor(err) || errors.Is(err, ErrReasoningTruncated) && !opts.lastTry
 			}
 			if retryable {
 				providerLevel = trace.LevelWarn
@@ -1412,6 +1422,31 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 				}
 			}
 		}
+		if off != "" && refusesThinkingOff(err) {
+			// This model cannot be told not to think. Remember it, and make the
+			// same call without the word.
+			c.llmPolicy().MarkAlwaysThinks(c.policyKey())
+			attempt--
+			skipWait = true
+			continue
+		}
+		if off == "" && !opts.lastTry && c.offStyle() != "" && wantsReasoningBack(err) {
+			// Earlier tool calls of this conversation were made without thinking.
+			opts.lastTry, opts.Thinking, opts.ModelDecides, opts.ThinkingBudget = true, false, false, 0
+			c.llmPolicy().MarkReasons(c.policyKey())
+			attempt--
+			skipWait = true
+			continue
+		}
+		if opts.moreRoom && !opts.lastTry && refusesRoom(err) {
+			if next, again, ok := c.nextAfterCut(msgs, tools, opts, err); ok {
+				next.moreRoom = false
+				opts, msgs = next, again
+				attempt--
+				skipWait = true
+				continue
+			}
+		}
 		if err != nil && isToolChoiceRejection(err) && strings.TrimSpace(opts.ToolChoice) != "" && strings.ToLower(opts.ToolChoice) != "auto" && attempt == 0 {
 			// The provider rejects any tool_choice in thinking mode. Switch this
 			// runtime to auto for that endpoint/model and retry once.
@@ -1430,30 +1465,65 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 				}
 			}
 		}
-		if errors.Is(err, ErrReasoningTruncated) && !opts.reasoningRetry {
-			sent := c.outputTokens(msgs, tools, opts, false)
+		if usage.ReasoningTokens > 0 || errors.Is(err, ErrReasoningTruncated) {
 			if !opts.Thinking || !c.sendThinkKwargs {
 				// A local server told to think says nothing about the default.
-				c.llmPolicy().MarkReasons(toolChoiceKey(c.baseURL, c.ModelID()))
+				c.llmPolicy().MarkReasons(c.policyKey())
 			}
-			if c.outputTokens(msgs, tools, opts, true) > sent {
-				// No answer text was shown: retry once with room to reason.
+			if off != "" && (usage.ReasoningTokens > strayReasoning || err != nil) {
+				c.llmPolicy().MarkAlwaysThinks(c.policyKey()) // it was told not to
+			}
+		}
+		if errors.Is(err, ErrReasoningTruncated) && ctx.Err() == nil && (msg.Content == "" || onDelta == nil || opts.OnRetry != nil) {
+			next, again, ok := opts, msgs, true
+			if off != "" || c.switchesOff(opts) == "" {
+				next, again, ok = c.nextAfterCut(msgs, tools, opts, err)
+			} // else the model is now known to think, and the same call says not to
+			if ok {
 				if hook := c.usageObserver(); hook != nil && (usage.PromptTokens > 0 || usage.CompletionTokens > 0) {
 					hook(usage)
 				}
-				opts.reasoningRetry = true
+				if opts.OnRetry != nil {
+					roomTry = min(roomTry+1, roomTries)
+					opts.OnRetry(Retry{Attempt: roomTry, Of: roomTries, Err: err})
+				}
+				opts, msgs = next, again
 				attempt--
 				skipWait = true
 				continue
 			}
 		}
+		var cut *cutError
+		if errors.As(err, &cut) {
+			// No try is left: the reply counts for what it is.
+			if err = cut.outcome; err == nil && cut.trace != nil {
+				cut.trace()
+			}
+		}
+		if asked.Thinking && !opts.Thinking && errors.Is(err, ErrTruncated) {
+			err = nil // a thinking call hands over a cut answer
+		}
 		if hook := c.usageObserver(); hook != nil && (usage.PromptTokens > 0 || usage.CompletionTokens > 0) {
 			hook(usage)
 		}
-		if err == nil || !shouldRetry(err, gotBytes) {
+		of := 0
+		if err != nil {
+			of = c.retriesFor(err)
+		}
+		if tries >= of || ctx.Err() != nil {
 			c.observePrompt(msgs, usage)
 			return msg, usage, err
 		}
+		tries++
+		wait := c.retryPause(tries)
+		if opts.OnRetry != nil {
+			opts.OnRetry(Retry{Attempt: tries, Of: of, Wait: wait, Err: err})
+		}
+		if werr := pause(ctx, wait); werr != nil {
+			return Message{}, Usage{}, werr
+		}
+		attempt-- // it does not use one of the other slots
+		skipWait = true
 	}
 	c.observePrompt(msgs, usage)
 	return msg, usage, err
@@ -1673,17 +1743,24 @@ func encodeToolChoice(s string) json.RawMessage {
 	}
 }
 
-func (c *Client) completeAttempt(ctx context.Context, msgs []Message, tools []ToolSpec, opts ChatOptions, onDelta func(string) error) (Message, Usage, error, bool) {
+func (c *Client) completeAttempt(ctx context.Context, msgs []Message, tools []ToolSpec, opts ChatOptions, onDelta func(string) error) (Message, Usage, error) {
 	if policy := c.preRequestPolicy(); policy != nil {
 		if err := policy(); err != nil {
-			return Message{}, Usage{}, err, false
+			return Message{}, Usage{}, err
 		}
 	}
 	model, err := c.ResolveModel(ctx)
 	if err != nil {
-		return Message{}, Usage{}, err, false
+		return Message{}, Usage{}, err
 	}
-	maxTok := c.outputTokens(msgs, tools, opts, opts.reasoningRetry)
+	maxTok := c.outputTokens(msgs, tools, opts)
+	if guard := c.spending(); guard != nil {
+		done, err := guard(model, c.EstimatePromptTokens(msgs, tools), cmp.Or(maxTok, unknownOutput))
+		if err != nil {
+			return Message{}, Usage{}, err
+		}
+		defer done()
+	}
 	reqBody := chatRequest{
 		Model:         model,
 		Messages:      payloadMessages(msgs, len(tools) > 0),
@@ -1697,6 +1774,19 @@ func (c *Client) completeAttempt(ctx context.Context, msgs []Message, tools []To
 		reqBody.Thinking = &thinkingToggle{Type: c.thinkingMode}
 	}
 	reqBody.ReasoningEffort = c.effectiveReasoningEffort(model, len(tools) > 0)
+	if style := c.switchesOff(opts); style != "" {
+		reqBody.Thinking, reqBody.ReasoningEffort = nil, ""
+		switch style {
+		case ThinkingOffToggle:
+			reqBody.Thinking = &thinkingToggle{Type: "disabled"}
+		case ThinkingOffReasoning:
+			reqBody.Reasoning = &reasoningToggle{}
+		case ThinkingOffEffort:
+			reqBody.ReasoningEffort = "none"
+		}
+	} else if opts.lastTry && reqBody.ReasoningEffort != "" && reqBody.ReasoningEffort != "none" && reqBody.ReasoningEffort != "minimal" {
+		reqBody.ReasoningEffort = "low"
+	}
 	choice := toolChoicePayload(opts.ToolChoice, c.forcedToolChoiceOff(c.ModelID()))
 	if len(tools) > 0 && choice != nil {
 		reqBody.ToolChoice = choice
@@ -1726,7 +1816,7 @@ func (c *Client) completeAttempt(ctx context.Context, msgs []Message, tools []To
 	}
 	payload, err := json.Marshal(c.chatPayload(reqBody))
 	if err != nil {
-		return Message{}, Usage{}, fmt.Errorf("llm: encode request: %w", err), false
+		return Message{}, Usage{}, fmt.Errorf("llm: encode request: %w", err)
 	}
 
 	idle := opts.IdleTimeout
@@ -1768,54 +1858,65 @@ func (c *Client) completeAttempt(ctx context.Context, msgs []Message, tools []To
 
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, c.baseURL+"/chat/completions", bytes.NewReader(payload))
 	if err != nil {
-		return Message{}, Usage{}, fmt.Errorf("llm: build chat request: %w", err), false
+		return Message{}, Usage{}, fmt.Errorf("llm: build chat request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
 	key, err := c.authorize(req)
 	if err != nil {
-		return Message{}, Usage{}, err, false
+		return Message{}, Usage{}, err
 	}
 
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
-		return Message{}, Usage{}, mapRequestError(ctx, reqCtx, err), false
+		return Message{}, Usage{}, dropped(mapRequestError(ctx, reqCtx, err))
 	}
 	defer resp.Body.Close()
-	gotBytes := true
 	if resp.StatusCode != http.StatusOK {
-		return Message{}, Usage{}, httpErrorKey(resp, key), true
+		return Message{}, Usage{}, httpErrorKey(resp, key)
 	}
 
 	body := &touchReader{r: resp.Body, touch: touch}
 	br := bufio.NewReader(body)
 	preview, peekErr := br.Peek(5)
 	if peekErr != nil && peekErr != io.EOF {
-		return Message{}, Usage{}, mapRequestError(ctx, reqCtx, fmt.Errorf("llm: read stream: %w", peekErr)), gotBytes
+		return Message{}, Usage{}, dropped(mapRequestError(ctx, reqCtx, fmt.Errorf("llm: read stream: %w", peekErr)))
 	}
 	if !isSSE(preview) {
 		msg, usage, err := decodeJSONCompletion(br, opts, c.TokensPerChar())
+		err = mapRequestError(ctx, reqCtx, err)
+		var cut *cutError
 		if err == nil {
 			emitTrace(msg, usage)
+		} else if errors.As(err, &cut) {
+			cut.trace = func() { emitTrace(msg, usage) }
 		}
-		return msg, usage, err, gotBytes
+		return msg, usage, err
 	}
-	msg, usage, err := readSSE(ctx, reqCtx, br, opts, onDelta, c.TokensPerChar(), reqBody.ReasoningEffort != "", tt)
+	reasoningModel := reqBody.ReasoningEffort != "" && reqBody.ReasoningEffort != "none"
+	msg, usage, err := readSSE(ctx, reqCtx, br, opts, onDelta, c.TokensPerChar(), reasoningModel, tt)
+	var cut *cutError
 	if err == nil {
 		emitTrace(msg, usage)
+	} else if errors.As(err, &cut) {
+		cut.trace = func() { emitTrace(msg, usage) }
 	}
-	return msg, usage, err, gotBytes
+	return msg, usage, err
 }
 
 func isSSE(preview []byte) bool {
 	p := bytes.TrimSpace(preview)
-	return bytes.HasPrefix(p, []byte("data:")) || bytes.HasPrefix(p, []byte("data"))
+	// A line that starts with a colon is a comment, sent to keep the connection open.
+	return bytes.HasPrefix(p, []byte("data")) || bytes.HasPrefix(p, []byte(":"))
 }
 
 func decodeJSONCompletion(r io.Reader, opts ChatOptions, ratio float64) (Message, Usage, error) {
 	data, err := io.ReadAll(io.LimitReader(r, 8<<20))
 	if err != nil {
-		return Message{}, Usage{}, fmt.Errorf("llm: decode completion: %w", err)
+		return Message{}, Usage{}, dropped(fmt.Errorf("llm: decode completion: %w", err))
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return Message{}, Usage{}, &DroppedError{Err: errNoEnd}
 	}
 	var body completeResponse
 	if err := json.Unmarshal(data, &body); err != nil {
@@ -1846,7 +1947,7 @@ func decodeJSONCompletion(r io.Reader, opts ChatOptions, ratio float64) (Message
 			ContentTokens:   len(msg.Content) / 4,
 		})
 	}
-	return msg, usage, nil
+	return msg, usage, cutByReasoning(body.Choices[0].FinishReason, msg, usage, false, opts.Thinking, ratio)
 }
 
 // reasoningContentChars returns the reasoning characters of a non-streamed
@@ -1878,6 +1979,7 @@ func readSSE(parent, reqCtx context.Context, r io.Reader, opts ChatOptions, onDe
 
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1<<20)
+	ended := false // the stream said that the answer is complete
 	for sc.Scan() {
 		data, ok := bytes.CutPrefix(sc.Bytes(), []byte("data:"))
 		if !ok {
@@ -1885,10 +1987,14 @@ func readSSE(parent, reqCtx context.Context, r io.Reader, opts ChatOptions, onDe
 		}
 		data = bytes.TrimSpace(data)
 		if bytes.Equal(data, []byte("[DONE]")) {
+			ended = true
 			break
 		}
 		var chunk streamChunk
 		if err := json.Unmarshal(data, &chunk); err != nil {
+			if !sc.Scan() {
+				break // the connection ended inside this line
+			}
 			return Message{}, Usage{}, fmt.Errorf("llm: decode chunk: %w", err)
 		}
 		if chunk.Error != nil {
@@ -1932,8 +2038,12 @@ func readSSE(parent, reqCtx context.Context, r io.Reader, opts ChatOptions, onDe
 			}
 		}
 	}
-	if err := sc.Err(); err != nil {
-		return Message{}, Usage{}, mapRequestError(parent, reqCtx, fmt.Errorf("llm: read stream: %w", err))
+	// After the finish reason only the usage is missing.
+	if !ended && acc.finish == "" {
+		if err := sc.Err(); err != nil {
+			return Message{}, Usage{}, dropped(mapRequestError(parent, reqCtx, fmt.Errorf("llm: read stream: %w", err)))
+		}
+		return Message{}, Usage{}, &DroppedError{Err: errNoEnd}
 	}
 	msg, err := acc.message()
 	if acc.usage.ReasoningTokens == 0 && acc.reasonChars > 0 {
@@ -1942,10 +2052,8 @@ func readSSE(parent, reqCtx context.Context, r io.Reader, opts ChatOptions, onDe
 	if err != nil {
 		return msg, acc.usage, err
 	}
-	if acc.finish == "length" && strings.TrimSpace(msg.Content) == "" && len(msg.ToolCalls) == 0 &&
-		(reasoningModel || acc.usage.ReasoningTokens > 0) {
-		// The reasoning tokens ate the whole max_completion_tokens budget.
-		return msg, acc.usage, ErrReasoningTruncated
+	if err := cutByReasoning(acc.finish, msg, acc.usage, reasoningModel, opts.Thinking, ratio); err != nil {
+		return msg, acc.usage, err
 	}
 	if acc.finish == "length" && !opts.Thinking {
 		return msg, acc.usage, ErrTruncated
@@ -2083,34 +2191,6 @@ func mapRequestError(parent, reqCtx context.Context, err error) error {
 		return err
 	}
 	return fmt.Errorf("llm: chat: %w", err)
-}
-
-func shouldRetry(err error, gotBytes bool) bool {
-	if err == nil {
-		return false
-	}
-	var he *HTTPError
-	if errors.As(err, &he) {
-		return he.Status == http.StatusBadGateway || he.Status == http.StatusServiceUnavailable || he.Status == http.StatusGatewayTimeout
-	}
-	if gotBytes {
-		return false
-	}
-	if errors.Is(err, ErrIdleTimeout) {
-		return true
-	}
-	return isRefusedOrReset(err)
-}
-
-func isRefusedOrReset(err error) bool {
-	var op *net.OpError
-	if errors.As(err, &op) {
-		if errors.Is(op.Err, syscall.ECONNREFUSED) || errors.Is(op.Err, syscall.ECONNRESET) {
-			return true
-		}
-	}
-	s := err.Error()
-	return strings.Contains(s, "connection refused") || strings.Contains(s, "connection reset")
 }
 
 func httpError(resp *http.Response) error {

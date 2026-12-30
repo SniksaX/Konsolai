@@ -99,6 +99,7 @@ func (r *Runner) scoutClientFactory(main *llm.Client) func() (*llm.Client, error
 		m := prof.Models[name]
 		c := llm.New(m.Endpoint, m.Model)
 		applyModelOptions(c, prof, name)
+		r.limitSpending(c, name)
 		c.SetIdleTimeout(time.Duration(prof.LLM.IdleTimeoutSeconds) * time.Second)
 		c.SetThinkKwargs(m.ThinkingKwargs)
 		if m.Context > 0 {
@@ -130,7 +131,7 @@ func (r *Runner) scoutBase(base scout.Config, mainServing agent.Model) scout.Con
 		base.Serving = agent.Model{Name: name, ID: m.Model, Role: "main", Remote: m.Remote()}
 	}
 	if prof.ModelRemote(name) {
-		base.Remote = prof.RemoteCallPolicyNoPrompt("main", name)
+		base.Remote = prof.RemoteCallPolicyNoPrompt(r.remoteScope(), "main", name)
 		rt := r.Runtime
 		base.OnUsage = func(u llm.Usage) {
 			n := u.PromptTokens + u.CompletionTokens
@@ -381,6 +382,7 @@ func (r *Runner) ResumeStoredAgent(ctx context.Context, sessionID, cwd string, r
 	if modelName == "" {
 		modelName = prof.AgentsModel()
 	}
+	r.beginRemoteSession(ctx, sessionID)
 	client, err := r.storedAgentClient(modelName)
 	if err != nil {
 		return scout.Result{}, err
@@ -447,6 +449,7 @@ func (r *Runner) freshClient(name string) (*llm.Client, error) {
 	}
 	c := llm.New(m.Endpoint, m.Model)
 	applyModelOptions(c, prof, name)
+	r.limitSpending(c, name)
 	c.SetIdleTimeout(time.Duration(prof.LLM.IdleTimeoutSeconds) * time.Second)
 	c.SetThinkKwargs(m.ThinkingKwargs)
 	if m.Context > 0 {

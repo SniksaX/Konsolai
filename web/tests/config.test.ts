@@ -186,7 +186,7 @@ test("Q18 saving a model reloads the fresh model list and roles", async () => {
 test("saving a model sends its prices, and null for a cached price that is not set", async () => {
   const client = fakeModelClient();
   const model = { name: "B", model: "b-model", endpoint: "", remote: true, key_set: true, roles: [] };
-  await saveModelAndReload(client, { ...model, price_in: 0.15, price_out: 0.6, price_cached: 0 });
+  await saveModelAndReload(client, { ...model, price_in: 0.15, price_out: 0.6, price_cached: 0, day_limit: 2 });
   await saveModelAndReload(client, { ...model, price_in: 0.15, price_out: 0.6 });
   await saveModelAndReload(client, model);
   assert.deepEqual(client.state.updates.map(({ patch }) => [patch["price_in"], patch["price_cached"], patch["price_out"]]), [
@@ -194,6 +194,7 @@ test("saving a model sends its prices, and null for a cached price that is not s
     [0.15, null, 0.6],
     [undefined, null, undefined],
   ]);
+  assert.deepEqual(client.state.updates.map(({ patch }) => patch["day_limit"]), [2, undefined, undefined]);
 });
 
 test("vision of a model: yes, no, or not set", async () => {
@@ -205,6 +206,17 @@ test("vision of a model: yes, no, or not set", async () => {
     await saveModelAndReload(client, { ...model, vision });
   }
   assert.deepEqual(client.state.updates.map(({ patch }) => patch["vision"]), [true, false, null]);
+});
+
+test("the context window is read and saved, and one that is not known is left alone", async () => {
+  const row = readConfigModels({ models: [{ name: "a", context: 0, provider_context: 128000 }] })?.models[0];
+  assert.deepEqual([row?.context, row?.provider_context], [0, 128000]);
+  const client = fakeModelClient();
+  const model = { name: "B", model: "b-model", endpoint: "", remote: true, key_set: true, roles: [] };
+  for (const part of [{}, { context: 0 }, { context: 128000 }]) {
+    await saveModelAndReload(client, { ...model, ...part });
+  }
+  assert.deepEqual(client.state.updates.map(({ patch }) => patch["context"]), [undefined, 0, 128000]);
 });
 
 test("Q18 deleting a model reloads instead of patching the stale local row", async () => {

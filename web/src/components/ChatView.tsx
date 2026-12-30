@@ -111,6 +111,9 @@ export interface ChatViewProps {
   readonly history: HistoryMode;
   /** The badge text when shell commands run without the sandbox, or "". */
   readonly sandbox?: string;
+  /** Why, and what the user can do about it. */
+  readonly sandboxWhy?: string;
+  readonly sandboxFix?: string;
   readonly onSend: (text: string, model: string, pictures?: readonly Picture[]) => void;
   /** The model of the box; the page holds it, because every way to send uses it. */
   readonly chosenModel?: string | null;
@@ -142,6 +145,8 @@ export interface ChatViewProps {
   readonly draft?: ComposerDraft;
   /** 0.7.1 A2: retry a failed turn with the same request. */
   readonly onRetry?: (text: string) => void;
+  /** Goes on with a turn that failed because of the connection; worked: it had taken steps. */
+  readonly onGoOn?: (text: string, worked: boolean) => void;
   /** Saves the model that the server offers and sends the message again. */
   readonly onUseModel?: (use: UseModel, text: string) => void;
   /** Where a new session works, only on Home. */
@@ -153,6 +158,8 @@ export interface ChatViewProps {
   readonly listMentions?: (workspace: string, query: string) => Promise<unknown>;
   /** Opens a file picked with @ (sent message or composer chip) in the right panel. */
   readonly onOpenMention?: (path: string) => void;
+  /** Opens the page of a project, from the shared files under an answer. */
+  readonly onOpenProject?: (id: number) => void;
   /** v0.9.0: the session's agents (stored runs carry their turn, live ones 0), for the lead's compact row. */
   readonly agents?: readonly LiveAgent[];
   /** v0.9.0: open the own view of one agent, or of every agent of a call. */
@@ -284,6 +291,8 @@ export function ChatView({
   onEffortChange,
   history,
   sandbox = "",
+  sandboxWhy = "",
+  sandboxFix = "",
   onSend,
   chosenModel = null,
   onChooseModel,
@@ -309,12 +318,14 @@ export function ChatView({
   now,
   draft,
   onRetry,
+  onGoOn,
   onUseModel,
   folder,
   starters = false,
   mentionWorkspace,
   listMentions,
   onOpenMention,
+  onOpenProject,
   onOpenChange,
   flow = null,
   flowSaving = false,
@@ -498,6 +509,8 @@ export function ChatView({
       {...(isHome ? { placeholder: placeholderFor({ home: true, chat, active: false, disabled: false }), autoFocus: true, ...(folder !== undefined ? { folder } : {}) } : {})}
       {...(several ? { placeholder: "Open one sub-agent to write to it" } : {})}
       noSandbox={noSandbox}
+      sandboxWhy={sandboxWhy}
+      sandboxFix={sandboxFix}
       context={contextOf(liveState)}
       chosen={chosenModel}
       {...(onChooseModel !== undefined ? { onChoose: onChooseModel } : {})}
@@ -587,8 +600,10 @@ export function ChatView({
             linkProps={linkProps}
             {...(onOpenAgent !== undefined ? { onOpenAgent } : {})}
             {...(onRetry !== undefined ? { onRetry } : {})}
+            {...(turn.last && !turnActive && onGoOn !== undefined && (live?.outcome?.goOn ?? session.go_on) === true ? { onGoOn } : {})}
             {...(turn.last && !turnActive && onUseModel !== undefined ? { onUseModel, useModel: live?.outcome?.useModel ?? readUseModel(session.use_model) } : {})}
             {...(onOpenMention !== undefined ? { onOpenMention } : {})}
+            {...(onOpenProject !== undefined ? { onOpenProject } : {})}
             onOpenPicture={(picture: ShownPicture) => setOpened({ picture, session: sessionId })}
             {...(onOpenFile !== undefined ? { onOpenFile } : {})}
             {...(onStopAgent !== undefined ? { onStopAgent } : {})}

@@ -25,6 +25,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/intent"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/look"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/pictures"
 	"github.com/SniksaX/Konsolai/internal/rag"
@@ -200,6 +201,7 @@ func parseArgs(args []string) (invocation, error) {
 }
 
 func main() {
+	look.Main() // in the sandbox this program looks at a page, and does nothing else
 	os.Exit(run())
 }
 
@@ -385,6 +387,9 @@ func run() int {
 	}
 	if !isRepl {
 		runner.AskRemote = interactor.Ask
+		if note := st.Updated(); note != "" {
+			fmt.Fprintln(os.Stderr, ui.Current().Muted(note))
+		}
 	}
 	runner.ToolBusy = ui.ToolBusy
 	runner.ToolQuiet = func(label string, silence time.Duration) tools.QuietSink { return ui.ToolQuiet(label, silence) }
@@ -463,7 +468,7 @@ func run() int {
 		return repl.Run(ctx, repl.Config{
 			Runner: runner, Env: env, Reg: commands.Default(),
 			Version: version, Model: model, Out: os.Stdout, Err: os.Stderr,
-			Trace: inv.Trace,
+			Trace: inv.Trace, Notice: st.Updated(),
 		})
 	}
 
@@ -628,8 +633,11 @@ func applyModelOptions(c *llm.Client, prof config.Profile, name string) {
 	}
 	c.SetAPIKey(prof.APIKeyResolver(name))
 	c.SetModelName(name)
+	c.SetProviderWindow(m.ProviderWindow())
 	c.SetMaxTokensField(m.TokensField())
 	c.SetSendTemperature(m.SendsTemperature())
+	c.SetReasoningHeadroom(prof.ThinkingMaxTokens(), prof.ReasoningHeadroomFor(name) > 0)
+	c.SetThinkingOff(m.ThinkingOff())
 	c.SetThinkingMode(m.ChatThinking())
 	c.SetReasoningEffort(m.ChatReasoningEffort())
 }

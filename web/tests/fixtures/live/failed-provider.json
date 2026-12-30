@@ -98,9 +98,10 @@
         "data": {
           "duration_ms": 0,
           "exit_code": 1,
-          "fallback_summary": "**Result** failed (exit 1)\n\n**Notes**\n- the model server returned an error",
+          "fallback_summary": "**Result** failed (exit 1)\n\n**Notes**\n- the model server is not available right now",
           "generated": true,
-          "reason": "the model server returned an error",
+          "go_on": true,
+          "reason": "the model server is not available right now",
           "started_at": "started-at",
           "status": "failed"
         },
@@ -121,7 +122,7 @@
     "final": {
       "status": "failed",
       "exit_code": 1,
-      "reason": "the model server returned an error"
+      "reason": "the model server is not available right now"
     },
     "cards": []
   }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -23,9 +24,7 @@ func TestCompleteParsesToolCallsAndSendsTools(t *testing.T) {
 		}
 		gotBody, _ = io.ReadAll(r.Body)
 		_ = json.NewEncoder(w).Encode(completeResponse{
-			Choices: []struct {
-				Message Message `json:"message"`
-			}{{Message: Message{
+			Choices: []completeChoice{{Message: Message{
 				Role: RoleAssistant,
 				ToolCalls: []ToolCall{{
 					ID:   "call-1",
@@ -81,9 +80,7 @@ func TestNamedToolChoice(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotBody, _ = io.ReadAll(r.Body)
 		_ = json.NewEncoder(w).Encode(completeResponse{
-			Choices: []struct {
-				Message Message `json:"message"`
-			}{{Message: Message{Role: RoleAssistant, Content: "ok"}}},
+			Choices: []completeChoice{{Message: Message{Role: RoleAssistant, Content: "ok"}}},
 		})
 	}))
 	t.Cleanup(srv.Close)
@@ -122,9 +119,7 @@ func TestCompleteOmitsToolsWhenEmpty(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotBody, _ = io.ReadAll(r.Body)
 		_ = json.NewEncoder(w).Encode(completeResponse{
-			Choices: []struct {
-				Message Message `json:"message"`
-			}{{Message: Message{Role: RoleAssistant, Content: "ok"}}},
+			Choices: []completeChoice{{Message: Message{Role: RoleAssistant, Content: "ok"}}},
 		})
 	}))
 	t.Cleanup(srv.Close)
@@ -161,6 +156,7 @@ func TestCompleteHTTPError(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	c := New(srv.URL+"/v1", "main-model")
+	c.retryWait = time.Millisecond
 	_, _, err := c.Complete(context.Background(), nil, nil, ChatOptions{})
 	if err == nil || !strings.Contains(err.Error(), "500") {
 		t.Fatalf("got %v", err)
@@ -268,9 +264,7 @@ func TestResponseSchemaShape(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotBody, _ = io.ReadAll(r.Body)
 		_ = json.NewEncoder(w).Encode(completeResponse{
-			Choices: []struct {
-				Message Message `json:"message"`
-			}{{Message: Message{Role: RoleAssistant, Content: `{"intent":"answer"}`}}},
+			Choices: []completeChoice{{Message: Message{Role: RoleAssistant, Content: `{"intent":"answer"}`}}},
 		})
 	}))
 	t.Cleanup(srv.Close)
@@ -312,10 +306,8 @@ func TestResponseSchemaShape(t *testing.T) {
 func TestCompleteUsage(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(completeResponse{
-			Choices: []struct {
-				Message Message `json:"message"`
-			}{{Message: Message{Role: RoleAssistant, Content: "ok"}}},
-			Usage: &usageJSON{PromptTokens: 1200, CompletionTokens: 80},
+			Choices: []completeChoice{{Message: Message{Role: RoleAssistant, Content: "ok"}}},
+			Usage:   &usageJSON{PromptTokens: 1200, CompletionTokens: 80},
 		})
 	}))
 	t.Cleanup(srv.Close)
@@ -472,11 +464,13 @@ func TestCompleteSSETruncated(t *testing.T) {
 }
 
 func TestCompleteSSEIdleTimeout(t *testing.T) {
+	var n atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/models") {
 			http.NotFound(w, r)
 			return
 		}
+		n.Add(1)
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
 		if f, ok := w.(http.Flusher); ok {
@@ -486,10 +480,13 @@ func TestCompleteSSEIdleTimeout(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	c := New(srv.URL+"/v1", "main-model")
-	c.retryWait = time.Hour
+	c.retryWait = time.Millisecond
 	_, _, err := c.Complete(context.Background(), nil, nil, ChatOptions{IdleTimeout: 150 * time.Millisecond})
 	if !errors.Is(err, ErrIdleTimeout) {
 		t.Fatalf("got %v", err)
+	}
+	if n.Load() != 2 { // a silence gets one extra try, however many a dropped connection gets
+		t.Fatalf("%d calls, want 2", n.Load())
 	}
 }
 
@@ -521,29 +518,52 @@ func TestCompleteRetry503ThenSuccess(t *testing.T) {
 	}
 }
 
-func TestCompleteNoRetryAfterPartialData(t *testing.T) {
-	var n atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/models") {
-			http.NotFound(w, r)
-			return
+// The provider has a problem of its own: the call is made again with the usual
+// waits, and the last error says that the work can go on later. A fast model
+// gives its step to the main model at once.
+func TestProviderErrorIsTriedAgain(t *testing.T) {
+	for _, status := range []int{500, 502, 503, 504, 529} {
+		var n atomic.Int32
+		bad := int32(2)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/models") {
+				http.NotFound(w, r)
+				return
+			}
+			if n.Add(1) <= atomic.LoadInt32(&bad) {
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(`{"error":{"message":"Internal error"}}`))
+				return
+			}
+			writeSSE(w, `{"choices":[{"delta":{"content":"ok"}}]}`)
+		}))
+		t.Cleanup(srv.Close)
+		c := New(srv.URL+"/v1", "main-model")
+		c.retryWait = time.Millisecond
+		var tries []string
+		opts := ChatOptions{OnRetry: func(r Retry) { tries = append(tries, fmt.Sprintf("%d of %d %s: %s", r.Attempt, r.Of, r.Wait, r.Why())) }}
+		msg, _, err := c.Complete(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, opts)
+		if err != nil || msg.Content != "ok" {
+			t.Fatalf("%d: %q %v", status, msg.Content, err)
 		}
-		n.Add(1)
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"hel\"}}]}\n\n")
-	}))
-	t.Cleanup(srv.Close)
-	c := New(srv.URL+"/v1", "main-model")
-	c.retryWait = time.Millisecond
-	msg, _, err := c.Complete(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, ChatOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if msg.Content != "hel" {
-		t.Fatalf("%q", msg.Content)
-	}
-	if n.Load() != 1 {
-		t.Fatalf("retried: %d", n.Load())
+		if got := strings.Join(tries, "|"); got != "1 of 3 1ms: the model server is not available right now|2 of 3 2.5ms: the model server is not available right now" {
+			t.Errorf("%d: tries %q", status, got)
+		}
+		n.Store(0)
+		atomic.StoreInt32(&bad, 100)
+		if _, _, err = c.Complete(context.Background(), nil, nil, ChatOptions{}); !IsUnavailable(err) || !ConnectionFailed(err) || n.Load() != 4 {
+			t.Errorf("%d for good: %v after %d calls", status, err, n.Load())
+		}
+		n.Store(0)
+		fast := NewFast(srv.URL+"/v1", "small")
+		fast.retryWait = time.Millisecond
+		want := int32(4)
+		if status == 500 || status == 529 {
+			want = 1
+		}
+		if _, _, err = fast.Copy().Complete(context.Background(), nil, nil, ChatOptions{}); !IsUnavailable(err) || n.Load() != want {
+			t.Errorf("%d of a fast model: %v after %d calls, want %d", status, err, n.Load(), want)
+		}
 	}
 }
 
@@ -690,10 +710,8 @@ func TestTokensPerCharCalibration(t *testing.T) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(completeResponse{
-			Choices: []struct {
-				Message Message `json:"message"`
-			}{{Message: Message{Role: RoleAssistant, Content: "ok"}}},
-			Usage: &usageJSON{PromptTokens: 60, CompletionTokens: 4},
+			Choices: []completeChoice{{Message: Message{Role: RoleAssistant, Content: "ok"}}},
+			Usage:   &usageJSON{PromptTokens: 60, CompletionTokens: 4},
 		})
 	}))
 	t.Cleanup(srv.Close)
@@ -731,9 +749,7 @@ func TestThinkKwargsOffByDefault(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotBody, _ = io.ReadAll(r.Body)
 		_ = json.NewEncoder(w).Encode(completeResponse{
-			Choices: []struct {
-				Message Message `json:"message"`
-			}{{Message: Message{Role: RoleAssistant, Content: "ok"}}},
+			Choices: []completeChoice{{Message: Message{Role: RoleAssistant, Content: "ok"}}},
 		})
 	}))
 	t.Cleanup(srv.Close)
@@ -773,9 +789,7 @@ func TestFastClientOmitsThinkKwargs(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotBody, _ = io.ReadAll(r.Body)
 		_ = json.NewEncoder(w).Encode(completeResponse{
-			Choices: []struct {
-				Message Message `json:"message"`
-			}{{Message: Message{Role: RoleAssistant, Content: "ok"}}},
+			Choices: []completeChoice{{Message: Message{Role: RoleAssistant, Content: "ok"}}},
 		})
 	}))
 	t.Cleanup(srv.Close)

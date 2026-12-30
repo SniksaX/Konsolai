@@ -7,13 +7,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"sync"
 	"testing"
 
 	"github.com/SniksaX/Konsolai/internal/app"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/corestate"
-	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/store"
@@ -379,25 +377,10 @@ func startRemoteAllSafeServer(t *testing.T, replies ...llm.Message) *approvalSer
 		}
 		profile.SetMain(remote, "test", false)
 		profile.Privacy.AllowRemote = true
-		var askMu sync.Mutex
-		var activeAsk interaction.Interactor
-		runtime := corestate.New(corestate.Options{
-			RemotePrompt: func(host string) (bool, error) {
-				askMu.Lock()
-				ask := activeAsk
-				askMu.Unlock()
-				return web.RemotePrompt(ask)(host)
-			},
-			RemoteInteractive: func() bool { return true },
-		})
+		runtime := corestate.New(corestate.Options{PerChat: true, RemoteInteractive: func() bool { return true }})
 		return app.WebStarter(app.WebStarterOptions{
 			Profile: profile, Client: client, Mem: memory.NewGuard(nil, nil),
 			Runtime: runtime, Version: "test", CWD: projectDir,
-			SetAsk: func(ask interaction.Interactor) {
-				askMu.Lock()
-				activeAsk = ask
-				askMu.Unlock()
-			},
 		})
 	}, replies...)
 }

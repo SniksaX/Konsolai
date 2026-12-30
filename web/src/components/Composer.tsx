@@ -169,6 +169,8 @@ export function Composer({
   chat = false,
   context = null,
   noSandbox = "",
+  sandboxWhy = "",
+  sandboxFix = "",
   autoFocus = false,
   owner = "",
   takesPictures = true,
@@ -223,6 +225,9 @@ export function Composer({
   readonly context?: { readonly used: number; readonly window: number } | null;
   /** The badge text of the server for a machine without the sandbox, else "". */
   readonly noSandbox?: string;
+  /** Why, and what the user can do about it. */
+  readonly sandboxWhy?: string;
+  readonly sandboxFix?: string;
   /** The cursor is in the box when it appears. */
   readonly autoFocus?: boolean;
   /** The session of the box: its pictures never go into another one. */
@@ -479,14 +484,14 @@ export function Composer({
   // The setting is the old one until the server has answered; the button shows the choice.
   const [askedFlow, setAskedFlow] = React.useState<AgentFlow | null>(null);
   const flowNow = flowSaving && askedFlow !== null ? askedFlow : flow;
-  const sandboxLine = noSandboxLine(noSandbox);
+  const sandboxLine = noSandboxLine(noSandbox, sandboxWhy);
   // Without the sandbox a turn asks for a plan, also when the setting is Try first.
   const shownFlow = flowNow !== null && onFlowChange !== undefined ? (sandboxLine.length > 0 ? "plan_first" : flowNow) : null;
   const skips = approvalMode === "all_safe";
   const skipSwitch = (
     <MenuSwitch
       name="Skip the ordinary questions"
-      note="Network, your machine and files that run code still ask."
+      note="Files that run code still ask. With the sandbox, the network and your machine do too."
       on={skips}
       disabled={disabled}
       onChange={(on) => onApprovalChange(on ? "all_safe" : "ask")}
@@ -511,7 +516,10 @@ export function Composer({
           <span className="composer-line__mark" aria-hidden="true">
             !
           </span>
-          {sandboxLine}
+          <span className="composer-line__text">
+            {sandboxLine}
+            {sandboxFix.length > 0 ? <span className="composer-line__fix">To fix it: {sandboxFix}</span> : null}
+          </span>
         </p>
       ) : null}
       {blocked !== null ? (

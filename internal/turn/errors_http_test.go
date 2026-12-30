@@ -20,6 +20,7 @@ func failingChatClient(t *testing.T, status int, body, key string) (*llm.Client,
 	t.Cleanup(srv.Close)
 	c := llm.New(srv.URL+"/v1", "m")
 	c.PinContext(4096)
+	c.SetRetry(0, 0)
 	c.SetAPIKey(func() (string, error) { return key, nil })
 	return c, srv.URL + "/v1"
 }

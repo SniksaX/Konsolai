@@ -45,7 +45,8 @@ On a terminal with colors, Konsolai draws a session and a one-shot run in the sa
 | An edit or a command in `plan_first` | `y` yes, `a` yes and ask less, `n` no, `q` stop |
 | Network, or outside the sandbox | `y` allow once, `n` refuse, `q` stop the turn |
 | A file that runs code later | `y` yes, `n` no, `q` stop |
-| Keep these changes? | `y` keep all, `c` change something, `n` keep nothing, and `g` go on after a limit, each with Enter |
+| Keep these changes? | `y` keep all, `c` change something, `n` keep nothing, and `g` go on after a limit, each with Enter. A number such as `1` or `1,2` keeps all and also that build output or what tests left |
+| Which of these N do you want to keep? | the numbers to keep, such as `1,3`, `y` all of them, `n` none |
 | You stopped it. What about the work so far? | `g` go on, `y` keep anyway, `c` change something, `n` keep nothing, each with Enter |
 | Undo | `y` undo, `n` leave it |
 
@@ -90,10 +91,10 @@ Exit codes of a one-shot run:
 | 1 | Error: the model was unreachable, returned no answer, or the conversation no longer fits its context |
 | 2 | Usage error |
 | 3 | Aborted: you quit at an approval prompt |
-| 4 | Max steps: the step budget ran out before the task finished, and the turn's last check did not pass. With `agent.flow: try_first` also: the working time ran out, whatever the last check said |
-| 5 | Stopped: the turn was stopped before the task was completed, because the model repeated the same rejected tool call, made steps with no new result (the stall rule), answered with tool-call markup, or with `try_first` a command kept failing the same way or the sandbox was lost; the reason names the last check when there is one. Also: the approved plan names files to change, but nothing was changed |
+| 4 | Max steps: the step budget ran out before the task finished, and the turn's last check did not pass. With `agent.flow: try_first` also: the working time ran out. When you keep the changes of a turn that stopped early, the code is 7 |
+| 5 | Stopped: the turn was stopped before the task was completed, because the model went round in circles (it repeated a call that was refused or a command that had already run with exit 0 while nothing changed), made steps with no new result (the stall rule), answered with tool-call markup, or with `try_first` a command kept failing the same way or the sandbox was lost; the reason names the last check when there is one. Also: the approved plan names files to change, but nothing was changed |
 | 6 | Refused: a code-running write, a run of a file the turn wrote, or, with `--yes` or nobody to ask, a command that needed the network or the machine, was refused; the turn ended without it. With `agent.flow: try_first` also: you kept nothing, or left a file out |
-| 7 | Done with warnings: the turn stopped (stall rule or step limit) right after its most recent check passed; the reason names that check. A run without tests, or a command whose exit code hides the result (`go test ./... \|\| true`), is no such check |
+| 7 | Done with warnings: the turn stopped (stall rule or step limit) right after its most recent check passed; the reason names that check. Also: a turn that works first stopped early and you kept the changes; the reason says why it stopped and that nobody checked the whole. A run without tests, or a command whose exit code hides the result (`go test ./... \|\| true`), is no such check |
 | 130 | Interrupted (Ctrl-C), also when you then kept the work so far. Also when you stop at the plan of an `auto` turn; then nothing was started |
 
 A session is recorded as `finished` on 0 and 7 (7 keeps its reason), `aborted` on 3 and 130, and `failed` on every other code, including the refused code 6. The separate code-running write confirmation and the "runs a file written earlier in this turn" confirmation are never auto-answered: approve-all and a plan do not cover them, and `--yes` or a non-interactive run refuses them.
@@ -120,6 +121,25 @@ Memory is off when `database.url` is empty. A store error that no retry can fix 
 - `/recall "<query>"` searches the index and does not call the model. `/index` builds that index. `/index status` and `/index clear` report or drop it.
 
 From the shell the same commands are `konsolai /history` and so on. The bare words `history`, `undo`, `facts`, `prune`, `remember`, and `forget` dispatch the same code and print `note: use /<name>`.
+
+## Projects
+
+Sessions of one project share files and rules, see [projects.md](projects.md). It needs a database.
+
+| Command | Does |
+| --- | --- |
+| `/project` | lists the projects with their sessions, files and folder |
+| `/project show [name]` | files, rules, and what the files cost in the last 7 days |
+| `/project new <name> [folder]` | makes a project; a folder that is one already gets the name |
+| `/project rename <new name>` | |
+| `/project rules [text\|none]` | shows, replaces or removes the shared rules |
+| `/project add <file> ...`, `/project remove <file name> ...` | shares a copy of a file, or deletes that copy |
+| `/project folder <folder\|none>` | gives the project a folder, or takes it away |
+| `/project use <name> [session]` | puts this session, or a number of `/history`, into a project |
+| `/project leave [session]` | takes it out again |
+| `/project delete <name>` | asks, then deletes the project with its files and rules; the sessions stay |
+
+`rename`, `rules`, `add`, `remove` and `folder` work on the project of this session or folder. `--in <name>` names another one, `--yes` answers the question of `delete`. `/project use` before the first message counts for the session that this message starts. The web page cannot run these commands.
 
 ## Sub-agents
 
@@ -168,6 +188,8 @@ In the REPL on a terminal with colors `/status` also shows the counts that the s
 
 `/status` and `/doctor` add a `sandbox` row: `active` with the method, or `no sandbox` with the reason. `/doctor` adds the fix. The footer shows `no sandbox` as long as the model's commands run without one. A `memory limit` row says how much all commands and apps may use, and whether systemd keeps it or the weaker way.
 
+`/doctor` adds a `page look` row: the browser with which a turn looks at the page it changed and whether the main model gets the pictures, or why nobody looks (turned off, `plan_first`, no sandbox, no browser).
+
 ## Slash commands
 
 The `name` cell is `Command.DisplayNames`. The `args` cell lists `Arg.Name`; optional args are in brackets. The `description` cell is `Command.Summary`. Order is `commands.Default()`. `TestDocsSlashTable` fails when this table drifts.
@@ -207,6 +229,7 @@ The `name` cell is `Command.DisplayNames`. The `args` cell lists `Arg.Name`; opt
 | /effort | [preset] | Set the effort of the next turn |
 | /agents | | List the sub-agents of the last turn |
 | /apps | [action] [id] | List the apps that Konsolai started, stop one, or start one again |
+| /project | [action] | Share files and rules between sessions |
 | /team | [card] [job] | Let a team do a job, or list the team cards and open runs |
 | /forget | scope id | Delete a fact |
 | /prune | | Prune old sessions now |

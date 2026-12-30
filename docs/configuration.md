@@ -10,7 +10,7 @@ The active file is `--config`, then `KONSOLAI_CONFIG`, then `$XDG_CONFIG_HOME/ko
 
 `--profile NAME` selects the profile. If that flag is empty, `KONSOLAI_PROFILE` is used, then `default_profile`, then the built-in name `default`.
 
-Every change goes through `/set`. A new setting is one entry in `internal/config/keys.go`. The agent's file tools and shell guard refuse to write the active file, its `config.yaml.bak-*` backups and the secrets file: `write_file`, `edit_file` and `export_doc` refuse a protected path with the `/set` pointer, `run_shell` refuses a command that mentions them, and `read_file` returns a masked view (MCP `command`/`args`/`env`/`headers` hidden, MCP and database hosts masked; a secrets read is refused). `/config show` prints the configuration for the user at the terminal; a database password and literal MCP env/header values stay masked.
+Every change goes through `/set`. A new setting is one entry in `internal/config/keys.go`. The agent's file tools and shell guard refuse to write the active file, its `config.yaml.bak-*` backups, the secrets file and `remote-hosts` beside it: `write_file`, `edit_file` and `export_doc` refuse a protected path with the `/set` pointer, `run_shell` refuses a command that mentions them, and `read_file` returns a masked view (MCP `command`/`args`/`env`/`headers` hidden, MCP and database hosts masked; a read of the last two is refused). `/config show` prints the configuration for the user at the terminal; a database password and literal MCP env/header values stay masked.
 
 ```sh
 konsolai /set
@@ -47,12 +47,12 @@ Compose-only variables are not config keys. `/set` does not write them.
 | `KONSOLAI_UID` | `1000` | container user id; `scripts/docker.sh` sets `id -u` |
 | `KONSOLAI_GID` | `1000` | container group id; `scripts/docker.sh` sets `id -g` |
 | `KONSOLAI_DB_PASSWORD` | `konsolai` | local Compose database password |
-| `KONSOLAI_DB_PORT` | `55434` | published host port |
+| `KONSOLAI_DB_PORT` | `55434` | published port on `127.0.0.1` |
 | `KONSOLAI_TARGET` | `base` | image stage, `base` or `full` |
 | `KONSOLAI_WORKDIR` | `.` | host directory mounted at `/work` |
 | `KONSOLAI_CONFIG_FILE` | `./config.yaml` | config file mounted at `/config/config.yaml` |
 | `KONSOLAI_EMBED_MODEL` | `BAAI/bge-m3` | embedding service model id |
-| `KONSOLAI_EMBED_PORT` | `8080` | published embedding port |
+| `KONSOLAI_EMBED_PORT` | `8080` | published embedding port on `127.0.0.1` |
 | `KONSOLAI_IMAGE` | `konsolai:dev` | image tag `scripts/docker.sh run` uses |
 | `KONSOLAI_VERSION` | `docker` | version stamped into the image |
 | `KONSOLAI_DB_VOLUME` | `konsolai-compose-db` | Compose database volume |
@@ -89,6 +89,7 @@ The `name` column is accepted by `/set` in place of a full key path. The `values
 | memory_limit | \<size\> \| auto | safety.memory_limit |
 | approve | ask \| in_plan \| all_safe | agent.approve |
 | flow | auto \| try_first \| plan_first | agent.flow |
+| look | auto \| off | agent.look |
 | team | on \| off | agent.team |
 | plan | act_low\|act_high\|build on\|off | agent.plan.act_low, agent.plan.act_high, agent.plan.build |
 | trace | on \| off | ui.trace |
@@ -128,6 +129,12 @@ konsolai /set rerank off
 
 `/set model id <name> <id>` changes one model's server id; like the endpoint command it writes through the YAML node writer, so comments survive. `/set model` prints name, roles, host, id, context, and status. The current main and fast rows are marked. `/set model discover` lists ids on each endpoint that are not configured yet, each with the `/set model add` line. Embed and rerank URLs are optional. The client appends `/embed` and `/rerank`. With `rag.enabled` false there is no ingestion, no recall tool, and no warning. `/status` prints `not configured` for a role that is off.
 
+## When the connection drops
+
+A model call that fails on its way is made again: up to `llm.retries` times (default `3`), with waits that grow from `llm.retry_wait_ms` (default `2000`), so about 2, 5 and 15 seconds. This counts for a connection that drops before or in the middle of an answer, and for a server that answers 500, 502, 503, 504 or 529. Only the fast model gets no extra try after 500 or 529: the main model takes over at once. Half an answer is thrown away, and half a tool call never runs. Text that a pipe or a plain terminal already printed cannot be taken back; a line on stderr says that it does not count. A server that stays silent for `llm.idle_timeout_seconds` gets one extra try, and one that refuses the connection gets one at once. `0` means no extra try.
+
+When all tries fail, the work so far stays. In an act or build turn with changes, the last question says in one sentence what happened (the connection dropped, or the model server is not available right now) and offers to go on. Otherwise the message says it, and "Go on" on the page or `continue` in the terminal goes on from there.
+
 ## Cloud models
 
 A model is remote when its endpoint host resolves outside loopback and the private address ranges. Remote models are supported: `/set model` and `/status` mark a remote endpoint, the welcome models box marks a remote row, and the footer marks the model that served the last call when that model is remote. `/doctor` prints one line per remote model with its host, whether a key is present (never the value), and a warning for plain HTTP. The privacy keys below gate all of it.
@@ -158,13 +165,13 @@ Remote use is allowed by default and gated by three keys:
 | `privacy.remote_roles` | `main`, `fast` | roles that may point at a remote model; empty means no restriction |
 | `privacy.session_token_cap` | `0` | stop remote calls after this many tokens; `0` = off |
 
-The first call to each remote host in a process asks once on the terminal:
+Konsolai asks before the first call to a remote host: the web page once in each chat, the terminal once after each start. In the terminal:
 
 ```
 this sends your prompts and file contents to api.openai.com [y/N]:
 ```
 
-In the REPL the question opens in the normal editor, so history, arrows and paste work; Ctrl+C and Ctrl+D count as no. In a one-shot run the answer is read from stdin, so the question is only asked when stdin is actually a terminal (a terminal on stdout or stderr is not enough: the answer could never be read there). The remote-model confirmation is never skipped by `--yes` or `/yes`: when the run cannot read an answer it refuses the remote model before sending anything and before printing a question (the configured privacy setting and the explicit `--allow-remote` entry flag are the only non-interactive exemptions), and when stdin is a terminal it asks the explicit y/N question. Only `y` or `yes` agrees, and the answer is remembered for that host for the rest of the process: an agreed host is not asked again, a decline refuses every model on that host until the process exits, and another host asks its own question. The cap adds the token usage each remote call reports; once the total passes it, the next remote call stops with a `privacy.session_token_cap` error.
+In the REPL the question opens in the normal editor, so history, arrows and paste work; Ctrl+C and Ctrl+D count as no. In a one-shot run the answer is read from stdin, so the question is only asked when stdin is actually a terminal (a terminal on stdout or stderr is not enough: the answer could never be read there). The remote-model confirmation is never skipped by `--yes` or `/yes`: when the run cannot read an answer it refuses the remote model before sending anything and before printing a question (the configured privacy setting and the explicit `--allow-remote` entry flag are the only non-interactive exemptions), and when stdin is a terminal it asks the explicit y/N question. Only `y` or `yes` agrees, and the answer is remembered for that host for the rest of the process: an agreed host is not asked again, a decline refuses every model on that host until the process exits, and another host asks its own question. On the web page, where chats run side by side, the question stands in the chat that needs it, and a yes or a no counts for that chat and that host only. Esc or Stop there ends the turn, sends nothing and is no answer: the next message asks again. The third answer there, **Always for this host**, counts for every chat of the page until you take it back under Settings, Models. It is stored in `~/.config/konsolai/remote-hosts`, for each profile, and is no key of this file. The cap adds the token usage each remote call reports; once the total passes it, the next remote call stops with a `privacy.session_token_cap` error.
 
 A non-interactive run (cron, CI, a script) cannot answer that question, so it refuses the remote model before sending anything. To opt in explicitly for that process, pass the root flag `--allow-remote`; it is a command-line flag, not a config key:
 
@@ -191,13 +198,41 @@ What leaves the machine is the prompts and the file contents a turn attaches, pl
 
 A model entry can name the environment variable that holds its bearer key: `api_key_env`. The key is read at call time; when the variable is unset the client falls back to `~/.config/konsolai/secrets` (mode `0600`, directory `0700`, never in the repository or in `config.yaml`). `/set key <model>` reads a key with hidden input and writes that file. `/set` refuses keys as plain arguments.
 
-A model also accepts `max_tokens_field` (`max_tokens` or `max_completion_tokens`), `send_temperature` (default true; some providers reject the field), `context` (the window; `0` means the server reports it), and optional `price_in` / `price_out` in USD per million tokens.
+A model also accepts `max_tokens_field` (`max_tokens` or `max_completion_tokens`), `send_temperature` (default true; some providers reject the field), `context` (the size of the context window in tokens, at least 4096; see below), and optional `price_in` / `price_out` in USD per million tokens.
+
+`context` is how much text a model can work with. While it is not set, or `0`, Konsolai takes the number that the server reports, then the one of the provider's preset, found by the address of the endpoint. If nobody says it, Konsolai works with 32,768 tokens and says so once in the session, in `/doctor` and in the model settings, because long work can stop there. `/set model context <name> <tokens>` stores the number, and `default` in place of it unsets it. `/set model` shows the number and where it comes from. The preset of DeepSeek says 400,000. Its models take more, but each step sends everything again, so a very full window costs more.
+
+When a long turn fills the window, Konsolai makes room, and the turn goes on:
+
+- Above `context.elide_trigger` (0.6 of the window) the long texts of the older steps get shorter, the oldest first, down to `context.elide_target` (0.4): what tools gave back, and what the model sent, which is the content of `write_file`, the two texts of `edit_file`, and a long command. The call keeps the name of its file and says how much was left out. The files in your project do not change.
+- When that is not enough, the older steps go and a summary takes their place: the goal, what is done, what was tried with its result, and what is open. Konsolai writes it from what really ran. No model is asked for it, so it costs nothing.
 
 `price_cached` is the price of the input tokens that the provider served from its cache, also in USD per million. While it is not set (absent or `null`), these tokens cost `price_in`; `0` means they are free. `/set model price_in|price_out|price_cached <name> <usd>` stores a price, and `/set model price_cached <name> off` unsets it.
+
+`day_limit` is the most USD that a remote model may cost in a day, from midnight in the time zone of this machine. `/set model day_limit <name> <usd>` stores it, and `off` or `0` takes it away; the model settings of the page have the same field. It needs `price_in` or `price_out`. Before each call Konsolai adds up what is stored for Consumption today, the calls that are running, and the most that this call can cost: the whole prompt at `price_in` and the whole output cap at `price_out`. If that is over the limit, the call is not sent, the turn stops, the work stays and the reason is shown. So a turn can stop a little under the limit, but one call does not pass it. What it does not know:
+
+- The stored calls have the model id and the address, not the name of the entry. Two entries with the same id at the same address, such as two keys of one provider, count together.
+- Consumption has the calls whose reply was kept. Reading the request, compacting a conversation, and tries that were cut off are not in it, so the provider can count a little more.
+- When the history cannot be read, a model with a limit is not called. Without a database only the calls of the running process count.
 
 An empty model id resolves only when the endpoint advertises exactly one model. A configured id must appear in the served list. Otherwise Konsolai stops before the chat call with an error that lists the served ids, and `/status` shows `(server serves: ...)` or `(not served; server serves: ...)` instead of making up an id. When the server offers exactly one model, the error names the command that saves its full id, `/set model id <name> <id>`, and the web page has the button "Use this model".
 
 The `deepseek` preset sends no temperature (`send_temperature` false) because the reasoner may reject it, and prints that note. DeepSeek's `reasoning_content` (or `reasoning`) is trace-only: it never enters the answer, and its length counts in the `think` tokens of the trace and stats lines when the server does not report `reasoning_tokens`.
+
+### Thinking
+
+Many remote models think before they answer, and that text counts as output. DeepSeek thinks unless a request says not to. Where thinking is not wanted, Konsolai says so for that request only: reading a request, compacting, a plain answer without high effort, sub-agents, and every step at low effort. The steps of other work leave it to the model.
+
+| Provider | The word not to think |
+| --- | --- |
+| DeepSeek | `thinking: {"type": "disabled"}` |
+| OpenRouter, Together | `reasoning: {"enabled": false}` |
+| OpenAI, Groq, Mistral, Gemini | `reasoning_effort: "none"` |
+| Anthropic | none documented |
+
+It is sent only to a model that is known to think: at DeepSeek always, otherwise when `reasoning_effort` is set or after the first reply with reasoning. An unknown server gets the DeepSeek field when `thinking_mode` is set. A model that refuses the word, or thinks all the same, is remembered until Konsolai ends and is not told again.
+
+A model that thinks gets `llm.thinking_max_tokens` (4096) of room on top of its answer. When the reasoning still leaves no room, Konsolai tries once with much more (at least 32,768 tokens, inside the context window), then once without thinking. A model that cannot be told not to think is asked to answer now. Each try is shown, and what the cut reply had written does not count. If all of it fails the turn says so, the work stays, and `continue` goes on.
 
 ```sh
 konsolai /set model add gpt --provider openai
@@ -250,7 +285,11 @@ A value other than these two is refused, also in the file, so a typo cannot chan
 
 The plan of `auto` is about the direction only. A yes allows no file, no command and no network. There are at most 3 plans in a turn, and none after the first change. In a folder without source files an act or build turn starts with a plan. After Stop nothing has changed, and `continue` shows the same plan again; a terminal without a database forgets that plan when it is closed. `auto` needs the same things as `try_first`; without them the turn plans first.
 
-Every act and build turn, and a lookup that asked you something, stores one row named `turn_flow` in the `actions` table with the flow, the steps, the questions, the working time, your answering time, the last check and what became of the changes. `args` holds them as JSON, so the two flows can be compared. The row of an `auto` turn also has `plans`, how many were shown, and `plan`, the last answer: `approved`, `changed` or `stopped`. The row of a lookup has no flow:
+Your message counts more than the flow. When it says to wait for your yes before any code is written, a turn with `auto` or `try_first` only answers and changes nothing; see [safety.md](safety.md#work-first-ask-at-the-end).
+
+`agent.look` (default `auto`) opens the page that such a turn changed in a browser in the sandbox before the question at the end; see [safety.md](safety.md#looking-at-the-page). `/set look off` turns it off, from the next turn. It needs Chromium or Chrome, or `KONSOLAI_CHROME` with the path of one. The first look can cost one more round of the model, with two pictures when the model reads pictures.
+
+Every act and build turn, and a lookup that asked you something, stores one row named `turn_flow` in the `actions` table with the flow, the steps, the questions, the working time, your answering time, the last check and what became of the changes. `args` holds them as JSON, so the two flows can be compared. The row of an `auto` turn also has `plans`, how many were shown, and `plan`, the last answer: `approved`, `changed` or `stopped`. `looks` and `look_ms` say how often Konsolai looked at the page of the changes and how long that took. The row of a lookup has no flow, and neither has that of a turn that only answered because its message wants a yes first; that one has `waits`:
 
 ```sql
 SELECT args->>'flow' AS flow, count(*), avg((args->>'questions')::int) AS questions, avg((args->>'work_ms')::bigint) AS work_ms
@@ -282,7 +321,7 @@ Since v0.9.0 a sub-agent has a readable, session-unique name from its task (rena
 
 Every key applies from the next turn. Since v0.9.0 the limit is per endpoint. `models.<name>.max_concurrent` is deprecated: it still counts when `agents.max_parallel` is unset (the smallest value among the endpoint's models), and the trace log (`KONSOLAI_TRACE`) notes it once per process. `/set model add` still stores it. The limit is adaptive: it is halved (minimum 1) on a 429 or a timeout and grows back by one after a run of successes, never above the configured value. A budget of 20000 tokens, the old default, was gone after about three steps in a larger project; the public host default is not measured. The results are in [performance.md](performance.md).
 
-The sub-agent model must be a configured model on the main model's host, or on a loopback or private host. `/set` refuses another public host, and the check runs again when a turn starts sub-agents, so a hand-edited file cannot route sub-agents to a host the remote consent did not cover. A sub-agent never asks the remote question: on a remote model it runs only when this process already agreed, under the same `privacy.*` rules and the same `privacy.session_token_cap` as the main agent.
+The sub-agent model must be a configured model on the main model's host, or on a loopback or private host. `/set` refuses another public host, and the check runs again when a turn starts sub-agents, so a hand-edited file cannot route sub-agents to a host the remote consent did not cover. A sub-agent never asks the remote question: on a remote model it runs only when you already agreed to that host (on the page: in the same chat, or with Always for this host), under the same `privacy.*` rules and the same `privacy.session_token_cap` as the main agent.
 
 ```sh
 konsolai /set agents on
@@ -347,7 +386,7 @@ mcp:
 | `tools.allow`, `tools.deny` | shell-style globs over `tool` or `server:tool`; deny wins |
 | `tools.read_only` | globs the user declares read-only; trusted at every trust level |
 
-A server marked `private` sends its results to a remote main model only after an explicit confirmation: the terminal asks `this sends MCP results from <name> to the remote model [y/N]`, a non-interactive run refuses, and a page turn asks on the page. `--yes`/`/yes on`, the `all_safe` approval mode, approve-all and the page's "Don't ask" mode never answer it. The answer is remembered for the rest of the process.
+A server marked `private` sends its results to a remote main model only after an explicit confirmation: the terminal asks `this sends MCP results from <name> to the remote model [y/N]`, a non-interactive run refuses, and a page turn asks on the page. `--yes`/`/yes on`, the `all_safe` approval mode, approve-all and the page's "Don't ask" mode never answer it. The answer is remembered for the rest of the process, on the page for that chat only.
 
 An env or header value that looks like a stored credential (`sk-`, `ghp_`, `AKIA`, a long token, a `Bearer` literal, `password=`) is refused; use a `${ENV_VAR}` reference instead. A reference is resolved when the session starts, and a missing variable names itself in `/mcp`, `/status` and `/doctor`; the value never appears in output. `mcp` entries are not keys: `/set` edits them through `/set mcp`, and `/config show` / `/config diff` mask every env and header value.
 

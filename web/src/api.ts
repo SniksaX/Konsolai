@@ -33,6 +33,7 @@ import { mentionsURL } from "./mention";
 import type { Picture } from "./pictures";
 import { readUndoAnswer } from "./undo";
 import type { UndoAnswer, UndoRequest } from "./undo";
+import { tellTabs } from "./shared";
 import { readUsage } from "./usage";
 import type { UsageAnswer, UsageRange } from "./usage";
 import { agentMessageURL, agentRenameURL, agentResumeURL, agentStopURL } from "./agents";
@@ -120,6 +121,13 @@ export function isExpiredQuestionError(error: unknown): boolean {
   }
   const message = error.message.toLowerCase();
   return message.includes("question is not pending") || message.includes("turn is not active");
+}
+
+/** Only what changes. */
+export interface ProjectChange {
+  readonly name?: string;
+  readonly folder?: string;
+  readonly rules?: string;
 }
 
 export interface StreamTarget {
@@ -212,6 +220,9 @@ export interface WebClient {
   deleteModel?(name: string): Promise<void>;
   probeModel?(name: string): Promise<unknown>;
   getAbout?(): Promise<unknown>;
+  /** The hosts that need no question, see "Always for this host". */
+  getRemoteHosts?(): Promise<unknown>;
+  takeBackRemoteHost?(host: string): Promise<unknown>;
   /** The Consumption page: one row for each day, session and model. */
   getUsage?(days: UsageRange, tz: string): Promise<UsageAnswer>;
   fsList?(query?: FsListQuery): Promise<unknown>;
@@ -226,6 +237,19 @@ export interface WebClient {
   session(id: string, query?: SessionQuery): Promise<SessionDetail>;
   trajectory(id: string): Promise<TrajectoryResponse>;
   createTurn(request: TurnRequest, pictures?: readonly Picture[]): Promise<TurnCreated>;
+  /** Projects: 501 without a database. */
+  listProjects?(): Promise<unknown>;
+  getProject?(id: number): Promise<unknown>;
+  createProject?(project: ProjectChange & { readonly name: string }): Promise<unknown>;
+  /** last: the page goes away, so the request has to outlive it. */
+  changeProject?(id: number, change: ProjectChange, last?: boolean): Promise<unknown>;
+  deleteProject?(id: number): Promise<void>;
+  addProjectFile?(id: number, file: File): Promise<unknown>;
+  removeProjectFile?(id: number, file: number): Promise<void>;
+  /** Takes back that a provider may read the files. The answer is the project. */
+  removeProjectHost?(id: number, host: string): Promise<unknown>;
+  /** null takes the session out of its project. */
+  moveToProject?(sessionId: string, project: number | null): Promise<void>;
   cancelTurn(turnId: string): Promise<void>;
   /** v0.8: stop one read-only scout of a running turn. */
   cancelAgent?(turnId: string, agentId: string): Promise<void>;
@@ -253,6 +277,7 @@ function isErrorCode(value: unknown): value is ApiErrorCode {
     value === "conflict" ||
     value === "no_vision" ||
     value === "pick_changed" ||
+    value === "no_database" ||
     value === "internal"
   );
 }
@@ -302,6 +327,7 @@ export const STREAM_EVENT_TYPES: readonly StreamEventType[] = [
   "agent_started",
   "agent_ended",
   "reasoning_delta",
+  "model_retry",
   "plan_progress",
   "question",
   "question_ended",
@@ -732,6 +758,14 @@ export class ApiClient implements WebClient {
     return this.request<unknown>("/api/about");
   }
 
+  async getRemoteHosts(): Promise<unknown> {
+    return this.request<unknown>("/api/remote-hosts");
+  }
+
+  async takeBackRemoteHost(host: string): Promise<unknown> {
+    return this.request<unknown>(`/api/remote-hosts/${encodeURIComponent(host)}`, { method: "DELETE" });
+  }
+
   async getUsage(days: UsageRange, tz: string): Promise<UsageAnswer> {
     const params = new URLSearchParams({ days: String(days), tz });
     return readUsage(await this.request<unknown>(`/api/usage?${params.toString()}`));
@@ -817,6 +851,51 @@ export class ApiClient implements WebClient {
       form.append("picture", picture.blob, picture.name);
     }
     return this.request<TurnCreated>("/api/turns", { method: "POST", body: form });
+  }
+
+  /** told passes the answer on, and tells the other tabs when a project changed. */
+  private async told<T>(request: Promise<T>): Promise<T> {
+    const answer = await request;
+    tellTabs();
+    return answer;
+  }
+
+  async listProjects(): Promise<unknown> {
+    return this.request<unknown>("/api/projects");
+  }
+
+  async getProject(id: number): Promise<unknown> {
+    return this.request<unknown>(`/api/projects/${id}`);
+  }
+
+  async createProject(project: ProjectChange & { readonly name: string }): Promise<unknown> {
+    return this.told(this.request<unknown>("/api/projects", { method: "POST", body: JSON.stringify(project) }));
+  }
+
+  async changeProject(id: number, change: ProjectChange, last = false): Promise<unknown> {
+    return this.told(this.request<unknown>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(change), keepalive: last }));
+  }
+
+  async deleteProject(id: number): Promise<void> {
+    await this.told(this.requestEmpty(`/api/projects/${id}`, { method: "DELETE" }));
+  }
+
+  async addProjectFile(id: number, file: File): Promise<unknown> {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    return this.told(this.request<unknown>(`/api/projects/${id}/files`, { method: "POST", body: form }));
+  }
+
+  async removeProjectFile(id: number, file: number): Promise<void> {
+    await this.told(this.requestEmpty(`/api/projects/${id}/files/${file}`, { method: "DELETE" }));
+  }
+
+  async removeProjectHost(id: number, host: string): Promise<unknown> {
+    return this.told(this.request<unknown>(`/api/projects/${id}/hosts/${encodeURIComponent(host)}`, { method: "DELETE" }));
+  }
+
+  async moveToProject(sessionId: string, project: number | null): Promise<void> {
+    await this.told(this.requestEmpty(`/api/sessions/${encodeURIComponent(sessionId)}/project`, { method: "PUT", body: JSON.stringify({ project }) }));
   }
 
   async cancelTurn(turnId: string): Promise<void> {

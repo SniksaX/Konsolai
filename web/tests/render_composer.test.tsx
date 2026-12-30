@@ -91,10 +91,14 @@ test("the box while a turn runs: Stop, and a text that is true", () => {
 
 test("without a sandbox one line stands above the box, and the flow is Plan first", () => {
   const html = render({ noSandbox: "no sandbox" });
-  const line = "No sandbox. Commands run on your machine, and every one asks.";
+  const line = "No sandbox. Commands run on your machine. Unless you skip the questions, nothing changes without your yes, to the plan or to the command.";
   assert.equal(html.split(line).length, 2, "once");
   assert.ok(html.indexOf(line) < html.indexOf("<textarea"));
   assert.match(html, /<p class="composer-line" role="status">/);
+  assert.doesNotMatch(html, /To fix it/);
+  const why = render({ noSandbox: "no sandbox", sandboxWhy: "bubblewrap is not installed", sandboxFix: "install it" });
+  assert.match(why, /No sandbox: bubblewrap is not installed\. [\s\S]*To fix it: (<!-- -->)?install it</);
+  assert.doesNotMatch(render({ noSandbox: "", sandboxWhy: "x", sandboxFix: "y" }), /To fix it/);
   assert.equal(row(html)[1], "How it works: Plan first");
   assert.match(render({ noSandbox: "container, no inner sandbox" }), /composer-line[\s\S]*inside this container/);
 });
@@ -124,7 +128,7 @@ test("the flow menu has three ways and the switch for the ordinary questions", (
     ["Auto", "Starts at once. Shows a plan first when the job is big or unclear.", false],
     ["Try first", "Never stops for a plan. Asks once, at the end.", true],
     ["Plan first", "Always shows the plan before it changes a file.", false],
-    ["Skip the ordinary questions", "Network, your machine and files that run code still ask.", false],
+    ["Skip the ordinary questions", "Files that run code still ask. With the sandbox, the network and your machine do too.", false],
   ]);
   const skips = openMenu("How it works", { approvalMode: "all_safe" });
   assert.equal(items(skips)[3]?.[2], true);
@@ -204,18 +208,20 @@ test("the menus change the flow, the questions, the effort and the model", () =>
   assert.deepEqual(asked.slice(3), ["all_safe", "ask"]);
 });
 
-test("Sub-agents: one row below the flows, with Auto, On and Off", () => {
+test("Sub-agents: one row below the flows, with Auto, Offer always and Off", () => {
   const picked: string[] = [];
   const more = { subAgents: "auto", onSubAgentsChange: (mode: string) => picked.push(mode) } as Partial<Props>;
   const html = openMenu("How it works", more);
   assert.ok(html.indexOf("Plan first") < html.indexOf(">Sub-agents<") && html.indexOf(">Sub-agents<") < html.indexOf("Skip the ordinary questions"));
   assert.match(html, /role="group" aria-label="Sub-agents"/);
-  assert.match(html, /aria-checked="true"[^>]*>Auto<.*aria-checked="false"[^>]*>On<.*aria-checked="false"[^>]*>Off</);
+  assert.match(html, /aria-checked="true"[^>]*>Auto<.*aria-checked="false"[^>]*>Offer always<.*aria-checked="false"[^>]*>Off</);
   probe(Composer, props(more), (all) => {
     const row = (menuOf(all, "How it works")?.props["children"] as readonly AnyElement[])[0];
     call(row, "onPick", "off");
+    const choices = row?.props["choices"] as readonly { value: string; name: string }[];
+    call(row, "onPick", choices.find((choice) => choice.name === "Offer always")!.value);
   });
-  assert.deepEqual(picked, ["off"]);
+  assert.deepEqual(picked, ["off", "on"], "only the name changed, not the value");
   assert.match(openMenu("How it works", { ...more, effort: "low" }), /None with low effort\./);
   assert.doesNotMatch(openMenu("How it works"), /Sub-agents/, "an older server does not say the setting");
   assert.doesNotMatch(render({ ...more, chat: true }), /How it works|Sub-agents/);

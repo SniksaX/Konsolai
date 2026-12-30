@@ -4,14 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
-	"sync"
 	"testing"
 
 	"github.com/SniksaX/Konsolai/internal/app"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/corestate"
 	"github.com/SniksaX/Konsolai/internal/event"
-	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/testsupport"
@@ -50,17 +48,7 @@ func startTwoModelServer(t *testing.T, remoteSecond bool, mainReplies, secondRep
 		func(profile config.Profile, client *llm.Client, _ *testsupport.ScriptedProvider, projectDir string) web.StartTurn {
 			profile.Models["second"] = config.Model{Endpoint: configured, Model: "second-id"}
 			profile.UI.Stats = true
-			var askMu sync.Mutex
-			var activeAsk interaction.Interactor
-			runtime := corestate.New(corestate.Options{
-				RemotePrompt: func(host string) (bool, error) {
-					askMu.Lock()
-					ask := activeAsk
-					askMu.Unlock()
-					return web.RemotePrompt(ask)(host)
-				},
-				RemoteInteractive: func() bool { return true },
-			})
+			runtime := corestate.New(corestate.Options{PerChat: true, RemoteInteractive: func() bool { return true }})
 			return app.WebStarter(app.WebStarterOptions{
 				Profile: profile, Client: client, Mem: memory.NewGuard(nil, nil),
 				Runtime: runtime, Version: "test", CWD: projectDir,
@@ -72,11 +60,6 @@ func startTwoModelServer(t *testing.T, remoteSecond bool, mainReplies, secondRep
 						return secondClient, nil
 					}
 					return nil, errors.New("unknown model " + name)
-				},
-				SetAsk: func(_ string, ask interaction.Interactor) {
-					askMu.Lock()
-					activeAsk = ask
-					askMu.Unlock()
 				},
 			})
 		}, mainReplies...)

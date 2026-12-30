@@ -1,19 +1,21 @@
 import * as React from "react";
-import type { Decision, PlanData, Question } from "../types";
+import type { Decision, PlanData, Question, SharedCard as SharedCardFacts } from "../types";
 import { cx, humanKind, reveal } from "../format";
 import { planPreviewAddsDetail, readPlan, readQuestionLoose } from "../live";
 import { CLARIFY_TEXT_MAX, clarifyKeyAction, clarifyOptions, clarifyText } from "../clarify";
-import { CHANGE_TEXT_MAX, groupNumbers, keepReviewDraft, reviewDraft } from "../answer";
+import { CHANGE_TEXT_MAX, groupNumbers, keepReviewDraft, onSelection, reviewDraft, selectExtra, selectedExtras } from "../answer";
 import { parseUnifiedDiff, plainName, splitDiffs } from "../diff";
 import { STILL_ASKS, accessFacts, countOf, fileRows, groupFiles, isLocalServiceQuestion, isWebSearchQuestion, reviewFacts, reviewHead } from "../review";
-import type { BuiltFacts, CheckFacts, FactList, FactRow, FileGroup, ReviewHead, Tone } from "../review";
+import type { CheckFacts, ExtraFacts, FactList, FactRow, FileGroup, LookFacts, ReviewHead, Tone } from "../review";
 import "../styles/ask.css";
 import { WithCode } from "./CodeBlock";
 import { CollapsibleText } from "./CollapsibleText";
 import { DiffBlock } from "./DiffBlock";
+import { PictureDialog, PictureImage } from "./Pictures";
 import { PlanOutline } from "./ShownPlan";
 import { Glyph } from "../glyphs";
 import type { GlyphName } from "../glyphs";
+import type { ShownPicture } from "../pictures";
 import { askReason } from "../shownPlan";
 import { IconInfo, IconWarning } from "../icons";
 
@@ -160,8 +162,58 @@ function RowText({ row }: { readonly row: FactRow | FileGroup }): React.ReactEle
   );
 }
 
-function builtRow({ name, text }: BuiltFacts): FactRow {
-  return { name, matters: "", text, added: 0, removed: 0, files: 0, kind: "new", own: true };
+/** useSelected is which extras of a question are selected, as "1,3". */
+export function useSelected(id: string): string {
+  const [selected, setSelected] = React.useState(() => selectedExtras(id));
+  React.useEffect(() => {
+    const read = (): void => { setSelected(selectedExtras(id)); };
+    read();
+    return onSelection(read);
+  }, [id]);
+  return selected;
+}
+
+/** The box of one extra. Nothing of it is kept until the user checks it. */
+export function ExtraBox({ id, extra, answering, children }: { readonly id: string; readonly extra: ExtraFacts; readonly answering: boolean; readonly children: React.ReactNode }): React.ReactElement {
+  const selected = useSelected(id);
+  return (
+    <label className="clarify-option">
+      <input
+        type="checkbox"
+        checked={selected.split(",").includes(String(extra.number))}
+        disabled={answering}
+        onChange={(event: React.ChangeEvent<HTMLInputElement>) => { selectExtra(id, extra.number, event.target.checked); }}
+      />
+      <span>{children}</span>
+    </label>
+  );
+}
+
+/** Build output and what test commands left, each with one box for all of it. */
+function ExtraRows({ id, extras, answering, onOpen }: { readonly id: string; readonly extras: readonly ExtraFacts[]; readonly answering: boolean; readonly onOpen: OnOpenFile | undefined }): React.ReactElement {
+  const part = (title: string, list: readonly ExtraFacts[]): React.ReactElement | null =>
+    list.length === 0 ? null : (
+      <div className="fact-list">
+        <p className="fact-list__title">{title}</p>
+        <ul aria-label={title}>
+          {list.map((extra) => (
+            <li key={extra.number}>
+              <ExtraBox id={id} extra={extra} answering={answering}>
+                {extra.tests ? extra.paths.map((path, index) => <React.Fragment key={path}>{index > 0 ? ", " : null}<code>{path}</code></React.Fragment>) : <code>{extra.name}</code>}
+                <span className="fact__text"> {extra.text}</span>
+              </ExtraBox>
+              {onOpen !== undefined ? <button type="button" className="button button--ghost" onClick={() => { onOpen(extra.name); }}>Show files</button> : null}
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  return (
+    <>
+      {part("Build output, not kept because a build makes it again. Select it to keep it too:", extras.filter((extra) => !extra.tests))}
+      {part("Left by test commands, not kept. Select it to keep it too:", extras.filter((extra) => extra.tests))}
+    </>
+  );
 }
 
 /** Files whose diffs are the question: each one opens in place. A diff without a row gets one, so nothing is lost. */
@@ -258,6 +310,47 @@ function CheckRow({ check }: { readonly check: CheckFacts }): React.ReactElement
           {note}
         </p>
       ))}
+    </div>
+  );
+}
+
+/** LookRow is what was looked at and found, with the pictures. The Changes page has the same. */
+export function LookRow({ look, question }: { readonly look: LookFacts; readonly question: string }): React.ReactElement {
+  const [opened, setOpened] = React.useState<ShownPicture | null>(null);
+  return (
+    <div className={cx("check", look.tone === "warn" && "check--warn")}>
+      <div className="check__head">
+        <Glyph name={look.tone === "warn" ? "warn" : "dot"} />
+        <span className="check__text">{look.head}</span>
+      </div>
+      {look.output.length > 0 ? (
+        <pre className="check__output" tabIndex={0} aria-label="The last lines the app printed">
+          {look.output}
+        </pre>
+      ) : null}
+      {look.found.map((line, index) => (
+        <p key={`${index}-${line}`} className="check__note check__note--found">
+          {line}
+        </p>
+      ))}
+      {look.pictures.length > 0 ? (
+        <div className="check__pictures">
+          {look.pictures.map(({ hash, name, width, height }) => {
+            const picture: ShownPicture = { src: `/api/questions/${encodeURIComponent(question)}/pictures/${hash}`, name, width, height };
+            return (
+              <button key={hash} type="button" className="look-picture" aria-label={`${name}, open it large`} onClick={() => { setOpened(picture); }}>
+                <PictureImage picture={picture} className="look-picture__image" />
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+      {look.notes.map((note) => (
+        <p key={note} className="check__note">
+          {note}
+        </p>
+      ))}
+      {opened !== null ? <PictureDialog picture={opened} onClose={() => { setOpened(null); }} /> : null}
     </div>
   );
 }
@@ -384,7 +477,7 @@ export function ReviewAnswers({ head, change, answering, onAnswer }: { readonly 
           if (button.decision === "change") {
             change.show(true);
           } else {
-            onAnswer(button.decision);
+            onAnswer(button.decision, button.text);
           }
         },
       }))}
@@ -409,7 +502,7 @@ function ReviewCard({
 }): React.ReactElement {
   const safe = readQuestionLoose(question);
   const change = useChangeText(question.question_id);
-  const head = reviewHead(safe);
+  const head = reviewHead(safe, useSelected(question.question_id));
   const canKeep = safe.choices.some((choice) => choice.decision === "approve");
   const facts = safe.review !== undefined ? reviewFacts(safe.review, canKeep) : null;
   return (
@@ -450,7 +543,10 @@ function ReviewCard({
               </div>
             </div>
           ) : null}
-          <PlainRows label="Files and packages" rows={[...groupFiles(fileRows(safe)), ...facts.built.map(builtRow), ...facts.packages]} onOpen={onOpenFile} />
+          {facts.notWhole.length > 0 ? <p className="card__alert">{facts.notWhole}</p> : null}
+          {facts.look !== null ? <LookRow look={facts.look} question={question.question_id} /> : null}
+          <PlainRows label="Files and packages" rows={[...groupFiles(fileRows(safe)), ...facts.packages]} onOpen={onOpenFile} />
+          <ExtraRows id={question.question_id} extras={facts.extras} answering={answering} onOpen={onOpenFile} />
           {facts.stays !== null ? (
             <div className="fact-list fact-list--warn">
               {facts.stays.texts.map((text) => (
@@ -606,6 +702,31 @@ function AccessCard({ question, answering, onAnswer }: { readonly question: Ques
           {note}
         </p>
       ))}
+    </AskCard>
+  );
+}
+
+const SHARED_LABEL: Partial<Record<Decision, string>> = { no: "Answer without them", reject: "Answer without them", yes: "Yes, let it read them", approve: "Yes, let it read them" };
+
+/** SharedCard asks before the files of a project go to a remote host for the first time. */
+function SharedCard({ question, shared, answering, onAnswer, onStop }: { readonly question: Question; readonly shared: SharedCardFacts; readonly answering: boolean; readonly onAnswer: OnAnswer; readonly onStop: () => void }): React.ReactElement {
+  const title = `May ${shared.host} read the files of ${shared.project}?`;
+  return (
+    <AskCard
+      label={title}
+      title={title}
+      tone="warn"
+      busy={answering}
+      actions={<AnswerButtons answering={answering} buttons={[{ key: "stop", label: "Stop", main: false, onClick: onStop }, ...choiceButtons(question, onAnswer, SHARED_LABEL)]} />}
+    >
+      <p>
+        They leave this machine. A yes counts for every session of this project, also for files that you add later, until you take it back on the page of the project. A no counts for this chat only. What you wrote about the project goes along either way.
+      </p>
+      <ul className="card__files" aria-label="Files of the project">
+        {shared.files.map((name) => (
+          <li key={name}>{name}</li>
+        ))}
+      </ul>
     </AskCard>
   );
 }
@@ -1045,12 +1166,16 @@ function remoteHost(title: string): string | undefined {
 }
 
 const NOT_YET = "Nothing is sent until you approve this question.";
+const THIS_CHAT = "A yes counts for this chat only.";
+const ALL_CHATS = "\u201cAlways for this host\u201d counts for every chat of this page, also new ones, until you take it back in Settings, Models.";
 
-function whatLeaves(kind: Question["kind"], subject: string): readonly string[] {
+function whatLeaves(kind: Question["kind"], subject: string, always: boolean): readonly string[] {
   if (kind === "remote_confirm") {
     return [
       `Your prompts, project context, file contents and pictures go to ${subject}.`,
       "The model's answer comes back from that host.",
+      THIS_CHAT,
+      ...(always ? [ALL_CHATS] : []),
       NOT_YET,
     ];
   }
@@ -1058,6 +1183,7 @@ function whatLeaves(kind: Question["kind"], subject: string): readonly string[] 
     return [
       `Tool results from the private MCP server ${subject} go to the remote model.`,
       "The tool arguments and the server command line are not shown to it.",
+      THIS_CHAT,
       NOT_YET,
     ];
   }
@@ -1065,7 +1191,7 @@ function whatLeaves(kind: Question["kind"], subject: string): readonly string[] 
 }
 
 /** GenericCard draws a question from its title, its text and its choices. */
-function GenericCard({ question, answering, onAnswer }: { readonly question: Question; readonly answering: boolean; readonly onAnswer: OnAnswer }): React.ReactElement {
+function GenericCard({ question, answering, onAnswer, onStop }: { readonly question: Question; readonly answering: boolean; readonly onAnswer: OnAnswer; readonly onStop?: () => void }): React.ReactElement {
   // Defensive read: a malformed or unknown-kind question still renders a
   // generic card with a heading and its offered choices instead of throwing.
   const safe = readQuestionLoose(question);
@@ -1078,7 +1204,7 @@ function GenericCard({ question, answering, onAnswer }: { readonly question: Que
   const tag = localService ? "Local service unreachable" : search ? "Web search" : (QUESTION_TAG[kind] ?? (safeText(kind).length > 0 ? humanKind(kind) : "Question"));
   // The question for one session says itself what goes to the host.
   const ownText = search || (kind === "remote_confirm" && remoteHost(title) === undefined && detail.includes(" "));
-  const leaves = localService ? [] : ownText ? [detail, NOT_YET] : whatLeaves(kind, remoteHost(title) ?? detail);
+  const leaves = localService ? [] : ownText ? [detail, THIS_CHAT, NOT_YET] : whatLeaves(kind, remoteHost(title) ?? detail, choices.some((choice) => choice.decision === "always"));
   const heading = title.length > 0 ? title : "Confirmation required";
   const isDiff = kind === "sensitive_write" && parseUnifiedDiff(detail).hasHunks;
   const numbered = kind === "sensitive_write" && safe.plain !== true;
@@ -1097,7 +1223,14 @@ function GenericCard({ question, answering, onAnswer }: { readonly question: Que
         choices.length === 0 ? (
           <p className="muted card__none">No choices were offered by the core.</p>
         ) : (
-          <AnswerButtons answering={answering} buttons={choiceButtons(safe, onAnswer, kind === "host_command" ? ACCESS_LABEL : kind === "plan_approval" ? { approve_all: "Run it and ask less" } : {})} />
+          <AnswerButtons
+            answering={answering}
+            buttons={[
+              // The message box with its Stop is away while a question is open.
+              ...(leaves.length > 0 && onStop !== undefined ? [{ key: "stop", label: "Stop", main: false, onClick: onStop }] : []),
+              ...choiceButtons(safe, onAnswer, kind === "host_command" ? ACCESS_LABEL : kind === "plan_approval" ? { approve_all: "Run it and ask less" } : {}),
+            ]}
+          />
         )
       }
     >
@@ -1183,6 +1316,9 @@ export function QuestionCard({
       <KeepFilesCard question={question} answering={answering} onAnswer={onAnswer} />
     );
   }
+  if (question.shared !== undefined) {
+    return <SharedCard question={question} shared={question.shared} answering={answering} onAnswer={onAnswer} onStop={onCancel} />;
+  }
   if (question.kind === "host_command") {
     return <AccessCard question={readQuestionLoose(question)} answering={answering} onAnswer={onAnswer} />;
   }
@@ -1196,5 +1332,5 @@ export function QuestionCard({
   if (safePlan !== null && questionUsesPlan(question, safePlan)) {
     return <PlanQuestionCard question={readQuestionLoose(question)} plan={safePlan} answering={answering} onAnswer={onAnswer} />;
   }
-  return <GenericCard question={question} answering={answering} onAnswer={onAnswer} />;
+  return <GenericCard question={question} answering={answering} onAnswer={onAnswer} onStop={onCancel} />;
 }

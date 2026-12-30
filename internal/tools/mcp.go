@@ -136,6 +136,17 @@ func (b *MCPBridge) Warm(ctx context.Context, server string) bool {
 	return ok
 }
 
+// Retry lets the next call try a server that did not answer. Without it the
+// server is left alone for some minutes.
+func (b *MCPBridge) Retry(server string) {
+	if b == nil {
+		return
+	}
+	if m, ok := b.caller.(interface{ Retry(string) }); ok {
+		m.Retry(server)
+	}
+}
+
 // listServer lists one server's tools and traces the outcome.
 func (b *MCPBridge) listServer(ctx context.Context, name string) ([]mcp.Tool, bool) {
 	began := time.Now()

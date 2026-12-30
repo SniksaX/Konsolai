@@ -43,6 +43,9 @@ type ProbeResult struct {
 	IDs      []string
 	Body     []byte
 	Err      error
+	// Context is the context window that the server reports, when it was asked
+	// for that too. 0 is a server that does not say it.
+	Context int
 }
 
 // ProbeError carries a probe outcome as an error. Only model-list reads

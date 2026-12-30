@@ -33,6 +33,7 @@ func TestScoutSinksForwardConcurrently(t *testing.T) {
 				s.Emit(event.ToolOutput{ID: id, Delta: "x"})
 				s.Emit(event.ToolFinished{ID: id, OK: true})
 				s.Emit(event.ModelCall{})
+				s.Emit(event.ModelRetry{})
 				s.Emit(event.AnswerEnded{Text: "answer " + strconv.Itoa(i)})
 				_ = s.Answer()
 			}
@@ -50,13 +51,15 @@ func TestScoutSinksForwardConcurrently(t *testing.T) {
 			counts[typed.Agent]++
 		case event.ModelCall:
 			counts[typed.Agent]++
+		case event.ModelRetry:
+			counts[typed.Agent]++
 		case event.AnswerEnded:
 			t.Fatal("a scout answer reached the parent")
 		}
 	}
 	for i, s := range sinks {
-		if got := counts[s.id]; got != 200 {
-			t.Fatalf("%s forwarded %d frames, want 200", s.id, got)
+		if got := counts[s.id]; got != 250 {
+			t.Fatalf("%s forwarded %d frames, want 250", s.id, got)
 		}
 		if s.Answer() != "answer "+strconv.Itoa(i) {
 			t.Fatalf("%s answer %q", s.id, s.Answer())

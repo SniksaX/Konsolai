@@ -6,6 +6,12 @@ package interaction
 type Review struct {
 	// Stopped says why the turn stopped early, or is "".
 	Stopped string `json:"stopped,omitempty"`
+	// SameAgain says that it stopped the same way as before the last "go on", so
+	// that going on again is no good answer.
+	SameAgain bool `json:"same_again,omitempty"`
+	// NotWhole says of a turn that stopped early that nobody checked the whole,
+	// or is "".
+	NotWhole string `json:"not_whole,omitempty"`
 	// ByUser says that the user stopped it, and is asked about the work so far.
 	ByUser bool `json:"by_user,omitempty"`
 	// Problem says why the last yes copied nothing, or is "".
@@ -13,14 +19,17 @@ type Review struct {
 	// Check is nil when nothing was tested. NotTested then says why.
 	Check     *ReviewCheck `json:"check,omitempty"`
 	NotTested string       `json:"not_tested,omitempty"`
+	// Look is nil when no change touched a page.
+	Look *ReviewLook `json:"look,omitempty"`
 	// Files are in the order of the text, without those of installed packages.
 	Files []ReviewFile `json:"files,omitempty"`
-	// Built are folders of build output that commands of the turn made. Their
-	// files are not in Files, and the same yes keeps them.
-	Built []ReviewBuilt `json:"built,omitempty"`
-	// BuiltDiff holds the diffs of these files, for a frontend that opens one
-	// file at a time. The text has only the line of the folder.
-	BuiltDiff string `json:"-"`
+	// Extras are not kept unless the user names their numbers, which count from
+	// 1: folders of build output, and what test commands left. Their files are not
+	// in Files.
+	Extras []ReviewExtra `json:"extras,omitempty"`
+	// ExtraDiff holds the diffs of these files as far as there is room, for a
+	// frontend that opens one file at a time. The text has only one line for each.
+	ExtraDiff string `json:"-"`
 
 	Installs []ReviewInstall `json:"installs,omitempty"`
 	// Parts are other new things in folders of packages, by reason. The user
@@ -86,6 +95,37 @@ type ReviewCheck struct {
 	Notes []string `json:"notes,omitempty"`
 }
 
+// ReviewLook says what Konsolai saw when it opened the page of the changes in a
+// browser, or why nobody looked. Texts of the page are in quotes.
+type ReviewLook struct {
+	// Why says why nobody looked, or is "". Output is then the end of what the
+	// app wrote.
+	Why    string `json:"why,omitempty"`
+	Output string `json:"output,omitempty"`
+	// Page is the address in the app.
+	Page string `json:"page,omitempty"`
+	// Found is what can be wrong. Notes are sentences about what was not checked
+	// and what the model got.
+	Found  []string     `json:"found,omitempty"`
+	Notes  []string     `json:"notes,omitempty"`
+	Views  []ReviewView `json:"views,omitempty"`
+	Millis int64        `json:"millis,omitempty"`
+}
+
+// ReviewView is the page on one screen.
+type ReviewView struct {
+	Name string `json:"name"`
+	// Width is that of the screen.
+	Width int `json:"width"`
+	// Hash names the picture, or is "" without one. PictureWidth and
+	// PictureHeight are its pixels. The bytes are for the frontend on this
+	// machine alone and are never stored.
+	Hash          string `json:"hash,omitempty"`
+	PictureWidth  int    `json:"picture_width,omitempty"`
+	PictureHeight int    `json:"picture_height,omitempty"`
+	Picture       []byte `json:"-"`
+}
+
 // ReviewFile is one file of a question.
 type ReviewFile struct {
 	Path string `json:"path"`
@@ -116,13 +156,22 @@ type ReviewFile struct {
 	Hidden string `json:"hidden,omitempty"`
 }
 
-// ReviewBuilt is one folder of build output.
-type ReviewBuilt struct {
+// ReviewExtra is one folder of build output, or what test commands left.
+type ReviewExtra struct {
+	// Folder is its name in the text.
 	Folder string `json:"folder"`
-	Files  int    `json:"files"`
-	// Command made it, on one line.
+	// Tests says that it is what test commands left. Then Names has every file.
+	Tests bool `json:"tests,omitempty"`
+	Files int  `json:"files"`
+	// NoDiff counts the files that no diff can show, and Left those that cannot be
+	// copied and are not in Files.
+	NoDiff int `json:"no_diff,omitempty"`
+	Left   int `json:"left,omitempty"`
+	// Command made it, on one line. Network says that it had network.
 	Command string `json:"command"`
-	// Names are the paths of the files in the project.
+	Network bool   `json:"network,omitempty"`
+	// Names are the paths of the files in the project, of a large folder only the
+	// first ones.
 	Names []string `json:"names,omitempty"`
 	// Ignored says that git ignores the folder.
 	Ignored bool `json:"ignored,omitempty"`

@@ -21,7 +21,7 @@ type Choice struct {
 // LoadChoice returns the saved choice of a session.
 func LoadChoice(ctx context.Context, svc Service, id string) (Choice, error) {
 	var c Choice
-	args, err := lastArgs(ctx, svc, id, store.ChoiceTool)
+	args, err := LastArgs(ctx, svc, id, store.ChoiceTool)
 	if err != nil || len(args) == 0 {
 		return c, err
 	}
@@ -45,7 +45,9 @@ func SaveChoice(ctx context.Context, svc Service, id string, c Choice) error {
 	})
 }
 
-func lastArgs(ctx context.Context, svc Service, id, tool string) (json.RawMessage, error) {
+// LastArgs returns the arguments of the newest action row of one tool, nil when
+// the session has none.
+func LastArgs(ctx context.Context, svc Service, id, tool string) (json.RawMessage, error) {
 	if fast, ok := svc.(interface {
 		LastArgs(ctx context.Context, id, tool string) (json.RawMessage, error)
 	}); ok {
@@ -61,4 +63,19 @@ func lastArgs(ctx context.Context, svc Service, id, tool string) (json.RawMessag
 		}
 	}
 	return nil, nil
+}
+
+// Questions returns when the questions of a session came and how long the user
+// took for each.
+func Questions(ctx context.Context, svc Service, id string) ([]store.ActionRow, error) {
+	if fast, ok := svc.(interface {
+		Questions(ctx context.Context, id string) ([]store.ActionRow, error)
+	}); ok {
+		return fast.Questions(ctx, id)
+	}
+	rows, err := svc.ListActions(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(slices.Clone(rows), func(r store.ActionRow) bool { return r.Tool != store.QuestionTool || r.StartedAt == nil }), nil
 }

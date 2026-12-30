@@ -34,19 +34,22 @@ const (
 	// TryFirstExploreNote replaces the note that asks for a plan.
 	TryFirstExploreNote = "note: you have read enough to start. Make the first change now, or call finish if nothing has to change."
 	startNote           = "Nothing has changed yet, and nobody has to approve a plan. Do the work now with the tools. If nothing has to change, call finish and say why."
-	goOnNote            = "The user lets you go on with the same task: the limits start again. Your changes still wait in the sandbox. Do not repeat what failed; try another way, or call finish and say what is missing."
+	goOnNote            = "The user lets you go on with the same task: the limits start again. Your changes still wait in the sandbox. Do not repeat what failed, or a command that already ran while nothing changed; try another way, or call finish and say what is missing."
 	mcpWaitsReason      = "in this turn the project's files wait in the sandbox, and an MCP server cannot see them; use write_file or edit_file"
 	mcpWhereReason      = "the folder of this MCP server is not known, so the file could be in the project, whose files wait in the sandbox in this turn; use write_file or edit_file, or give a full path outside the project"
 )
 
 const tryFirstRules = `You work in a sandbox copy of the project. Nothing you change reaches the project until the user has seen all of it, with the diffs, at the end of the turn.
-So do not ask for permission and do not wait: start at once, run the project's own tests, build or linter, read what fails, fix it, and run them again.
+The rules in the user's messages come before the rules here. When a message wants a yes, an OK or a confirmation before you write code or change files, and the user has not said it yet, change nothing: answer with what the message asks for, say what you wait for, and call finish.
+Otherwise do not ask for permission and do not wait: start at once, run the project's own tests, build or linter, read what fails, fix it, and run them again.
 In a larger task, say in one or two sentences what you will do, in the same message as your first tool call.
 MCP servers and background agents see the project without your changes.
 A command with network sees them only when you name them. To add a dependency, call run_shell with needs "network" and list in files the changed files that the command reads or writes, such as package.json and package-lock.json. The user is asked every time. A check with network counts only when it got all your changes.
 Do not change a test only to make it pass. If a test is wrong, say so in the summary.
 Do not commit: the user can ask for that after keeping the changes.
-In finish, set check to the one command that shows best that the result works, exactly as you ran it with run_shell and without network. Run it as one plain command or a chain with && only: after a semicolon or ||, or inside if, the exit code does not show whether it passed, and it does not count. "2>&1 | tail -20" at the end is fine, for a check and for an install: the exit code is still that of the command in front, so do not run it again only to have it without tail. Only tail with a line count is read like that; after any other pipe it does not count. It runs again before the user decides. Say in the summary only what you saw; the user sees the result of that run.`
+In finish, set check to the one command that shows best that the result works, exactly as you ran it with run_shell and without network. Run it as one plain command or a chain with && only: after a semicolon or ||, or inside if, the exit code does not show whether it passed, and it does not count. "2>&1 | tail -20" at the end is fine, for a check and for an install: the exit code is still that of the command in front, so do not run it again only to have it without tail. Only tail with a line count is read like that; after any other pipe it does not count. It runs again before the user decides. A test, a build, a type check or a linter counts as a check, and so does a script of the project that you name there. Code in the command line, such as node -e or python -c, never counts: write a small test file instead. Say in the summary only what you saw; the user sees the result of that run.
+Put cookies, logs, saved responses and other files that only your tests need into the scratch folder: run that command, such as curl, with cwd "scratch". They do not belong in the project.
+Build output such as dist, build, .next, target or coverage is not kept unless the user asks for it, because a build makes it again. Never put source files there.`
 
 // TryFirstPrompt turns the prompt of a plan-first turn into the one of a
 // try-first turn: every line about plans and export goes.
@@ -178,8 +181,19 @@ type carry struct {
 	byUser bool
 	// whole says that everything that waited is in the project.
 	whole bool
+	// unbuilt names the build output that was not kept, or is "".
+	unbuilt string
+	// stuck is the kind of the last stop in which the model brought nothing new,
+	// wentOn that the user let it go on after that, and again that it then
+	// stopped the same way.
+	stuck         error
+	wentOn, again bool
 	// held says that the work can come back, see Config.Hold.
 	held bool
+	// look is the last look at the page, or nil. looks counts them since the user
+	// last wanted something changed.
+	look  *looked
+	looks int
 }
 
 // Held is a try-first turn whose work the user did not keep. With its Box it is
@@ -193,11 +207,15 @@ type Held struct {
 // nextRound clears what counts against one round only.
 func (s *runState) nextRound() {
 	s.stall, s.explore, s.consecFail, s.prepRejects, s.userRejects = 0, 0, 0, 0, 0
-	s.prepRejectKey, s.userRejectKey, s.check = "", "", ""
+	s.prepRejectKey, s.userRejectKey = "", ""
 	s.noteSent, s.toolsGone, s.goneNoteAdded, s.refused, s.shellFail, s.markupNudged = false, false, false, false, false, false
-	s.checkNoted, s.appRefused, s.start = false, false, nil
-	s.readonlyAfterNote, s.work = 0, 0
-	s.fails = nil
+	s.checkNoted, s.appRefused = false, false
+	s.readonlyAfterNote = 0
+	if s.afterLook == "" {
+		// Nobody asked the user before a round after a look, so its time goes on.
+		s.check, s.start, s.look, s.work = "", nil, nil, 0
+	}
+	s.fails, s.failedWith, s.stuckOn, s.closed = nil, nil, "", false
 	clear(s.seenFail)
 }
 
@@ -246,6 +264,18 @@ func (cfg Config) limitReason(err error) (reason string, goOn bool) {
 		return strings.TrimPrefix(err.Error(), "agent: "), false
 	case errors.Is(err, ErrContextOverflow):
 		return "the conversation no longer fits the model", false
+	case llm.IsDropped(err):
+		return "the connection to the provider dropped and did not come back", true
+	case errors.Is(err, llm.ErrIdleTimeout):
+		return "the model server stopped responding", true
+	case llm.IsUnavailable(err):
+		return "the model server is not available right now", true
+	case llm.ConnectionFailed(err):
+		return "the model server is unreachable", true
+	case errors.As(err, new(*llm.DayLimitError)):
+		return err.Error(), false
+	case errors.Is(err, llm.ErrReasoningTruncated):
+		return "the model spent all its output on reasoning, also with more room and without thinking", true
 	case errors.Is(err, ErrMaxSteps):
 		return fmt.Sprintf("the step limit was reached (%d steps)", cfg.MaxSteps), true
 	case errors.Is(err, ErrWorkTime):

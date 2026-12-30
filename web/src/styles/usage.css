@@ -314,6 +314,13 @@
   font-weight: 400;
 }
 
+.usage__shared {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
 .usage__session {
   cursor: pointer;
 }

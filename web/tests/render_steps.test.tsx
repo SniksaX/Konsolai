@@ -277,6 +277,20 @@ test("a failed turn whose model is not on the server offers the one that is", ()
   hasNone(render(turnProps(stored(), undefined, T0, { useModel: use, onUseModel: nothing })), ["Use this model"]);
 });
 
+test("a turn whose connection dropped has one button, and it goes on from there", () => {
+  const session = { ...stored({ flow: { flow: "try_first", outcome: "not finished" } }), status: "failed", last_reason: "The connection to the provider dropped and did not come back. The work so far stays." } as SessionDetail;
+  const asked: unknown[] = [];
+  const props = turnProps(session, undefined, T0, { onRetry: nothing, end: null, onGoOn: (text, worked) => asked.push([text, worked]) });
+  probe(TurnView, props, (elements) => {
+    const button = elements.find((element) => element.type === "button" && element.props["children"] === "Go on");
+    assert.ok(button !== undefined);
+    call(button, "onClick");
+  });
+  assert.deepEqual(asked, [[props.turn.userText, true]]);
+  hasAll(render(props), ["Turn failed", "The connection to the provider dropped", "The work so far stays", "Go on"]);
+  hasNone(render(props), ["Retry"]);
+});
+
 test("06 kept: the end says it with Undo, and the answer has only Copy and Regenerate", () => {
   const html = render(turnProps(stored(), undefined, T0));
   hasAll(html, ["6 steps in a sealed copy\n14 s", "Added vitest and wrote 3 tests.", "Kept in your project", "Undo"]);
@@ -399,4 +413,25 @@ test("the line of a started app stands under the answer that was written before 
   assert.match(html, /<a href="http:\/\/localhost:3000"[^>]*>localhost:3000<\/a>/);
   assert.ok(html.indexOf("Your app started") < html.indexOf("Kept in your project"));
   assert.doesNotMatch(render(turnProps(stored(), undefined, T0)), /turn-end--started/);
+});
+
+test("the time stands under the message and the answer, live and stored", () => {
+  const times = (html: string): string[] => [...html.matchAll(/<time[^>]*dateTime="([^"]*)"/gi)].map((match) => match[1] ?? "");
+  const bare = stored();
+  assert.deepEqual(times(render(turnProps(bare, undefined, T0))), [], "an old message without a time");
+  const session = {
+    ...bare,
+    messages: bare.messages.map((message, index) => ({ ...message, created_at: new Date(T0 + index * 60_000).toISOString() })),
+  } as SessionDetail;
+  const answer = session.messages.findLast((message) => message.role === "assistant");
+  assert.deepEqual(times(render(turnProps(session, undefined, T0))), [session.messages[0]?.created_at, answer?.created_at]);
+
+  // At work only the message has one. It is the time of the server.
+  const sent = new Date(T0).toISOString();
+  const live = working();
+  assert.deepEqual(times(render(turnProps(EMPTY, live, T0 + 5000))), [sent]);
+  const writing = feed(live, [["text_delta", { text: "Added vitest" }]], T0 + 60_000);
+  assert.deepEqual(times(render(turnProps(EMPTY, writing, T0 + 60_000))), [sent]);
+  const done = feed(writing, [["answer_ended", { text: "Added vitest.", kind: "final" }], ["turn_ended", { status: "finished", exit_code: 0 }]], T0 + 120_000);
+  assert.deepEqual(times(render(turnProps(EMPTY, done, T0 + 500_000))), [sent, new Date(T0 + 120_000).toISOString()]);
 });

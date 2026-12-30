@@ -180,6 +180,11 @@ func UpsertModel(path, name string, m Model, remove bool) error {
 		} else {
 			deleteKey(body, "price_cached")
 		}
+		if m.DayLimit > 0 {
+			setScalar(body, "day_limit", formatPrice(m.DayLimit))
+		} else {
+			deleteKey(body, "day_limit")
+		}
 		setScalar(body, "thinking_kwargs", boolText(m.ThinkingKwargs))
 		setScalar(body, "tool_choice_mode", m.ToolChoiceMode)
 		setScalar(body, "thinking_mode", m.ThinkingMode)

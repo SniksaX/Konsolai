@@ -480,12 +480,14 @@
 }
 
 .sb-row:hover .sb-row__actions,
-.sb-row:focus-within .sb-row__actions {
+.sb-row:focus-within .sb-row__actions,
+.sb-row__actions:has([aria-expanded="true"]) {
   opacity: 1;
   pointer-events: auto;
 }
 
-.sb-action {
+.sb-action,
+.sb-row .menu-dots {
   flex: none;
   width: 28px;
   height: 28px;
@@ -586,6 +588,55 @@
   opacity: 1;
 }
 
+/* A title that opens the page of its project. */
+.project__title--opens {
+  position: relative;
+  min-height: 32px;
+  color: var(--text);
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.project__title--opens:hover {
+  background: var(--panel-2);
+}
+
+.project__title--open,
+.project__title--open:hover {
+  background: var(--panel-3);
+}
+
+.project__title--none {
+  padding: 0 8px;
+}
+
+.project__open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.project__fold {
+  opacity: 0;
+}
+
+.project__title:hover .project__fold,
+.project__title:focus-within .project__fold,
+.project__fold--folded {
+  opacity: 1;
+}
+
 /* ---- the bottom ---------------------------------------------------------- */
 
 .sb-foot {
@@ -612,7 +663,8 @@
   }
 
   .project__icon--open,
-  .project__rename-button {
+  .project__rename-button,
+  .project__fold {
     opacity: 1;
   }
 }

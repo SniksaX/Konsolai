@@ -6,6 +6,8 @@
 .cursor/
 /config.yaml
 web/node_modules/
+# scripts/release-files.sh
+/dist/
 
 # K1 eval corpus checkout (pinned by eval/corpus.lock)
 eval/corpus/

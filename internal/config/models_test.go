@@ -98,7 +98,7 @@ func TestNewBehaviorKeys(t *testing.T) {
 	if c.TemperatureFor("answer") != 0.3 || c.TemperatureFor("build") != 0.3 || c.TemperatureFor("lookup") != 0.2 || c.TemperatureFor("act") != 0.2 {
 		t.Fatalf("temp %+v", c.LLM.Temperature)
 	}
-	if c.LLM.TopP != 0 || c.LLM.Retries != 1 || c.LLM.RetryWaitMS != 2000 {
+	if c.LLM.TopP != 0 || c.LLM.Retries != 3 || c.LLM.RetryWaitMS != 2000 {
 		t.Fatalf("sample %+v", c.LLM)
 	}
 	if c.Agent.ThinkMode != "auto" || c.AnswerThinking() != "auto" || c.LookupThinking() != "auto" || c.ActThinking() != "plan_step" || c.BuildThink() != "plan_step" {

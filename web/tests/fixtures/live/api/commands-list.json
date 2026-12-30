@@ -241,6 +241,13 @@
             "summary": "List the apps that Konsolai started, stop one, or start one again"
           },
           {
+            "args_usage": "project [action] [...]",
+            "class": "interactive",
+            "name": "project",
+            "runnable": false,
+            "summary": "Share files and rules between sessions"
+          },
+          {
             "args_usage": "team [card] [job] | team drop \u003ccard\u003e",
             "class": "interactive",
             "name": "team",

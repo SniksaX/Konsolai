@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/look"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/testsupport/facts"
 	"github.com/SniksaX/Konsolai/internal/testsupport/vt"
@@ -56,9 +57,11 @@ func TestEachFactIsOnTheScreen(t *testing.T) {
 	questions := map[string]interaction.Question{
 		"full":     Config{}.lastQuestion(c, pr, fullCheck, "the step limit was reached (40 steps)", "slug.js (it changed meanwhile)", true),
 		"proven":   Config{}.lastQuestion(c, pr, provenCheck, "", "", false),
-		"untested": Config{}.lastQuestion(c, pr, checked{text: "Not tested since the last edit: no test, build or script ran in this turn."}, "", "", false),
+		"untested": Config{}.lastQuestion(c, pr, checked{text: "Not tested since the last edit: no test, build, type check or linter ran in this turn."}, "", "", false),
 		"empty":    Config{}.lastQuestion(c, proposal{}, checked{}, "the same test kept failing", "", false),
 	}
+	c.look = &looked{ran: true, mark: pr.p.Mark, chosen: pr.chosen(), why: "the app ended by itself", report: look.Report{Failed: "the app ended by itself", Output: "Error: no port"}}
+	questions["broken"] = Config{}.lastQuestion(c, pr, provenCheck, "", "", false)
 	pr.p.Conflicts = []string{"slug.js", "a b.txt"}
 	questions["conflict"] = Config{}.lastQuestion(c, pr, checked{}, "", "", false)
 

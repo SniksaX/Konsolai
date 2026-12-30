@@ -44,6 +44,9 @@ type Config struct {
 	Err     io.Writer
 	Trace   bool
 	Pastes  *PasteStore
+	// Notice is one line for the first prompt. What was printed before Run is
+	// gone when it clears the terminal.
+	Notice string
 }
 
 type session struct {
@@ -150,6 +153,7 @@ func Run(ctx context.Context, cfg Config) int {
 		pastes.SetChipLimits(env.Profile.PasteChipLines(), env.Profile.PasteChipChars())
 	}
 	st := &session{cwd: cwd, yes: env.Yes, trace: cfg.Trace, pastes: pastes}
+	addNote(st, cfg.Notice)
 	st.mode = shellmode.New(cwd)
 	st.mode.Stdout = tracked
 	st.mode.Stderr = errw
@@ -1023,6 +1027,7 @@ func probeBackground(ctx context.Context, prof config.Profile, errw io.Writer, s
 			addWarn(st, p.Warn("database unreachable"))
 			return
 		}
+		addNote(st, s.Updated()) // with memory off nobody opened it before
 		s.Close()
 	}()
 	wg.Wait()
@@ -1033,6 +1038,16 @@ func markDown(st *session, msg string) {
 	st.down = true
 	st.mu.Unlock()
 	addWarn(st, msg)
+}
+
+// addNote keeps a line for the next prompt. The start screen does not have it.
+func addNote(st *session, text string) {
+	if text == "" {
+		return
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.warns = append(st.warns, ui.Current().Muted(text))
 }
 
 func addWarn(st *session, msg string) {

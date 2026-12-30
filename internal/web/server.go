@@ -63,6 +63,8 @@ type TurnRequest struct {
 	// Kind is "code" (also when empty) or "chat" for a NEW session. A stored one
 	// keeps its own, which the server puts here.
 	Kind string `json:"kind"`
+	// Project is the id of the project that a NEW session goes into, or 0.
+	Project int64 `json:"project"`
 	// UpdateRouting marks a turn whose session row the server pre-created with
 	// a placeholder; the core writes the routed intent and serving model back.
 	UpdateRouting bool `json:"-"`
@@ -203,6 +205,9 @@ type Options struct {
 	// sandbox, such as "no sandbox", and "" otherwise. It must not block: every
 	// bootstrap and status request calls it.
 	Sandbox func() string
+	// SandboxWhy returns why there is none and what the user can do, as /doctor
+	// says it. It is called only while Sandbox has a text.
+	SandboxWhy func() (why, fix string)
 	// SandboxOn says that they run in the sandbox. While both have nothing to
 	// say, the check is not done yet. It must not block either.
 	SandboxOn func() bool
@@ -231,6 +236,10 @@ type Server struct {
 	handlers  http.Handler
 
 	turnMu sync.Mutex
+	// closing is set by Shutdown: no turn starts any more. turnsRun counts the
+	// goroutines of the turns, which use the store until they end.
+	closing  bool
+	turnsRun sync.WaitGroup
 	// turns is the active turn per session id: one turn per session, at most
 	// maxTurns at once. recent keeps the last finished turns, bounded, so a
 	// reattaching page can still replay the turn it had open.
@@ -424,6 +433,8 @@ func (s *Server) security(next http.Handler) http.Handler {
 			limit := int64(maxBodyBytes)
 			if isTurnForm(r) {
 				limit = pictureBodyBytes
+			} else if isSharedUpload(r) {
+				limit = sharedBodyBytes
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
@@ -572,6 +583,14 @@ func (s *Server) sandboxLabel() string {
 func (s *Server) addSandbox(body map[string]any) {
 	if label := s.sandboxLabel(); label != "" {
 		body["sandbox"] = label
+		if s.opts.SandboxWhy != nil {
+			why, fix := s.opts.SandboxWhy()
+			for key, text := range map[string]string{"sandbox_why": why, "sandbox_fix": fix} {
+				if text != "" {
+					body[key] = text
+				}
+			}
+		}
 	} else if s.opts.SandboxOn != nil && s.opts.SandboxOn() {
 		body["sandbox_on"] = true
 	}
@@ -645,6 +664,12 @@ type sessionRow struct {
 	// LastReason is the persisted sanitized reason of the last failed turn
 	// (WEB-31b); omitted when unknown or successful.
 	LastReason string `json:"last_reason,omitempty"`
+	// ProjectID is the project with shared files and rules, see /api/projects;
+	// omitted when there is none.
+	ProjectID int64 `json:"project_id,omitempty"`
+	// ProjectHome is the project of the session's folder, set when the user put
+	// the session into another one.
+	ProjectHome int64 `json:"project_home,omitempty"`
 }
 
 type projectRow struct {
@@ -717,6 +742,9 @@ func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
 		}
 		group.sessions = append(group.sessions, newSessionRow(row.Session))
 	}
+	for _, group := range groups {
+		s.addProjects(r.Context(), group.sessions)
+	}
 	out := make([]projectRow, 0, len(order))
 	for _, key := range order {
 		group := groups[key]
@@ -754,6 +782,8 @@ type messageJSON struct {
 	// A tool result is capped in the API view only; the stored row is untouched.
 	ContentTruncated bool `json:"content_truncated"`
 	ContentBytes     int  `json:"content_bytes"`
+	// CreatedAt is when it was stored (RFC 3339); absent when nobody knows it.
+	CreatedAt string `json:"created_at,omitempty"`
 }
 
 type actionJSON struct {
@@ -791,6 +821,9 @@ type actionJSON struct {
 	Path      string `json:"path,omitempty"`
 	StartedAt string `json:"started_at,omitempty"`
 	Waiting   bool   `json:"waiting,omitempty"`
+	// Repeated: the command already succeeded in this turn, so it was not
+	// repeated.
+	Repeated bool `json:"repeated,omitempty"`
 	// Description is the call's short description (v0.8.3); absent when the
 	// model gave none.
 	Description string `json:"description,omitempty"`
@@ -887,6 +920,9 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 		// a reloaded page can show Stop again instead of Send.
 		"active_turn": s.activeTurnForSession(sess.ID)}
 	s.addChoice(r.Context(), sess.ID, detail)
+	if project := s.projectOfSession(r.Context(), sess.ID); project != nil {
+		detail["project"] = project
+	}
 	if moreChanges {
 		detail["file_changes_more"] = true
 	}
@@ -912,6 +948,9 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 	}
 	if reason := strings.TrimSpace(sess.LastReason); reason != "" {
 		detail["last_reason"] = reason
+		if canGoOn(reason) {
+			detail["go_on"] = true
+		}
 	}
 	// WEB-32b: when the last turn ended without a final assistant message, the
 	// recorded-data fallback summary keeps the conversation readable.
@@ -923,7 +962,12 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 	// seq, so a reloaded conversation shows each turn's own footer. turn_stats
 	// stays the last turn's block for older pages.
 	if turns := s.turnStatsForSession(r.Context(), sess.ID, msgs, hasMore, acts, changes); len(turns) > 0 {
-		addTurnFlows(turns, beforeSeq, flows, changes, moreChanges || changesErr != nil)
+		asked, err := session.Questions(r.Context(), s.opts.Sessions, sess.ID)
+		if err != nil {
+			s.logHistoryError("the questions of a session", err)
+		}
+		addTurnFlows(turns, beforeSeq, flows, asked, changes, moreChanges || changesErr != nil)
+		s.addTurnShared(r.Context(), turns, beforeSeq, flows)
 		detail["turns"] = turns
 		detail["turn_stats"] = turns[len(turns)-1]
 	}
@@ -993,19 +1037,45 @@ func (s *Server) trajectory(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 // Shutdown cancels every active turn and releases their pending questions, and
-// ends the changes that could still come back. The server stops listening; a
-// second signal is the caller's decision.
+// ends the changes that could still come back. No turn starts after it. The
+// server stops listening; a second signal is the caller's decision.
 func (s *Server) Shutdown() {
 	if s == nil {
 		return
 	}
 	s.turnMu.Lock()
+	s.closing = true
 	turns := s.activeTurnsLocked()
 	s.turnMu.Unlock()
 	for _, lt := range turns {
 		lt.stop(false)
 	}
 	turn.DropAllHeld()
+}
+
+// waitTurns waits after Shutdown until the turns have stored their end. It is
+// false when one still runs after the limit.
+func (s *Server) waitTurns(limit time.Duration) bool {
+	ended := make(chan struct{})
+	go func() {
+		s.turnsRun.Wait()
+		close(ended)
+	}()
+	select {
+	case <-ended:
+		return true
+	case <-time.After(limit):
+		return false
+	}
+}
+
+// refuseClosing answers a request for a turn while the server stops. The caller
+// holds turnMu.
+func (s *Server) refuseClosing(w http.ResponseWriter) bool {
+	if s.closing {
+		writeError(w, http.StatusServiceUnavailable, "busy", "Konsolai is stopping")
+	}
+	return s.closing
 }
 
 // waitingChanges counts the sessions whose changes wait for an answer or can

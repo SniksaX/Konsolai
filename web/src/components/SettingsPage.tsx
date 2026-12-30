@@ -46,9 +46,12 @@ import {
   modelsFromResponse,
   normalizeDrafts,
   numberDraftProblem,
+  dayLimitProblem,
   priceProblem,
   probeChip,
   readErrorMessage,
+  contextNote,
+  contextProblem,
   readModelProbe,
   readOnlyReason,
   removeListItem,
@@ -84,9 +87,14 @@ export interface SettingsPageProps {
   readonly models: ConfigModelsResponse | null;
   readonly modelBusy: string | null;
   readonly modelProbe: Readonly<Record<string, string>>;
+  /** The context window that the server of a model reported to its last test, 0 when it does not say it. */
+  readonly modelContext?: Readonly<Record<string, number>>;
   readonly secrets: SecretsResponse | null;
   readonly profiles: ProfileInfo | null;
   readonly about: AboutResponse | null;
+  /** The hosts with "Always for this host"; null hides them. */
+  readonly remoteHosts?: readonly string[] | null;
+  readonly onTakeBackHost?: (host: string) => void;
   readonly section: SettingsSection;
   readonly onSection: (section: SettingsSection) => void;
   readonly onClose: () => void;
@@ -550,6 +558,7 @@ function ModelCard({
   model,
   busy,
   probe,
+  reported,
   error,
   deleting,
   onProbe,
@@ -561,6 +570,7 @@ function ModelCard({
   readonly model: ConfigModelsResponse["models"][number];
   readonly busy: boolean;
   readonly probe: string | undefined;
+  readonly reported: number | undefined;
   readonly error: string | null;
   readonly deleting: boolean;
   readonly onProbe: () => void;
@@ -575,9 +585,14 @@ function ModelCard({
   const chip = probeChip(probe);
   const next = modelFromDraft(model, draft);
   const problem = PRICES.map(({ field }) => priceProblem(draft[field])).find((text) => text !== null) ?? null;
+  const badLimit = model.remote ? dayLimitProblem(draft) : null;
+  const badContext = next.context === model.context && draft.context === String(model.context) ? null : contextProblem(draft.context);
+  const windowNote = contextNote(model, reported ?? null);
   const changed =
     problem === null &&
-    (["model", "endpoint", "price_in", "price_cached", "price_out", "vision"] as const).some((field) => next[field] !== model[field]);
+    badLimit === null &&
+    badContext === null &&
+    (["model", "endpoint", "price_in", "price_cached", "price_out", "day_limit", "vision", "context"] as const).some((field) => next[field] !== model[field]);
   return (
     <li className="sx-model-card" data-model={name}>
       <div className="sx-model-card__head">
@@ -628,6 +643,27 @@ function ModelCard({
             }}
           />
         </label>
+        <label className="sx-field">
+          <span>Context window</span>
+          <input
+            type="text"
+            inputMode="numeric"
+            className="sx-input"
+            value={draft.context}
+            placeholder="tokens, not set"
+            aria-label={`Context window of ${name}`}
+            aria-invalid={badContext !== null}
+            onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+              const value = event.target.value;
+              setDraft((previous) => ({ ...previous, context: value }));
+            }}
+          />
+        </label>
+        {badContext !== null ? (
+          <p className="sx-row-error">{badContext}</p>
+        ) : draft.context.trim().length === 0 ? (
+          <p className={cx("sx-note", windowNote.guess ? "sx-note--warn" : "sx-note--muted")}>{windowNote.text}</p>
+        ) : null}
       </div>
       {model.remote ? (
         <div className="sx-model-card__prices" role="group" aria-label={`Prices of ${name}`}>
@@ -654,6 +690,29 @@ function ModelCard({
           ) : (
             <p className="sx-note sx-note--muted">USD per million tokens. While the cached price is empty, cached tokens cost the input price.</p>
           )}
+          <label className="sx-field">
+            <span>Daily limit</span>
+            <input
+              type="text"
+              inputMode="decimal"
+              className="sx-input"
+              value={draft.day_limit}
+              placeholder="USD, no limit"
+              aria-label={`Daily limit of ${name}`}
+              aria-invalid={badLimit !== null}
+              onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                const value = event.target.value;
+                setDraft((previous) => ({ ...previous, day_limit: value }));
+              }}
+            />
+          </label>
+          {badLimit !== null ? (
+            <p className="sx-row-error">{badLimit}</p>
+          ) : draft.day_limit.trim().length > 0 ? (
+            <p className="sx-note sx-note--muted">
+              USD in a day. Konsolai stops before a call that could pass it, and keeps the work. It counts what the Consumption page shows for this model id at this address.
+            </p>
+          ) : null}
         </div>
       ) : null}
       <div className="sx-model-card__role" role="group" aria-label={`Reads pictures of ${name}`}>
@@ -702,7 +761,7 @@ function ModelCard({
         <button
           type="button"
           className={cx("button", changed && "button--primary")}
-          disabled={busy || problem !== null}
+          disabled={busy || problem !== null || badLimit !== null || badContext !== null}
           onClick={() => {
             onSave(next);
           }}
@@ -764,6 +823,7 @@ function ModelsView({
             model={entry}
             busy={props.modelBusy === entry.name}
             probe={probe[entry.name]}
+            reported={props.modelContext?.[entry.name]}
             error={lastModelAttempt === entry.name ? readErrorMessage(props.configError) : null}
             deleting={deleting === entry.name}
             onProbe={() => {
@@ -841,7 +901,39 @@ function ModelsView({
           </button>
         </div>
       </details>
+      {props.remoteHosts !== null && props.remoteHosts !== undefined ? <AlwaysHosts hosts={props.remoteHosts} onTakeBack={props.onTakeBackHost} /> : null}
     </div>
+  );
+}
+
+/** AlwaysHosts lists the hosts that a chat may use without a question. */
+function AlwaysHosts({ hosts, onTakeBack }: { readonly hosts: readonly string[]; readonly onTakeBack: SettingsPageProps["onTakeBackHost"] }): React.ReactElement {
+  return (
+    <section className="sx-hosts" aria-labelledby="sx-hosts-title">
+      <h2 className="sx-add-card__title" id="sx-hosts-title">
+        Hosts that every chat may use
+      </h2>
+      <p className="sx-note sx-note--muted">
+        {hosts.length === 0
+          ? "None. Konsolai asks in each chat before it sends something to a remote model. \u201cAlways for this host\u201d at that question puts the host here."
+          : "Every chat of this page sends its messages, project context, file contents and pictures there without a question. After you take a host back, the next message in every chat asks again."}
+      </p>
+      {hosts.length > 0 ? (
+        <ul className="sx-secret-rows">
+          {hosts.map((host) => (
+            <li key={host} className="sx-secret-row">
+              <div className="sx-secret-row__head">
+                <code className="sx-secret-name">{host}</code>
+                <button type="button" className="button button--small" aria-label={`Take back that every chat may use ${host}`} onClick={() => onTakeBack?.(host)}>
+                  Take back
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {hosts.length > 0 ? <p className="sx-note sx-note--muted">Shared files of a project and results of a private MCP server always have a question of their own.</p> : null}
+    </section>
   );
 }
 

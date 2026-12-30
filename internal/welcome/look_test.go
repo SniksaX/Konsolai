@@ -372,3 +372,16 @@ func TestLookEmbedWithoutTheSearch(t *testing.T) {
 		}
 	}
 }
+
+// A long command would wrap here, and a copy of it would not run.
+func TestLongSandboxFixIsInDoctor(t *testing.T) {
+	d := Data{SandboxState: SandboxNone, SandboxWhy: "blocked", SandboxFix: "run this: " + strings.Repeat("x ", 50)}
+	f, _ := sandboxFact(d)
+	if got := strings.Join(f.below, "|"); got != "blocked|fix: /doctor shows the command|"+strings.Join(noSandboxAsks, "|") {
+		t.Errorf("got %q", got)
+	}
+	d.SandboxFix = "install the bubblewrap package, then start Konsolai again"
+	if f, _ = sandboxFact(d); f.below[1] != "fix: "+d.SandboxFix {
+		t.Errorf("a short fix is hidden: %q", f.below)
+	}
+}

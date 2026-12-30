@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -193,6 +194,19 @@ func TestStopAtAQuestion(t *testing.T) {
 	})
 }
 
+// checkTime is how long the last check ran. Every turn runs it again, so it is
+// the one part of a question that can differ.
+var checkTime = regexp.MustCompile(`(: passed in the sandbox), [0-9]+\.[0-9] s\n`)
+
+// timeless is a question about work whose check passed, without that time.
+func timeless(t *testing.T, question string) string {
+	t.Helper()
+	if n := len(checkTime.FindAllString(question, -1)); n != 1 {
+		t.Fatalf("%d times of a check, not 1:\n%s", n, question)
+	}
+	return checkTime.ReplaceAllString(question, "$1\n")
+}
+
 // What the user did not keep can come back with the same question, as often as
 // he likes, and the model is not asked.
 func TestBringBack(t *testing.T) {
@@ -204,7 +218,7 @@ func TestBringBack(t *testing.T) {
 	if b.res.ExitCode != 6 || !HasHeld(b.res.SessionID) {
 		t.Fatalf("exit %d, held %v", b.res.ExitCode, HasHeld(b.res.SessionID))
 	}
-	before := b.question(0)
+	before := timeless(t, b.question(0))
 	b.write("add.txt", "mine\n", b.dir) // the project changed meanwhile
 	b.again("")
 	if len(b.bodies) != 0 {
@@ -218,7 +232,7 @@ func TestBringBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.again("")
-	if got := b.question(0); got != before {
+	if got := timeless(t, b.question(0)); got != before {
 		t.Errorf("another question:\n%s\nwas\n%s", got, before)
 	}
 	b.want("a.txt", "two\n")

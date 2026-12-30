@@ -129,7 +129,11 @@ func (lt *liveTurn) answer(questionID string, ans interaction.Answer) (int, stri
 // goesOn reports a question after which the same turn can work for a long time.
 // Every open page then hears that it ended.
 func goesOn(q interaction.Question) bool {
-	return q.Kind == interaction.CheckRunning || q.Kind == interaction.ShowPlan || q.Kind == interaction.KeepFiles && len(q.Options) == 0
+	switch q.Kind {
+	case interaction.CheckRunning, interaction.ShowPlan, interaction.RemoteConfirm, interaction.MCPPrivate:
+		return true
+	}
+	return q.Kind == interaction.KeepFiles && len(q.Options) == 0
 }
 
 // dropQuestion ends a question. It shows the real text of files and commands,

@@ -1,6 +1,74 @@
 ## Unreleased
 
 ### Added
+- Teams, as an experiment in the terminal that is off by default: with `agent.team: true` (`/set team on`), `/team <card> <job>` lets a lead and workers share one job, each in a sealed copy of its own, with one question at the end. The card is a YAML file in your config folder with the models, tools and limits. You say yes to each provider for that team, every call is held to its money limit, and a run that was stopped goes on later. A worker sees the project or the web, never both. Without the setting nothing changes. See `docs/design/teams.md`.
+
+## v1.1.1
+
+### Added
+- Web page: under every message and every answer stands when it was sent, such as `14:32`, or `28 Dec, 14:32` when it was not today, in the language and time zone of the browser. Messages in `GET /api/sessions/{id}` have `created_at`.
+
+### Changed
+- Your own rules count more than the wish to work first. When a message asks to wait before any code is written, such as "Then wait for my confirmation before writing code", a turn with `auto` or `try_first` answers and changes nothing. A yes in the next message starts the work, without a second question about the plan. Details in docs/safety.md.
+- Errors 500 and 529 of a model provider are tried again like 502, 503 and 504, after 2, 5 and 15 seconds. When all tries fail, one sentence says that the model server is not available right now, and "Go on" goes on from there. Before, the turn stopped at once and showed the raw error. The fast model does not wait: the main model takes over at once.
+- Build output that commands made (`.next`, `.nuxt`, `.svelte-kit`, `dist`, `build`, `out`, `target`, `coverage`, `*.tsbuildinfo`) is one line in "Keep these changes?" and is not kept unless you select it, because a build makes it again. Before, a build could ask for its files one by one. The line says how many files no diff can show.
+- All other files that need a yes of their own are one list with the reason for each, not one question after the other. No file is kept without being named.
+- What test commands left, such as cookies, logs and saved responses, is a group of its own and is not kept unless you select it. The model is told to put such files into a scratch folder.
+- "Passed" stands only for a test, a build, a type check, a linter, or a script that the model names as the check. Inline code such as `node -e` never counts. A turn that stopped early says that nobody checked the whole.
+- The last check runs without build output. If it needs some, it runs a second time with it, and the question says that a build is needed first.
+- After "Keep anyway" a turn that stopped early is not "failed" any more. It ends with exit code 7 and one short answer: what works, what does not, what was not tested.
+- The `deepseek` preset has a context window of 400,000 tokens. A `context` in your config stays.
+- Web page: the box "Rules" of a project is now "What every session should know", for facts and rules. The API and `/project rules` keep their name. When a value in it is masked while it is saved, a line under the box says so.
+- When Konsolai looks at the page, the app and the browser may use up to 4 GB together, but never more than `safety.memory_limit` and the free memory leave. Before it was 1.5 GB, too little for `next dev` of a small app.
+- When the last build of a turn passed and the project has a script to start it, Konsolai looks at the built app and not at the dev server. That takes about a third of the time and half of the memory. After a later change of the source it uses the dev server again.
+- For programs that use the web API: `review.built` is now `review.extras`, and a yes does not keep it. `keep_some` with the numbers does. New are `same_again` and `not_whole` in `review` and `repeated` on a step. Details in docs/web-api.md.
+
+### Fixed
+- A long turn no longer forgets what it was doing. When the window gets full, the long texts of old `write_file`, `edit_file` and `run_shell` calls are shortened too, not only results. If older steps still have to go, a summary takes their place: the goal, what is done, what was tried with its result, and what is open.
+- A command that already ran with exit 0 is not run again while nothing changed, and its step says so. The model reads the last lines of the output again and is no longer told to finish, because exit 0 does not mean that the app works. After a file changed, the same command runs again. When the model goes round in circles, the question says that in plain words. "Go on" tells the model what it repeated and that it must try something else, and if it stops the same way again, "Change something" is the main button.
+- "The session store failed" stands only for a real error of the database. Before, any error with the word "session" in it was shown like that, such as a conversation that no longer fits the window. The terminal of `konsolai web` now prints the real reason of a failed turn, without secrets.
+- A command with several lines is shown with its line breaks, not with `<U+000A>`. Other invisible characters are still marked.
+- Web page: the ring in the message box shows how full the window of a remote model really is. Before, the first turn after a start could count with 32,768 tokens and show 100% too early.
+- A turn no longer stops with "three steps in a row brought nothing new" while its steps fail in different ways: a failure that the model has not seen yet is news. The same failure again without a change in between, and a refused call, are not. When a command would not see waiting changes, the refusal now names what to put into `files`, so the next try works.
+- A session uses what you wrote about its project. The prompt says that the text is about "the app" and is there to answer with, and when a session was moved or the text changed, the model is told that its older answers may be out of date. Before, a chat could say that it knows nothing about the project it is in.
+- "Auth: custom email/password" in a text is not masked any more. After `auth:` normal words about signing in stay readable when a sentence goes on after them. Any other word, and every value under names such as `password` or `token`, is masked as before.
+- `PWD` is not a secret. Because it counted as one, the model got no picture of a page that showed the path of its folder. Also readable now are a path under a name that ends in `FILE`, `PATH`, `DIR` or `SOCK`, such as `SSH_AUTH_SOCK`, and a number under a name that ends in a time, such as `ACCESS_TOKEN_EXPIRE_MINUTES`. Any other value under such a name is still masked.
+
+## v1.1.0
+
+### Added
+- **Projects**: sessions that belong together share files and rules, also a chat without a folder. Every folder with a coding session is a project by itself. Use them on the web page, with `/project` in the terminal, or over the API. They need the database. Details in docs/projects.md.
+- Shared files are text, Markdown, code, pictures and the text of PDF files. Konsolai stores them in the database, never in your folder. Small files go to the model whole, large ones are searched, and Consumption shows what they took.
+- Of a PDF only the text is stored. The sandbox reads it with `pdftotext`, without network. A scan, a broken PDF and one with a password are refused. Without the sandbox or the package `poppler-utils` a message says what to install.
+- Web page: the sidebar is grouped by project, with New project below Search. The page of a project has its folder, sessions, rules and files, saves by itself, and says how many tokens go with every message. A session can move to another project. Below an answer stand the shared files that the model had.
+- Konsolai asks before shared files go to a remote model for the first time. The yes counts for the project and that provider. The page of the project lists the providers, and **Take back** ends a yes from the next message on.
+- Konsolai looks at its own work: when a turn that works first changed a page, it opens the page in Chromium or Chrome in the sandbox, 390 and 1280 wide, before it asks "Keep these changes?". The model gets what was found and can fix it. You see both pictures in the question on the page, and a line in the terminal. It says what was found, or why nobody looked, and never that the page works. Details in docs/safety.md.
+- A picture of your page goes only to a model that can read pictures, on this machine or at a host that you allowed. No model gets it when a value from a `.env` file or a stored key is on the page, visible or not. The page is held still while its text and its picture are taken; when that does not work, no model gets the picture either, and one line says why.
+- `agent.look: auto|off` (default `auto`), also `/set look`. The new row `page look` of `/doctor` says which browser is used, or why nobody looks.
+- "Always for this host" is a third answer when the page asks about a remote model. It counts for every chat, also after a new start, until you take it back under Settings, Models. It does not answer the questions about shared files, a private MCP server, a session that ran on this machine or a web search. The terminal still asks once after each start.
+- The first start updates the database (migration 0025) and says so in one line. It adds the tables of the projects and changes none of your data, and v1.0 still works with it. How to make a copy first, and the way back, are in docs/projects.md.
+
+### Changed
+- When a project already has tests, the model adds the test of a new behaviour to them and leaves it there. Before, it could write one, run it and delete it. It is also told not to call something committed when nothing was.
+
+### Fixed
+- An MCP server that does not answer is left alone for 5 minutes. Before, it was tried again at every message, which could cost 10 seconds or more each time. Konsolai says so, and tries at once when a message names the server or with `/mcp test`. A server that crashed twice comes back the same way.
+- Ctrl+C in `konsolai web` waits up to 5 seconds until the running turns have stored their end. Before, a session could keep an old state, and the program could end with a crash report. A second Ctrl+C still ends at once.
+- On a PC that is low on memory the command stops first, not your app, and the message names the right reason. The model is told not to change the code because of it.
+- The time of a turn is the working time, also after you asked for a change at "Keep these changes?". Before, the page then counted your wait too. The running line in the terminal also stands still while a question is open.
+- A notice that arrives while you press Enter is always shown.
+- The spinner of a running command no longer writes into its output on a slow terminal.
+- Ctrl+C at the last check with `--plain` leaves its `^C` on a line of its own.
+- The libraries for Postgres, Markdown, YAML and system calls are up to date. That closes security holes of the Postgres library and of `golang.org/x/text`.
+
+## v1.0.1
+
+### Fixed
+- Konsolai is built with Go 1.27.5 instead of 1.27.1, also the Docker images. That closes security holes of the Go standard library. The program itself did not change.
+
+## v1.0.0
+
+### Added
 - First-run setup in the web page. While no config file exists, `konsolai web` finds local Ollama, llama.cpp and vLLM servers, tests the model you pick, writes the config file on Save and opens the chat on that model without a restart. Skip keeps the built-in defaults.
 - Shell sandbox on Linux: every shell command from the model runs in bubblewrap, without network, without your home folder, and only the files of the approved plan reach the project. The other changed files are listed once at the end of the turn with a question. A command that needs the network, localhost or something outside the project asks for that one command. Every file kept from a command goes through the same snapshot and diff as a file edit, so Changes and `/undo` cover it, also new folders such as `node_modules`. `/doctor`, `/status`, the footer and the web page show `no sandbox` when there is none. Limits are in docs/safety.md.
 - `safety.sandbox: auto|off` (default `auto`), also `/set sandbox`.
@@ -29,7 +97,7 @@
 - `vision` for a model, in the config, `/set model vision` and the settings page. A model that cannot read pictures refuses them before anything is sent; the page offers one that can, and the terminal names one.
 - Start the app that a turn built. The model can ask for it, and the page has the button Start it. You are asked every time, with the command, the folder and the port. A line above the message box has the address, the output and Stop; `/apps` and `/apps stop` do it in the terminal. The app ends with Konsolai.
 - The running app beside the chat on the page: Show app in the line above the message box, on a phone in place of the chat. Pick an element, click it in the app, and it stands above the message box with its name, its file and its line. One click picks the smallest useful element and ends pick mode; the names of what is around it are one click away. When the app is a production build, which has no lines, the page offers Start the dev version, after the usual question. You can remove the pick, and nothing is sent before you write what to do and press Send. It goes to the model as data, never as an instruction. Exact lines for React in development, HTML files and elements that a script makes; the limits are in docs/design/app-picker.md. The page has two new headers for it: `frame-src` with four addresses of Konsolai itself, and `Origin-Agent-Cluster`.
-- Web search: the model can search the web with `web_search`, with Exa (no key needed) or your own SearXNG server. Konsolai asks once before the words of a search leave the machine; a SearXNG server in your private network does not ask. The page shows each search as a step with its words, and `2 searches` for a turn that did nothing else.
+- Web search: the model can search the web with `web_search`, with Exa (no key needed) or your own SearXNG server. Konsolai asks before the words of a search leave the machine, on the page once in each chat; a SearXNG server in your private network does not ask. The page shows each search as a step with its words, and `2 searches` for a turn that did nothing else.
 - `tools.web.search: exa|searxng|off` and `tools.web.searxng_url`, also in `/set web` and the settings page. `/set web key` stores an optional Exa key.
 - Chats without a folder: choose Chat at the top of the sidebar and ask. A chat belongs to no project. It can search the web, open pages and recall your own facts and other chats, and it has no files, commands or MCP servers. When a job needs files, the model says that it needs a Code session. Chats have their own side of the sidebar and their own row in Consumption. The terminal lists chats as `chat` and can resume them. Database migration 0024 adds `sessions.kind`.
 - The output of a build is one line in the last question, such as "client/dist, 3 files, made by npm run build", and is not counted on the Changes tab. The same yes keeps it. Files in it that can run code later, links and hidden characters are still named one by one. A folder that git ignores is in this line too when commands without network made all of it in this turn. A coverage report is left out.
@@ -38,7 +106,8 @@
 - A memory limit for everything the model starts: commands in the sandbox and on the machine, installs, the last check and started apps share half of the RAM, and always leave 2 GB of the free memory to your other programs. At the limit Konsolai stops the one that uses the most, before the system runs out of memory: "Stopped at 7.0 GB of memory after 48 s. Your computer was protected." The model is told why, and the same script does not run a third time until a file changed. With systemd the kernel helps, and the number of processes is limited too; without it a weaker way is used, and `/status` and `/doctor` say so. An app that was stopped shows the reason, with Start again on the page and `/apps start` in the terminal. When the PC is low on memory, commands still run, one at a time with 256 MB each, but no app starts; with less than 512 MB of free memory nothing does. Details in docs/safety.md.
 - `safety.memory_limit`, such as `4GB` (default empty: half of the RAM), also `/set memory_limit` and the settings page.
 - When the saved model id is not on the server and the server offers exactly one model, the error on the web page has the button "Use this model": it saves the full id and sends the message again. The terminal shows the matching command, `/set model id <name> <id>`.
-- Teams, as an experiment in the terminal that is off by default: with `agent.team: true` (`/set team on`), `/team <card> <job>` lets a lead and workers share one job, each in a sealed copy of its own, with one question at the end. The card is a YAML file in your config folder with the models, tools and limits. You say yes to each provider for that team, every call is held to its money limit, and a run that was stopped goes on later. A worker sees the project or the web, never both. Without the setting nothing changes. See `docs/design/teams.md`.
+- "Context window" in the model settings of the page, and `/set model context <name> <tokens>`. The page, `/set model` and `/doctor` say how large the window is and whether that comes from the settings, the server or the provider.
+- "Go on" after a lost connection: when a turn failed only because the connection to the model dropped, one button on the page, or `continue` in the terminal, goes on from the work so far.
 
 ### Changed
 - Web page: the message box says "remote" or "this machine" next to the model, its menu has every model of the settings, and every answer comes from the model in the box. When that model fails or was removed from the settings, the turn stops and says so; no other model takes over. A new main model in Settings counts for new sessions; a session keeps its own.
@@ -49,7 +118,7 @@
 - Web page: Home is a title and the message box. The folder, "Try first" or "Plan first", "Skip the ordinary questions", the effort and the model are menus in the box, no native dropdowns. The recent sessions on Home and the page with the folder question are gone.
 - **Act and build turns work in the sandbox first by default** (`agent.flow: auto`) and ask once at the end, instead of asking for a plan before. For new or bigger work they show a short plan first; `/set flow try_first` leaves that out. To go back: `/set flow plan_first`. A value in your config wins. Without a working sandbox, with `--yes`, and where nobody can answer, a turn asks for a plan as before.
 - A turn whose approved plan names files to change ends with "The plan was approved, but nothing was changed" and exit code 5 when no file changed. It ended as finished with exit code 0. A plan with commands only ends as before.
-- On Linux the sandbox is on by default. If bubblewrap is missing or blocked, every shell command asks and `--yes` refuses it: install `bubblewrap`, or set `safety.sandbox: off` for the old behaviour. With `--yes`, commands that need the network (`npm ci`, `git push`) are refused with exit code 6. macOS and the Docker image run commands as before.
+- On Linux the sandbox is on by default. If bubblewrap is missing or blocked, every shell command asks, also one that only looks, and `--yes` refuses it: install `bubblewrap`, or set `safety.sandbox: off` for the old behaviour. With `--yes`, commands that need the network (`npm ci`, `git push`) are refused with exit code 6. macOS and the Docker image run commands as before.
 - Database migration 0022 (applied at start) keeps one copy of an indexed text per project instead of one per profile. **Older Konsolai versions must not be used on a database after this migration:** v0.9.0 and earlier can no longer store memory in it and turn their history off for the rest of the run. Upgrade every machine that shares the database, and restart any `konsolai web` that is still running. No stored chunk is changed or deleted.
 - The settings page no longer lists `ui.answer_panel` and `ui.json_max_lines`, which change nothing any more. They stay valid in the config file.
 - `continue`, `go on`, `vas-y` and similar short messages take the intent of the turn before, also on the web page and with a few more words. A question that turns out to need a change can step up to a turn that may change files.
@@ -68,11 +137,23 @@
 - Web page: Copy and Regenerate stand below the message or the answer, not on it. They show when you point at it or reach them with Tab, and always on a touch screen. Your own messages have them too.
 - A turn may start 4 sub-agents (`agents.max_per_turn`, it was 3), and a sub-agent may spend 100000 tokens (`agents.token_budget`, it was 20000, which was gone after about three steps).
 - Web page: the sub-agents of one call are one step, "2 sub-agents read the code". A click opens their own view, where you stop and rename them.
+- A daily limit in USD for one model: `day_limit`, `/set model day_limit <name> <usd>|off` and the model settings of the page. It counts what is stored for Consumption. A call that could pass it is not sent: the turn stops, the work stays and the reason is shown. Two entries with the same model id at the same address count together. Details in docs/configuration.md.
+- A call that must not think now says so to the provider, for that call only. DeepSeek thinks unless it is told not to, so reading a request spent its 160 tokens on reasoning and failed most of the time. The field for each provider is in docs/configuration.md.
+- A model that thinks gets room for it on top of the answer, also when `reasoning_effort` is not set. When the reasoning still leaves no room, Konsolai tries once with much more, then once without thinking, where it had one small retry before.
+- A model call whose connection drops gets three extra tries, with waits of about 2, 5 and 15 seconds, where it had one before. The default of `llm.retries` is 3, a value in your config stays, and `0` means no extra try.
+
+- Web page: the choice "On" for sub-agents is called "Offer always". The value in the config stays `on`.
+- `compose.yaml` publishes the database and the embedding server on `127.0.0.1` only. Before, they were open on every network of the machine, the database with the default password. `docker compose up -d` applies it and keeps the data.
 
 ### Removed
 - Web page: the button Changes in the head of an open file. The tab above it does the same.
 
 ### Fixed
+- **Web page: a yes to a remote model counted for every chat.** With two chats running, "Allow remote model host ...?" could stand in the wrong one while the other stayed on "Working", and a yes there also sent the messages of the other chat, and of every later one, to that host. In v0.9.0 the yes counted for every other remote host too. The question now stands in the chat that needs it, and an answer counts for this chat and this host. The same holds for the first web search and for private MCP servers. The terminal, which has one chat at a time, is as before.
+- Web page: Esc and Stop at such a question end the turn at once, send nothing and are no answer, so the next message asks again. The card has a Stop. An answer in one tab takes the card away in the others.
+- A chat with a remote model could get results of a private MCP server without a question while another chat with a model on this machine started.
+- Web page: with three chats running in two tabs, nothing worked any more, not even Yes or Stop, because the tabs used all connections that a browser allows. A tab now keeps one.
+- Web page: a reload while several chats run shows the chat that the tab showed, not the first one that runs.
 - A token in the settings of git no longer reaches the model. Commands in the sandbox, the file tools, `@` mentions and the project memory see a cleaned copy of `.git/config` with only what git needs to read the project, also for `config.worktree`, submodules, linked worktrees and repositories inside the project. The history (`.git/logs`), where git writes the address of a `git pull https://...`, and similar files keep only the host of an address. `git fetch`, `pull`, `push` and `ls-remote` still use the real settings when each runs as a command of its own, and passwords are taken out of what they print. Limits are in docs/safety.md, "Settings of git".
 - Web page: a click works the first time while an answer streams. Parts of the page moved between press and release; updates now wait until the button is up, and Trajectory and the sidebar stay as they are while the mouse moves over them. Trajectory opens faster in a long session.
 - Web page: Copy under a message says "Copied". It copied before too, but nothing showed it.
@@ -150,6 +231,14 @@
 - The model said that it had started your app while the app still waited for your yes to the changes, and that an app runs which had not answered yet. It is now told what is true, so that the answer can say it.
 - The model is told to give a command that may hang, such as an endless loop that it wants to reproduce, 20 seconds. The general limits are the same.
 - `eval/fetch-corpus.sh` works only on the corpus, also when Git's own variables, such as `GIT_DIR`, are set. Before, it could change another repository.
+- A model without `context`, on a server that does not report one, worked with 32,768 tokens and nothing said so. Konsolai now takes the size of the provider's preset, found by the address. For an unknown provider it keeps 32,768 and says it once in the session, in `/doctor` and in the model settings.
+- An answer that broke off in the middle ended the turn with `unexpected EOF`. The half answer is now thrown away and the call is made again; half a tool call never runs. A stream that closes without its end is no longer taken for a whole answer.
+- Where AppArmor blocks bubblewrap, as on Ubuntu 24.04, `/doctor` names it and gives one command that allows the sandbox for Konsolai only and stays after a reboot. The old one opened the whole system and was gone after a reboot.
+- Web page: the line "No sandbox" says why, how to fix it, and what asks.
+- `/set database` takes an address with a user name and a port. It read the port as a password and refused it.
+- `/set database "host=... password=..."` no longer writes the password into the config file. It is refused like the address form, also with `sslpassword`.
+- `scripts/test-db.sh` opened the test database on every network, with a password from this repository. It listens on `127.0.0.1` now and replaces a container of the old script.
+- The way back to an older version in `docs/install.md` works: it copies the config too, and swaps the two databases instead of using `/set database`, which v0.9.0 refuses for an address with a port.
 
 ## v0.9.0
 

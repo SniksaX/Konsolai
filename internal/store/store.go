@@ -39,6 +39,9 @@ type Store struct {
 	queryTimeout   time.Duration
 	migrateTimeout time.Duration
 	closed         bool
+	// updatedFrom and updatedTo are the schema versions when opening it changed
+	// the database of an older Konsolai.
+	updatedFrom, updatedTo int
 
 	// deadMu guards deadCursor, where a capped CloseDeadOwnedSessions pass
 	// stopped (nil: start from the oldest row).
@@ -319,10 +322,13 @@ var RequiredColumns = map[string][]string{
 	"actions":     {"started_at", "tool_call_id", "exit_code"},
 	"agent_runs":  {"turn_id", "parent_action_id", "transcript", "name", "effort"},
 	"agent_tasks": {"turn_id", "task_key", "title", "brief", "targets", "depends_on", "agent_run_id", "updated_at"},
-	"llm_calls":   {"started_at", "duration_ms", "rate_limits", "cached_tokens", "agent"},
-	"sessions":    {"owner_host", "owner_pid", "owner_start", "approval_mode", "last_reason", "kind"},
+	"llm_calls":   {"started_at", "duration_ms", "rate_limits", "cached_tokens", "agent", "shared_tokens"},
+	"sessions":    {"owner_host", "owner_pid", "owner_start", "approval_mode", "last_reason", "kind", "shared_project_id"},
 	"messages":    {"cwd"},
 	"turn_stats":  {"reasoning_tokens"},
+
+	"shared_projects": {"profile", "name", "folder", "rules", "remote_hosts"},
+	"shared_files":    {"project_id", "name", "kind", "content", "size", "sha256"},
 }
 
 // SchemaError names one missing column and the migration that adds it.
@@ -349,6 +355,8 @@ func schemaFix(table, column string) string {
 	case table == "agent_tasks", table == "llm_calls" && column == "agent",
 		table == "agent_runs" && (column == "name" || column == "effort"):
 		return "0021_agent_tasks.sql"
+	case table == "shared_projects", table == "shared_files", column == "shared_project_id", column == "shared_tokens":
+		return "0025_shared_projects.sql"
 	case table == "llm_calls":
 		return "0014_trajectory_detail.sql"
 	case table == "agent_runs":
@@ -767,8 +775,9 @@ func (s *Store) LoadMessagesPage(ctx context.Context, sessionID string, limit, b
 }
 
 // ListActionsPage loads the newest bounded page of a session's actions,
-// oldest→newest inside the page. The rows of questions and of the user's
-// choice are not among them, so they take no place on the page.
+// oldest→newest inside the page. The rows of questions, of the user's
+// choice and of the known project are not among them, so they take no place on
+// the page.
 func (s *Store) ListActionsPage(ctx context.Context, sessionID string, limit int) ([]ActionRow, bool, error) {
 	if limit < 1 {
 		return nil, false, fmt.Errorf("store: list actions page: limit must be positive")
@@ -778,7 +787,7 @@ func (s *Store) ListActionsPage(ctx context.Context, sessionID string, limit int
 	rows, err := s.pool.Query(ctx, `
 		SELECT seq, tool, args, kind, COALESCE(decision, 'auto'), COALESCE(reject_reason, ''), is_error,
 		       output, meta, duration_ms, started_at, COALESCE(tool_call_id, ''), exit_code
-		FROM actions WHERE session_id = $1::uuid AND tool NOT IN ('`+QuestionTool+`', '`+ChoiceTool+`')
+		FROM actions WHERE session_id = $1::uuid AND tool NOT IN ('`+QuestionTool+`', '`+ChoiceTool+`', '`+KnownTool+`')
 		ORDER BY seq DESC
 		LIMIT $2 + 1`, sessionID, limit)
 	if err != nil {

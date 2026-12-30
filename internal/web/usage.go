@@ -26,6 +26,10 @@ type usageRowJSON struct {
 	OutputTokens int      `json:"output_tokens"`
 	Cost         *float64 `json:"cost"`
 	Local        bool     `json:"local"`
+	// SharedTokens is the part of InputTokens that the shared files of a project
+	// took, estimated. SharedCost is its part of Cost.
+	SharedTokens int      `json:"shared_tokens"`
+	SharedCost   *float64 `json:"shared_cost"`
 }
 
 func init() {
@@ -72,7 +76,7 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "internal", "could not load the configuration")
 			return
 		}
-		labels := s.projectLabels(r)
+		labels, named := s.projectLabels(r), s.projectNames(r)
 		for _, u := range used {
 			cost, local := usageCost(cfg, u)
 			path := filepath.Clean(u.CWD)
@@ -82,9 +86,12 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 			} else if project == "" {
 				project = filepath.Base(path)
 			}
+			if name := named[u.ProjectID]; name != "" {
+				project = name
+			}
 			rows = append(rows, usageRowJSON{Day: u.Day, SessionID: u.SessionID, Title: u.Title, Project: project,
 				Model: u.Model, Turns: u.Turns, InputTokens: u.InputTokens, CachedTokens: u.CachedTokens,
-				OutputTokens: u.OutputTokens, Cost: cost, Local: local})
+				OutputTokens: u.OutputTokens, Cost: cost, Local: local, SharedTokens: u.SharedTokens, SharedCost: sharedCost(cfg, u)})
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"days": count, "tz": zone.String(),
@@ -146,6 +153,34 @@ func usageCost(cfg config.Config, u store.UsageRow) (cost *float64, local bool) 
 		return &usd, false
 	}
 	return nil, false
+}
+
+// sharedCost is what the shared files took of the price of the input, or nil
+// without a price.
+func sharedCost(cfg config.Config, u store.UsageRow) *float64 {
+	u.OutputTokens = 0
+	cost, _ := usageCost(cfg, u)
+	if cost != nil && u.InputTokens > 0 {
+		*cost *= float64(u.SharedTokens) / float64(u.InputTokens)
+	}
+	return cost
+}
+
+// projectNames are the projects that the user gave a name.
+func (s *Server) projectNames(r *http.Request) map[int64]string {
+	names := map[int64]string{}
+	svc, err := session.Projects(s.opts.Sessions)
+	if err != nil {
+		return names
+	}
+	list, err := svc.SharedProjects(r.Context(), s.opts.Profile)
+	if err != nil {
+		s.logHistoryError("usage project names", err)
+	}
+	for _, p := range list {
+		names[p.ID] = p.Name
+	}
+	return names
 }
 
 // projectLabels are the names the user gave to folders in the sidebar.

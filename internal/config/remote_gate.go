@@ -112,16 +112,38 @@ func (c Config) RemoteCallPolicy(role, model string, assumeYes bool) func() erro
 // privacy.allow_remote=false, the role rules or the session token cap, is
 // remembered for this process only, and answers no other question.
 func (c Config) RemoteCallPolicyConsent(role, model string, assumeYes, allowRemote bool) func() error {
-	return func() error { return c.remoteCallErrorConsent(role, model, assumeYes, allowRemote) }
+	return c.RemoteCallPolicyIn(RemoteScope{}, role, model, assumeYes, allowRemote)
+}
+
+// RemoteScope is the chat that a remote call belongs to. The zero value is for
+// a terminal, which has one chat at a time: the runtime asks and remembers.
+type RemoteScope struct {
+	// Chat names the chat at the time of the call.
+	Chat func() string
+	// Ask asks in that chat. An error that is context.Canceled says that the
+	// user stopped there, which is no answer.
+	Ask func(host string) (bool, error)
+}
+
+func (s RemoteScope) chat() string {
+	if s.Chat == nil {
+		return ""
+	}
+	return s.Chat()
+}
+
+// RemoteCallPolicyIn is RemoteCallPolicyConsent for the call of one chat.
+func (c Config) RemoteCallPolicyIn(scope RemoteScope, role, model string, assumeYes, allowRemote bool) func() error {
+	return func() error { return c.remoteCallErrorConsent(scope, role, model, assumeYes, allowRemote) }
 }
 
 // remoteCallError keeps the historical three-argument seam used by the C1
 // characterization tests; it is RemoteCallPolicy without the entry consent.
 func (c Config) remoteCallError(role, model string, assumeYes bool) error {
-	return c.remoteCallErrorConsent(role, model, assumeYes, false)
+	return c.remoteCallErrorConsent(RemoteScope{}, role, model, assumeYes, false)
 }
 
-func (c Config) remoteCallErrorConsent(role, model string, assumeYes, allowRemote bool) error {
+func (c Config) remoteCallErrorConsent(scope RemoteScope, role, model string, assumeYes, allowRemote bool) error {
 	m, ok := c.Models[model]
 	if !ok || !m.Remote() {
 		return nil
@@ -135,11 +157,15 @@ func (c Config) remoteCallErrorConsent(role, model string, assumeYes, allowRemot
 	}
 
 	decision := remoteDecision()
-	asked, agreed, tokens := decision.Snapshot(host)
+	chat, where := scope.chat(), "process"
+	asked, agreed, tokens := decision.ChatSnapshot(chat, host)
 	declineHint := ""
-	if decision.CommandHint() {
+	switch {
+	case decision.PerChat():
+		where, declineHint = "chat", "; a new chat asks again"
+	case decision.CommandHint():
 		declineHint = "; run /remote allow to reset"
-	} else {
+	default:
 		declineHint = "; restart konsolai to ask again"
 	}
 	if cap := c.Privacy.SessionTokenCap; cap > 0 && tokens > cap {
@@ -149,7 +175,11 @@ func (c Config) remoteCallErrorConsent(role, model string, assumeYes, allowRemot
 		return nil
 	}
 	if asked {
-		return newRemoteRefusal("config: remote use declined for this process; model %q (%s) is refused%s", model, host, declineHint)
+		return newRemoteRefusal("config: remote use declined for this %s; model %q (%s) is refused%s", where, model, host, declineHint)
+	}
+	// "Always for this host" on the web page. A no of this chat is above it.
+	if c.alwaysAllowed(host) {
+		return nil
 	}
 	// C1 privacy: --yes (approve-all) and the remembered /yes state never
 	// answer the remote confirmation. The consent is explicit: a TTY asks, a
@@ -160,15 +190,22 @@ func (c Config) remoteCallErrorConsent(role, model string, assumeYes, allowRemot
 	// and only a non-interactive run needs it. A TTY still asks explicitly, and
 	// the "asked" branch above keeps an earlier decline authoritative.
 	if allowRemote && !decision.Interactive() {
-		decision.Remember(host, true)
+		decision.RememberChat(chat, host, true)
 		return nil
 	}
 	if !decision.Interactive() {
 		return newRemoteRefusal("config: model %q is remote (%s); this run cannot read an answer (stdin is not a terminal); pass --allow-remote to send prompts to %s, or set privacy.allow_remote", model, host, host)
 	}
 
-	okAsk, err := decision.Ask(host)
+	ask := decision.Ask
+	if scope.Ask != nil {
+		ask = scope.Ask
+	}
+	okAsk, err := ask(host)
 	if err != nil {
+		if decision.PerChat() && errors.Is(err, context.Canceled) {
+			return err // stopped at the question: the turn ends, and the next message asks again
+		}
 		if errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) {
 			if !decision.Interactive() {
 				// The run could not have been answered where the question reads
@@ -176,14 +213,14 @@ func (c Config) remoteCallErrorConsent(role, model string, assumeYes, allowRemot
 				// decline.
 				return newRemoteRefusal("config: model %q is remote (%s); this run cannot read an answer (stdin is not a terminal); pass --allow-remote to send prompts to %s, or set privacy.allow_remote", model, host, host)
 			}
-			decision.Remember(host, false)
-			return newRemoteRefusal("config: remote confirmation got no answer; remote use declined for this process%s", declineHint)
+			decision.RememberChat(chat, host, false)
+			return newRemoteRefusal("config: remote confirmation got no answer; remote use declined for this %s%s", where, declineHint)
 		}
 		return fmt.Errorf("config: remote confirmation: %w", err)
 	}
-	decision.Remember(host, okAsk)
+	decision.RememberChat(chat, host, okAsk)
 	if !okAsk {
-		return newRemoteRefusal("config: remote use declined; model %q (%s) is refused for this process%s", model, host, declineHint)
+		return newRemoteRefusal("config: remote use declined; model %q (%s) is refused for this %s%s", model, host, where, declineHint)
 	}
 	return nil
 }

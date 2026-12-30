@@ -31,7 +31,8 @@ import (
 
 // ExitDoneWithWarnings is the exit code of a turn that stopped (stall rule or
 // step limit) after its most recent check passed: the work is likely done, but
-// the model never called finish.
+// the model never called finish. A turn that stopped early and whose changes the
+// user kept ends with it too.
 const ExitDoneWithWarnings = 7
 
 type ThinkMode int
@@ -63,7 +64,13 @@ type Runner struct {
 	lastStart *tools.StartCommand
 	// useModel is Result.UseModel of the running turn.
 	useModel *UseModel
-	Profile  config.Profile
+	// waited is the decision of the last turn when it waits for the user's yes.
+	waited *intent.Decision
+	// goOn is Result.GoOn of the running turn.
+	goOn bool
+	// windowSaid is the last session that sayWindowGuess spoke to.
+	windowSaid string
+	Profile    config.Profile
 	// Config is the process config service. When set, every turn starts from
 	// its immutable Snapshot(), so a file change during a turn cannot alter the
 	// profile that turn is using.
@@ -75,6 +82,8 @@ type Runner struct {
 	// decides how to handle a message. The page sets it: its message box names
 	// the model that answers.
 	MainAnswers bool
+	// NextProject is the project that the next new session goes into, or 0.
+	NextProject int64
 	// AskRemote asks before something of a session that runs on this machine
 	// goes to a remote model. Nil uses the question about the host.
 	AskRemote        func(ctx context.Context, q interaction.Question) (interaction.Answer, error)
@@ -96,8 +105,8 @@ type Runner struct {
 	Ingest           *rag.Ingester
 	Embed            *embed.Client
 	MCPRuntime       *MCPRuntime
-	// MCPPrivateConfirm asks once per process before a remote main model sees a
-	// private MCP server. Nil refuses by default; --yes skips the prompt.
+	// MCPPrivateConfirm asks before a remote main model sees a private MCP
+	// server: once per chat, in a terminal once per process. Nil refuses by default; --yes skips the prompt.
 	MCPPrivateConfirm func(server string) (bool, error)
 	// AllowRemote is the entry's process-scoped --allow-remote consent: a
 	// non-interactive run may send prompts to a remote main model without the
@@ -270,7 +279,11 @@ type Request struct {
 	// without their bytes.
 	Pictures []llm.Picture
 	held     *heldTurn
-	plan     planBefore
+	// shared is the project of the session, or nil.
+	shared *sharedTurn
+	plan   planBefore
+	// waits says that the message wants a yes before any code is written.
+	waits bool
 	// pick is the block of the picked element, which Run takes off Text.
 	pick   string
 	picked *design.Picked
@@ -290,7 +303,10 @@ type Result struct {
 	Start *tools.StartCommand
 	// UseModel is set when the turn failed because the saved model id is not on
 	// the server and one other is.
-	UseModel     *UseModel
+	UseModel *UseModel
+	// GoOn is set when the turn failed because of the connection to the model:
+	// the work so far stays, and the same work can go on.
+	GoOn         bool
 	Answer       string
 	PromptTokens int
 	Window       int
@@ -339,6 +355,7 @@ func (r *Runner) client() *llm.Client {
 		}
 		c.SetRetry(r.Profile.LLM.Retries, time.Duration(r.Profile.LLM.RetryWaitMS)*time.Millisecond)
 		r.setRateLimitNotice(c)
+		r.limitSpending(c, r.Profile.Roles.Main)
 		r.Client = c
 	}
 	r.Client.SetRuntime(r.Runtime)
@@ -376,6 +393,7 @@ func (r *Runner) fastClient() *llm.Client {
 	}
 	c.SetRetry(r.Profile.LLM.Retries, time.Duration(r.Profile.LLM.RetryWaitMS)*time.Millisecond)
 	r.setRateLimitNotice(c)
+	r.limitSpending(c, r.Profile.Roles.Fast)
 	r.FastClient = c
 	c.SetRuntime(r.Runtime)
 	r.applyRemote(c, "fast", r.Profile.Roles.Fast)
@@ -387,6 +405,7 @@ func (r *Runner) fastClient() *llm.Client {
 // between turns.
 func setLiveOptions(c *llm.Client, prof config.Profile, name string) {
 	c.SetReasoningHeadroom(prof.ThinkingMaxTokens(), prof.ReasoningHeadroomFor(name) > 0)
+	c.SetThinkingOff(prof.Models[name].ThinkingOff())
 	c.SetVision(prof.ReadsPictures(name))
 }
 
@@ -402,6 +421,7 @@ func applyModelOptions(c *llm.Client, prof config.Profile, name string) {
 	}
 	c.SetAPIKey(prof.APIKeyResolver(name))
 	c.SetModelName(name)
+	c.SetProviderWindow(m.ProviderWindow())
 	c.SetMaxTokensField(m.TokensField())
 	c.SetSendTemperature(m.SendsTemperature())
 	c.SetRemoteProbeTimeout(prof.RemoteProbeTimeout())

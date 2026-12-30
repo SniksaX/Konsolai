@@ -109,7 +109,7 @@ func questionRow(a interaction.Asked) agent.ActionRecord {
 		switch a.Answer.Choice {
 		case interaction.ChoiceApproveAll:
 			decision = "approved_all"
-		case interaction.ChoiceApprove, interaction.ChoiceYes, interaction.ChoiceKeepSome, interaction.ChoiceContinue,
+		case interaction.ChoiceApprove, interaction.ChoiceYes, interaction.ChoiceAlways, interaction.ChoiceKeepSome, interaction.ChoiceContinue,
 			interaction.ChoiceOption1, interaction.ChoiceOption2, interaction.ChoiceOption3, interaction.ChoiceOption4:
 			decision = "approved"
 		}

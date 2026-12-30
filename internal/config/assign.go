@@ -213,7 +213,7 @@ func (k Key) EnvOverride() (string, bool) {
 func FriendlyTable() string {
 	type row struct{ name, values, keys string }
 	rows := []row{
-		{"model", "main <name> | fast <name>|off | add <name> <endpoint> [id] | remove <name> | discover", "models, roles.main, roles.fast"},
+		{"model", "main <name> | fast <name>|off | add <name> <endpoint> [id] | remove <name> | context <name> <tokens> | discover", "models, roles.main, roles.fast"},
 		{"embed", "<url>|off", "roles.embed"},
 		{"rerank", "<url>|off", "roles.rerank"},
 		{"database", "<url>|off", "database.url"},
@@ -238,6 +238,7 @@ func FriendlyTable() string {
 		{"memory_limit", "<size> | auto", "safety.memory_limit"},
 		{"approve", "ask | in_plan | all_safe", "agent.approve"},
 		{"flow", "auto | try_first | plan_first", "agent.flow"},
+		{"look", "auto | off", "agent.look"},
 		{"team", "on | off", "agent.team"},
 		{"plan", "act_low|act_high|build on|off", "agent.plan.act_low, agent.plan.act_high, agent.plan.build"},
 		{"trace", "on | off", "ui.trace"},
@@ -299,7 +300,7 @@ func CompleteSet(parts []string, partial string, haveSpace bool) []string {
 		return filterPrefix([]string{"on", "off", "auto", "plan_step", "until_plan"}, partial)
 	case "model":
 		if len(parts) == 1 || (len(parts) == 2 && !haveSpace) {
-			return filterPrefix([]string{"main", "fast", "add", "remove", "discover"}, partial)
+			return filterPrefix([]string{"main", "fast", "add", "remove", "context", "discover"}, partial)
 		}
 		return nil
 	case "steps":

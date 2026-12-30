@@ -19,7 +19,7 @@ func TestCachedTokensReachTheRowAndTheFrame(t *testing.T) {
 	ctx := context.Background()
 	appendTraceMessage(t, svc, id, "user", "question")
 	r.trace.Store(r.beginTrajectory(id))
-	r.trace.Load().window = 32768
+	r.trace.Load().window = func() int { return 32768 }
 	tap := &sessionTap{trace: r.trace.Load()}
 	started := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	r.trace.Load().onCall(llm.CallTrace{Model: "m", StartedAt: started, Duration: 900 * time.Millisecond,

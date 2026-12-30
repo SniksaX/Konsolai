@@ -15,7 +15,7 @@ import { Sidebar } from "../src/components/Sidebar";
 import { TopBar } from "../src/components/TopBar";
 import { UsagePage } from "../src/components/UsagePage";
 import { changedFileCount } from "../src/changeCount";
-import { beginTurn, recordAnswer, reduceLive } from "../src/live";
+import { attachActiveTurn, beginTurn, recordAnswer, reduceLive } from "../src/live";
 import type { LiveState } from "../src/live";
 import { readReview } from "../src/review";
 import type { Question, SessionDetail } from "../src/types";
@@ -215,6 +215,32 @@ test("the context is one percent in the message box", () => {
   assert.equal(seen(all, "34%"), 1);
 });
 
+test("the ring takes the numbers of the last call, also after Go on and after a reload", () => {
+  const call = (id: number, used: number, window: number): unknown => ({ id: String(id), type: "model_call", data: { model: "m", duration_ms: 10, prompt_tokens: used, context_window: window } });
+  const shown = (live: LiveState): string => parts({ session: EMPTY, live, views: [running("s1")] }).page;
+  const started = { id: "1", type: "turn_started", data: { turn: "t1", session: "s1", started_at: new Date(T0).toISOString() } };
+  const frames = [started, call(2, 40_000, 128_000), call(3, 72_105, 128_000)];
+  let live = beginTurn("s1", T0);
+  for (const frame of frames) {
+    live = reduceLive(live, frame, { now: T0 + 1000 });
+  }
+  assert.equal(seen(shown(live), "56%"), 1);
+  // "Go on" at the question goes on in the same turn.
+  live = reduceLive(live, { id: "4", type: "question", data: KEEP }, { now: T0 + 1500 });
+  live = reduceLive(live, call(5, 20_000, 128_000), { now: T0 + 2000 });
+  assert.equal(seen(shown(live), "16%"), 1);
+  // A reload attaches to the running turn and reads its frames again.
+  let again = attachActiveTurn({ turn_id: "t1", session_id: "s1", started_at: new Date(T0).toISOString(), pending_question: null, last_event_id: "" } as never, T0 + 3000);
+  for (const frame of [...frames, call(5, 20_000, 128_000)]) {
+    again = reduceLive(again, frame, { now: T0 + 3000 });
+  }
+  assert.equal(seen(shown(again), "16%"), 1);
+  // "go on" as a message is a new turn: no old number, then that of its first call.
+  const next = beginTurn("s1", T0 + 4000);
+  assert.equal(/\d+%/.test(shown(next)), false);
+  assert.equal(seen(shown(reduceLive(next, call(1, 74_000, 128_000), { now: T0 + 5000 })), "58%"), 1);
+});
+
 test("steps and commands of a turn are its steps, without lists under it", () => {
   const live = parts({ session: EMPTY, live: working(), views: [running("s1")] });
   assert.equal(seen(live.all, "npm run test"), 1);
@@ -273,7 +299,7 @@ test("no sandbox is one line above the message box, only when there is none", ()
   for (const session of [ENDED, DRAFT]) {
     const { all, page } = parts({ session, sandbox: "without the sandbox" });
     assert.equal(seen(page, "No sandbox."), 1);
-    assert.equal(/sandbox/i.test(words(all).replace("No sandbox. Commands run on your machine, and every one asks.", "")), false);
+    assert.equal(/sandbox/i.test(words(all).replace("No sandbox. Commands run on your machine. Unless you skip the questions, nothing changes without your yes, to the plan or to the command. Commands that only look may run without asking.", "")), false);
     assert.ok(page.indexOf("No sandbox.") < page.indexOf("<textarea"));
     assert.equal(/no sandbox/i.test(parts({ session }).all), false);
   }

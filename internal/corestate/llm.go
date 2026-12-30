@@ -16,6 +16,8 @@ type LLMPolicy struct {
 	reasoning map[string]string
 	// reasons marks the models seen spending an output budget on reasoning.
 	reasons map[string]struct{}
+	// alwaysThinks marks the models that cannot be told not to think.
+	alwaysThinks map[string]struct{}
 	// limiters and shared hold the per-endpoint request limiters and shared
 	// values (the llm package keeps one HTTP client per endpoint there). They
 	// exist only while agents are enabled and are never reset: a limiter
@@ -31,6 +33,8 @@ func NewLLMPolicy() *LLMPolicy {
 		forcedOff: map[string]struct{}{},
 		reasoning: map[string]string{},
 		reasons:   map[string]struct{}{},
+
+		alwaysThinks: map[string]struct{}{},
 	}
 }
 
@@ -134,6 +138,28 @@ func (p *LLMPolicy) MarkReasons(key string) {
 	p.reasons[key] = struct{}{}
 }
 
+// AlwaysThinks reports whether the key's model refused or ignored the word not
+// to think.
+func (p *LLMPolicy) AlwaysThinks(key string) bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, ok := p.alwaysThinks[key]
+	return ok
+}
+
+// MarkAlwaysThinks records that the key's model cannot be told not to think.
+func (p *LLMPolicy) MarkAlwaysThinks(key string) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.alwaysThinks[key] = struct{}{}
+}
+
 // Reset forgets every llm policy memory.
 func (p *LLMPolicy) Reset() {
 	if p == nil {
@@ -144,6 +170,7 @@ func (p *LLMPolicy) Reset() {
 	p.forcedOff = map[string]struct{}{}
 	p.reasoning = map[string]string{}
 	p.reasons = map[string]struct{}{}
+	p.alwaysThinks = map[string]struct{}{}
 	p.mu.Unlock()
 }
 

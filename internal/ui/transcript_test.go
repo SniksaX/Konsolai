@@ -3,6 +3,7 @@ package ui
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -306,6 +307,51 @@ func TestTranscriptThinkingLine(t *testing.T) {
 			sink.Emit(event.TurnEnded{})
 			trWant(t, scr)
 		})
+	}
+}
+
+// The time of the live line stands still while a question is open, and starts
+// again with the next turn.
+func TestTranscriptTimeWithoutQuestions(t *testing.T) {
+	sink, scr, _ := trSink(t, 80)
+	clock := time.Unix(1_700_000_000, 0)
+	sink.tr.now = func() time.Time { return clock }
+	line := func(want string) {
+		t.Helper()
+		sink.Emit(event.Busy{ID: "m", Label: "thinking", On: true})
+		if out := strings.Join(scr.lines(), "\n"); !strings.Contains(out, trRow(80, " Thinking   "+want, "ctrl+c stops")) {
+			t.Errorf("want %s:\n%s", want, out)
+		}
+	}
+	line("0s")
+	for range 2 {
+		clock = clock.Add(18 * time.Second)
+		q := draw(io.Discard, drawn{}, true)
+		clock = clock.Add(4 * time.Minute)
+		q.release()
+	}
+	line("36s")
+	sink.Emit(event.TurnEnded{})
+	line("0s")
+	sink.Emit(event.TurnEnded{})
+}
+
+func TestTranscriptModelRetry(t *testing.T) {
+	sink, scr, _ := trSink(t, 120)
+	sink.Emit(event.TextDelta{Text: "half an ans"})
+	sink.Emit(event.ModelRetry{Reason: "the connection to the provider dropped", Attempt: 1, Of: 3, WaitMS: 2000})
+	sink.Emit(event.ModelRetry{Reason: "other", Agent: "a1", Attempt: 1, Of: 3})
+	sink.Emit(event.TextDelta{Text: "whole"})
+	sink.Emit(event.AnswerEnded{Text: "whole", Kind: event.AnswerStream})
+	sink.Emit(event.TurnEnded{})
+	text := strings.Join(strings.Fields(strings.Join(scr.rows, " ")), " ")
+	for _, want := range []string{"half an ans the connection to the provider dropped, so the answer above does not count; trying again in 2s (1 of 3)", "whole"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "other") {
+		t.Errorf("the try of a sub-agent is shown\n%s", text)
 	}
 }
 

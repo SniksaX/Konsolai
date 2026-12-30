@@ -20,7 +20,7 @@ var presetCases = []presetCase{
 	{name: "groq", host: "api.groq.com", keyEnv: "GROQ_API_KEY", context: 131072},
 	{name: "together", host: "api.together.xyz", keyEnv: "TOGETHER_API_KEY", context: 131072},
 	{name: "mistral", host: "api.mistral.ai", keyEnv: "MISTRAL_API_KEY", context: 128000},
-	{name: "deepseek", host: "api.deepseek.com", keyEnv: "DEEPSEEK_API_KEY", context: 128000},
+	{name: "deepseek", host: "api.deepseek.com", keyEnv: "DEEPSEEK_API_KEY", context: 400000},
 	{name: "gemini", host: "generativelanguage.googleapis.com", keyEnv: "GEMINI_API_KEY", context: 1048576},
 	{name: "anthropic", host: "api.anthropic.com", keyEnv: "ANTHROPIC_API_KEY", context: 200000},
 }

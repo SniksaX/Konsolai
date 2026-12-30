@@ -1,6 +1,6 @@
 import * as React from "react";
 import type { ApprovalPolicy, UseModel } from "../types";
-import { cx } from "../format";
+import { cx, formatSentAt, formatTimestamp } from "../format";
 import { answerHtmlFromMarkdown, plainText } from "../markdown";
 import type { FileLinkResolver } from "../markdown";
 import { appAddress } from "../apps";
@@ -11,6 +11,7 @@ import { stepsLine, turnTime, workingLine } from "../workSummary";
 import { shouldRenderPlanCard } from "../approval";
 import { mentionSegments } from "../mention";
 import type { LiveAgent } from "../agents";
+import { subAgentsWhy } from "../subAgents";
 import type { TodoView } from "../todo";
 import { AgentCallStep, AgentStep } from "./AgentsSection";
 import { TodoPanel } from "./TodoPanel";
@@ -30,6 +31,8 @@ import type { StoredClarify, StoredPlan } from "../conversation";
 import type { TurnView as LeadTurn } from "../conversation";
 import type { Picked } from "../pick";
 import type { ShownPicture } from "../pictures";
+import type { TurnShared } from "../shared";
+import { SharedLine } from "./SharedLine";
 import { PickCard } from "./PickCard";
 import { PictureImage } from "./Pictures";
 import { IconCheck, IconChevron, IconClock, IconCopy, IconFolder, IconInfo, IconRegenerate } from "../icons";
@@ -114,6 +117,7 @@ function AnswerPanel({
 export function MessageActions({
   of,
   text,
+  at = null,
   onCopy,
   onRegenerate,
   regenerating = false,
@@ -121,6 +125,8 @@ export function MessageActions({
 }: {
   readonly of: "answer" | "message";
   readonly text: string;
+  /** When it was sent (RFC 3339); without it no time stands here. */
+  readonly at?: string | null | undefined;
   readonly onCopy: (value: string) => Promise<boolean> | void;
   /** Only the last answer can be made again. */
   readonly onRegenerate?: (() => void) | undefined;
@@ -128,8 +134,14 @@ export function MessageActions({
   readonly regenerateUnavailable?: boolean;
 }): React.ReactElement {
   const [copied, copy] = useCopied(() => onCopy(text));
+  const sent = formatSentAt(at);
   return (
     <div className={cx("message-actions", `message-actions--${of}`, regenerating && "message-actions--busy")}>
+      {sent.length > 0 ? (
+        <time className="message-time" dateTime={at ?? undefined} title={formatTimestamp(at)}>
+          {sent}
+        </time>
+      ) : null}
       {text.trim().length > 0 ? (
         <button type="button" className="message-action" aria-label={copied === "idle" ? `Copy ${of}` : copied === "copied" ? `Copy ${of}: Copied` : `Copy ${of}: Copy failed`} onClick={copy}>
           {copied === "copied" ? <IconCheck /> : <IconCopy />} {copied === "copied" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy"}
@@ -168,7 +180,7 @@ function rowMark(row: WorkRow): { readonly name: GlyphName; readonly label: stri
     return { name: "run", label: "running" };
   }
   if (row.status === "not_run") {
-    return { name: "dot", label: "not run" };
+    return { name: "dot", label: row.chip ?? "not run" };
   }
   return row.status === "ok" ? { name: "ok", label: "done" } : row.status === "waiting" ? { name: "warn", label: "waiting" } : { name: "bad", label: "failed" };
 }
@@ -637,6 +649,8 @@ export interface TurnViewProps {
   readonly onStopAgent?: ((agentId: string) => void) | undefined;
   readonly onRenameAgent?: ((agentId: string, name: string) => void) | undefined;
   readonly onRetry?: ((text: string) => void) | undefined;
+  /** Set when only the connection to the model failed: one button goes on from there. */
+  readonly onGoOn?: ((text: string, worked: boolean) => void) | undefined;
   /** The model that would have served the failed turn, and what saves it and sends the message again. */
   readonly useModel?: UseModel | null | undefined;
   readonly onUseModel?: ((use: UseModel, text: string) => void) | undefined;
@@ -646,6 +660,8 @@ export interface TurnViewProps {
   readonly onOpenFile?: OpenFile | undefined;
   /** How the app started that the turn asked for. The answer was written before that. */
   readonly started?: Started | null | undefined;
+  /** Opens the page of a project, from the shared files under an answer. */
+  readonly onOpenProject?: ((id: number) => void) | undefined;
   /** What became of the turn's files, for the line under the answer. */
   readonly end?: TurnEnd | null | undefined;
   /** What an undo in this page did not take back. */
@@ -688,12 +704,12 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
       {props.agent !== undefined ? (
         <ul className="work__row-list">
           <AgentStep agent={props.agent.run} turnRunning={props.agent.turnRunning} onOpen={props.onOpenAgent} onStop={props.onStopAgent} onRename={props.onRenameAgent} />
-          {props.agent.why !== undefined ? <li className="work__note">Why sub-agents: {props.agent.why}</li> : null}
+          {props.agent.why !== undefined ? <li className="work__note">Why sub-agents: {subAgentsWhy(props.agent.why)}</li> : null}
         </ul>
       ) : null}
       {turn.userSeq !== null || turn.userText.length > 0 ? (
         <UserBubble text={turn.userText} pictures={turn.pictures ?? []} picked={turn.picked ?? null} onOpenFile={turn.live ? undefined : props.onOpenFile} onOpenPicture={props.onOpenPicture} {...(onOpenMention !== undefined ? { onOpenMention } : {})}>
-          <MessageActions of="message" text={turn.userText} {...actions} />
+          <MessageActions of="message" text={turn.userText} at={turn.sentAt} {...actions} />
         </UserBubble>
       ) : null}
       <WorkCard
@@ -732,7 +748,11 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
               Use this model
             </button>
           ) : null}
-          {turn.last && onRetry !== undefined && turn.userText.length > 0 ? (
+          {turn.last && props.onGoOn !== undefined && turn.userText.length > 0 ? (
+            <button type="button" className="button button--primary button--small" onClick={() => props.onGoOn?.(turn.userText, turn.work.rows.length > 0)}>
+              Go on
+            </button>
+          ) : turn.last && onRetry !== undefined && turn.userText.length > 0 ? (
             <button type="button" className="button button--ghost button--small" onClick={() => onRetry(turn.userText)}>
               Retry
             </button>
@@ -755,9 +775,10 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
           streaming={turn.streaming}
           {...linkProps}
         >
-          <MessageActions of="answer" text={turn.running ? "" : turn.answerText} {...actions} />
+          <MessageActions of="answer" text={turn.running ? "" : turn.answerText} at={turn.answeredAt} {...actions} />
         </AnswerPanel>
       ) : null}
+      {hasAnswer && !turn.running && (turn.shared ?? null) !== null ? <SharedLine shared={turn.shared as TurnShared} onOpen={props.onOpenProject} /> : null}
       {turn.live ? liveTurnCards?.trailing : null}
       {stopped !== undefined ? <StoppedPlan plan={stopped.plan} /> : null}
       {props.started !== undefined && props.started !== null ? <StartedLine {...props.started} /> : null}

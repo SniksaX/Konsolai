@@ -102,6 +102,9 @@ func runWebCommand(args []string) int {
 			fmt.Fprintln(os.Stderr, "konsolai web: memory disabled:", err)
 		} else {
 			defer st.Close()
+			if note := st.Updated(); note != "" {
+				fmt.Fprintln(os.Stderr, "konsolai web:", note)
+			}
 			svc = session.NewPostgres(st)
 			history = "saved"
 		}
@@ -137,32 +140,9 @@ func runWebCommand(args []string) int {
 	})
 	mem.SetIsolatedTimeout(profile.IsolatedTimeout())
 	pruneHistory(ctx, mem.Service(), profile.Memory.RetentionDays, os.Stderr)
-	// Concurrent turns each have their own page interactor. The remote-use
-	// decision is one process decision (corestate.Runtime), so the question of
-	// whichever running turn is reachable answers it; the runtime remembers the
-	// answer for every later turn.
-	var askMu sync.Mutex
-	activeAsks := map[string]interaction.Interactor{}
-	setActiveAsk := func(turnID string, ask interaction.Interactor) {
-		askMu.Lock()
-		defer askMu.Unlock()
-		if ask == nil {
-			delete(activeAsks, turnID)
-			return
-		}
-		activeAsks[turnID] = ask
-	}
-	remoteAsk := func(host string) (bool, error) {
-		askMu.Lock()
-		var ask interaction.Interactor
-		for _, candidate := range activeAsks {
-			ask = candidate
-			break
-		}
-		askMu.Unlock()
-		return web.RemotePrompt(ask)(host)
-	}
-	rt := corestate.New(corestate.Options{RemotePrompt: remoteAsk, RemoteInteractive: func() bool { return true }})
+	// Chats run side by side here. Each asks its own questions, and an answer
+	// counts for that chat only. There is no prompt for a call without a chat.
+	rt := corestate.New(corestate.Options{PerChat: true, RemoteInteractive: func() bool { return true }})
 	// The private MCP-server confirmation reaches the page through the same
 	// interactor as the plan questions; turn.Runner rebinds the hook per turn.
 	var mcpRT *turn.MCPRuntime
@@ -180,7 +160,7 @@ func runWebCommand(args []string) int {
 	build := func(profile config.Profile) *webCore {
 		return newWebCore(app.WebStarterOptions{
 			Profile: profile, Config: configSvc, Mem: mem, Runtime: rt, MCPRuntime: mcpRT,
-			Version: version, CWD: filepath.Clean(cwd), SetAsk: setActiveAsk, Sandbox: engine, Apps: processApps,
+			Version: version, CWD: filepath.Clean(cwd), Sandbox: engine, Apps: processApps,
 		})
 	}
 	// Everything built from the profile sits behind one pointer: the first-run
@@ -233,7 +213,15 @@ func runWebCommand(args []string) int {
 			applyModelOptions(c, profile, name)
 			c.SetProbeTimeout(profile.ProbeTimeout())
 			c.SetRemoteProbeTimeout(profile.RemoteProbeTimeout())
-			return c.Probe(ctx)
+			res := c.Probe(ctx)
+			if res.Kind == llm.ProbeOK {
+				if _, err := c.ResolveModel(ctx); err == nil {
+					if n, from := c.Window(); from == llm.WindowFromServer {
+						res.Context = n
+					}
+				}
+			}
+			return res
 		},
 	})
 	_, err = web.Serve(ctx, web.RunOptions{
@@ -272,6 +260,9 @@ func runWebCommand(args []string) int {
 			},
 			Sandbox:   sandboxInfo.Label,
 			SandboxOn: sandboxInfo.On,
+			SandboxWhy: func() (string, string) {
+				return sandboxInfo.Why(context.Background())
+			},
 			StoreWarning: func() string {
 				storeWarningMu.Lock()
 				defer storeWarningMu.Unlock()
@@ -280,6 +271,15 @@ func runWebCommand(args []string) int {
 		},
 		NoOpen: *noOpen,
 	}, func(url string) { fmt.Println(url) })
+	if errors.Is(err, web.ErrTurnRunning) {
+		// The turn still uses the store, so the process ends with it open.
+		fmt.Fprintln(os.Stderr, "konsolai web: "+err.Error()+". What it had stored is kept.")
+		sandboxInfo.Close()
+		if mcpRT != nil {
+			mcpRT.Close()
+		}
+		exitNow(0)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "konsolai web:", err)
 		return 1

@@ -74,10 +74,12 @@ type Model struct {
 	PriceOut        float64 `yaml:"price_out"`
 	// PriceCached is nil when it is not set: cached input tokens then cost
 	// PriceIn. 0 means they are free.
-	PriceCached    *float64 `yaml:"price_cached"`
-	ThinkingKwargs bool     `yaml:"thinking_kwargs"`
-	Context        int      `yaml:"context"`
-	Notes          string   `yaml:"notes"`
+	PriceCached *float64 `yaml:"price_cached"`
+	// DayLimit is the most USD that this model may cost in a day. 0 is no limit.
+	DayLimit       float64 `yaml:"day_limit"`
+	ThinkingKwargs bool    `yaml:"thinking_kwargs"`
+	Context        int     `yaml:"context"`
+	Notes          string  `yaml:"notes"`
 	// MaxConcurrent caps concurrent requests to this endpoint while agents
 	// are enabled; 0 uses the host default (3 local, 20 public).
 	MaxConcurrent int `yaml:"max_concurrent"`
@@ -170,6 +172,7 @@ type Agent struct {
 	Approve          string        `yaml:"approve"`
 	Flow             string        `yaml:"flow"`
 	flowSet          bool          // Flow is from the user, not the default
+	Look             string        `yaml:"look"`
 	Team             bool          `yaml:"team"`
 	Plan             PlanGate      `yaml:"plan"`
 	IdenticalRejects int           `yaml:"identical_rejects"`
@@ -186,6 +189,10 @@ func (c Config) TryFirst() bool {
 func (c Config) Auto() bool {
 	return strings.EqualFold(strings.TrimSpace(c.Agent.Flow), "auto")
 }
+
+// Looks reports whether a turn may open the page that it changed in a browser.
+// Any word but auto turns it off, so a typo sends no picture.
+func (c Config) Looks() bool { return strings.EqualFold(strings.TrimSpace(c.Agent.Look), "auto") }
 
 // FlowSet reports whether the user chose the flow. Otherwise it is the default.
 func (c Config) FlowSet() bool { return c.Agent.flowSet }

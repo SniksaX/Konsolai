@@ -24,18 +24,26 @@ import (
 type builtWeb struct {
 	t      *testing.T
 	ctx    context.Context
+	cmd    *exec.Cmd
 	client *http.Client
 	base   string
 	key    string
 }
 
-func startBuiltWeb(t *testing.T, xdg, project string) *builtWeb {
+func startBuiltWeb(t *testing.T, xdg, project string, env ...string) *builtWeb {
+	t.Helper()
+	return startBuiltWebTo(t, nil, xdg, project, env...)
+}
+
+// startBuiltWebTo also writes what the program says on stderr to errs.
+func startBuiltWebTo(t *testing.T, errs io.Writer, xdg, project string, env ...string) *builtWeb {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), scaledTestWait(60*time.Second))
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, e2eKonsolai(t), "web", "--no-open")
 	cmd.Dir = project
-	cmd.Env = e2eChildEnv(t, xdg)
+	cmd.Env = append(e2eChildEnv(t, xdg), env...)
+	cmd.Stderr = errs
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +64,7 @@ func startBuiltWeb(t *testing.T, xdg, project string) *builtWeb {
 	if err != nil || page.Host == "" {
 		t.Fatal("the server printed no valid address")
 	}
-	w := &builtWeb{t: t, ctx: ctx, client: &http.Client{}, base: "http://" + page.Host}
+	w := &builtWeb{t: t, ctx: ctx, cmd: cmd, client: &http.Client{}, base: "http://" + page.Host}
 	code, body := w.call(http.MethodPost, "/api/key", `{"token":"`+strings.TrimPrefix(page.Fragment, "token=")+`"}`)
 	var got struct {
 		Key string `json:"key"`

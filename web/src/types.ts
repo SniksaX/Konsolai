@@ -41,6 +41,9 @@ export interface StatusModel {
 export interface StatusResponse {
   /** The badge text when shell commands run without the sandbox; absent otherwise. */
   readonly sandbox?: string;
+  /** Why there is no sandbox, and what the user can do about it. */
+  readonly sandbox_why?: string;
+  readonly sandbox_fix?: string;
   /** The check has answered and commands run in the sandbox. */
   readonly sandbox_on?: boolean;
   readonly models: readonly StatusModel[];
@@ -77,6 +80,9 @@ export interface Bootstrap {
   readonly store_warning?: string;
   /** The badge text when shell commands run without the sandbox; absent otherwise. */
   readonly sandbox?: string;
+  /** Why there is no sandbox, and what the user can do about it. */
+  readonly sandbox_why?: string;
+  readonly sandbox_fix?: string;
   /** The check has answered and commands run in the sandbox. */
   readonly sandbox_on?: boolean;
   /** True while no config file exists: the page offers the first-run setup. */
@@ -104,6 +110,10 @@ export interface SessionSummary {
   readonly cwd?: string;
   /** WEB-30 T2: sanitized reason of the session's last failed turn. */
   readonly last_reason?: string;
+  /** The project with shared files and rules; absent for a chat by itself. */
+  readonly project_id?: number;
+  /** The project of its folder, when the user put the session into another one. */
+  readonly project_home?: number;
 }
 
 export interface ProjectGroup {
@@ -162,6 +172,8 @@ export interface Message {
   readonly content_truncated?: boolean;
   /** Original byte size, present with content_truncated. */
   readonly content_bytes?: number;
+  /** When it was stored (RFC 3339); absent when the server does not know it. */
+  readonly created_at?: string;
   /** The pictures of a user message; absent without any. */
   readonly attachments?: readonly Attachment[];
   /** The element of the running app that went with a user message, see readPicked. */
@@ -192,6 +204,8 @@ export interface TurnStatsDetail {
   readonly generation_tokens?: number;
   /** How an act or build turn ended; absent when the server does not know it. */
   readonly flow?: TurnFlow;
+  /** The shared files that the model read (read with readTurnShared). */
+  readonly shared?: unknown;
 }
 
 /** The stored end of a turn: which flow it used and what became of its files. */
@@ -246,6 +260,8 @@ export interface SessionAction {
   readonly started_at?: string;
   /** 0.7.1: refused by the plan gate; it runs once a plan is approved. */
   readonly waiting?: boolean;
+  /** The command already succeeded in this turn, so it was not repeated. */
+  readonly repeated?: boolean;
   /** v0.8.3: the model's short description of the call, when it gave one. */
   readonly description?: string;
   /** v0.8.3: the folder a shell call named; absent for the workspace root. */
@@ -326,6 +342,10 @@ export interface SessionDetail {
   readonly bring_back?: boolean;
   /** The last turn failed, and this model would have served it. */
   readonly use_model?: UseModel;
+  /** The last turn failed only because of the connection to the model. */
+  readonly go_on?: boolean;
+  /** The project of the session; null for a chat by itself. */
+  readonly project?: { readonly id: number; readonly name: string } | null;
 }
 
 /** The one model that a server offers when it does not have the saved one. */
@@ -427,6 +447,8 @@ export interface TurnRequest {
   readonly kind?: SessionKind;
   /** The element that the user picked in the running app. The server reads its line again. */
   readonly pick?: Picked;
+  /** Only for a new session: the project that it belongs to. */
+  readonly project?: number;
 }
 
 export interface TurnCreated {
@@ -474,6 +496,8 @@ export type Decision =
   // user typed, or as before.
   | "change"
   | "continue"
+  // A remote model for every chat, until it is taken back in the settings.
+  | "always"
   // A check that failed because a service on this machine does not answer.
   | "Start it and retry"
   | "Continue without this check"
@@ -571,10 +595,21 @@ export interface ReviewCommand {
   readonly partly?: boolean;
 }
 
-/** One folder of build output, such as "client/dist". Its files are not in the files of the review. */
-export interface ReviewBuilt {
+/**
+ * One folder of build output, such as ".next", or what test commands left. Its
+ * files are not in the files of the review, and it is kept only when the answer
+ * keep_some has its number, which counts from 1.
+ */
+export interface ReviewExtra {
   readonly folder: string;
+  /** It is what test commands left, and names has every file. */
+  readonly tests?: boolean;
   readonly files: number;
+  /** How many of them no diff can show. */
+  readonly no_diff?: number;
+  /** How many more cannot be copied in any case. */
+  readonly left?: number;
+  readonly network?: boolean;
   readonly command: string;
   readonly names: readonly string[];
   /** Git ignores the folder, so its files are in no diff of git. */
@@ -582,15 +617,41 @@ export interface ReviewBuilt {
 }
 
 /** The facts of the question at the end of a try-first turn. `detail` says the same as text. */
+/** What Konsolai saw when it opened the page of the changes, or why nobody looked. */
+export interface ReviewLook {
+  readonly why?: string;
+  /** The end of what the app wrote, when it did not start. */
+  readonly output?: string;
+  readonly page?: string;
+  readonly found?: readonly string[];
+  readonly notes?: readonly string[];
+  readonly views?: readonly ReviewView[];
+  readonly millis?: number;
+}
+
+/** The page on one screen. Without a hash there is no picture. */
+export interface ReviewView {
+  readonly name: string;
+  readonly width: number;
+  readonly hash?: string;
+  readonly picture_width?: number;
+  readonly picture_height?: number;
+}
+
 export interface Review {
   readonly stopped?: string;
+  /** It stopped the same way as before the last "go on". */
+  readonly same_again?: boolean;
+  /** Says of a turn that stopped early that nobody checked the whole. */
+  readonly not_whole?: string;
   /** The user stopped the turn, and this asks about the work so far. */
   readonly by_user?: boolean;
   readonly problem?: string;
   readonly check?: ReviewCheck;
   readonly not_tested?: string;
+  readonly look?: ReviewLook;
   readonly files?: readonly ReviewFile[];
-  readonly built?: readonly ReviewBuilt[];
+  readonly extras?: readonly ReviewExtra[];
   readonly installs?: readonly ReviewInstall[];
   readonly parts?: readonly ReviewParts[];
   readonly locks?: readonly ReviewItem[];
@@ -664,6 +725,15 @@ export interface Question {
   readonly access?: Access;
   readonly plan?: ShowPlan;
   readonly app?: StartApp;
+  /** What a remote_confirm question about the shared files of a project is about. */
+  readonly shared?: SharedCard;
+}
+
+/** The files of a project that would go to a remote host. */
+export interface SharedCard {
+  readonly project: string;
+  readonly host: string;
+  readonly files: readonly string[];
 }
 
 export interface AnswerRequest {
@@ -731,6 +801,8 @@ export interface ToolRejectedData {
   readonly tool: string;
   readonly reason: string;
   readonly args?: string;
+  /** The command already succeeded in this turn, so it was not repeated. */
+  readonly repeated?: boolean;
 }
 
 export interface PlanData {
@@ -825,6 +897,8 @@ export interface NoticeData {
   readonly level: NoticeLevel;
   readonly text: string;
   readonly kept?: KeptData;
+  /** The line about an extra try, which goes when the call went through. */
+  readonly retry?: boolean;
 }
 
 /** Says whether the turn works in a sealed copy and asks at the end. */
@@ -864,6 +938,8 @@ export interface TurnOutcome {
   readonly completionTokens?: number;
   readonly start?: AppStart;
   readonly useModel?: UseModel;
+  /** Only the connection to the model failed, so the same work can go on. */
+  readonly goOn?: boolean;
 }
 
 /**
@@ -968,6 +1044,7 @@ export type WireEventType =
   | "agent_spawn"
   | "agent_wait"
   | "reasoning_delta"
+  | "model_retry"
   | "plan_progress";
 
 export type StreamEventType = WireEventType | "turn_flow" | "question" | "question_ended" | "context_reset" | "stream_closed";
@@ -996,11 +1073,21 @@ export interface StreamEventMap {
   readonly agent_spawn: AgentSpawnData;
   readonly agent_wait: AgentWaitData;
   readonly reasoning_delta: ReasoningDeltaData;
+  readonly model_retry: ModelRetryData;
   readonly plan_progress: PlanProgressData;
   readonly question: QuestionData;
   readonly question_ended: { readonly question_id: string };
   readonly context_reset: ContextResetData;
   readonly stream_closed: StreamClosedData;
+}
+
+/** A model call failed on its way and is made again. What came of it is void. */
+export interface ModelRetryData {
+  readonly reason: string;
+  readonly attempt: number;
+  readonly of: number;
+  readonly wait_ms: number;
+  readonly agent?: string;
 }
 
 /** v0.8.3: a plan step's status; step is its 1-based index in plan.steps. */
@@ -1122,7 +1209,7 @@ export interface StreamEnvelope {
 }
 
 /** "network": the request never reached the server (0.7.1 A11). */
-export type ApiErrorCode = "unauthorized" | "forbidden" | "busy" | "not_found" | "bad_request" | "conflict" | "internal" | "network" | "no_vision" | "pick_changed" | "model_gone";
+export type ApiErrorCode = "unauthorized" | "forbidden" | "busy" | "not_found" | "bad_request" | "conflict" | "internal" | "network" | "no_vision" | "pick_changed" | "model_gone" | "no_database";
 
 export interface ApiErrorBody {
   readonly error: {
@@ -1390,10 +1477,15 @@ export interface ConfigModel {
   readonly price_out?: number;
   /** Missing when it is not set: cached tokens then cost price_in. 0 is a price. */
   readonly price_cached?: number;
+  /** The most USD the model may cost in a day. 0 and missing: no limit. */
+  readonly day_limit?: number;
   /** It reads pictures. Missing when it is not set: the server decides by the model. */
   readonly vision?: boolean;
   readonly thinking_kwargs?: boolean;
+  /** The context window in tokens. 0 and missing: not set. */
   readonly context?: number;
+  /** What the models of its provider have. Missing when the provider is not known. */
+  readonly provider_context?: number;
 }
 
 export interface ConfigModelsResponse {

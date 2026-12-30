@@ -190,9 +190,9 @@ var keyTable = []Key{
 		func(c *Config, v float64) { c.LLM.Temperature.Build = v }, func(c Config) float64 { return c.LLM.Temperature.Build }).when(ApplyNext),
 	kf("llm.top_p", "nucleus sampling; 0 omits the field", 0,
 		func(c *Config, v float64) { c.LLM.TopP = v }, func(c Config) float64 { return c.LLM.TopP }).chk(CheckTopP).named("top_p").when(ApplyNext),
-	ki("llm.retries", "extra attempts after a retriable model error", 1,
+	ki("llm.retries", "extra tries after a dropped connection or an unavailable model server", 3,
 		func(c *Config, v int) { c.LLM.Retries = v }, func(c Config) int { return c.LLM.Retries }).when(ApplyNext),
-	km("llm.retry_wait_ms", "pause before a model retry", 2000,
+	km("llm.retry_wait_ms", "pause before the first extra try; later ones wait longer", 2000,
 		func(c *Config, v int) { c.LLM.RetryWaitMS = v }, func(c Config) int { return c.LLM.RetryWaitMS }).when(ApplyNext),
 	km("llm.remote_probe_timeout_ms", "timeout for one remote model probe", 3000,
 		func(c *Config, v int) { c.LLM.RemoteProbeTimeoutMS = v }, func(c Config) int { return c.LLM.RemoteProbeTimeoutMS }).when(ApplyNext),
@@ -260,6 +260,9 @@ var keyTable = []Key{
 	ks("agent.flow", "show a plan for bigger work and ask at the end: auto | try_first | plan_first", "", "auto",
 		func(c *Config, v string) { c.Agent.Flow, c.Agent.flowSet = v, true }, func(c Config) string { return c.Agent.Flow }).
 		chk(CheckEnum).allowed("auto", "try_first", "plan_first").named("flow").when(ApplyNext),
+	ks("agent.look", "look at the page that a turn changed, in a browser in the sandbox: auto | off", "", "auto",
+		func(c *Config, v string) { c.Agent.Look = v }, func(c Config) string { return c.Agent.Look }).
+		chk(CheckEnum).allowed("auto", "off").named("look").when(ApplyNext),
 	kb("agent.team", "offer /team in the terminal: a lead and workers share one job", false,
 		func(c *Config, v bool) { c.Agent.Team = v }, func(c Config) bool { return c.Agent.Team }).named("team").when(ApplyNext),
 	kb("agent.plan.act_low", "require a plan for a low-effort act turn", false,

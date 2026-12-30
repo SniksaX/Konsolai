@@ -468,6 +468,18 @@ test("clear history has one place, in About, and only when the server can", () =
   }
 });
 
+test("the hosts that need no question, with a button that takes one back", () => {
+  const html = render({ section: "models", remoteHosts: ["models.example"] });
+  assert.match(html, /Hosts that every chat may use/);
+  assert.match(html, /aria-label="Take back that every chat may use models\.example"/);
+  assert.match(html, /the next message in every chat asks again/);
+  assert.match(html, /Shared files of a project and results of a private MCP server always have a question of their own/);
+  const none = render({ section: "models", remoteHosts: [] });
+  assert.match(none, /None\. Konsolai asks in each chat/);
+  assert.doesNotMatch(none, /Take back/);
+  assert.doesNotMatch(render({ section: "models" }), /every chat may use/);
+});
+
 test("model prices: three fields for a remote model, and an empty cached price is not 0", () => {
   const model = { name: "api", model: "m", endpoint: "https://example.test/v1", remote: true, key_set: true, roles: ["main"], price_in: 0.15, price_out: 0.6 };
   const field = (label: string, part: Record<string, unknown>): string => {
@@ -491,6 +503,18 @@ test("the model form says if a model reads pictures, also for one on this machin
     return /aria-pressed="true"[^>]*>([^<]*)</.exec(group)?.[1] ?? "";
   };
   assert.deepEqual([chosen(undefined), chosen(true), chosen(false, false)], ["Not set", "Yes", "No"]);
+});
+
+test("the model form has the context window, and says when nobody knows it", () => {
+  const card = (part: Record<string, unknown>, said?: number): string => {
+    const model = { name: "api", model: "m", endpoint: "http://127.0.0.1:9/v1", remote: false, key_set: true, roles: [], ...part };
+    return render({ section: "models", models: { models: [model], roles: { main: "api", fast: null } }, modelContext: said === undefined ? {} : { api: said } } as never);
+  };
+  assert.match(card({ context: 128000 }), /value="128000"[^>]*aria-label="Context window of api"|aria-label="Context window of api"[^>]*value="128000"/);
+  assert.equal(card({ context: 128000 }).includes("Not set. If the server"), false);
+  assert.match(card({ context: 0 }), /sx-note--warn">Not set\. If the server does not say it, Konsolai works with 32,768 tokens/);
+  assert.match(card({ context: 0, provider_context: 128000 }), /sx-note--muted">Not set: 128,000 tokens/);
+  assert.match(card({ context: 0 }, 9000), /Not set: the server says 9,000 tokens/);
 });
 
 test("P4 only the selected section renders", () => {

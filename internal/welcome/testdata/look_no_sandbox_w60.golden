@@ -6,6 +6,11 @@
   No sandbox        commands run on your machine
                     bubblewrap is not installed
                     fix: install bubblewrap
+                    unless you skip the questions, nothing
+                    changes without your yes, to the plan or
+                    to the command
+                    commands that only look may run without
+                    asking
 
   Recent
 1 › Fix the welcome screen before the theme p…   build    5m

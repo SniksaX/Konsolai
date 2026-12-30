@@ -18,12 +18,16 @@
 #   e2025e2, the v0.8.1 backlog commit), except the allow-listed hashes below.
 #   Commits after COMMIT_TITLE_CAP_BASE (default the v0.7.0 tag) keep the older
 #   cap of 72 characters after the [TYPE|SIZE] prefix.
+#   In a pull request of Dependabot (PR_AUTHOR is dependabot[bot], which
+#   test.yml takes from the event) the commits by Dependabot have no length cap.
+#   The name in a commit is not enough: everybody can write that one.
 # Do not install the hook automatically.
 set -euo pipefail
 
 types='ADD|UPDATE|FIX|REMOVE|DELETE|MOVE|REFACTOR|DOC'
 pattern="^\\[(${types})\\|(MINOR|MEDIUM|MAJOR)\\] .+"
 limit=72
+bot='dependabot[bot]'
 
 # Commits already in history whose title line is over 72 characters. They are
 # not reworded; only the line cap skips them, type and size are still checked.
@@ -106,8 +110,13 @@ if [[ ${1:-} == --range ]]; then
 		fi
 		checked=$((checked + 1))
 		line_cap=${after_line[$hash]:-0}
+		title_cap=${after_title[$hash]:-0}
 		[[ -n ${allow_long[$hash]:-} ]] && line_cap=0
-		if ! reason=$(check_line "$subject" "commit ${hash:0:10}" "$line_cap" "${after_title[$hash]:-0}"); then
+		if [[ ${PR_AUTHOR:-} == "$bot" && $(git log -1 --format=%an "$hash") == "$bot" ]]; then
+			line_cap=0
+			title_cap=0
+		fi
+		if ! reason=$(check_line "$subject" "commit ${hash:0:10}" "$line_cap" "$title_cap"); then
 			failed=$((failed + 1))
 			echo "FAIL $(head -n 1 <<<"$reason")"
 		fi

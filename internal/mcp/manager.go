@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -20,6 +21,7 @@ type Manager struct {
 	servers map[string]*serverState
 	closed  bool
 	sem     chan struct{}
+	now     func() time.Time
 }
 
 type serverState struct {
@@ -30,9 +32,9 @@ type serverState struct {
 	session   *sdk.ClientSession
 	cancel    context.CancelFunc
 	restarted bool
-	down      bool
-	downErr   error
 	pid       int
+	// failed is the last failure. It can be over, see Manager.failing.
+	failed atomic.Pointer[failure]
 
 	// toolsMu guards the tool list cache only; the list-changed handler takes
 	// it, so it must never be nested under sessionMu by the handler.
@@ -53,6 +55,7 @@ func NewManager(specs []Spec, opts Options) (*Manager, error) {
 		opts:    opts,
 		servers: make(map[string]*serverState, len(specs)),
 		sem:     make(chan struct{}, opts.MaxConcurrentCalls),
+		now:     time.Now,
 	}
 	for _, raw := range specs {
 		spec := raw.normalized()
@@ -67,7 +70,8 @@ func NewManager(specs []Spec, opts Options) (*Manager, error) {
 	return m, nil
 }
 
-// ServerDown reports whether a server was marked down after a second crash.
+// ServerDown reports whether a server was marked down after a second crash and
+// is still left alone.
 func (m *Manager) ServerDown(name string) bool {
 	if m == nil {
 		return false
@@ -78,9 +82,8 @@ func (m *Manager) ServerDown(name string) bool {
 	if !ok {
 		return false
 	}
-	st.sessionMu.Lock()
-	defer st.sessionMu.Unlock()
-	return st.down
+	f := m.failing(st)
+	return f != nil && f.down
 }
 
 // Tools returns the server's tool list, cached until a list-changed
@@ -95,8 +98,12 @@ func (m *Manager) Tools(ctx context.Context, name string) ([]Tool, error) {
 	}
 	var out []Tool
 	err = m.run(ctx, st, func(opCtx context.Context, sess *sdk.ClientSession) error {
+		began := m.now()
 		list, listErr := m.listTools(opCtx, st, sess)
 		if listErr != nil {
+			if ctx.Err() != nil {
+				m.failed(ctx, st, began, listErr)
+			}
 			return listErr
 		}
 		out = list
@@ -209,7 +216,8 @@ func (m *Manager) lookup(name string) (*serverState, error) {
 }
 
 // Known reports the server state without connecting or listing: connected,
-// down, disabled, or not connected. It never touches the transport, so a
+// down (it did not answer and is left alone for now), disabled, or not
+// connected. It never touches the transport, so a
 // welcome repaint cannot spend a server round trip.
 func (m *Manager) Known(name string) string {
 	if m == nil {
@@ -225,11 +233,11 @@ func (m *Manager) Known(name string) string {
 	if !st.spec.Enabled {
 		return "disabled"
 	}
-	st.sessionMu.Lock()
-	defer st.sessionMu.Unlock()
-	if st.down {
+	if m.failing(st) != nil {
 		return "down"
 	}
+	st.sessionMu.Lock()
+	defer st.sessionMu.Unlock()
 	if st.session != nil {
 		return "connected"
 	}
@@ -273,20 +281,29 @@ func (m *Manager) run(ctx context.Context, st *serverState, op func(context.Cont
 	if isPermanent(err) {
 		return err
 	}
-	m.markDown(st, err)
-	return m.downError(st)
+	st.sessionMu.Lock()
+	defer st.sessionMu.Unlock()
+	return m.markDownLocked(st, err)
 }
 
 // session returns the cached session, connecting when needed.
 func (m *Manager) session(ctx context.Context, st *serverState) (*sdk.ClientSession, error) {
+	// Before the lock: the caller that gave up can hold it for some seconds more,
+	// while its connection closes.
+	if f := m.failing(st); f != nil {
+		return nil, m.failureError(st, f)
+	}
 	st.sessionMu.Lock()
 	defer st.sessionMu.Unlock()
 	return m.connectLocked(ctx, st)
 }
 
 func (m *Manager) connectLocked(ctx context.Context, st *serverState) (*sdk.ClientSession, error) {
-	if st.down {
-		return nil, m.downErrorLocked(st)
+	if f := m.failing(st); f != nil {
+		return nil, m.failureError(st, f)
+	}
+	if f := st.failed.Swap(nil); f != nil && f.down {
+		st.restarted = false // it may crash and restart once again
 	}
 	if st.session != nil {
 		return st.session, nil
@@ -295,6 +312,9 @@ func (m *Manager) connectLocked(ctx context.Context, st *serverState) (*sdk.Clie
 	if err != nil {
 		return nil, err
 	}
+	began := m.now()
+	stop := context.AfterFunc(ctx, func() { m.failed(ctx, st, began, ctx.Err()) })
+	defer stop()
 	connectCtx, cancel := context.WithTimeout(ctx, m.timeoutFor(st.spec))
 	defer cancel()
 	client := sdk.NewClient(
@@ -310,6 +330,9 @@ func (m *Manager) connectLocked(ctx context.Context, st *serverState) (*sdk.Clie
 		if build.reap != nil {
 			build.reap()
 		}
+		if stop() {
+			m.failed(ctx, st, began, err)
+		}
 		return nil, fmt.Errorf("mcp: server %q: connect: %w", st.spec.Name, err)
 	}
 	st.session = sess
@@ -320,22 +343,24 @@ func (m *Manager) connectLocked(ctx context.Context, st *serverState) (*sdk.Clie
 	return sess, nil
 }
 
-// restart closes a crashed session and reconnects once per process.
+// restart closes a crashed session and reconnects once. A second crash takes the
+// server down until retryAfter is over or the user asks for it.
 func (m *Manager) restart(ctx context.Context, st *serverState) error {
 	st.sessionMu.Lock()
 	defer st.sessionMu.Unlock()
-	if st.down {
-		return m.downErrorLocked(st)
+	if f := m.failing(st); f != nil {
+		return m.failureError(st, f)
 	}
 	st.closeLocked()
 	if st.restarted {
-		m.markDownLocked(st, errors.New("crashed again after one restart"))
-		return m.downErrorLocked(st)
+		return m.markDownLocked(st, errors.New("crashed again after one restart"))
 	}
 	st.restarted = true
 	if _, err := m.connectLocked(ctx, st); err != nil {
-		m.markDownLocked(st, err)
-		return m.downErrorLocked(st)
+		if ctx.Err() != nil {
+			return err // the caller gave up, which is no crash
+		}
+		return m.markDownLocked(st, err)
 	}
 	return nil
 }
@@ -348,19 +373,16 @@ func (m *Manager) teardown(st *serverState) {
 	st.closeLocked()
 }
 
-func (m *Manager) markDown(st *serverState, cause error) {
-	st.sessionMu.Lock()
-	defer st.sessionMu.Unlock()
-	m.markDownLocked(st, cause)
-}
-
-func (m *Manager) markDownLocked(st *serverState, cause error) {
-	if st.down {
-		return
+// markDownLocked takes a server down and returns the error for the caller. The
+// first cause stays.
+func (m *Manager) markDownLocked(st *serverState, cause error) error {
+	f := m.failing(st)
+	if f == nil || !f.down {
+		f = &failure{until: m.now().Add(retryAfter), err: cause, down: true}
+		st.failed.Store(f)
+		st.closeLocked()
 	}
-	st.down = true
-	st.downErr = cause
-	st.closeLocked()
+	return m.failureError(st, f)
 }
 
 // closeLocked stops the session. It kills a stdio child's whole process group
@@ -386,19 +408,6 @@ func (st *serverState) closeLocked() {
 			_ = session.Close()
 		}()
 	}
-}
-
-func (m *Manager) downError(st *serverState) error {
-	st.sessionMu.Lock()
-	defer st.sessionMu.Unlock()
-	return m.downErrorLocked(st)
-}
-
-func (m *Manager) downErrorLocked(st *serverState) error {
-	if st.downErr == nil {
-		return fmt.Errorf("%w: server %q", ErrServerDown, st.spec.Name)
-	}
-	return fmt.Errorf("%w: server %q: %v", ErrServerDown, st.spec.Name, st.downErr)
 }
 
 // decorate adds the server name to an error that does not have one yet.

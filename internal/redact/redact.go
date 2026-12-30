@@ -191,6 +191,36 @@ func SecretKeyName(key string) bool {
 	return false
 }
 
+// Last words of a name that says where the secret is or how long it counts, not
+// what it is: DB_PASSWORD_FILE, SSH_AUTH_SOCK, ACCESS_TOKEN_EXPIRE_MINUTES.
+var (
+	placeWords = map[string]bool{"file": true, "path": true, "dir": true, "sock": true}
+	timeWords  = map[string]bool{"ttl": true, "expire": true, "expires": true, "expiry": true, "expiration": true, "timeout": true,
+		"seconds": true, "minutes": true, "hours": true, "days": true}
+)
+
+var (
+	absolutePath = regexp.MustCompile(`^(?:/|~?/[^/\s].*)$`)
+	shortNumber  = regexp.MustCompile(`^[0-9]{1,9}$`)
+)
+
+// NotSecret reports a value that is no secret although its name has the word of
+// one: the folder of the shell in PWD and OLDPWD, a path under a name that says
+// so, or a time under a name that says so. The value has to fit as well: any
+// other value under such a name counts as a secret, and so does DB_PWD.
+func NotSecret(name, value string) bool {
+	name, value = strings.Trim(name, "\"'`"), strings.TrimSpace(strings.Trim(value, "\"'`"))
+	if name == "PWD" || name == "OLDPWD" {
+		return absolutePath.MatchString(value)
+	}
+	cut := strings.LastIndexAny(name, "_-.")
+	if cut < 0 {
+		return false
+	}
+	last := strings.ToLower(name[cut+1:])
+	return placeWords[last] && absolutePath.MatchString(value) || timeWords[last] && shortNumber.MatchString(value)
+}
+
 // keyNameRe finds `key = value` and `key: value` with an optionally quoted key.
 // The value is a quoted string or one bare token; the caller decides whether
 // it is a literal.
@@ -220,7 +250,7 @@ func maskKeyNames(s string) string {
 				continue
 			}
 		}
-		if !SecretKeyName(key) || strings.HasPrefix(strings.Trim(value, "\"'"), "[REDACTED") {
+		if !SecretKeyName(key) || NotSecret(key, value) || strings.HasPrefix(strings.Trim(value, "\"'"), "[REDACTED") {
 			continue
 		}
 		if op == ":" && start > 0 && s[start-1] == ':' {
@@ -239,6 +269,9 @@ func maskKeyNames(s string) string {
 				continue
 			}
 			if dottedReference.MatchString(value) {
+				continue
+			}
+			if loc[2] == loc[3] && loc[6] == loc[7] && signInText(s, loc[4], loc[14], loc[15]) {
 				continue
 			}
 			// An empty value keyword is not a secret.
@@ -262,19 +295,77 @@ func maskKeyNames(s string) string {
 	return b.String()
 }
 
+// Ways to sign in, for signInText. A way says enough alone, a word only in a
+// sentence. The lists are short on purpose: a password can be a normal word, so
+// a word that is not here still counts as one.
+var (
+	signInWays = map[string]bool{"jwt": true, "oauth": true, "oauth2": true, "sso": true, "saml": true, "oidc": true, "openid": true,
+		"passkey": true, "passkeys": true, "passwordless": true, "nextauth": true, "webauthn": true}
+	signInWords = map[string]bool{"email": true, "mail": true, "password": true, "passwords": true, "username": true, "user": true, "users": true,
+		"session": true, "sessions": true, "cookie": true, "cookies": true, "token": true, "tokens": true, "magic": true, "link": true, "links": true,
+		"login": true, "signin": true, "sign": true, "account": true, "accounts": true, "social": true, "provider": true, "custom": true, "own": true, "simple": true,
+		"basic": true, "local": true, "based": true, "google": true, "github": true, "gitlab": true, "microsoft": true, "apple": true, "supabase": true, "firebase": true,
+		"clerk": true, "keycloak": true, "we": true, "the": true, "a": true, "an": true, "with": true, "via": true, "by": true, "using": true, "uses": true, "use": true,
+		"only": true, "no": true, "not": true, "required": true, "optional": true, "handled": true, "done": true, "and": true, "or": true,
+		"avec": true, "par": true, "sans": true, "le": true, "la": true, "une": true, "un": true, "mot": true, "connexion": true}
+	// moreWords is the rest of a line that goes on with a word of a sentence.
+	moreWords = regexp.MustCompile(`^,?[ \t]+[A-Za-z][A-Za-z/-]*(?:[ \t,.;:]|$)`)
+)
+
+// signInText reports that the bare value at s[from:to] is a word of a sentence
+// about signing in and no secret, such as "Auth: custom email/password with
+// sessions". It is so for the name auth alone, written with a colon, when every
+// part of the value is in the lists above, and a word goes on with the sentence
+// or the value is the name of a way to sign in. name is where auth starts.
+func signInText(s string, name, from, to int) bool {
+	key, colon := strings.CutSuffix(strings.TrimSpace(s[name:from]), ":")
+	if !colon || !strings.EqualFold(key, "auth") {
+		return false
+	}
+	if name > 0 {
+		if c := s[name-1]; c != ' ' && c != '\t' && c != '\n' && c != '*' && c != '(' {
+			return false // a part of a longer name, or a quoted one
+		}
+	}
+	value := strings.ToLower(strings.TrimRight(s[from:to], ".*"))
+	if strings.Trim(value, "-") == "" {
+		return true // the stars of a bold name, or the dash of a list below it
+	}
+	if value == "email/password" || value == "magic-link" || signInWays[value] {
+		return true
+	}
+	for _, part := range strings.FieldsFunc(value, func(r rune) bool { return r == '/' || r == '-' }) {
+		if !signInWays[part] && !signInWords[part] {
+			return false
+		}
+	}
+	line, _, _ := strings.Cut(s[to:], "\n")
+	return moreWords.MatchString(line)
+}
+
+// maskPairs masks the value of the kv rule where it looks like a secret.
+func maskPairs(s string, r rule) string {
+	var b strings.Builder
+	last := 0
+	for _, loc := range r.re.FindAllStringSubmatchIndex(s, -1) {
+		prefix, value := s[loc[2]:loc[3]], s[loc[4]:loc[5]]
+		if kvMarker(prefix) || NotSecret(strings.TrimRight(prefix, "=: \t"), value) || strings.HasPrefix(value, "[REDACTED:") || !secretLookingValue(value) ||
+			signInText(s, loc[2], loc[4], loc[5]) {
+			continue
+		}
+		b.WriteString(s[last:loc[3]])
+		b.WriteString("[REDACTED:" + r.name + "]")
+		last = loc[1]
+	}
+	return b.String() + s[last:]
+}
+
 func String(s string) string {
 	for _, r := range rules {
 		if r.name == "kv" {
 			// Secret key names first: their literal values go whatever the
 			// shape. A value an earlier shape rule already masked is kept.
-			s = maskKeyNames(s)
-			s = r.re.ReplaceAllStringFunc(s, func(m string) string {
-				sub := r.re.FindStringSubmatch(m)
-				if len(sub) == 3 && (kvMarker(sub[1]) || strings.HasPrefix(sub[2], "[REDACTED:") || !secretLookingValue(sub[2])) {
-					return m
-				}
-				return r.re.ReplaceAllString(m, r.repl)
-			})
+			s = maskPairs(maskKeyNames(s), r)
 			continue
 		}
 		s = r.re.ReplaceAllString(s, r.repl)
@@ -325,7 +416,7 @@ func redactObject(raw []byte) []byte {
 	}
 	for k, v := range obj {
 		masked := JSON(v)
-		if SecretKeyName(k) && jsonLiteral(v) && !wholeMarker(masked) {
+		if SecretKeyName(k) && jsonLiteral(v) && !wholeMarker(masked) && !NotSecret(k, string(v)) {
 			masked = []byte(`"[REDACTED:kv]"`)
 		}
 		obj[k] = json.RawMessage(masked)

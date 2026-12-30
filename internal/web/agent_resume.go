@@ -118,6 +118,10 @@ func (s *Server) agentSessionMessageHTTP(w http.ResponseWriter, r *http.Request,
 	}
 
 	s.turnMu.Lock()
+	if s.refuseClosing(w) {
+		s.turnMu.Unlock()
+		return
+	}
 	if s.turns[sessionID] != nil {
 		s.turnMu.Unlock()
 		writeError(w, http.StatusConflict, "busy", "a turn is running in this session; stop it first")
@@ -130,8 +134,8 @@ func (s *Server) agentSessionMessageHTTP(w http.ResponseWriter, r *http.Request,
 	}
 	lt, tctx := s.newTurn(r.Context(), sessionID, sess.CWD, TurnRequest{SessionID: sessionID, Text: text})
 	s.registerTurnLocked(lt)
+	s.turnsRun.Go(func() { s.runAgentTurn(tctx, lt, prepared) })
 	s.turnMu.Unlock()
-	go s.runAgentTurn(tctx, lt, prepared)
 	writeJSON(w, http.StatusCreated, map[string]any{"turn_id": lt.id, "session_id": sessionID})
 }
 
@@ -162,7 +166,7 @@ func (s *Server) runAgentTurn(tctx context.Context, lt *liveTurn, prepared Agent
 	if cancelled {
 		exitCode, status = 130, event.StatusAborted
 	}
-	end := &turnEnd{status: status, exitCode: exitCode, reason: "", durationMS: timeSinceMS(lt.startedAt)}
+	end := &turnEnd{status: status, exitCode: exitCode, reason: "", durationMS: max(0, timeSinceMS(lt.startedAt)-lt.waitedFor().Milliseconds())}
 	if strings.TrimSpace(res.Reason) != "" {
 		end.reason = sanitizeReason(res.Reason)
 	}

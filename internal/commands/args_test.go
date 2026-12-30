@@ -116,6 +116,7 @@ func TestSetTreeEnumsMatchAllowed(t *testing.T) {
 		"agent.plan_think":     {"think", "plan_think"},
 		"agent.approve":        {"approve"},
 		"agent.flow":           {"flow"},
+		"agent.look":           {"look"},
 		"agents.mode":          {"agents"},
 		"ui.appearance":        {"appearance"},
 		"ui.welcome":           {"welcome"},
@@ -200,7 +201,7 @@ func TestSetModelTree(t *testing.T) {
 	if !ok {
 		t.Fatal("no model")
 	}
-	if strings.Join(choiceValues(model.Children()), ",") != "main,fast,add,remove,endpoint,id,discover" {
+	if strings.Join(choiceValues(model.Children()), ",") != "main,fast,add,remove,endpoint,id,context,discover" {
 		t.Fatalf("model level %v", choiceValues(model.Children()))
 	}
 	endpoint, _ := findChoice(model.Children(), "endpoint")

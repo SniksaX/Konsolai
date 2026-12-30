@@ -41,11 +41,15 @@ type trajectoryTrace struct {
 	pending *llm.CallTrace
 	turn    int
 	step    int
-	// window is the model's context window for this turn (v0.8.3), sent on
-	// each model_call frame for the page's context fill.
-	window int
+	// window gives the model's context window (v0.8.3), sent on each model_call
+	// frame for the page's context fill. A remote model is asked for its size by
+	// its first call, so each call reads it again.
+	window func() int
 	// agentSteps counts each scout's stored calls of this turn (v0.9.0).
 	agentSteps map[string]int
+	// shared tells what the shared files of the project take in a call of the
+	// lead; nil without a project.
+	shared func() *int
 }
 
 // beginTrajectory arms the recorder for this turn. A live page sink keeps the
@@ -106,7 +110,9 @@ func (t *trajectoryTrace) onCall(trace llm.CallTrace) {
 	t.mu.Unlock()
 	if sink != nil && event.WantsLiveEvents(sink) {
 		frame := modelCallEvent(trace)
-		frame.ContextWindow = t.window
+		if t.window != nil {
+			frame.ContextWindow = t.window()
+		}
 		sink.Emit(frame)
 	}
 }
@@ -147,7 +153,11 @@ func (t *trajectoryTrace) record(ctx context.Context, trace llm.CallTrace) error
 	t.step++
 	turn, step := t.turn, t.step
 	t.mu.Unlock()
-	return t.store(ctx, llmCallRow(turn, step, trace))
+	row := llmCallRow(turn, step, trace)
+	if t.shared != nil {
+		row.SharedTokens = t.shared()
+	}
+	return t.store(ctx, row)
 }
 
 // onAgentCall stores one completed model call of a scout (v0.9.0): the lead's

@@ -260,6 +260,10 @@
   color: var(--muted);
 }
 
+.sx-note--warn {
+  color: var(--warn);
+}
+
 .sx-key-row__control {
   display: flex;
   flex-direction: column;
@@ -618,6 +622,11 @@
   gap: 12px;
 }
 
+.sx-model-card__grid > p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
 .sx-model-card__prices {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -688,6 +697,13 @@
 .sx-add-card__title {
   font-size: 15px;
   font-weight: 600;
+}
+
+.sx-hosts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 28px;
 }
 
 .sx-secret-row {

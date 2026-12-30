@@ -96,6 +96,10 @@ declare module "react" {
     preventDefault(): void;
   }
 }
+declare module "react-dom" {
+  import type { ReactElement, ReactNode } from "react";
+  export function createPortal(node: ReactNode, container: Element): ReactElement;
+}
 declare module "react-dom/server" {
   import type { ReactNode } from "react";
   export function renderToString(node: ReactNode): string;

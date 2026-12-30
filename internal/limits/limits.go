@@ -38,6 +38,9 @@ const (
 	// each with smallRoom, and no app starts.
 	leastRoom = 256 << 20
 	smallRoom = 256 << 20
+	// leastOwn is enough to start for something that may have more, see
+	// StartWithin.
+	leastOwn = 768 << 20
 	// leastFree is what must be free then, or nothing starts.
 	leastFree = 512 << 20
 	// LeastMax is the smallest limit that can be set.
@@ -76,8 +79,9 @@ type Stop struct {
 	After            time.Duration
 	// Scarce says that other programs left less than the usual limit.
 	Scarce bool
-	// Small says that the command had only smallRoom, because the computer is low
-	// on memory. That says little about its code.
+	// Small says that the command had only smallRoom, or what the apps beside it
+	// left of that, because the computer is low on memory. Limit is what it got
+	// then. That says little about its code.
 	Small bool
 }
 

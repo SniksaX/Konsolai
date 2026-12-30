@@ -161,12 +161,13 @@ func TestFolderChangeCountsItsFiles(t *testing.T) {
 	}
 }
 
-// TestSandboxBadge: bootstrap and status carry the label, or say that commands
+// TestSandboxBadge: bootstrap and status carry the label and why, or say that commands
 // run in the sandbox. Without both the check is not done yet.
 func TestSandboxBadge(t *testing.T) {
 	label, on := "no sandbox", false
 	srv, err := New(Options{CWD: t.TempDir(), Version: "test", History: "not-saved", Approval: "ask",
-		Sandbox: func() string { return label }, SandboxOn: func() bool { return on }})
+		Sandbox: func() string { return label }, SandboxOn: func() bool { return on },
+		SandboxWhy: func() (string, string) { return "bubblewrap is not installed", "" }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,6 +188,12 @@ func TestSandboxBadge(t *testing.T) {
 			if there != (want != "") || there && got != want {
 				t.Errorf("%s with %q: %v", name, want, got)
 			}
+			if got := body["sandbox_why"]; (got == "bubblewrap is not installed") != (want != "") {
+				t.Errorf("%s with %q: why %v", name, want, got)
+			}
+			if _, there := body["sandbox_fix"]; there {
+				t.Errorf("%s: an empty fix is sent", name)
+			}
 			if got, there := body["sandbox_on"]; there != c.on || there && got != true {
 				t.Errorf("%s: sandbox_on %v, want %v", name, got, c.on)
 			}
@@ -198,14 +205,14 @@ func TestSandboxBadge(t *testing.T) {
 // can open it all the same.
 func TestQuestionHasTheDiffsOfBuildOutput(t *testing.T) {
 	q := interaction.ReviewQuestion("Keep these changes?", "Build output:", "diff --git a/x.js b/x.js\n+x\n", []interaction.Choice{interaction.ChoiceApprove})
-	q.Review = &interaction.Review{BuiltDiff: "diff --git a/dist/a.js b/dist/a.js\n+a\n",
-		Built: []interaction.ReviewBuilt{{Folder: "dist", Files: 1, Command: "npm run build", Names: []string{"dist/a.js"}}}}
+	q.Review = &interaction.Review{ExtraDiff: "diff --git a/dist/a.js b/dist/a.js\n+a\n",
+		Extras: []interaction.ReviewExtra{{Folder: "dist", Files: 1, Command: "npm run build", Names: []string{"dist/a.js"}}}}
 	fields := questionFields(&pendingQuestion{id: "q", q: q})
-	if fields["diff"] != q.Diff+q.Review.BuiltDiff {
+	if fields["diff"] != q.Diff+q.Review.ExtraDiff {
 		t.Errorf("diff %q", fields["diff"])
 	}
 	raw, err := json.Marshal(fields["review"])
-	if err != nil || !strings.Contains(string(raw), `"built":[{"folder":"dist","files":1,"command":"npm run build","names":["dist/a.js"]}]`) || strings.Contains(string(raw), "+a") {
+	if err != nil || !strings.Contains(string(raw), `"extras":[{"folder":"dist","files":1,"command":"npm run build","names":["dist/a.js"]}]`) || strings.Contains(string(raw), "+a") {
 		t.Errorf("%s %v", raw, err)
 	}
 }

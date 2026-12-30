@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/turn"
 )
 
 // FreeText is a level the user types instead of picking a fixed value.
@@ -105,6 +106,7 @@ var friendlyPaths = map[string]string{
 	"memory_limit":  "safety.memory_limit",
 	"approve":       "agent.approve",
 	"flow":          "agent.flow",
+	"look":          "agent.look",
 	"team":          "agent.team",
 	"plan":          "agent.plan.act_low",
 	"trace":         "ui.trace",
@@ -568,6 +570,7 @@ func modelLevel(env *Env) []Choice {
 		{Value: "remove", Description: "remove a model no role uses", Dynamic: func() []Choice { return removableChoices(env) }},
 		{Value: "endpoint", Description: "change a model's URL", Dynamic: func() []Choice { return endpointChoices(env) }},
 		{Value: "id", Description: "change a model's server id", Dynamic: func() []Choice { return modelIDChoices(env) }},
+		{Value: "context", Description: "set a model's context window", Dynamic: func() []Choice { return modelContextChoices(env) }},
 		{Value: "discover", Description: "suggest names from each server", Terminal: true},
 	}
 }
@@ -599,6 +602,24 @@ func modelIDChoices(env *Env) []Choice {
 			Value:       name,
 			Description: current,
 			FreeText:    &FreeText{Placeholder: "deepseek-flash", Validate: nonEmpty},
+		})
+	}
+	return out
+}
+
+// modelContextChoices offers each configured model, then a free-text size.
+func modelContextChoices(env *Env) []Choice {
+	p := envProfile(env)
+	var out []Choice
+	for _, name := range p.ModelNames() {
+		current := "not set"
+		if n := p.Models[name].Context; n > 0 {
+			current = turn.Tokens(n) + " tokens"
+		}
+		out = append(out, Choice{
+			Value:       name,
+			Description: current,
+			FreeText:    &FreeText{Placeholder: "128000", Validate: nonEmpty},
 		})
 	}
 	return out
