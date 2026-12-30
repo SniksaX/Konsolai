@@ -22,6 +22,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/limits"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
+	"github.com/SniksaX/Konsolai/internal/quote"
 	"github.com/SniksaX/Konsolai/internal/rag"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/repo"
@@ -306,7 +307,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	default:
 		dec, continued = r.agreed(ctx, mem, cmp.Or(req.SessionID, req.ResumeSession), req)
 		if !continued && !req.FullHistory {
-			dec, continued = r.continueDecision(req.Text)
+			dec, continued = r.continueDecision(quote.Without(req.Text))
 		}
 	}
 	r.waited, req.waits = nil, req.held == nil && intent.AsksToWait(req.Text)
@@ -356,7 +357,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		}
 		// A data question about an MCP server must run where the MCP tools are.
 		if req.Intent == "" {
-			dec = r.mcpRouteFloor(ctx, dec, req.Text)
+			dec = r.mcpRouteFloor(ctx, dec, quote.Without(req.Text))
 		}
 	} else if req.isChat() {
 		// No router and no note: the history has what came before.
@@ -465,7 +466,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if dec.Intent != intent.Answer && dec.Intent != intent.Lookup {
 		r.emitBadge(req, string(dec.Intent), false)
 	}
-	if intent.LooksLikeMemory(req.Text) {
+	if intent.LooksLikeMemory(quote.Without(req.Text)) {
 		dec.NeedsMemory = true
 	}
 	if req.held != nil {
@@ -511,7 +512,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if req.ReuseUserMessage && !req.BringBack {
 		store = newReuseUserRecorder(tap)
 	}
-	req.shared = r.loadShared(ctx, mem, sessionID, client, req.Text, !req.BringBack)
+	req.shared = r.loadShared(ctx, mem, sessionID, client, quote.Without(req.Text), !req.BringBack)
 	r.session.stopped = r.session.stopped || ctx.Err() != nil
 	history = r.withoutShared(req.shared, history)
 	known, knew := req.shared.known(), loadKnown(ctx, mem, sessionID)
@@ -520,7 +521,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if trace != nil {
 		trace.shared = req.shared.inCall
 	}
-	if dec.Intent == intent.Answer && req.Intent == "" && !req.isChat() && req.shared.needsSearch(ctx, req.Text) {
+	if dec.Intent == intent.Answer && req.Intent == "" && !req.isChat() && req.shared.needsSearch(ctx, quote.Without(req.Text)) {
 		// An answer has no tools, and what the user asks is in a large file.
 		dec.Intent = intent.Lookup
 		r.setStatIntent(string(dec.Intent))
@@ -686,7 +687,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 	case "en", "fr":
 		dec.Language = strings.ToLower(strings.TrimSpace(r.Profile.Language.Mode))
 	default:
-		dec.Language = intent.ResolveLanguage(req.Text, lastUserOf(history), dec.Language, r.Profile.Language.Default, r.Profile.Language.Languages)
+		dec.Language = intent.ResolveLanguage(quote.Without(req.Text), lastUserOf(history), dec.Language, r.Profile.Language.Default, r.Profile.Language.Languages)
 	}
 	lang := agent.ReplyInstruction(dec.Language)
 	snap.Model = r.modelFacts("main")
@@ -740,7 +741,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			r.lastPromise = intent.ClaimsAction(answer)
 			if r.lastPromise {
 				r.lastUser = req.Text
-				r.lastEscalate = intent.EscalateIntent(req.Text, r.Profile.Router.ActionVerbs, r.Profile.Router.Targets)
+				r.lastEscalate = intent.EscalateIntent(quote.Without(req.Text), r.Profile.Router.ActionVerbs, r.Profile.Router.Targets)
 			}
 			return code, answer, ptok, used
 		}
@@ -759,7 +760,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 	if req.held != nil {
 		request = req.held.text
 	}
-	extras := safety.NamedRoots(request, home)
+	extras := safety.NamedRoots(quote.Without(request), home) // a quote opens no folder
 	if len(extras) > 0 {
 		sg.AllowRoots(extras)
 	}
@@ -1418,7 +1419,7 @@ func (r *Runner) runAnswerWithStored(ctx context.Context, main, client *llm.Clie
 		return 1, out, ptok, usedMain, ""
 	}
 	if !r.escalated && intent.ClaimsAction(out) {
-		esc := intent.EscalateIntent(query, r.Profile.Router.ActionVerbs, r.Profile.Router.Targets)
+		esc := intent.EscalateIntent(quote.Without(query), r.Profile.Router.ActionVerbs, r.Profile.Router.Targets)
 		if gate.released {
 			r.warnLine("the previous reply claimed an action that was not performed; retrying as " + string(esc))
 		} else {
