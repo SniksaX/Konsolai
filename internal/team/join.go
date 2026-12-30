@@ -62,7 +62,7 @@ func (t *Team) Join(ctx context.Context, id string) (string, error) {
 	}
 	if agreed.Check != "" && !checked {
 		// What was red before the team began is nobody's fault.
-		ok, _, err := t.check(ctx, side[1], agreed.Check)
+		ok, _, err := t.checked(ctx, "", side[1], agreed.Check)
 		if err != nil {
 			return "", err
 		}
@@ -89,7 +89,7 @@ func (t *Team) Join(ctx context.Context, id string) (string, error) {
 	}
 	note := ""
 	if agreed.Check != "" {
-		ok, out, err := t.check(ctx, m.files, agreed.Check)
+		ok, out, err := t.checked(ctx, k.ID, m.files, agreed.Check)
 		if err != nil {
 			return "", err
 		}
@@ -137,6 +137,7 @@ func (t *Team) back(ctx context.Context, k Task, m merged, parents []string, bas
 	err := t.change(func(s *State) {
 		o := s.task(k.ID)
 		o.Base, o.Conflicts, o.Next = base, m.conflicts, next
+		o.Caught++
 		out = t.again(o, why)
 	})
 	return out, err
@@ -166,6 +167,35 @@ func (t *Team) again(k *Task, why string) string {
 	}
 	k.Status, k.Why = Paused, why
 	return fmt.Sprintf("%s is not joined: %s. It went back to %s with the reason. Wait for it.", k.ID, why, k.Worker)
+}
+
+// checked waits until there is memory for a check, runs it and notes when it ran. id is
+// the task that is joined, or "" for the check before the first one.
+func (t *Team) checked(ctx context.Context, id string, fs files, line string) (ok bool, out string, err error) {
+	for {
+		t.mu.Lock()
+		room := t.room()
+		t.mu.Unlock()
+		if room {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return false, "", ctx.Err()
+		case <-time.After(roomEvery):
+		}
+	}
+	n := 0
+	if err := t.change(func(s *State) {
+		n = len(s.Lead)
+		s.Lead = append(s.Lead, Span{What: "check", Task: id, From: time.Now()})
+	}); err != nil {
+		return false, "", err
+	}
+	ok, out, err = t.check(ctx, fs, line)
+	return ok, out, errors.Join(err, t.change(func(s *State) {
+		s.Lead[n].To, s.Lead[n].Red = time.Now(), err == nil && !ok
+	}))
 }
 
 // check runs the project's check on these files in a copy of its own, without
@@ -230,7 +260,10 @@ func plainCheck(line string) bool {
 // Agree stores a new version of the agreement. Workers that it touches are told:
 // those at work with their next step, the others when they start.
 func (t *Team) Agree(next Agreement) (string, error) {
-	if next.Check = strings.TrimSpace(next.Check); !plainCheck(next.Check) {
+	if next.Check = strings.TrimSpace(next.Check); t.o.Project == "" && next.Check != "" {
+		return "", errors.New("this team has no folder, so there is nothing to check with a command")
+	}
+	if !plainCheck(next.Check) {
 		return "", errors.New("check must be one plain command or a chain with &&, so that its exit code shows whether it passed")
 	}
 	if len(next.Sections) == 0 {
@@ -247,6 +280,9 @@ func (t *Team) Agree(next Agreement) (string, error) {
 		}
 		next.Version = old.Version + 1
 		s.Agreement = next
+		if old.Version == 0 {
+			s.Lead = append(s.Lead, Span{What: "agreement", From: s.Began, To: time.Now()})
+		}
 		if next.Check != old.Check {
 			s.Checked, s.Green = false, false
 		}
@@ -296,10 +332,20 @@ func names(list []Section) (out [][]string) {
 // being joined: what needed that one needs this one from now on.
 type Order struct {
 	ID      string   `json:"id"`
+	Title   string   `json:"title"`
 	Worker  string   `json:"worker"`
 	Goal    string   `json:"goal"`
 	Needs   []string `json:"needs"`
 	Instead string   `json:"instead"`
+}
+
+// clip cuts a line of text at its end.
+func clip(s string, n int) string {
+	r := []rune(strings.Join(strings.Fields(s), " "))
+	if len(r) <= n {
+		return string(r)
+	}
+	return string(r[:n-1]) + "…"
 }
 
 // maxTasks bounds one run.
@@ -353,7 +399,7 @@ func (t *Team) give(s *State, orders []Order) error {
 		case strings.TrimSpace(o.Goal) == "":
 			return fmt.Errorf("%s has no goal", o.ID)
 		}
-		tasks = append(tasks, &Task{ID: o.ID, Worker: o.Worker, Goal: o.Goal, Needs: slices.Compact(slices.Sorted(slices.Values(o.Needs))), Status: Waiting, Notes: m.web(t.o.Reach)})
+		tasks = append(tasks, &Task{ID: o.ID, Title: clip(redact.String(o.Title), 60), Worker: o.Worker, Goal: o.Goal, Needs: slices.Compact(slices.Sorted(slices.Values(o.Needs))), Status: Waiting, Notes: t.makesNotes(m), Web: m.web(t.o.Reach)})
 	}
 	for _, o := range orders {
 		if o.Instead == "" {
@@ -390,8 +436,8 @@ func (t *Team) give(s *State, orders []Order) error {
 func (t *Team) Wait(ctx context.Context) (string, error) {
 	for {
 		t.mu.Lock()
-		news, live, changed := t.st.News, len(t.live), t.news
-		if len(news) > 0 || live == 0 {
+		news, live, changed, wrote := t.st.News, len(t.live), t.news, len(t.words) > 0
+		if len(news) > 0 || live == 0 || wrote {
 			t.st.News = nil
 			for _, n := range news {
 				if k := t.st.task(n.Task); k != nil && t.st.Strangers[k.Worker] {
@@ -413,7 +459,9 @@ func (t *Team) Wait(ctx context.Context) (string, error) {
 			}
 			err := writeState(t.o.Dir, t.st)
 			t.mu.Unlock()
-			if len(news) == 0 {
+			if wrote {
+				b.WriteString("The user wrote to you. It comes with your next step.\n")
+			} else if len(news) == 0 {
 				b.WriteString("Nobody is at work, so there is nothing to wait for.\n")
 			}
 			return b.String() + t.table(), err
