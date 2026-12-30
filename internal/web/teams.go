@@ -571,7 +571,7 @@ func (s *Server) startTeam(w http.ResponseWriter, r *http.Request, req *TurnRequ
 	if t.General {
 		req.GeneralRun = &turn.GeneralRun{Card: card, Project: t.ProjectID, Board: live.general}
 	} else {
-		req.TeamRun = &turn.TeamRun{Card: card, Stored: true, Turn: live.works, Board: live.board}
+		req.TeamRun = &turn.TeamRun{Card: card, Stored: true, Turn: live.works, Board: live.board, Closing: s.isClosing}
 	}
 	req.live = live
 	return true
