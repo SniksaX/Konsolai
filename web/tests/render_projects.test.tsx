@@ -74,6 +74,14 @@ test("project page: folder, sessions of both kinds, rules, files and the tokens"
   assert.match(text, /\|Delete project\|/);
 });
 
+test("project page: the box takes facts and rules, and says when a value was masked", () => {
+  const html = page();
+  assert.match(words(html), /\|What every session should know\|Facts and rules both belong here: what the project is, and how to work in it\.\|/);
+  assert.doesNotMatch(words(html), /Every session knows|Rules for every session|looks like a secret/);
+  const masked = words(page({ initial: { project: { ...SHOP, rules: "Always use Bun.\nPassword: [REDACTED:kv]" }, files: [], sessions: [], tokens: 0 } }));
+  assert.equal(masked.split("A value here looks like a secret, so it was saved as [REDACTED]. Sessions do not see it.").length, 2);
+});
+
 test("project page: who may read the files, with a button that takes it back", () => {
   const html = page();
   assert.match(words(html), /\|Providers that may read the files\|models\.example\|Take back\|After you take it back, the next message asks again\.\|/);
@@ -90,14 +98,14 @@ test("project page: a new project is empty and has only chats", () => {
   assert.doesNotMatch(text, /New coding session|Delete project/);
 });
 
-test("the question names the host and the files, and says that the rules go along", () => {
+test("the question names the host and the files, and says that the text of the project goes along", () => {
   const question = readQuestion({
     question_id: "q1", kind: "remote_confirm", title: "May models.example read the files of Shop?", detail: "d", choices: [{ decision: "yes", label: "Yes" }, { decision: "no", label: "No" }],
     shared: { project: "Shop", host: "models.example", files: ["a.md", "big.txt"] },
   });
   const text = words(draw(QuestionCard, { question, answering: false, onAnswer: nothing, onCancel: nothing }));
   assert.match(text, /May models\.example read the files of Shop\?/);
-  assert.match(text, /The rules of the project go along either way\./);
+  assert.match(text, /What you wrote about the project goes along either way\./);
   assert.match(text, /\|a\.md\|big\.txt\|/);
   assert.match(text, /A yes counts for every session of this project, also for files that you add later, until you take it back on the page of the project\. A no counts for this chat only\./);
   assert.match(text, /\|Stop\|Answer without them\|Yes, let it read them\|/);
