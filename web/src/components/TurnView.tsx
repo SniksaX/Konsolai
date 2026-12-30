@@ -10,6 +10,7 @@ import type { TurnAnswerView, WorkRow } from "../answerView";
 import { stepsLine, turnTime, workingLine } from "../workSummary";
 import { shouldRenderPlanCard } from "../approval";
 import { mentionSegments } from "../mention";
+import { splitQuote } from "../quote";
 import type { LiveAgent } from "../agents";
 import { subAgentsWhy } from "../subAgents";
 import type { TodoView } from "../todo";
@@ -534,14 +535,16 @@ function UserBubble({
   /** Its buttons, below it. */
   readonly children?: React.ReactNode;
 }): React.ReactElement {
+  // A quote names no file, so nothing in it is a link.
+  const { quote, text: said } = splitQuote(text);
   // A file picked with @ opens in the right panel; without a folder to open
   // from, the message stays plain text.
   const body =
     text.length === 0
       ? "(empty message)"
       : onOpenMention === undefined
-        ? text
-        : mentionSegments(text).map((segment, index) =>
+        ? said
+        : mentionSegments(said).map((segment, index) =>
             segment.path === undefined ? (
               <React.Fragment key={index}>{segment.text}</React.Fragment>
             ) : (
@@ -578,9 +581,12 @@ function UserBubble({
             ))}
           </ul>
         ) : null}
-        <div className="message__body">
-          <p>{body}</p>
-        </div>
+        {quote !== null ? <blockquote className="message__quote">{quote}</blockquote> : null}
+        {quote === null || said.length > 0 ? (
+          <div className="message__body">
+            <p>{body}</p>
+          </div>
+        ) : null}
       </article>
       {children}
     </div>
