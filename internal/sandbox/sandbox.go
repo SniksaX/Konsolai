@@ -290,6 +290,9 @@ type File struct {
 	// project's folder is not seen below it.
 	Path  string
 	Alone bool
+	// Moved says that the project has another version now than the one that this
+	// was made from.
+	Moved bool
 }
 
 // Put is one file for Fill.
