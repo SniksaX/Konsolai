@@ -92,6 +92,12 @@ func (s *Server) agentSessionMessageHTTP(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusNotFound, "not_found", "session not found")
 		return
 	}
+	if sess.TeamID != nil {
+		// A sub-agent has other tools than the worker had, and what it read of strangers
+		// would come with it.
+		writeError(w, http.StatusConflict, "team", "Write to the lead of the team. A worker takes no messages.")
+		return
+	}
 	runs, err := s.opts.Sessions.ListAgentRuns(r.Context(), sessionID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "could not load the session agents")
