@@ -301,6 +301,26 @@
   background: var(--text);
 }
 
+/* The first message to a team, with a word on the button. */
+.composer__send--start {
+  width: auto;
+  padding: 0 18px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.composer__send--start svg {
+  display: none;
+}
+
+.composer__note {
+  padding: 0 10px;
+  color: var(--muted);
+  font-size: 13.5px;
+  white-space: nowrap;
+}
+
 .slash-palette {
   position: absolute;
   right: 0;
