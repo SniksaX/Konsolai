@@ -21,7 +21,7 @@ import { WaitingList } from "./components/TeamRun";
 import { TeamWork } from "./components/TeamWork";
 import { withLive } from "./teamBoard";
 import type { TeamRun } from "./teamBoard";
-import { NO_PLACE, dollars, newCard, placeName, questionsOf, readPlace, readTeams, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
+import { NO_PLACE, dollars, newCard, newWorker, placeName, questionsOf, readPlace, readTeams, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
 import type { Team, TeamPlace } from "./teams";
 import { useTeamRuns, useTeams } from "./useTeams";
 import { apiFetch } from "./key";
@@ -616,6 +616,7 @@ export function App(): React.ReactElement {
     onSessionsChanged: () => {
       refreshSessionsRef.current();
     },
+    unlisted: (sessionId) => teamOf(teams, sessionId) !== null || (session !== null && session.id === sessionId && session.team !== undefined && session.team !== null),
     onTurnAttached: (nextClient, active, select) => {
       if (select && active.session_id.length > 0) {
         const chosen = nextSelectedSession(selectedIdRef.current, active.session_id, "boot");
@@ -743,7 +744,8 @@ export function App(): React.ReactElement {
   const isChat = session !== null && (session.id === DRAFT_ID ? homeSide === "chat" || (isTeam && shownPlace === NO_PLACE) : session.kind === "chat");
   const pendingQuestion = live.question ?? turnForSession(activeTurns, selectedId)?.pending_question ?? null;
   const waitingForAnswer = needsAnswer(pendingQuestion);
-  const runningViews = runningTurnViews(activeTurns, shownOnly(liveBySession, selectedKey), clock, stoppingIds);
+  // The teams have their own list.
+  const runningViews = runningTurnViews(activeTurns, shownOnly(liveBySession, selectedKey), clock, stoppingIds).filter((view) => teamOf(teams, view.sessionId) === null);
   const runningSessions = runningSessionIds(activeTurns);
   const selectedServerTurn = turnForSession(activeTurns, selectedId);
   const selectedTurnId = live.turn?.id ?? selectedServerTurn?.turn_id ?? null;
@@ -2965,7 +2967,9 @@ export function App(): React.ReactElement {
   );
   // The session detail carries no cwd: a stored session's folder comes from
   // the workspaces list that groups it.
-  const storedSessionFolder = session === null ? null : (session.cwd ?? sessionWorkspace(sidebarProjects, session.id));
+  // The session of a team is in no list; its folder is that of its project.
+  const teamFolder = openTeamId === null ? null : ((sharedProjects ?? []).find((project) => project.id === shownPlace)?.folder ?? null);
+  const storedSessionFolder = session === null ? null : (session.cwd ?? teamFolder ?? sessionWorkspace(sidebarProjects, session.id));
   const { app, refresh: refreshApps, stop: stopApp } = useApps(
     client,
     session === null || session.id === DRAFT_ID || session.id !== selectedId || isChat ? null : { id: session.id, folder: storedSessionFolder ?? "", below: session.folder ?? "" },
@@ -3052,6 +3056,13 @@ export function App(): React.ReactElement {
     };
   }, [filesEnabled, session, linkWorkspaceRoot, isChat]);
   const teamRuns = useTeamRuns(client, isTeam ? selectedId : null, turnActive ? (selectedTurnId ?? "") : "");
+  // The list says what waits for the user, so it follows each question at once.
+  const askedNow = isTeam ? `${turnActive} ${live.question?.question_id ?? ""}` : "";
+  React.useEffect(() => {
+    if (askedNow.length > 0) {
+      refreshTeamsRef.current();
+    }
+  }, [askedNow]);
   // What the lead says stands in the history, also while it works.
   const readsAlong = isTeam && turnActive ? selectedId : null;
   React.useEffect(() => {
@@ -3329,7 +3340,9 @@ export function App(): React.ReactElement {
   startTeamRef.current = chosenTeam;
   const teamName = openTeam?.name ?? teamOfSession?.name ?? "";
   const generalLead = openTeam?.general ?? teamOfSession?.general ?? false;
-  const runsNow = teamRuns === null ? withLive(NO_RUNS, live.teamBoard) : withLive(teamRuns.runs, turnActive ? live.teamBoard : null);
+  // The board of the stream counts until the finished run is loaded.
+  const runLoaded = teamRuns !== null && !turnActive && teamRuns.runs.at(-1)?.live === false;
+  const runsNow = teamRuns === null ? withLive(NO_RUNS, live.teamBoard) : withLive(teamRuns.runs, runLoaded ? null : live.teamBoard);
   const newestRun = runsNow.at(-1) ?? null;
   const teamWhy = teamsList.state?.why ?? "";
   const teamFix = teamsList.state?.fix ?? "";
@@ -3347,7 +3360,7 @@ export function App(): React.ReactElement {
       why={teamWhy}
       fix={teamFix}
       canLead={here.some((team) => !team.general) && !here.some((team) => team.general)}
-      onCard={(card, why) => openTeamPage({ kind: "draft", draft: { card, general: false, why }, nonce: Date.now() })}
+      onCard={(card, why) => openTeamPage({ kind: "draft", draft: { card: card.workers.length > 0 ? card : { ...card, workers: [newWorker([], card.lead.model, card.lead.effort)] }, general: false, why }, nonce: Date.now() })}
       onEmpty={(goal) => openTeamPage({ kind: "draft", draft: emptyDraft(false, goal), nonce: Date.now() })}
       onGeneral={() => openTeamPage({ kind: "draft", draft: emptyDraft(true, ""), nonce: Date.now() })}
     />
