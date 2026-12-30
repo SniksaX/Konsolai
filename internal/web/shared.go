@@ -118,8 +118,14 @@ var errSharedRequest = errors.New("invalid project request")
 
 func (s *Server) writeSharedError(w http.ResponseWriter, err error) {
 	var tooLarge *http.MaxBytesError
+	var refused teamRefused
+	var teams *store.ProjectTeamsError
 	text := session.ProjectErrorText(err)
 	switch {
+	case errors.As(err, &refused):
+		writeError(w, refused.status, refused.code, refused.text)
+	case errors.As(err, &teams):
+		writeError(w, http.StatusConflict, "teams", text)
 	case errors.Is(err, errSharedRequest):
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 	case errors.As(err, &tooLarge):
@@ -481,6 +487,9 @@ func (s *Server) moveSession(svc session.ProjectsService, w http.ResponseWriter,
 		return errSharedRequest
 	}
 	session := r.PathValue("id")
+	if sess, err := s.opts.Sessions.SessionByID(r.Context(), session); err == nil && sess.TeamID != nil {
+		return badTeam("A conversation of a team stays in the project of the team.")
+	}
 	if err := svc.SetSessionSharedProject(r.Context(), s.opts.Profile, session, id); err != nil {
 		return err
 	}
