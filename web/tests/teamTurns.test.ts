@@ -1,0 +1,42 @@
+// The conversation of a team: one run is one turn, with what was said in it.
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import type { TurnView } from "../src/conversation.ts";
+import { teamTurns } from "../src/teamTurns.ts";
+import type { TeamRun } from "../src/teamBoard.ts";
+
+const turn = (userSeq: number | null, userText: string, more: Partial<TurnView> = {}): TurnView =>
+  ({ key: `t${userSeq}`, userSeq, userText, live: false, running: false, work: { rows: [] }, answerHtml: null, answerText: "", failureReason: null, files: [], notes: [], ...more }) as unknown as TurnView;
+const run = (userSeq: number | null, live = false): TeamRun => ({ turn: 1, userSeq, live, board: {}, report: "", startedAt: null, endedAt: null }) as unknown as TeamRun;
+const user = (seq: number, content: string) => ({ seq, role: "user", content }) as const;
+const lead = (seq: number, content: string) => ({ seq, role: "assistant", content, tool_calls: [{ id: "c", name: "x", arguments: "{}" }] }) as never;
+
+test("a message to the lead is a part of the run, not a turn of its own", () => {
+  const messages = [user(1, "Build it"), lead(2, "I split it."), user(4, "Use blue"), lead(5, "Blue it is."), lead(6, "To myself."), { seq: 7, role: "assistant", content: "The report" } as never];
+  const [one, ...more] = teamTurns([turn(1, "Build it"), turn(4, "Use blue", { answerHtml: "<p>The report</p>" })], [run(1)], [], messages);
+  assert.equal(more.length, 0);
+  assert.equal(one!.turn.userText, "Build it");
+  assert.equal(one!.turn.answerHtml, "<p>The report</p>");
+  assert.equal(one!.first, "I split it.");
+  assert.deepEqual(one!.then, [{ by: "you", text: "Use blue" }, { by: "lead", text: "Blue it is." }]);
+  assert.equal(one!.run?.userSeq, 1);
+});
+
+test("a turn with an end stays one, and so does one with its own run", () => {
+  const turns = [turn(1, "a", { answerHtml: "<p>x</p>" }), turn(3, "b", { failureReason: "stopped" }), turn(5, "continue")];
+  assert.equal(teamTurns(turns, [run(1), run(3), run(5)], [], []).length, 3);
+  assert.equal(teamTurns([turn(1, "a"), turn(3, "continue")], [run(1), run(3)], [], []).length, 2);
+});
+
+test("while it works, a message that was just sent stands there once", () => {
+  const live = turn(1, "a", { live: true, running: true });
+  const said = (messages: readonly never[]): readonly unknown[] => teamTurns([live], [run(1, true)], ["Use blue"], messages)[0]!.then;
+  assert.deepEqual(said([]), [{ by: "you", text: "Use blue" }]);
+  assert.deepEqual(said([user(1, "a") as never, user(2, "Use blue") as never]), [{ by: "you", text: "Use blue" }]);
+});
+
+test("the live turn finds its run before the history knows the message", () => {
+  const [one] = teamTurns([turn(null, "a", { live: true, running: true })], [run(1), run(null, true)], [], []);
+  assert.equal(one!.run?.live, true);
+});
