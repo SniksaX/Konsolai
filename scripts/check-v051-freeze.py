@@ -11,7 +11,7 @@ line or the schema 9 -> 11 pin:
   internal/store/report_test.go
 No other testdata or recording file may be modified except the re-recorded
 files listed below with their reason. The base has 9 migrations: 0001-0009
-must be untouched, and the 17 later ones (0010-0026, 26 in all) may only be
+must be untouched, and the 18 later ones (0010-0027, 27 in all) may only be
 added, each pinned in allowed_added with what it changes. v0.8.0 also pins the
 agents.* setting lines in the same files.
 """
@@ -364,6 +364,10 @@ def main() -> int:
             # here. It adds shared_projects.notes, empty for every row from
             # before.
             "internal/store/migrations/0026_project_notes.sql",
+            # Teams: one additive migration is explicitly pinned here. It
+            # creates teams and team_runs and adds one nullable column
+            # (sessions.team_id); no existing row changes.
+            "internal/store/migrations/0027_teams.sql",
         }
         if path not in allowed_added:
             errors.append(f"unexpected migration change: {status} {path}")
