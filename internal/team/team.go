@@ -28,6 +28,9 @@ var (
 	errProvider = errors.New("the user did not agree to this provider for this team")
 	// ErrMoney ends a member that used up its money or that of the run.
 	ErrMoney = errors.New("the money limit was reached")
+	// ErrHalted pauses the whole run: a limit was reached that no member can do
+	// anything about. It counts as nobody's failed try.
+	ErrHalted = errors.New("the team is paused")
 	// ErrInUse says that another Konsolai has this run open.
 	ErrInUse = errors.New("team: this run is open in another Konsolai")
 )
@@ -44,12 +47,17 @@ type Model struct {
 	// hears what each call used. Both can be nil.
 	Policy  func() error
 	OnUsage func(llm.Usage)
+	// Spend holds a limit that counts for more than this team, such as that of a day,
+	// or is nil. Its error pauses the run.
+	Spend func(id string, input, output int) (done func(), err error)
 }
 
 // Options is what a run needs from its caller.
 type Options struct {
 	// Dir is the folder of this run, below Konsolai's state folder.
-	Dir     string
+	Dir string
+	// Project is the folder of the project. "" is a team without a folder: its
+	// workers write notes, and the report of the lead is all it makes.
 	Project string
 	Engine  sandbox.Engine
 	// Hide is sandbox.Turn.Hide.
@@ -71,6 +79,15 @@ type Options struct {
 	// user's settings say about them. A tool that is not in Reach acts outside.
 	MoreTools []tools.Tool
 	Reach     map[string]Reach
+	// Servers is Known.Servers. Connect returns the tools of one of them for a member,
+	// and what each can do. An error says that the server does not answer.
+	Servers map[string]bool
+	Connect func(ctx context.Context, server string, m Member) ([]tools.Tool, map[string]Reach, error)
+	// Share is what a member that sees the project knows of it besides the files, or is
+	// nil. text is what the member is about to work on.
+	Share func(ctx context.Context, m Member, client *llm.Client, text string) Shared
+	// Room says whether the memory is enough for one more copy, or is nil.
+	Room func() bool
 	// Sink gets the events of a member, or is nil.
 	Sink func(member string) event.Sink
 	// Say hears that a round of a task begins or that the task leaves it, or is nil.
@@ -78,6 +95,11 @@ type Options struct {
 	Say func(starts bool, k Task)
 	// Recorder also gets the messages, actions and kept files of the lead, or is nil.
 	Recorder agent.Recorder
+	// History is what the user and the lead said before this run.
+	History []llm.Message
+	// Board hears that something changed that Board shows, or is nil. It runs with the
+	// state locked and must not call the team.
+	Board func()
 	// Configure sets how a member's model is called, or is nil. It must not change
 	// what the team set: the tools, the box and who is asked.
 	Configure func(m Member, cfg *agent.Config)
@@ -123,6 +145,19 @@ type Team struct {
 	hosts    map[string]bool
 	// warned says that the lead was told once what is still open.
 	warned bool
+	// halt ends the turn of the lead when the run is paused, and is nil without one.
+	halt context.CancelCauseFunc
+	// words are messages of the user that the lead has not read yet. hears says that it
+	// will come to read them.
+	words []string
+	hears bool
+	// tight are the tasks that wait for memory, and recheck looks once more.
+	tight   map[string]bool
+	recheck *time.Timer
+}
+
+func (o Options) known() Known {
+	return Known{Reach: o.Reach, Servers: o.Servers, NoFolder: o.Project == ""}
 }
 
 // round is one worker at work.
@@ -135,7 +170,7 @@ type round struct {
 
 // New starts a run. The card must be checked by the user or come from the user.
 func New(ctx context.Context, o Options, card Card) (*Team, error) {
-	if err := card.check(o.Reach); err != nil {
+	if err := card.Check(o.known()); err != nil {
 		return nil, err
 	}
 	if err := os.MkdirAll(o.Dir, 0o700); err != nil {
@@ -167,7 +202,7 @@ func (t *Team) Follow(now Card) error {
 			next.Workers[i].Money = is.Money
 		}
 	}
-	if err := next.check(t.o.Reach); err != nil {
+	if err := next.Check(t.o.known()); err != nil {
 		return err
 	}
 	return t.change(func(s *State) { s.Card, s.File = next, now })
@@ -195,14 +230,16 @@ func open(ctx context.Context, o Options, s *State) (*Team, error) {
 	if st := o.Engine.Status(ctx); st.State != sandbox.Active {
 		return nil, fmt.Errorf("team: a team needs the sandbox: %s", st.Reason)
 	}
-	if err := o.Engine.CheckProject(o.Project); err != nil {
-		return nil, err
+	if o.Project != "" {
+		if err := o.Engine.CheckProject(o.Project); err != nil {
+			return nil, err
+		}
 	}
 	lock, err := lockRun(o.Dir)
 	if err != nil {
 		return nil, err
 	}
-	t := &Team{o: o, st: s, lock: lock, live: map[string]*round{}, news: make(chan struct{}), next: map[string]float64{}, last: map[string]float64{}, packUse: map[string]int{}, hosts: map[string]bool{}}
+	t := &Team{o: o, st: s, lock: lock, live: map[string]*round{}, news: make(chan struct{}), next: map[string]float64{}, last: map[string]float64{}, packUse: map[string]int{}, hosts: map[string]bool{}, tight: map[string]bool{}}
 	fail := func(err error) (*Team, error) {
 		lock.Close()
 		return nil, err
@@ -217,6 +254,9 @@ func open(ctx context.Context, o Options, s *State) (*Team, error) {
 		return fail(err)
 	}
 	t.openPackages()
+	if s.Began.IsZero() {
+		s.Began = time.Now()
+	}
 	if s.Spent == nil {
 		s.Spent = map[string]float64{}
 	}
@@ -255,10 +295,10 @@ func (t *Team) askProvider(ctx context.Context, card Card, provider string) erro
 	var who []string
 	for _, m := range card.members() {
 		if t.o.Provider(m.Model) == provider {
-			who = append(who, m.Name+" ("+m.Model+")")
+			who = append(who, m.Shown()+" ("+m.Model+")")
 		}
 	}
-	title := fmt.Sprintf("The team %s wants to use %s. The files, commands and messages of these members go there. This yes counts for this team only.", card.Name, provider)
+	title := fmt.Sprintf("The team %s wants to use %s. The files, commands and messages of these members go there. This yes counts for this team only.", card.Shown(), provider)
 	yes, err := t.askUser(ctx, leadName, interaction.HostCommandQuestion(title, strings.Join(who, "\n")))
 	if err != nil {
 		return err
@@ -314,17 +354,47 @@ func (t *Team) settle() error {
 			}
 		}
 	}
+	clear(t.tight)
 	if t.going && !s.Closed {
 		for _, k := range s.Tasks {
 			if k.Status == Paused || k.Status == Waiting && t.ready(k) {
+				if !t.room() {
+					t.tight[k.ID] = true
+					continue
+				}
 				k.Status = Working
 				t.launch(k)
 			}
 		}
 	}
+	if len(t.tight) > 0 && t.recheck == nil {
+		// The end of another round looks again at once. This is for memory that another
+		// program gives back.
+		t.recheck = time.AfterFunc(roomEvery, func() {
+			t.mu.Lock()
+			defer t.mu.Unlock()
+			t.recheck = nil
+			_ = t.settle()
+		})
+	}
+	t.wake()
+	return writeState(t.o.Dir, s)
+}
+
+// roomEvery is how often a task that waits for memory looks again.
+const roomEvery = 3 * time.Second
+
+// room says whether one more copy can start. The first one always can. It runs with mu
+// held.
+func (t *Team) room() bool { return len(t.live) == 0 || t.o.Room == nil || t.o.Room() }
+
+// wake tells everybody who waits that something changed. It runs with mu held.
+func (t *Team) wake() {
 	close(t.news)
 	t.news = make(chan struct{})
-	return writeState(t.o.Dir, s)
+	if t.o.Board != nil {
+		t.o.Board()
+	}
 }
 
 // never names a needed task that will not be joined.
@@ -359,6 +429,7 @@ func (t *Team) launch(k *Task) {
 	ctx, stop := context.WithCancelCause(context.Background())
 	r := &round{stop: stop}
 	t.live[k.ID] = r
+	k.Spans = append(k.Spans, Span{From: time.Now()})
 	t.say(true, *k)
 	t.all.Add(1)
 	go func() {
@@ -386,12 +457,90 @@ func (t *Team) Go() error {
 // branches, and Go lets them go on.
 func (t *Team) Pause() {
 	t.mu.Lock()
+	t.pause()
+	t.mu.Unlock()
+	t.all.Wait()
+}
+
+// pause runs with mu held.
+func (t *Team) pause() {
 	t.going = false
 	for _, r := range t.live {
 		r.stop(errPaused)
 	}
+}
+
+// haltFor pauses the run with mu held, for a limit that no member can do anything
+// about. That is nobody's failed try. The reason stands in the state, and the turn of the
+// lead ends with it.
+func (t *Team) haltFor(why string) {
+	if t.st.Halted == "" {
+		t.st.Halted = why
+	}
+	t.pause()
+	if t.halt != nil {
+		t.halt(fmt.Errorf("%w: %s", ErrHalted, t.st.Halted))
+	}
+}
+
+// Tell gives the lead a message of the user, which it reads before its next step. It
+// says no when the lead is not at work: before its turn, at the last question and after.
+func (t *Team) Tell(text string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.hears || t.st.Halted != "" {
+		return false
+	}
+	t.words = append(t.words, text)
+	t.wake()
+	return true
+}
+
+// heard gives the lead what the user wrote.
+func (t *Team) heard() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := t.words
+	t.words = nil
+	return out
+}
+
+func (t *Team) listen(on bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.hears = on
+}
+
+// StopWorker ends what a worker has to do now, for the user.
+func (t *Team) StopWorker(worker string) bool {
+	t.mu.Lock()
+	var ids []string
+	for _, k := range t.st.Tasks {
+		if k.Worker == worker && (k.Status == Working || k.Status == Paused || k.Status == Waiting && t.ready(k)) {
+			ids = append(ids, k.ID)
+		}
+	}
 	t.mu.Unlock()
-	t.all.Wait()
+	stopped := false
+	for _, id := range ids {
+		stopped = t.Stop(id) || stopped
+	}
+	return stopped
+}
+
+// strange reports notes that can hold text of a stranger. It runs with mu held.
+func (t *Team) strange(k *Task) bool { return k.Web || t.st.Strangers[k.Worker] }
+
+// makesNotes reports a worker whose report is all it makes.
+func (t *Team) makesNotes(m Member) bool { return t.o.Project == "" || !m.changes(t.o.Reach) }
+
+// MoreMoney raises the money of the run at once. Less than now changes nothing.
+func (t *Team) MoreMoney(limit float64) error {
+	return t.change(func(s *State) {
+		if limit <= 1000 && limit > s.Card.Limits.Money {
+			s.Card.Limits.Money, s.File.Limits.Money = limit, limit
+		}
+	})
 }
 
 // Stop ends one task for the user. The others go on, and those that need it are
@@ -441,6 +590,11 @@ func (t *Team) Snapshot() *State {
 // Reopen can go on, unless the run is over.
 func (t *Team) Close() {
 	t.Pause()
+	t.mu.Lock()
+	if t.recheck != nil {
+		t.recheck.Stop()
+	}
+	t.mu.Unlock()
 	t.lock.Close()
 }
 
@@ -455,7 +609,11 @@ func (t *Team) mayPay(member, provider string) error {
 	m, _ := t.st.Card.member(member)
 	about := t.last[member]
 	if spent := t.st.Spent[member]; m.Money > 0 && spent+about >= m.Money {
-		return fmt.Errorf("%w: %s used %s of %s, and the next call would pass it", ErrMoney, member, dollars(spent), dollars(m.Money))
+		err := fmt.Errorf("%w: %s used %s of %s, and the next call would pass it", ErrMoney, m.Shown(), dollars(spent), dollars(m.Money))
+		if member == leadName {
+			t.haltFor(err.Error()) // without a lead nobody can go on
+		}
+		return err
 	}
 	sum := about
 	for _, v := range t.st.Spent {
@@ -467,7 +625,9 @@ func (t *Team) mayPay(member, provider string) error {
 		}
 	}
 	if sum >= t.st.Card.Limits.Money {
-		return fmt.Errorf("%w: the %s for this run are used up", ErrMoney, dollars(t.st.Card.Limits.Money))
+		err := fmt.Errorf("%w: the %s for this run are used up", ErrMoney, dollars(t.st.Card.Limits.Money))
+		t.haltFor(err.Error())
+		return err
 	}
 	t.next[member] = about
 	return nil
@@ -479,6 +639,9 @@ func (t *Team) paid(member string, cost float64) {
 	delete(t.next, member)
 	t.last[member] = cost
 	t.st.Spent[member] += cost
+	if t.o.Board != nil {
+		t.o.Board()
+	}
 	_ = writeState(t.o.Dir, t.st)
 }
 
@@ -492,6 +655,17 @@ func (t *Team) hook(member string, m Model) {
 		}
 		return t.mayPay(member, m.Provider)
 	})
+	if m.Spend != nil {
+		m.Client.SetSpendGuard(func(id string, input, output int) (func(), error) {
+			done, err := m.Spend(id, input, output)
+			if err != nil {
+				t.mu.Lock()
+				t.haltFor(err.Error())
+				t.mu.Unlock()
+			}
+			return done, err
+		})
+	}
 	m.Client.SetUsageHook(func(u llm.Usage) {
 		cost, _ := m.Price.Cost(u.PromptTokens, u.CachedTokens, u.CompletionTokens)
 		t.paid(member, cost)
@@ -507,9 +681,17 @@ func (t *Team) mayNotAct(member string) string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.st.Strangers[member] {
-		return member + " can see private data and has read text that a stranger wrote, also through others. It cannot act outside in this run; the user can do it"
+		return t.shown(member) + " can see private data and has read text that a stranger wrote, also through others. It cannot act outside in this run; the user can do it"
 	}
 	return ""
+}
+
+// shown is the name of a member that people read. It runs with mu held.
+func (t *Team) shown(member string) string {
+	if m, ok := t.st.Card.member(member); ok && member != leadName {
+		return m.Shown()
+	}
+	return member
 }
 
 func (t *Team) sawStranger(member string) {
