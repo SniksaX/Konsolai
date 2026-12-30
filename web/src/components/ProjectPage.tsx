@@ -1,4 +1,4 @@
-// The page of one project: its name, folder, sessions, rules and files. It has
+// The page of one project: its name, folder, sessions, notes and files. It has
 // no Save button. A new project is made with the first thing that is saved.
 import * as React from "react";
 
@@ -9,16 +9,34 @@ import { cx } from "../format";
 import { IconClose, IconSidebar } from "../icons";
 import { sessionTitle } from "../sessionRows";
 import type { NowRow } from "../sessionRows";
-import { hasMasked, knowsText, moveChoices, newName, readProjectDetail, readSharedProject, refusedText, tokensLine, usedText, fileUseText } from "../shared";
-import type { OpenProject, ProjectDetail, SharedFile, SharedProject } from "../shared";
+import {
+  NO_DRAFT,
+  draftKey,
+  fileUseText,
+  followNotes,
+  hasMasked,
+  knowsText,
+  moveChoices,
+  newName,
+  placeOfNote,
+  readNoteDraft,
+  readProjectDetail,
+  readSharedProject,
+  refusedText,
+  tokensLine,
+  usedText,
+  writeNoteDraft,
+} from "../shared";
+import type { NoteDraft, OpenProject, ProjectDetail, SharedFile, SharedProject } from "../shared";
 import type { SessionKind, SessionSummary } from "../types";
 import { useEscape } from "../useEscape";
 import { basename, readSessions } from "../workspace";
 import { Dialog } from "./Dialog";
 import { MenuButton } from "./Menu";
+import { ProjectNotes } from "./ProjectNotes";
 import { SideIcon } from "./SideSwitch";
 
-export type ProjectsClient = Required<Pick<WebClient, "getProject" | "createProject" | "changeProject" | "deleteProject" | "addProjectFile" | "removeProjectFile" | "removeProjectHost">>;
+export type ProjectsClient = Required<Pick<WebClient, "getProject" | "createProject" | "changeProject" | "deleteProject" | "addProjectNote" | "changeProjectNote" | "removeProjectNote" | "addProjectFile" | "removeProjectFile" | "removeProjectHost">>;
 
 export interface ProjectPageProps {
   readonly client: ProjectsClient;
@@ -41,22 +59,25 @@ export interface ProjectPageProps {
   readonly onPickFolder: (pick: (path: string) => void) => void;
   readonly onMove: (session: SessionSummary, to: number | null) => void;
   readonly onClose: () => void;
+  /** Keeps text that is not saved, for this tab. */
+  readonly storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
   /** Test seam: what the server said. */
   readonly initial?: ProjectDetail;
 }
 
-type Field = "name" | "rules";
-type Place = Field | "folder" | "files" | "hosts" | "page";
+type Place = "name" | "text" | "open" | "folder" | "files" | "hosts" | "page";
 type Phase = "loading" | "ready" | "gone" | "failed";
 
 /** A pause in the typing that is long enough to save. */
 const PAUSE_MS = 600;
-const NO_NOTES: Readonly<Record<Place, readonly string[]>> = { name: [], rules: [], folder: [], files: [], hosts: [], page: [] };
+const NO_NOTES: Readonly<Record<Place, readonly string[]>> = { name: [], text: [], open: [], folder: [], files: [], hosts: [], page: [] };
 
 function reason(error: unknown): string {
   // The server says these in whole sentences.
   return error instanceof ApiError && error.status >= 400 && error.status < 500 ? error.message : describeApiError(error);
 }
+
+const CHANGED = "The notes were changed somewhere else meanwhile.";
 
 const missing = (error: unknown): boolean => error instanceof ApiError && error.status === 404;
 
@@ -74,22 +95,38 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
   const [asksDelete, setAsksDelete] = React.useState(false);
   const [deleting, setDeleting] = React.useState(false);
 
-  const first = { name: initial?.project.name ?? (open.folder.length > 0 ? basename(open.folder) : ""), rules: initial?.project.rules ?? "" };
-  const [texts, setTexts] = React.useState(first);
-  // What stands in the fields, and what the server has of it.
+  const first = initial?.project.name ?? (open.folder.length > 0 ? basename(open.folder) : "");
+  const [name, setName] = React.useState(first);
+  // What stands in the field, and what the server has of it.
   const typed = React.useRef(first);
   const saved = React.useRef(first);
   const id = React.useRef(open.id);
-  const timers = React.useRef<Partial<Record<Field, number>>>({});
+  const timer = React.useRef(0);
+  const stored = React.useRef<readonly string[]>(initial?.project.notes ?? []);
+  const storage = props.storage ?? null;
+  const key = React.useRef(draftKey(open.id, open.folder));
+  const [draft, setDraft] = React.useState<NoteDraft>(() => readNoteDraft(storage, key.current));
+  const drafted = React.useRef(draft);
+  const [saving, setSaving] = React.useState<"text" | "open" | null>(null);
   // One request after the other, so an older answer never overwrites newer text.
   const queue = React.useRef<Promise<void>>(Promise.resolve());
 
   const note = (place: Place, ...lines: readonly string[]): void => {
     setNotes((previous) => (previous[place].length === 0 && lines.length === 0 ? previous : { ...previous, [place]: lines }));
   };
-  const write = (field: Field, text: string): void => {
-    typed.current = { ...typed.current, [field]: text };
-    setTexts(typed.current);
+  const write = (text: string): void => {
+    typed.current = text;
+    setName(text);
+  };
+  const keep = (next: NoteDraft): void => {
+    drafted.current = next;
+    setDraft(next);
+    const now = draftKey(id.current, open.folder);
+    if (now !== key.current) {
+      writeNoteDraft(storage, key.current, NO_DRAFT); // it has a number now
+      key.current = now;
+    }
+    writeNoteDraft(storage, now, next);
   };
   const inTurn = (place: Place, work: () => Promise<void>): Promise<void> => {
     queue.current = queue.current.then(work).catch((error: unknown) => {
@@ -105,15 +142,14 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
 
   const take = (next: SharedProject): void => {
     setProject(next);
-    for (const field of ["name", "rules"] as const) {
-      const text = typed.current[field];
-      const untouched = text === saved.current[field];
-      // The server cuts the space at the end; the user may still be typing there.
-      const same = text.trim() === next[field].trim();
-      saved.current = { ...saved.current, [field]: same ? text : next[field] };
-      if (untouched && !same) {
-        write(field, next[field]);
-      }
+    stored.current = next.notes;
+    keep(followNotes(drafted.current, next.notes));
+    const untouched = typed.current === saved.current;
+    // The server cuts the space at the end; the user may still be typing there.
+    const same = typed.current.trim() === next.name.trim();
+    saved.current = same ? typed.current : next.name;
+    if (untouched && !same) {
+      write(next.name);
     }
   };
   const load = async (): Promise<void> => {
@@ -146,12 +182,12 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
     if (id.current !== null) {
       return id.current;
     }
-    const own = typed.current.name.trim();
-    const chosen = own.length > 0 && typed.current.name !== saved.current.name;
+    const own = typed.current.trim();
+    const chosen = own.length > 0 && typed.current !== saved.current;
     const taken = latest.current.projects.map((one) => one.name);
     for (;;) {
       const name = chosen ? own : newName(folder, taken);
-      const before = typed.current.name;
+      const before = typed.current;
       try {
         const made = readSharedProject(await client.createProject({ name, ...(folder.length > 0 ? { folder } : {}) }));
         if (made === null) {
@@ -159,7 +195,7 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
         }
         id.current = made.id;
         // What was typed since stays, and is saved next.
-        saved.current = { ...saved.current, name: before };
+        saved.current = before;
         take(made);
         latest.current.onCreated(made.id);
         latest.current.onChanged();
@@ -174,37 +210,104 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
     }
   };
 
-  const save = (field: Field, last = false): void => {
-    window.clearTimeout(timers.current[field]);
-    void inTurn(field, async () => {
-      const text = typed.current[field];
-      if (text === saved.current[field] || (field === "name" && text.trim().length === 0)) {
-        note(field);
+  const save = (last = false): void => {
+    window.clearTimeout(timer.current);
+    void inTurn("name", async () => {
+      const text = typed.current;
+      if (text === saved.current || text.trim().length === 0) {
+        note("name");
         return;
       }
-      const fresh = id.current === null;
-      const number = await ensure();
-      if (!fresh || field !== "name") {
-        const next = readSharedProject(await client.changeProject(number, { [field]: field === "name" ? text.trim() : text }, last));
-        saved.current = { ...saved.current, [field]: text };
+      if (id.current === null) {
+        await ensure();
+      } else {
+        const next = readSharedProject(await client.changeProject(id.current, { name: text.trim() }, last));
+        saved.current = text;
         if (next !== null) {
           setProject(next);
         }
         latest.current.onChanged();
       }
-      note(field);
-      if (field === "rules") {
-        await load();
-      }
+      note("name");
     });
   };
-  const type = (field: Field, text: string): void => {
-    write(field, text);
-    window.clearTimeout(timers.current[field]);
-    timers.current[field] = window.setTimeout(() => save(field), PAUSE_MS);
+  const type = (text: string): void => {
+    write(text);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(save, PAUSE_MS);
   };
   const saveRef = React.useRef(save);
   saveRef.current = save;
+
+  /** changeNotes sends one change of the notes and takes over what the server has then. */
+  const changeNotes = (place: "text" | "open", change: () => Promise<unknown>, done: () => void): void => {
+    void inTurn(place, async () => {
+      try {
+        const next = readSharedProject(await change());
+        if (next === null) {
+          throw new Error("The answer of the server could not be read.");
+        }
+        done();
+        take(next);
+        note("text");
+        note("open");
+        latest.current.onChanged();
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 409) {
+          throw error;
+        }
+        const open = drafted.current.open;
+        await load();
+        // An open note that is gone leaves its text in the box.
+        const moved = open !== null && drafted.current.open === null;
+        note(moved ? "text" : place, CHANGED + (moved && open.text !== open.was ? " Your text is in the box now." : ""));
+        return;
+      } finally {
+        setSaving(null);
+      }
+      await load();
+    });
+  };
+  const addNote = (): void => {
+    const text = drafted.current.text;
+    if (text.trim().length === 0 || saving !== null) {
+      return;
+    }
+    setSaving("text");
+    changeNotes(
+      "text",
+      async () => client.addProjectNote(await ensure(), text),
+      () => keep({ ...drafted.current, text: "" }),
+    );
+  };
+  const changeNote = (): void => {
+    const open = drafted.current.open;
+    if (open === null || saving !== null) {
+      return;
+    }
+    if (open.text.trim().length === 0 || open.text.trim() === open.was) {
+      note("open");
+      keep({ ...drafted.current, open: null });
+      return;
+    }
+    setSaving("open");
+    changeNotes(
+      "open",
+      async () => {
+        // Another note above it can be gone since.
+        const at = drafted.current.open?.at ?? open.at;
+        return client.changeProjectNote(await ensure(), at, open.was, open.text);
+      },
+      () => keep({ ...drafted.current, open: null }),
+    );
+  };
+  const removeNote = (at: number, was: string): void => {
+    changeNotes(
+      "text",
+      async () => client.removeProjectNote(await ensure(), Math.max(placeOfNote(stored.current, at, was), 0), was),
+      () => undefined,
+    );
+  };
 
   React.useEffect(() => {
     if (initial === undefined) {
@@ -212,10 +315,7 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
     }
   }, [stamp]);
   React.useEffect(() => {
-    const now = (): void => {
-      saveRef.current("name", true);
-      saveRef.current("rules", true);
-    };
+    const now = (): void => saveRef.current(true);
     window.addEventListener("pagehide", now);
     return () => {
       window.removeEventListener("pagehide", now);
@@ -227,7 +327,7 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
   const chooseFolder = (): void => {
     props.onPickFolder((path) => {
       const other = latest.current.projects.find((one) => one.folder === path);
-      if (id.current === null && other !== undefined && typed.current.name === saved.current.name) {
+      if (id.current === null && other !== undefined && typed.current === saved.current) {
         // Nothing is typed yet, and this folder has its project.
         latest.current.onOpenProject({ id: other.id, folder: path });
         return;
@@ -307,8 +407,7 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
     });
   };
   const start = (kind: SessionKind): void => {
-    save("name");
-    save("rules");
+    save();
     void inTurn("page", async () => {
       const number = await ensure();
       const next = readProjectDetail(await client.getProject(number), readSessions);
@@ -324,6 +423,7 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
     setDeleting(true);
     // Nothing that was typed may bring it back.
     typed.current = saved.current;
+    keep(NO_DRAFT);
     void inTurn("page", async () => {
       try {
         await client.deleteProject(project.id);
@@ -390,19 +490,19 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
                     maxLength={80}
                     autoComplete="off"
                     autoFocus={open.id === null && open.folder.length === 0}
-                    value={texts.name}
-                    onChange={(event: React.ChangeEvent<HTMLInputElement>) => type("name", event.target.value)}
+                    value={name}
+                    onChange={(event: React.ChangeEvent<HTMLInputElement>) => type(event.target.value)}
                     onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
                       if (event.key === "Enter") {
                         event.preventDefault();
-                        save("name");
+                        save();
                       }
                     }}
                     onBlur={() => {
-                      if (typed.current.name.trim().length === 0 && id.current !== null) {
-                        write("name", saved.current.name);
+                      if (typed.current.trim().length === 0 && id.current !== null) {
+                        write(saved.current);
                       }
-                      save("name");
+                      save();
                     }}
                   />
                 </label>
@@ -470,24 +570,29 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
             </section>
             <section className="project-page__knows" aria-labelledby="project-knows">
               <h2 id="project-knows">What every session should know</h2>
-              <p className="project-page__hint" id="project-hint">Facts and rules both belong here: what the project is, and how to work in it.</p>
-              <label>
-                <span className="sr-only">What every session should know</span>
-                <textarea
-                  className="project-page__rules"
-                  aria-describedby="project-hint"
-                  placeholder="For example: this app is a shop for used books. Always use Bun and TypeScript."
-                  value={texts.rules}
-                  onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => type("rules", event.target.value)}
-                  onBlur={() => save("rules")}
-                />
-              </label>
-              {said("rules")}
-              {hasMasked(project) ? (
-                <p className="project-page__note" role="status">
-                  A value here looks like a secret, so it was saved as [REDACTED]. Sessions do not see it.
-                </p>
-              ) : null}
+              <ProjectNotes
+                notes={project?.notes ?? []}
+                draft={draft}
+                saving={saving}
+                why={notes.text}
+                whyOpen={notes.open}
+                onDraft={(next) => {
+                  if (next.open === null) {
+                    note("open");
+                  }
+                  keep(next);
+                }}
+                onAdd={addNote}
+                onChange={changeNote}
+                onRemove={removeNote}
+                onUnsaved={() => note("open", "This note is not saved yet.")}
+              >
+                {hasMasked(project) ? (
+                  <p className="project-page__note" role="status">
+                    A value here looks like a secret, so it was saved as [REDACTED]. Sessions do not see it.
+                  </p>
+                ) : null}
+              </ProjectNotes>
               <ul className="project-page__files" aria-label="Files">
                 {files.map((file) => (
                   <li key={file.id}>
