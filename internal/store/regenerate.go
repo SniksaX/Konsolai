@@ -188,6 +188,9 @@ func (s *Store) DeleteRegenerateTail(ctx context.Context, profile, id string) (R
 	if _, err := deleteLLMCallsFromTurn(ctx, tx, sessionID, lastTurn); err != nil {
 		return RegenerateCounts{}, err
 	}
+	if _, err := tx.Exec(ctx, `DELETE FROM team_runs WHERE session_id = $1::uuid AND turn_id >= $2`, sessionID, lastTurn); err != nil {
+		return RegenerateCounts{}, fmt.Errorf("store: regenerate tail: team runs: %w", err)
+	}
 	if err := deleteAgentRunsFromTurn(ctx, tx, sessionID, lastTurn); err != nil {
 		return RegenerateCounts{}, err
 	}
