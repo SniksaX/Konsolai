@@ -34,6 +34,7 @@ import type { Picture } from "./pictures";
 import { readUndoAnswer } from "./undo";
 import type { UndoAnswer, UndoRequest } from "./undo";
 import { tellTabs } from "./shared";
+import type { TeamCard } from "./teams";
 import { readUsage } from "./usage";
 import type { UsageAnswer, UsageRange } from "./usage";
 import { agentMessageURL, agentRenameURL, agentResumeURL, agentStopURL } from "./agents";
@@ -43,14 +44,17 @@ export class ApiError extends Error {
   readonly status: number;
   readonly method: string;
   readonly path: string;
+  /** The provider that the server asks about, with the code ask_remote. */
+  readonly host: string;
 
-  constructor(code: ApiErrorCode, message: string, status: number, method = "", path = "") {
+  constructor(code: ApiErrorCode, message: string, status: number, method = "", path = "", host = "") {
     super(message);
     this.name = "ApiError";
     this.code = code;
     this.status = status;
     this.method = method;
     this.path = path;
+    this.host = host;
   }
 }
 
@@ -157,6 +161,20 @@ export interface StreamHandlers {
   readonly probeActive?: () => Promise<ActiveProbe> | ActiveProbe;
 }
 
+/** A team that is not saved yet. project_id 0 is "No project". */
+export interface NewTeam {
+  readonly project_id: number;
+  readonly general: boolean;
+  readonly to_general: boolean;
+  readonly card: TeamCard;
+}
+
+export interface TeamChange {
+  readonly updated_at: string;
+  readonly card?: TeamCard;
+  readonly to_general?: boolean;
+}
+
 export interface WebClient {
   bootstrap(): Promise<Bootstrap>;
   /** Optional because an older adapter may not expose GET /api/status yet. */
@@ -252,6 +270,25 @@ export interface WebClient {
   removeProjectFile?(id: number, file: number): Promise<void>;
   /** Takes back that a provider may read the files. The answer is the project. */
   removeProjectHost?(id: number, host: string): Promise<unknown>;
+  /** The teams of all projects with their conversations. */
+  teams?(): Promise<unknown>;
+  createTeam?(team: NewTeam): Promise<unknown>;
+  /** updated_at is what the page saw: 409 when the card changed since. last: the page goes away. */
+  changeTeam?(id: number, change: TeamChange, last?: boolean): Promise<unknown>;
+  /** Its conversations go with it. */
+  deleteTeam?(id: number): Promise<unknown>;
+  /** The card only, to a project or, with null, to "No project". */
+  copyTeam?(id: number, project: number | null): Promise<unknown>;
+  /** A card from the words of the user. It saves and starts nothing. */
+  suggestTeam?(project: number, text: string, remoteOk: string): Promise<unknown>;
+  /** The runs of a conversation of a team. */
+  teamRuns?(sessionId: string): Promise<unknown>;
+  /** What one member said and did. */
+  teamTalk?(sessionId: string, worker: string, turn: number): Promise<unknown>;
+  tellLead?(sessionId: string, text: string): Promise<void>;
+  stopWorker?(sessionId: string, worker: string): Promise<void>;
+  mcpServers?(): Promise<unknown>;
+  changeServer?(name: string, strangers: boolean): Promise<unknown>;
   /** null takes the session out of its project. */
   moveToProject?(sessionId: string, project: number | null): Promise<void>;
   cancelTurn(turnId: string): Promise<void>;
@@ -271,6 +308,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+const TEAM_ERRORS: readonly unknown[] = ["changed", "card", "team", "teams", "off", "no_sandbox", "idle", "refused", "ask_remote"];
+
 function isErrorCode(value: unknown): value is ApiErrorCode {
   return (
     value === "unauthorized" ||
@@ -282,6 +321,7 @@ function isErrorCode(value: unknown): value is ApiErrorCode {
     value === "no_vision" ||
     value === "pick_changed" ||
     value === "no_database" ||
+    TEAM_ERRORS.includes(value) ||
     value === "internal"
   );
 }
@@ -296,17 +336,20 @@ function isApiErrorBody(value: unknown): value is ApiErrorBody {
 
 async function errorFrom(response: Response, method = "", path = ""): Promise<ApiError> {
   let code: ApiErrorCode = "internal";
+  let host = "";
   let message = response.statusText.length > 0 ? response.statusText : `request failed (${response.status})`;
   try {
     const body: unknown = await response.json();
     if (isApiErrorBody(body)) {
       code = body.error.code;
       message = body.error.message;
+      const named = (body.error as { readonly host?: unknown }).host;
+      host = typeof named === "string" ? named : "";
     }
   } catch {
     // A non-JSON error body keeps the status line text.
   }
-  return new ApiError(code, message, response.status, method, path);
+  return new ApiError(code, message, response.status, method, path, host);
 }
 
 export const STREAM_EVENT_TYPES: readonly StreamEventType[] = [
@@ -333,6 +376,7 @@ export const STREAM_EVENT_TYPES: readonly StreamEventType[] = [
   "reasoning_delta",
   "model_retry",
   "plan_progress",
+  "team_run",
   "question",
   "question_ended",
   "context_reset",
@@ -912,6 +956,55 @@ export class ApiClient implements WebClient {
 
   async moveToProject(sessionId: string, project: number | null): Promise<void> {
     await this.told(this.requestEmpty(`/api/sessions/${encodeURIComponent(sessionId)}/project`, { method: "PUT", body: JSON.stringify({ project }) }));
+  }
+
+  async teams(): Promise<unknown> {
+    return this.request<unknown>("/api/teams");
+  }
+
+  async createTeam(team: NewTeam): Promise<unknown> {
+    return this.told(this.request<unknown>("/api/teams", { method: "POST", body: JSON.stringify(team) }));
+  }
+
+  async changeTeam(id: number, change: TeamChange, last = false): Promise<unknown> {
+    return this.told(this.request<unknown>(`/api/teams/${id}`, { method: "PATCH", body: JSON.stringify(change), keepalive: last }));
+  }
+
+  async deleteTeam(id: number): Promise<unknown> {
+    return this.told(this.request<unknown>(`/api/teams/${id}`, { method: "DELETE" }));
+  }
+
+  async copyTeam(id: number, project: number | null): Promise<unknown> {
+    return this.told(this.request<unknown>(`/api/teams/${id}/copy`, { method: "POST", body: JSON.stringify({ project_id: project }) }));
+  }
+
+  async suggestTeam(project: number, text: string, remoteOk: string): Promise<unknown> {
+    return this.request<unknown>("/api/teams/suggest", { method: "POST", body: JSON.stringify({ project_id: project, text, remote_ok: remoteOk }) });
+  }
+
+  async teamRuns(sessionId: string): Promise<unknown> {
+    return this.request<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/team`);
+  }
+
+  async teamTalk(sessionId: string, worker: string, turn: number): Promise<unknown> {
+    const query = new URLSearchParams({ worker, ...(turn > 0 ? { turn: String(turn) } : {}) });
+    return this.request<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/team/talk?${query.toString()}`);
+  }
+
+  async tellLead(sessionId: string, text: string): Promise<void> {
+    await this.requestEmpty(`/api/sessions/${encodeURIComponent(sessionId)}/team/message`, { method: "POST", body: JSON.stringify({ text }) });
+  }
+
+  async stopWorker(sessionId: string, worker: string): Promise<void> {
+    await this.requestEmpty(`/api/sessions/${encodeURIComponent(sessionId)}/team/stop`, { method: "POST", body: JSON.stringify({ worker }) });
+  }
+
+  async mcpServers(): Promise<unknown> {
+    return this.request<unknown>("/api/mcp");
+  }
+
+  async changeServer(name: string, strangers: boolean): Promise<unknown> {
+    return this.request<unknown>(`/api/mcp/${encodeURIComponent(name)}`, { method: "PATCH", body: JSON.stringify({ strangers }) });
   }
 
   async cancelTurn(turnId: string): Promise<void> {
