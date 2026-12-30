@@ -88,6 +88,7 @@ function Member({
   title,
   models,
   job,
+  lead = false,
   children,
   end,
   onType,
@@ -98,6 +99,8 @@ function Member({
   readonly models: readonly ModelInfo[];
   /** What stands in the field without a job. */
   readonly job: string;
+  /** Without an own name it is called "Lead". */
+  readonly lead?: boolean;
   readonly children?: React.ReactNode;
   readonly end?: React.ReactNode;
   readonly onType: (change: Partial<CardLead>) => void;
@@ -113,11 +116,12 @@ function Member({
       <div className="team-member__who">
         <label>
           <span className="sr-only">Name</span>
-          <input className="team-field team-member__name" type="text" autoComplete="off" maxLength={NAME_MAX} placeholder={title} value={member.title} onChange={(event: React.ChangeEvent<HTMLInputElement>) => onType({ title: event.target.value })} />
+          <input className={cx("team-field team-member__name", lead && "team-member__name--lead")} type="text" autoComplete="off" maxLength={NAME_MAX} placeholder={title} value={member.title} onChange={(event: React.ChangeEvent<HTMLInputElement>) => onType({ title: event.target.value })} />
         </label>
         <label>
           <span className="sr-only">Job of {title}</span>
-          <input className="team-field team-member__job" type="text" autoComplete="off" placeholder={job} value={member.role} onChange={(event: React.ChangeEvent<HTMLInputElement>) => onType({ role: event.target.value })} />
+          {/* It grows with its words. A job is one line of the card, so Enter adds nothing. */}
+          <textarea className="team-field team-member__job" rows={1} autoComplete="off" placeholder={job} value={member.role} onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => onType({ role: event.target.value.replace(/\s*\n\s*/g, " ") })} />
         </label>
       </div>
       <div className="team-member__menus">
@@ -155,7 +159,9 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
   const [reports, setReports] = React.useState(team?.toGeneral ?? hasLead);
   // The teams that a new general lead is over.
   const [under, setUnder] = React.useState<ReadonlySet<number>>(() => new Set(others.map((one) => one.id)));
-  const [note, setNote] = React.useState(draft?.why ?? "");
+  const [note, setNote] = React.useState(sentence(draft?.why ?? ""));
+  // What a change took away. It stands there until the next change is saved.
+  const told = React.useRef("");
   const [busy, setBusy] = React.useState(false);
   const [asksDelete, setAsksDelete] = React.useState(false);
   const typed = React.useRef(card);
@@ -217,14 +223,15 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
       }
       const gap = cardGap(now, general);
       if (gap.length > 0) {
-        setNote(`${gap} It is saved when that is there.`);
+        setNote(`${gap} It is not saved yet.`);
         return;
       }
       const next = await change({ card: now }, last);
       if (next === null) {
         return;
       }
-      setNote("");
+      setNote(told.current);
+      told.current = "";
       // The server gives the short names; what was typed since stays.
       const named = typed.current.workers.length === next.card.workers.length ? { ...typed.current, workers: typed.current.workers.map((worker, index) => ({ ...worker, name: next.card.workers[index]?.name ?? "" })) } : typed.current;
       const same = typed.current === now;
@@ -276,7 +283,8 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
     pick(worker(at, { may, mcp }));
     const lost = before.mcp.filter((name) => !mcp.includes(name));
     if (lost.length > 0) {
-      setNote(`${before.title} cannot have ${lost.join(" and ")} any more.`);
+      told.current = `${before.title} cannot have ${lost.join(" and ")} any more.`;
+      setNote(told.current);
     }
   };
   const setLimit = (part: Partial<TeamCard["limits"]>): void => pick({ ...typed.current, limits: { ...typed.current.limits, ...part } });
@@ -409,7 +417,7 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
             </label>
             <label>
               <span className="sr-only">Goal</span>
-              <textarea className="team-field team-card__goal" rows={2} placeholder="What is done when the team is done?" value={card.goal} onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => type({ ...typed.current, goal: event.target.value })} />
+              <textarea className="team-field team-card__goal" rows={2} placeholder={general ? "What should it tell you?" : "What is done when the team is done?"} value={card.goal} onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => type({ ...typed.current, goal: event.target.value })} />
             </label>
           </div>
           {team !== null ? (
@@ -440,6 +448,7 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
           <Member
             member={card.lead}
             title="Lead"
+            lead
             models={models}
             job={general ? "Reads the reports, talks to you" : "Agrees the plan with the workers, joins the work"}
             onType={(part) => type(lead(part))}
