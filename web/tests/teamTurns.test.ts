@@ -40,3 +40,17 @@ test("the live turn finds its run before the history knows the message", () => {
   const [one] = teamTurns([turn(null, "a", { live: true, running: true })], [run(1), run(null, true)], [], []);
   assert.equal(one!.run?.live, true);
 });
+
+test("just after its end the last turn keeps its run, and an older turn does not take it", () => {
+  const ended = turn(3, "b", { answerHtml: "<p>x</p>" });
+  const parts = teamTurns([turn(1, "a", { answerHtml: "<p>x</p>" }), ended], [run(1), run(null, true)], [], []);
+  assert.equal(parts[1]!.run?.live, true);
+  assert.equal(parts[0]!.run?.userSeq, 1);
+  assert.equal(teamTurns([ended], [run(1)], [], [])[0]!.run, null);
+});
+
+test("the report does not stand there twice", () => {
+  const messages = [user(1, "a"), lead(2, "I split it."), user(3, "And b"), lead(4, "It is ready.")];
+  const [one] = teamTurns([turn(1, "a", { live: true, answerText: "It is ready." })], [run(1)], [], messages);
+  assert.deepEqual(one!.then, [{ by: "you", text: "And b" }]);
+});
