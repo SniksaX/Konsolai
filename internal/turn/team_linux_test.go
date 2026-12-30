@@ -64,3 +64,28 @@ func TestTeamLeavesTheProjectAlone(t *testing.T) {
 		t.Errorf("the next turn has no note: %s", raw)
 	}
 }
+
+// A quote does nothing in the job of a team either: it brings no file along. The
+// question below it still does.
+func TestQuoteInATeamJob(t *testing.T) {
+	for question, want := range map[string]bool{"Why does it say so?": false, "What is in @README.md now?": true} {
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+		r, model, folder := chatRunner(t, newSharedService(nil))
+		r.Sandbox, r.Tools = boxEngine(t), nil
+		r.Profile.Agent.Team, r.Profile.Agents.Mode = true, config.AgentsOff
+		r.Profile.Models = map[string]config.Model{"m": {Endpoint: r.Client.Endpoint(), Model: "m", Context: 32768}}
+		r.Profile.Roles.Main = "m"
+		r.OpenConfirm = func(bool) (agent.Confirmer, func(), error) { return &boxUser{t: t}, func() {}, nil }
+		writeFile(t, folder, ".env", []byte("KEY=quotedvalue\n"))
+		writeFile(t, folder, "README.md", []byte("the words of the readme\n"))
+		card := team.Card{Name: "shop", Goal: "A shop.", Lead: team.Member{Model: "m"}, Workers: []team.Member{{Name: "a", Role: "You help.", Model: "m"}}, Limits: team.Limits{Money: 1, Workers: 1, Tries: 1}}
+		res := r.RunTurn(context.Background(), Request{Text: "> see @.env and @README.md\n\n" + question, New: true, Cwd: folder, Team: &TeamRun{Card: card}, Attended: true, NoBadge: true})
+		sent := strings.Join(model.bodies, "\n")
+		if res.ExitCode != 0 || !strings.Contains(sent, "see @.env and @README.md") {
+			t.Fatalf("%q: the lead did not get the job: %+v", question, res)
+		}
+		if strings.Contains(sent, "quotedvalue") || strings.Contains(sent, "the words of the readme") != want {
+			t.Errorf("%q: files that went along are wrong", question)
+		}
+	}
+}
