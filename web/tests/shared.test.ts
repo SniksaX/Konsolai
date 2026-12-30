@@ -4,13 +4,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  byProject, fileUseText, hearTabs, knowsText, moveChoices, newName, readOpenProject, readProjectDetail, readSharedCard, readSharedProject, readSharedProjects,
-  readTurnShared, refusedText, tellTabs, tokensLine, usedText, writeOpenProject,
+  NO_DRAFT, byProject, draftKey, fileUseText, followNotes, hearTabs, knowsText, moveChoices, newName, noteHint, noteLines, noteTitle, placeOfNote, readNoteDraft, readOpenProject, readProjectDetail, readSharedCard, readSharedProject, readSharedProjects,
+  readTurnShared, refusedText, tellTabs, tokensLine, usedText, writeNoteDraft, writeOpenProject,
 } from "../src/shared.ts";
 import type { SharedProject } from "../src/shared.ts";
 import type { ProjectGroup, SessionSummary } from "../src/types.ts";
 
-const project = (id: number, name: string, more: Partial<SharedProject> = {}): SharedProject => ({ id, name, named: true, folder: "", rules: "", hosts: [], sessions: 0, files: 0, ...more });
+const project = (id: number, name: string, more: Partial<SharedProject> = {}): SharedProject => ({ id, name, named: true, folder: "", rules: "", notes: [], hosts: [], sessions: 0, files: 0, ...more });
 const row = (id: string, more: Record<string, unknown> = {}): SessionSummary => ({ id, title: id, status: "finished", updated_at: null, ...more }) as unknown as SessionSummary;
 const folder = (path: string, sessions: readonly SessionSummary[]): ProjectGroup => ({ id: path, name: path.split("/").at(-1) ?? "", workspace: path, sessions }) as unknown as ProjectGroup;
 const chats = (sessions: readonly SessionSummary[]): ProjectGroup => ({ id: "chats", name: "Chats", chats: true, sessions }) as unknown as ProjectGroup;
@@ -67,6 +67,7 @@ test("the readers drop what they do not know", () => {
   const detail = readProjectDetail({ project: { id: 1, name: "Shop", named: true }, files: [{ id: 4, name: "a.md", use: "whole" }, { id: 5, name: "b.md", use: "other" }, { id: 6, name: "c.pdf", use: "whole", pdf: true }], sessions: [], message_tokens: 120 }, () => []);
   assert.deepEqual(detail, { project: project(1, "Shop"), files: [{ id: 4, name: "a.md", use: "whole", pdf: false }, { id: 6, name: "c.pdf", use: "whole", pdf: true }], sessions: [], tokens: 120 });
   assert.equal(readProjectDetail({}, () => []), null);
+  assert.deepEqual(readSharedProject({ id: 1, name: "Shop", named: true, rules: "One.\n\nTwo.", notes: ["One.", "", 7, "Two."] }), project(1, "Shop", { rules: "One.\n\nTwo.", notes: ["One.", "Two."] }));
   assert.equal(readSharedCard({ project: "Shop", host: "", files: ["a.md"] }), null);
   assert.equal(readSharedCard({ project: "Shop", host: "models.example", files: [] }), null);
   assert.deepEqual(readSharedCard({ project: "Shop", host: "models.example", files: ["a.md", 3] }), { project: "Shop", host: "models.example", files: ["a.md"] });
@@ -99,4 +100,40 @@ test("another tab hears of a change", async () => {
   tellTabs();
   assert.equal(await heard, "heard");
   deaf();
+});
+
+test("a note: its first line is the title, and more lines are counted", () => {
+  const note = "What the app is\nA shop for used books.\nEveryone sees all of it.";
+  assert.deepEqual([noteTitle(note), noteLines(note)], ["What the app is", "3 lines"]);
+  assert.deepEqual([noteTitle("\n  Always use Bun.\n"), noteLines("Always use Bun.")], ["Always use Bun.", ""]);
+  assert.equal(noteLines("One.\n\nTwo."), "2 lines");
+  assert.equal(noteHint(" \n"), "The first line is the title.");
+  assert.equal(noteHint("a"), "Enter saves it. Shift + Enter makes a new line.");
+});
+
+test("an open note keeps its place, and its text when it is gone", () => {
+  const open = (at: number, was: string, text: string): typeof NO_DRAFT => ({ text: "", open: { at, was, text } });
+  assert.deepEqual([placeOfNote(["a", "b", "a"], 2, "a"), placeOfNote(["b"], 1, "b"), placeOfNote(["b"], 0, "a")], [2, 0, -1]);
+  assert.equal(followNotes(NO_DRAFT, ["a"]), NO_DRAFT);
+  assert.deepEqual(followNotes(open(1, "b", "b2"), ["b"]), open(0, "b", "b2"));
+  assert.deepEqual(followNotes(open(1, "b", "b2"), ["a"]), { text: "b2", open: null });
+  assert.deepEqual(followNotes({ ...open(1, "b", "b2"), text: "new" }, ["a"]), { text: "new\n\nb2", open: null });
+  assert.deepEqual(followNotes(open(1, "b", "b"), ["a"]), NO_DRAFT);
+});
+
+test("a draft stays with its project", () => {
+  const kept = new Map<string, string>();
+  const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) };
+  const shop = draftKey(1, "/work/shop");
+  assert.notEqual(shop, draftKey(2, "/work/shop"));
+  assert.notEqual(draftKey(null, "/work/a"), draftKey(null, "/work/b"));
+  const draft = { text: "Keep every text short", open: { at: 0, was: "a", text: "ab" } };
+  writeNoteDraft(storage, shop, draft);
+  assert.deepEqual(readNoteDraft(storage, shop), draft);
+  assert.deepEqual(readNoteDraft(storage, draftKey(2, "")), NO_DRAFT);
+  // An open note without a change is no draft.
+  writeNoteDraft(storage, shop, { text: "", open: { at: 0, was: "a", text: "a" } });
+  assert.equal(kept.size, 0);
+  assert.deepEqual(readNoteDraft({ getItem: () => "{" }, shop), NO_DRAFT);
+  assert.deepEqual(readNoteDraft(null, shop), NO_DRAFT);
 });
