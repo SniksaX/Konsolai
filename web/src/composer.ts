@@ -106,16 +106,16 @@ export function modelState(model: ModelInfo): string {
 }
 
 /** The prefix of a model that is named by its entry in the settings. */
-const ENTRY = "entry:";
+export const ENTRY_PREFIX = "entry:";
 
 /** modelKey names a model for the server. The entry of the settings, because a label can mean another model later. */
 export function modelKey(model: ModelInfo): string {
-  return typeof model.entry === "string" && model.entry.length > 0 ? `${ENTRY}${model.entry}` : typeof model.name === "string" ? model.name : "";
+  return typeof model.entry === "string" && model.entry.length > 0 ? `${ENTRY_PREFIX}${model.entry}` : typeof model.name === "string" ? model.name : "";
 }
 
 /** entryKey is modelKey for the saved model of a session; null without one. */
 export function entryKey(entry: string | null | undefined): string | null {
-  return typeof entry === "string" && entry.length > 0 ? `${ENTRY}${entry}` : null;
+  return typeof entry === "string" && entry.length > 0 ? `${ENTRY_PREFIX}${entry}` : null;
 }
 
 /** modelPlace says next to the name where a model runs. */
@@ -133,7 +133,7 @@ export function boxModel(models: readonly ModelInfo[], chosen: string | null): {
     return { model: models[0] ?? null, gone: "" };
   }
   const model = models.find((option) => modelKey(option) === chosen) ?? models.find((option) => option.name === chosen) ?? null;
-  return { model, gone: model === null && models.length > 0 ? chosen.replace(ENTRY, "") : "" };
+  return { model, gone: model === null && models.length > 0 ? chosen.replace(ENTRY_PREFIX, "") : "" };
 }
 
 /** goneBlock is the line for a chosen model that is gone, with the main model to take instead. */
@@ -157,7 +157,7 @@ export function modelChoices(models: readonly ModelInfo[]): readonly MenuChoice<
     return {
       value: key,
       // Two entries of the config can use one model; then the name tells them apart.
-      name: models.some((other) => other !== model && modelDisplayName(other) === name) ? `${name} (${key.replace(ENTRY, "")})` : name,
+      name: models.some((other) => other !== model && modelDisplayName(other) === name) ? `${name} (${key.replace(ENTRY_PREFIX, "")})` : name,
       note: state.length > 0 ? `${place} ${state[0]?.toUpperCase()}${state.slice(1)}.` : place,
     };
   });
