@@ -21,6 +21,11 @@ import type {
 } from "../types";
 import { themeOptionLabel } from "../theme";
 import { cx } from "../format";
+import { describeApiError } from "../api";
+import type { WebClient } from "../api";
+import { isRecord } from "../read";
+import { readServers } from "../teams";
+import type { McpServer } from "../teams";
 import { IconCheck, IconChevron, IconClose, IconCloud, IconCopy, IconSearch, IconTrash } from "../icons";
 import {
   ABOUT_WARNING,
@@ -95,6 +100,8 @@ export interface SettingsPageProps {
   /** The hosts with "Always for this host"; null hides them. */
   readonly remoteHosts?: readonly string[] | null;
   readonly onTakeBackHost?: (host: string) => void;
+  /** The MCP servers and who can write what they show; absent when the server cannot say it. */
+  readonly serversClient?: ServersClient | undefined;
   readonly section: SettingsSection;
   readonly onSection: (section: SettingsSection) => void;
   readonly onClose: () => void;
@@ -126,10 +133,13 @@ export interface SettingsPageProps {
   readonly initialRevealSecret?: string | null;
 }
 
+export type ServersClient = Pick<WebClient, "mcpServers" | "changeServer">;
+
 const SECTIONS: readonly { readonly id: SettingsSection; readonly label: string }[] = [
   { id: "config", label: "Configuration" },
   { id: "models", label: "Models" },
   { id: "secrets", label: "API keys" },
+  { id: "servers", label: "MCP servers" },
   { id: "profiles", label: "Profiles" },
   { id: "appearance", label: "Appearance" },
   { id: "notifications", label: "Notifications" },
@@ -140,6 +150,7 @@ const VIEW_LABELS: Readonly<Record<SettingsSection, string>> = {
   config: "Configuration",
   models: "Models",
   secrets: "API keys",
+  servers: "MCP servers",
   profiles: "Profiles",
   appearance: "Appearance",
   notifications: "Notifications",
@@ -1092,6 +1103,71 @@ function SecretForm({
   );
 }
 
+/** ServersView asks of each MCP server the one thing that decides who in a team can have it. */
+function ServersView({ client }: { readonly client: ServersClient }): React.ReactElement {
+  const [servers, setServers] = React.useState<readonly McpServer[] | null>(null);
+  const [note, setNote] = React.useState("");
+  const [busy, setBusy] = React.useState("");
+  const read = (raw: unknown): void => setServers(readServers(isRecord(raw) ? raw["servers"] : null));
+  React.useEffect(() => {
+    client.mcpServers?.().then(read, (error: unknown) => setNote(readErrorMessage(describeApiError(error))));
+  }, [client]);
+  const change = (server: McpServer, strangers: boolean): void => {
+    if (server.strangers === strangers || busy.length > 0) {
+      return;
+    }
+    setBusy(server.name);
+    setNote("");
+    client
+      .changeServer?.(server.name, strangers)
+      .then(() => client.mcpServers?.())
+      .then(read)
+      .catch((error: unknown) => setNote(readErrorMessage(describeApiError(error))))
+      .finally(() => setBusy(""));
+  };
+  return (
+    <div className="sx-view">
+      <p className="sx-note sx-note--muted">
+        A worker of a team that sees your project can only have a server that shows nothing from people you don't know. Mail and public issues are &quot;Yes&quot;, your own test database is &quot;No&quot;.
+      </p>
+      {note.length > 0 ? (
+        <p className="sx-view-error" role="alert">
+          {note}
+        </p>
+      ) : null}
+      {servers !== null && servers.length === 0 ? <p className="sx-empty">No MCP servers configured.</p> : null}
+      {(servers ?? []).map((server) => (
+        <section key={server.name} className="sx-block" aria-label={server.name}>
+          <h3 className="sx-block__title">
+            {server.name} {server.on ? null : <StatusChip tone="muted">off</StatusChip>}
+          </h3>
+          <p id={`strangers-${domId(server.name)}`} className="sx-note">
+            Can people you don't know write what this shows you?
+          </p>
+          <div className="sx-segmented" role="radiogroup" aria-labelledby={`strangers-${domId(server.name)}`}>
+            {[
+              { value: true, text: "Yes" },
+              { value: false, text: "No, only me or my team" },
+            ].map((option) => (
+              <button
+                key={option.text}
+                type="button"
+                role="radio"
+                aria-checked={server.strangers === option.value}
+                className={cx("sx-segment", server.strangers === option.value && "sx-segment--active")}
+                disabled={busy.length > 0}
+                onClick={() => change(server, option.value)}
+              >
+                {option.text}
+              </button>
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
 function ProfilesView({ props }: { readonly props: SettingsPageProps }): React.ReactElement {
   const profiles = props.profiles?.profiles ?? [];
   const current = props.profiles?.current ?? "default";
@@ -1567,7 +1643,7 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
       <div className="sx-body">
         <nav className="sx-nav" aria-label="Settings sections">
           <ul className="sx-nav__list">
-            {SECTIONS.map((item) => (
+            {SECTIONS.filter((item) => item.id !== "servers" || props.serversClient?.mcpServers !== undefined).map((item) => (
               <li key={item.id}>
                 <button
                   type="button"
@@ -1622,6 +1698,7 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
           ) : null}
           {!searching && props.section === "models" ? <ModelsView props={props} lastModelAttempt={lastAttemptKey} /> : null}
           {!searching && props.section === "secrets" ? <SecretsView props={props} /> : null}
+          {!searching && props.section === "servers" && props.serversClient !== undefined ? <ServersView client={props.serversClient} /> : null}
           {!searching && props.section === "profiles" ? <ProfilesView props={props} /> : null}
           {!searching && props.section === "appearance" ? <AppearanceView props={props} /> : null}
           {!searching && props.section === "notifications" ? <NotificationsView props={props} /> : null}
