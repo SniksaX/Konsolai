@@ -162,6 +162,50 @@ func TestServerForWorker(t *testing.T) {
 	}
 }
 
+// "Stop the team" in the question of a worker stops the run and not only the call. That is
+// no failed try, and the run can go on.
+func TestStopInAQuestion(t *testing.T) {
+	srv := &server{}
+	b := newBench(t, sample, map[string][]step{
+		leadName: {agree("", nil), give(order{"id": "send", "worker": "db", "goal": "Send it."}), joins("true")},
+		"db":     {do("box__send", obj{"text": "one"}), done("It is not sent.")},
+	})
+	b.opts.Servers, b.opts.Connect = map[string]bool{"box": false}, srv.connect(false)
+	b.user.answer = func(_ string, q interaction.Question) interaction.Answer {
+		if q.Kind == interaction.HostCommand {
+			return interaction.Answer{Choice: interaction.ChoiceQuit}
+		}
+		return interaction.Answer{Choice: interaction.ChoiceApprove}
+	}
+	ctx, quit := context.WithCancel(t.Context())
+	defer quit()
+	b.opts.Quit = quit
+	c := pageCard(Member{Title: "db", May: MayChange, Model: "test", MCP: []string{"box"}})
+	c.Limits.Tries = 1
+	team := b.start(c)
+	if err := team.Run(ctx, "Make it.", nil); err == nil || ctx.Err() == nil {
+		t.Fatalf("the run ended with %v", err)
+	}
+	if k := team.Snapshot().task("send"); k.Status != Paused || k.Tries != 0 {
+		t.Errorf("%+v", k)
+	}
+	if line := team.Board().Line; line.State == RunOver || line.Why != "" {
+		t.Errorf("%+v", line)
+	}
+	team.Close()
+	b.opts.Quit = nil
+	again, err := Reopen(t.Context(), b.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	b.goOn(again)
+	b.status(again, map[string]Status{"send": Joined})
+	if got := srv.got(); got != "" {
+		t.Errorf("the server got %q", got)
+	}
+}
+
 // A worker that read a server of strangers cannot send any more, and the lead does not
 // get that server.
 func TestServerOfStrangers(t *testing.T) {
