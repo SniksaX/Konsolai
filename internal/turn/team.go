@@ -174,7 +174,7 @@ func (r *Runner) runTeam(ctx context.Context, req Request, tt teamTurn) (int, st
 	defer quit()
 	var lead agent.Config
 	o := r.teamOptions(ctx, req, tt, dir, &lead)
-	o.Board, o.Quit = log.changed, quit
+	o.Board, o.Quit, o.NoEnds = log.changed, quit, req.Team.Stored
 	if req.Team.Stored {
 		// As in every session of the page, a yes counts for the conversation.
 		state, key := config.Runtime().Remote(), "team "+tt.sessionID
