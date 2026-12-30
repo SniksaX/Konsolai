@@ -198,6 +198,61 @@ The question before shared files go to a remote model is a normal question of th
 
 An item of `turns` in the session detail has `shared` when the turn had shared files or had to go without them: `{"project":3,"name":"Shop","read":[{"id":7,"name":"notes.md","how":"whole|search|ask"}],"refused":"models.example"}`. `refused` is the host that was not allowed to see them. `gone` is `true` on the project or on a file that does not exist any more.
 
+## Teams
+
+What they are is in [teams.md](teams.md). They need a database: without one every route here answers `501 no_database`, except the list and the MCP servers. `id` of a team is a number.
+
+| Route | Answer |
+| --- | --- |
+| `GET /api/teams` | the teams of all projects with their conversations, see below |
+| `POST /api/teams` `{"project_id","general","to_general","card"}` | `201` team. `project_id` is `0` or missing for "No project" |
+| `GET /api/teams/{id}` | `200` team |
+| `PATCH /api/teams/{id}` `{"updated_at","card","to_general"}` | `200` team. `updated_at` is needed, a missing other field stays |
+| `DELETE /api/teams/{id}` | `200 {"deleted":true,"conversations":2}`; its conversations go with it |
+| `POST /api/teams/{id}/copy` `{"project_id"}` | `201` team in that project, with the card only. `null` or nothing is "No project" |
+| `POST /api/teams/suggest` `{"project_id","text","remote_ok"}` | `200 {"card":card,"why":""}`. Saves and starts nothing. `why` says why the card is empty |
+| `GET /api/sessions/{id}/team` | the runs of a conversation, see below |
+| `GET /api/sessions/{id}/team/talk?worker=api&turn=2` | `200 {"talk":row}`: what one member said and did, as a row of `/api/sessions/{id}/agents`, or `null` |
+| `POST /api/sessions/{id}/team/message` `{"text"}` | `204`; the lead reads it before its next step |
+| `POST /api/sessions/{id}/team/stop` `{"worker"}` | `204`; the others go on |
+| `GET /api/mcp` | `200 {"servers":[{"name","on","strangers"}]}` |
+| `PATCH /api/mcp/{name}` `{"strangers":false}` | `200` the same list; the question "Can people you don't know write what this shows you?" |
+
+```json
+{"on": true, "defaults": {"money": 5, "workers": 4, "tries": 3}, "max_workers": 8,
+ "servers": [{"name": "testdb", "on": true, "strangers": false}],
+ "teams": [{"id": 4, "project_id": 3, "general": false, "to_general": true, "name": "App", "card": {}, "updated_at": "RFC3339", "conversations": 1,
+   "sessions": [{"id": "…", "title": "…", "updated_at": "RFC3339", "needs": "keep",
+     "line": {"state": "works", "working": 2, "workers": 3, "spent": 1.13, "money": 5, "asks": "keep_files"}}]}]}
+```
+
+- With `agent.team` off the list is `{"on":false,"teams":[]}`. `why` and `fix` say why no team can start here and what helps.
+- `state` of a run is `queued` (waits for another team), `works`, `paused` or `over`. `why` in `line` says which limit paused it. A run that no Konsolai does any more is `paused`, with "Konsolai was closed."
+- `needs` is what waits for the user: `keep` (the question about the work), `yes` (another question), `decision` (choices of the general lead) or `go_on`. It is missing when nothing waits, also after the user's own stop.
+- The list has the newest 500 conversations of all teams, `conversations` counts all of a team.
+
+A card has the fields of [the YAML card](design/teams.md#the-team-card), as JSON: `title`, `goal`, `lead`, `workers`, `limits` and `fixed` ("The lead may not change the team"). A worker has `title`, `role`, `model`, `effort`, `may` (`reads`, `changes` or `web`) and `mcp`. The server makes the short `name` from `title`. A card of a general lead has no workers.
+
+A new conversation is `POST /api/turns` with `"team": 4`, and without `workspace`, `project` or `kind`. A message to a stored one needs no `team`. `"text":"continue"` goes on with a run that paused. Stop all is `POST /api/turns/{id}/cancel`.
+
+`GET /api/sessions/{id}/team` answers `{"team":{"id","name","general","project_id"},"hears":true,"runs":[run]}`. `hears` says that the lead reads messages now.
+
+```json
+{"turn": 2, "user_seq": 9, "live": true, "report": "", "started_at": "RFC3339", "ended_at": null,
+ "board": {"team": "App", "goal": "…", "line": {}, "limits": {}, "check": "npm test", "outside": 0, "began": "RFC3339",
+   "lead": [{"what": "agreement", "from": "RFC3339", "to": "RFC3339"}],
+   "members": [{"name": "api", "title": "API", "role": "…", "model": "…", "effort": "low", "spent": 0.4, "state": "working", "task": "routes", "files": ["api.js"], "added": 41, "removed": 0}],
+   "tasks": [{"id": "routes", "title": "…", "worker": "api", "status": "working", "needs": [], "why": "", "tries": 0, "caught": 0, "spans": [{"from": "RFC3339"}]}]}}
+```
+
+The board never has the content of a file. One of a general lead has `"general":true` with `reports` (`team`, `session_id`, `turn`, `title`, `ended_at`: those that it read) and `choices` (`title`, `line`, `team`, `team_id`, `message`).
+
+While the run works, the stream of its turn has `event: team_run` with `{"board":…,"report":…}`, at most twice a second. Only the newest one is kept for a page that attaches later.
+
+Conversations of teams are not in `GET /api/sessions`, in `/api/projects/{id}`, or in the active turns of the bootstrap. A search (`q`) has them apart, as `"team_sessions":[{"id","title","team","team_id","project_id","updated_at"}]`. A row of `GET /api/usage` has `team`, the name, when it belongs to one, and the session detail has `team`.
+
+Errors have a code: `409 changed` when `updated_at` is old (read the team again), `409 conflict` for a name that is taken or a second general lead, `409 busy` when a team that works should be deleted, `409 off` with `agent.team` off, `409 no_sandbox`, `409 idle` when nobody works, `409 ask_remote` with `host` when the words for a card would go to a remote model (send the host back in `remote_ok` after a yes), `409 teams` when a project with teams should be deleted, `422 card` with one sentence about what is wrong with a card, `404 not_found`.
+
 ## Commands
 
 `GET /api/commands` → `200`
