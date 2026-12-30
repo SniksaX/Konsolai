@@ -26,7 +26,7 @@ import { USAGE, USAGE_WITHOUT_PRICES, usageJSON } from "./fixtures/usage.ts";
 
 function row(part: Partial<UsageRow>): UsageRow {
   return {
-    day: "2026-12-25", session_id: "a", title: "A", project: "p", model: "m", turns: 1,
+    day: "2026-12-25", session_id: "a", title: "A", team: "", project: "p", model: "m", turns: 1,
     input_tokens: 1000, cached_tokens: 0, output_tokens: 100, cost: 0.5, local: false, ...part,
   };
 }
@@ -106,6 +106,7 @@ test("usage: groups are named, the most expensive first", () => {
     ["c", "Untitled session", "", null],
   ]);
   assert.equal(groupRows([row({ project: "" })], "project")[0]!.name, "No project");
+  assert.equal(groupRows([row({ team: "Weekly numbers" })], "session")[0]!.note, "Weekly numbers, p", "a conversation of a team says which team it is");
 });
 
 test("usage: a cost says what it leaves out", () => {
