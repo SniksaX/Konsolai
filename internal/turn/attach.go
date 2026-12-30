@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/SniksaX/Konsolai/internal/configsvc"
+	"github.com/SniksaX/Konsolai/internal/quote"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/safety"
@@ -55,7 +56,11 @@ func ExpandMentionsWithConfig(ctx context.Context, cwd, text string, extra []str
 	if len(atts) == 0 {
 		return text, nil
 	}
-	out := strings.TrimSpace(strings.ReplaceAll(rest, `\@`, "@"))
+	quoted, rest := quote.Split(rest)
+	out := quoted + strings.TrimRightFunc(strings.ReplaceAll(rest, `\@`, "@"), unicode.IsSpace)
+	if quoted == "" {
+		out = strings.TrimSpace(out)
+	}
 	var blocks strings.Builder
 	blocks.WriteString(out)
 	for _, a := range atts {
@@ -69,9 +74,12 @@ func ExpandMentionsWithConfig(ctx context.Context, cwd, text string, extra []str
 }
 
 // replaceMentions puts another text in the place of each @name that replace
-// takes. A \@ is no mention and stays as it is.
+// takes. A \@ is no mention and stays as it is, and so does everything in the
+// quote at the start of a message.
 func replaceMentions(text string, replace func(tok string) (string, bool)) string {
 	var b strings.Builder
+	quoted, text := quote.Split(text)
+	b.WriteString(quoted)
 	i := 0
 	for i < len(text) {
 		if strings.HasPrefix(text[i:], `\@`) {
