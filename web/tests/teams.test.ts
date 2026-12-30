@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 import { nextSide, onSide, readSide, waitingWords } from "../src/side.ts";
 import {
-  anyTeamWorks, cardGap, cardHosts, conversationState, dollars, minutes, newCard, newWorker, NO_PLACE, placeRows, projectLine, questionsOf, readCard, readLine, readPlace, readTeams, serverNote,
+  anyTeamWorks, cardGap, cardHosts, conversationState, dollars, findTeams, minutes, newCard, newWorker, NO_PLACE, placeRows, projectLine, questionsOf, readCard, readLine, readPlace, readTeams, serverNote,
   teamOf, teamsAt, waitingRows, writePlace,
 } from "../src/teams.ts";
 import type { TeamsState } from "../src/teams.ts";
@@ -65,6 +65,13 @@ test("teams: a project has its own teams, the general lead first", () => {
   assert.equal(anyTeamWorks(STATE.teams), true);
   assert.equal(teamOf(STATE.teams, "s3")?.name, "Data");
   assert.equal(teamOf(STATE.teams, null), null);
+});
+
+test("teams: the search finds a conversation by its title and by its team", () => {
+  const found = (wanted: string): unknown => findTeams(STATE.teams, wanted).map((team) => [team.name, team.sessions.map((session) => session.title)]);
+  assert.deepEqual(found("login"), [["App", ["Login"]]]);
+  assert.deepEqual(found("app"), [["App", ["Search", "Login"]]]);
+  assert.deepEqual(found("heron"), []);
 });
 
 test("teams: the last project is remembered, and a deleted one is not", () => {
