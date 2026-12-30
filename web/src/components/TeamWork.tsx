@@ -1,0 +1,280 @@
+// The work of a team: who does what on a time line, and the talk of one member.
+import * as React from "react";
+
+import "../styles/teams.css";
+import { readAgentRuns } from "../agents";
+import type { LiveAgent } from "../agents";
+import type { WebClient } from "../api";
+import { storedAgentAnswerView } from "../conversation";
+import { effortLabel, readEffort } from "../effort";
+import { cx } from "../format";
+import { Glyph } from "../glyphs";
+import { isRecord } from "../read";
+import { LEAD, ROW, boardTitle, memberLine, memberState, runFoot, timeLine } from "../teamBoard";
+import type { Bar, Board, BoardMember, BoardSpan, Join, TeamRun, TimeLine } from "../teamBoard";
+import { dollars } from "../teams";
+import { StepRows } from "./TurnView";
+
+export interface TeamWorkProps {
+  readonly client: Pick<WebClient, "teamTalk">;
+  readonly sessionId: string;
+  /** What the user asked for. */
+  readonly job: string;
+  /** The newest run; null before the first one. */
+  readonly run: TeamRun | null;
+  readonly now: number;
+  /** Its turn works in this page. */
+  readonly live: boolean;
+  readonly stopping: boolean;
+  readonly noSandbox: boolean;
+  /** The lead reads messages now. */
+  readonly hears: boolean;
+  readonly onEdit: () => void;
+  readonly onStop: () => void;
+  readonly onStopWorker: (name: string) => void;
+  readonly onTell: (text: string) => void;
+}
+
+const percent = (value: number): string => `${Math.round(value * 100) / 100}%`;
+
+const BAR_WORD: Readonly<Record<Bar["kind"], string>> = { done: "done", now: "now", waits: "waits", failed: "did not work" };
+
+function TimeBar({ bar }: { readonly bar: Bar }): React.ReactElement {
+  return (
+    <li style={{ left: percent(bar.left), width: percent(bar.width) }} className={cx("team-bar", `team-bar--${bar.kind}`)} title={`${bar.text}, ${BAR_WORD[bar.kind]}`}>
+      <span className="team-bar__text">{bar.text}</span>
+      <span className="sr-only">, {BAR_WORD[bar.kind]}</span>
+    </li>
+  );
+}
+
+function JoinMark({ join }: { readonly join: Join }): React.ReactElement {
+  return (
+    <li style={{ left: percent(join.at) }} className={cx("team-join", !join.running && !join.ok && "team-join--bad", join.running && "team-join--runs")} title={join.label}>
+      <Glyph name={join.running ? "run" : join.ok ? "ok" : "bad"} label={join.label} size={12} />
+    </li>
+  );
+}
+
+function Tick({ tick }: { readonly tick: TimeLine["ticks"][number] }): React.ReactElement {
+  return (
+    <span style={{ left: percent(tick.at) }} className={cx("team-tick", tick.now && "team-tick--now", tick.at === 0 && "team-tick--first", tick.at >= 97 && "team-tick--last")}>
+      {tick.text}
+    </span>
+  );
+}
+
+/** The steps of the lead that the board knows, as rows. */
+function LeadSteps({ board, live }: { readonly board: Board; readonly live: boolean }): React.ReactElement {
+  const title = (span: BoardSpan): string => board.tasks.find((task) => task.id === span.task)?.title ?? "";
+  const said = (span: BoardSpan): { readonly mark: "ok" | "bad" | "run" | "dot"; readonly label: string; readonly text: string } => {
+    const open = span.to === null && live;
+    if (span.what === "agreement") {
+      return { mark: open ? "run" : "ok", label: open ? "running" : "done", text: open ? "Agrees the plan with the workers" : "Agreed the plan with the workers" };
+    }
+    if (span.task.length === 0) {
+      return span.red ? { mark: "dot", label: "done", text: "Tried the check on the start of the work. It did not pass yet" } : { mark: open ? "run" : "ok", label: open ? "running" : "done", text: "Checked all of it" };
+    }
+    const task = title(span);
+    return open ? { mark: "run", label: "running", text: `Joins ${task} and runs the check` } : span.red ? { mark: "bad", label: "failed", text: `Joined ${task}. The check found a mistake` } : { mark: "ok", label: "done", text: `Joined ${task}. The check passed` };
+  };
+  return board.lead.length === 0 ? (
+    <p className="team-talk__none">The lead makes the plan.</p>
+  ) : (
+    <ul className="work__row-list">
+      {board.lead.map((span, index) => {
+        const row = said(span);
+        return (
+          <li key={index} className="team-talk__step">
+            <Glyph name={row.mark} label={row.label} />
+            <span>{row.text}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** useTalk loads what one member did, again and again while it works. */
+function useTalk(client: TeamWorkProps["client"], sessionId: string, member: BoardMember, turn: number, live: boolean): { readonly talk: LiveAgent | null; readonly missing: boolean } {
+  const [state, setState] = React.useState<{ readonly key: string; readonly talk: LiveAgent | null; readonly missing: boolean }>({ key: "", talk: null, missing: false });
+  const key = `${sessionId} ${turn} ${member.name}`;
+  const works = live && member.state === "working";
+  React.useEffect(() => {
+    if (member.name === LEAD || turn <= 0 || client.teamTalk === undefined) {
+      return;
+    }
+    let here = true;
+    let timer = 0;
+    const load = (): void => {
+      client
+        .teamTalk?.(sessionId, member.name, turn)
+        .then((body) => {
+          if (here) {
+            // The reader knows sub-agents by their number; a worker has a name.
+            const talk = isRecord(body) && isRecord(body["talk"]) ? { ...body["talk"], agent: "a1" } : null;
+            setState({ key, talk: readAgentRuns([talk])[0] ?? null, missing: false });
+          }
+        })
+        .catch(() => {
+          if (here) {
+            setState((before) => (before.key === key ? before : { key, talk: null, missing: true }));
+          }
+        })
+        .finally(() => {
+          if (here && works) {
+            timer = window.setTimeout(load, 2000);
+          }
+        });
+    };
+    load();
+    return () => {
+      here = false;
+      window.clearTimeout(timer);
+    };
+    // A task that is over is read once more, so its last step is there.
+  }, [key, works, member.task, client]);
+  return state.key === key ? state : { talk: null, missing: false };
+}
+
+function MemberPanel({ props, run, member }: { readonly props: TeamWorkProps; readonly run: TeamRun; readonly member: BoardMember }): React.ReactElement {
+  const { board } = run;
+  const { talk, missing } = useTalk(props.client, props.sessionId, member, run.turn, props.live);
+  const rows = talk === null ? [] : storedAgentAnswerView(talk, props.now).rows;
+  const line = memberLine(board, member);
+  const works = props.live && member.state === "working";
+  return (
+    <section className="team-talk" aria-label={`The work of ${member.title}`}>
+      <div className="team-talk__head">
+        <h3>{member.title}</h3>
+        <span className="team-talk__model">
+          {member.model}, {effortLabel(readEffort(member.effort)).toLowerCase()} effort
+        </span>
+        {works && member.name !== LEAD ? (
+          <button type="button" className="button button--ghost" onClick={() => props.onStopWorker(member.name)}>
+            Stop only this one
+          </button>
+        ) : null}
+      </div>
+      {member.role.length > 0 ? <p className="team-talk__job">{member.role}</p> : null}
+      {member.name === LEAD ? (
+        <LeadSteps board={board} live={run.live} />
+      ) : (
+        <>
+          <p className="team-talk__job">{line.text}</p>
+          {rows.length > 0 ? <StepRows rows={rows} noSandbox={props.noSandbox} /> : <p className="team-talk__none">{missing ? "What it did could not be loaded." : member.state === "working" ? "It begins." : "It did nothing yet."}</p>}
+        </>
+      )}
+    </section>
+  );
+}
+
+function TellLead({ onTell }: { readonly onTell: (text: string) => void }): React.ReactElement {
+  const [text, setText] = React.useState("");
+  return (
+    <form
+      className="team-tell"
+      onSubmit={(event: React.FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        if (text.trim().length > 0) {
+          onTell(text.trim());
+          setText("");
+        }
+      }}
+    >
+      <label>
+        <span className="sr-only">Message to the lead</span>
+        <input type="text" autoComplete="off" placeholder="Write to the lead" value={text} onChange={(event: React.ChangeEvent<HTMLInputElement>) => setText(event.target.value)} />
+      </label>
+      <button type="submit" className="composer__send" aria-label="Send" title="Send">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
+        </svg>
+      </button>
+    </form>
+  );
+}
+
+export function TeamWork(props: TeamWorkProps): React.ReactElement {
+  const { run, now, live } = props;
+  // null: the first one that works.
+  const [picked, setPicked] = React.useState<string | null>(null);
+  const board = run?.board ?? null;
+  if (run === null || board === null || board.members.length === 0) {
+    return (
+      <div className="team-work team-work--empty">
+        <p>{live ? "The lead begins." : "The team has not worked here yet."}</p>
+      </div>
+    );
+  }
+  const time = timeLine(run, now);
+  const member = board.members.find((one) => one.name === picked) ?? board.members.find((one) => one.name !== LEAD && one.state === "working") ?? board.members.find((one) => one.name !== LEAD) ?? (board.members[0] as BoardMember);
+  return (
+    <div className="team-work">
+      <div className="team-work__scroll">
+        <div className="team-work__body">
+          <header className="team-work__head">
+            <div className="team-work__what">
+              <h2>{boardTitle(board)}</h2>
+              <p title={props.job}>
+                <span className="team-work__job">{props.job}</span> {runFoot(run, now, false)}
+              </p>
+            </div>
+            <button type="button" className="button button--ghost" onClick={props.onEdit}>
+              Edit team
+            </button>
+            {live && run.live ? (
+              <button type="button" className="button" disabled={props.stopping} aria-busy={props.stopping} onClick={props.onStop}>
+                {props.stopping ? "Stopping…" : "Stop all"}
+              </button>
+            ) : null}
+          </header>
+          <div className="team-board" role="region" tabIndex={0} aria-label="Who waits for what">
+            <div className="team-board__in">
+              <svg className="team-board__links" style={{ height: board.members.length * ROW }} viewBox={`0 0 1000 ${board.members.length * ROW}`} preserveAspectRatio="none" aria-hidden="true">
+                <path className="team-board__link" d={time.links} />
+                <path className="team-board__lead" d={`M0 ${ROW / 2}H${Math.round(time.now * 10)}`} />
+              </svg>
+              <ul className="team-board__rows">
+                {board.members.map((one) => {
+                  const state = memberState(board, one);
+                  const line = memberLine(board, one);
+                  return (
+                    <li key={one.name} className="team-board__row">
+                      <button type="button" className="team-board__member" aria-pressed={one === member} onClick={() => setPicked(one.name)}>
+                        <Glyph name={state.mark} className={`tone--${state.tone}`} />
+                        <span className="team-board__who">
+                          <span className="team-board__name">{one.title}</span>
+                          <span className="team-board__state">{state.text}</span>
+                          {line.text !== state.text ? <span className="team-board__task">{line.text}</span> : null}
+                        </span>
+                        <span className="team-board__cost">{dollars(one.spent)}</span>
+                      </button>
+                      <ul className="team-board__time" aria-label={`The time of ${one.title}`}>
+                        {(time.bars[one.name] ?? []).map((bar) => (
+                          <TimeBar key={bar.key} bar={bar} />
+                        ))}
+                        {one.name === LEAD ? time.joins.map((join) => <JoinMark key={join.key} join={join} />) : null}
+                      </ul>
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className="team-board__axis" aria-hidden="true">
+                {time.ticks.map((tick) => (
+                  <Tick key={`${tick.text}-${tick.at === 0}`} tick={tick} />
+                ))}
+              </div>
+            </div>
+          </div>
+          <MemberPanel key={member.name} props={props} run={run} member={member} />
+        </div>
+      </div>
+      {live && props.hears ? (
+        <div className="team-work__dock">
+          <TellLead onTell={props.onTell} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
