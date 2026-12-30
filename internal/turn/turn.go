@@ -277,6 +277,8 @@ type Request struct {
 	StartDev string
 	// Team lets a team do the work instead of one agent, or is nil.
 	Team *TeamRun
+	// General lets the general lead of a project answer, in a chat, or is nil.
+	General *GeneralRun
 	// Pictures belong to the message. With ReuseUserMessage they may come
 	// without their bytes.
 	Pictures []llm.Picture
