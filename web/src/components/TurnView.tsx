@@ -349,6 +349,18 @@ function WorkGroupLine({
   );
 }
 
+/** StepRows is the plain list of steps of one worker of a team. */
+export function StepRows({ rows, noSandbox }: { readonly rows: readonly WorkRow[]; readonly noSandbox: boolean }): React.ReactElement {
+  const opened = (): void => undefined;
+  return (
+    <ul className="work__row-list">
+      {stepItems(rows, []).map((item) =>
+        isAgentItem(item) ? null : isWorkGroup(item) ? <WorkGroupLine key={item.id} group={item} noSandbox={noSandbox} onOpened={opened} /> : <WorkRowLine key={item.id} row={item} noSandbox={noSandbox} onOpened={opened} />,
+      )}
+    </ul>
+  );
+}
+
 /** ThinkingBlock is the live reasoning, collapsed, its first line in the header. */
 function ThinkingBlock({ text }: { readonly text: string }): React.ReactElement | null {
   const [open, setOpen] = React.useState(false);
@@ -678,6 +690,8 @@ export interface TurnViewProps {
   readonly onBringBack?: (() => void) | undefined;
   /** Why the work of this turn could not come back. */
   readonly bringError?: string | undefined;
+  /** A turn of a team: what stands in place of the steps, and what follows the report. */
+  readonly team?: { readonly work: React.ReactNode; readonly after: React.ReactNode } | undefined;
 }
 
 /**
@@ -701,7 +715,7 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
   const actions = {
     onCopy: props.copyValue,
     // The report of a sub-agent cannot be made again.
-    onRegenerate: props.agent === undefined && hasAnswer && !turn.running && turn.last && !turn.answerGenerated ? props.onRegenerate : undefined,
+    onRegenerate: props.agent === undefined && props.team === undefined && hasAnswer && !turn.running && turn.last && !turn.answerGenerated ? props.onRegenerate : undefined,
     regenerating: props.regenerating,
     regenerateUnavailable: props.regenerateUnavailable,
   };
@@ -718,7 +732,7 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
           <MessageActions of="message" text={turn.userText} at={turn.sentAt} {...actions} />
         </UserBubble>
       ) : null}
-      <WorkCard
+      {props.team !== undefined ? props.team.work : <WorkCard
         view={turn.work}
         live={turn.running && turn.reviewing !== true}
         tryFirst={turn.tryFirst}
@@ -741,7 +755,7 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
         }
         onOpenFile={props.onOpenFile}
         onOpenAgent={props.onOpenAgent}
-      />
+      />}
       {turn.failureReason !== null ? (
         <div className="answer__failure" role="alert">
           <strong>Turn failed</strong>
@@ -785,6 +799,7 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
         </AnswerPanel>
       ) : null}
       {hasAnswer && !turn.running && (turn.shared ?? null) !== null ? <SharedLine shared={turn.shared as TurnShared} onOpen={props.onOpenProject} /> : null}
+      {props.team?.after}
       {turn.live ? liveTurnCards?.trailing : null}
       {stopped !== undefined ? <StoppedPlan plan={stopped.plan} /> : null}
       {props.started !== undefined && props.started !== null ? <StartedLine {...props.started} /> : null}
