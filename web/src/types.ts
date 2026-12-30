@@ -346,6 +346,8 @@ export interface SessionDetail {
   readonly go_on?: boolean;
   /** The project of the session; null for a chat by itself. */
   readonly project?: { readonly id: number; readonly name: string } | null;
+  /** The team that works in it. */
+  readonly team?: { readonly id: number; readonly name: string; readonly general: boolean; readonly project_id: number | null } | null;
 }
 
 /** The one model that a server offers when it does not have the saved one. */
@@ -449,6 +451,8 @@ export interface TurnRequest {
   readonly pick?: Picked;
   /** Only for a new session: the project that it belongs to. */
   readonly project?: number;
+  /** Only for a new session: the team that works in it. */
+  readonly team?: number;
 }
 
 export interface TurnCreated {
@@ -1047,7 +1051,7 @@ export type WireEventType =
   | "model_retry"
   | "plan_progress";
 
-export type StreamEventType = WireEventType | "turn_flow" | "question" | "question_ended" | "context_reset" | "stream_closed";
+export type StreamEventType = WireEventType | "turn_flow" | "team_run" | "question" | "question_ended" | "context_reset" | "stream_closed";
 
 export interface StreamEventMap {
   readonly turn_started: TurnStartedData;
@@ -1075,10 +1079,17 @@ export interface StreamEventMap {
   readonly reasoning_delta: ReasoningDeltaData;
   readonly model_retry: ModelRetryData;
   readonly plan_progress: PlanProgressData;
+  readonly team_run: TeamRunData;
   readonly question: QuestionData;
   readonly question_ended: { readonly question_id: string };
   readonly context_reset: ContextResetData;
   readonly stream_closed: StreamClosedData;
+}
+
+/** The state of the run of a team, see teamBoard.ts. */
+export interface TeamRunData {
+  readonly board: unknown;
+  readonly report: string;
 }
 
 /** A model call failed on its way and is made again. What came of it is void. */
@@ -1209,7 +1220,10 @@ export interface StreamEnvelope {
 }
 
 /** "network": the request never reached the server (0.7.1 A11). */
-export type ApiErrorCode = "unauthorized" | "forbidden" | "busy" | "not_found" | "bad_request" | "conflict" | "internal" | "network" | "no_vision" | "pick_changed" | "model_gone" | "no_database";
+export type ApiErrorCode = "unauthorized" | "forbidden" | "busy" | "not_found" | "bad_request" | "conflict" | "internal" | "network" | "no_vision" | "pick_changed" | "model_gone" | "no_database" | TeamErrorCode;
+
+/** changed: somebody saved the card meanwhile. ask_remote: the words would go to a provider. */
+export type TeamErrorCode = "changed" | "card" | "team" | "teams" | "off" | "no_sandbox" | "idle" | "refused" | "ask_remote";
 
 export interface ApiErrorBody {
   readonly error: {
