@@ -38,6 +38,8 @@ export interface LiveTurnHandlers {
   /** A turn ended: the stored session of this key is the truth again. */
   readonly onTurnSettled: (key: string) => void;
   readonly onSessionsChanged: () => void;
+  /** The list of running turns leaves this session out, so only its stream says that its turn is over. */
+  readonly unlisted?: (sessionId: string) => boolean;
   readonly onTurnAttached: (client: WebClient, turn: ActiveTurn, select: boolean) => void;
   readonly onTokenLost: () => void;
   readonly onStopFailed: (error: unknown) => void;
@@ -163,6 +165,12 @@ export function useLiveTurns(client: WebClient | null, selectedId: string | null
       let next: readonly ActiveTurn[] = [];
       try {
         next = await probeTurns(client);
+        const listed = new Set(next.map((turn) => turn.turn_id));
+        // Its question is in its live state; the one of the first snapshot can be answered already.
+        const own = activeTurnsRef.current
+          .filter((turn) => !listed.has(turn.turn_id) && !isTerminalTurn(terminalTurnIdsRef.current, turn.turn_id) && handlersRef.current.unlisted?.(turn.session_id) === true)
+          .map((turn) => ({ ...turn, pending_question: null }));
+        next = own.length > 0 ? [...next, ...own] : next;
         activeApiMissingRef.current = next.length === 0 && before.length === 0 && client.activeTurns === undefined;
       } catch {
         inFlight = false;
