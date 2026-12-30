@@ -41,6 +41,7 @@ var builtin = map[string]Reach{
 	"read_file": {Kind: Reads, Private: true}, "list_dir": {Kind: Reads, Private: true}, "find_files": {Kind: Reads, Private: true},
 	"search": {Kind: Reads, Private: true}, "outline": {Kind: Reads, Private: true},
 	"write_file": {Kind: Changes, Private: true}, "edit_file": {Kind: Changes, Private: true}, "run_shell": {Kind: Changes, Private: true},
+	tools.SearchSharedName: {Kind: Reads, Private: true}, tools.ReadSharedName: {Kind: Reads, Private: true},
 	"web_fetch": {Kind: Reads, Stranger: true}, tools.WebSearchName: {Kind: Reads, Stranger: true},
 	"finish": {Kind: Reads}, cannotName: {Kind: Reads},
 }
@@ -159,6 +160,22 @@ type act struct {
 }
 
 func (a act) Kind() tools.ActionKind { return tools.Mutating }
+
+// WriteTargets and UnknownTarget keep the rule for a server that writes files: nothing
+// outside the project, and nothing in it behind the back of the user.
+func (a act) WriteTargets() ([]string, bool) {
+	if w, ok := a.Action.(tools.WriteScope); ok {
+		return w.WriteTargets()
+	}
+	return nil, false
+}
+
+func (a act) UnknownTarget() string {
+	if w, ok := a.Action.(interface{ UnknownTarget() string }); ok {
+		return w.UnknownTarget()
+	}
+	return ""
+}
 
 func (a act) AccessQuestion() string {
 	return fmt.Sprintf("%s wants to use %s. It acts outside the sandbox and cannot be taken back.", a.tool.who, a.tool.Spec().Function.Name)
