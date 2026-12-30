@@ -540,7 +540,7 @@ func SharedFilesQuestion(project, host string, files []string) Question {
 	return Question{Kind: RemoteConfirm, Choices: yesNoChoices(), Default: ChoiceNo,
 		Title: fmt.Sprintf("May %s read the files of %s?", host, project),
 		Detail: what + " this machine. A yes counts for every session of the project, and for files that you add later, until you take it back in the web page. " +
-			"With a no, this session goes on without them. The rules of the project go along either way.",
+			"With a no, this session goes on without them. What you wrote about the project goes along either way.",
 		Shared: &SharedCard{Project: project, Host: host, Files: files}}
 }
 
