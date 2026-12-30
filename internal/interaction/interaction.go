@@ -544,6 +544,13 @@ func SharedFilesQuestion(project, host string, files []string) Question {
 		Shared: &SharedCard{Project: project, Host: host, Files: files}}
 }
 
+// TeamReportsQuestion asks before the general lead sends the reports of the teams to
+// another computer.
+func TeamReportsQuestion(host string) Question {
+	return Question{Kind: RemoteConfirm, Choices: yesNoChoices(), Default: ChoiceNo, Title: "Send the reports of your teams to " + host + "?",
+		Detail: "The general lead works with a model there. It gets what the teams reported and what you write here, never the files. A yes counts for this conversation."}
+}
+
 // SearchQuestion asks before the first web search with a provider. host is who
 // gets the words.
 func SearchQuestion(provider, host string) Question {
