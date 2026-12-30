@@ -83,7 +83,7 @@ func TestMigration0025KeepsEverySession(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, want := range before {
-		if got := rowsOf(t, s, name, "shared_project_id", "shared_tokens"); !reflect.DeepEqual(got, want) {
+		if got := rowsOf(t, s, name, "shared_project_id", "shared_tokens", "team_id"); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: %d rows before, %d after, or another content", name, len(want), len(got))
 		}
 	}
