@@ -14,7 +14,7 @@ import { SideIcon, SideSwitch } from "./SideSwitch";
 import { MenuButton } from "./Menu";
 import { IconTeam, PlaceMenu, TeamGroups } from "./TeamsSide";
 import type { TeamsSide } from "./TeamsSide";
-import { conversationState, placeName, teamsAt } from "../teams";
+import { conversationState, findTeams, placeName, teamsAt } from "../teams";
 import type { ConversationState, Team, TeamConversation } from "../teams";
 import { TitleText } from "./TitleText";
 import { NO_PROJECT, byProject, moveChoices } from "../shared";
@@ -672,7 +672,7 @@ export function Sidebar({
     return <SessionRow {...rowProps} sessionId={session.id} title={session.title} session={summary} selected={isOpen(session.id)} state={conversationState(session, of.general)} moves={[]} />;
   };
   const wanted = search.trim().toLowerCase();
-  const foundTeams = team === null || !looking ? [] : team.teams.map((one) => ({ ...one, sessions: one.sessions.filter((session) => session.title.toLowerCase().includes(wanted)) })).filter((one) => one.sessions.length > 0 || one.name.toLowerCase().includes(wanted));
+  const foundTeams = team === null || !looking ? [] : findTeams(team.teams, wanted);
   const placeTeams = team === null || looking || side !== "team" ? [] : teamsAt(team.teams, team.place);
   const teamList =
     team === null ? null : (
