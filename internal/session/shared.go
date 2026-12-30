@@ -94,6 +94,10 @@ func ProjectErrorText(err error) string {
 			return known.Error()
 		}
 	}
+	var teams *store.ProjectTeamsError
+	if errors.As(err, &teams) {
+		return projectTeams(teams)
+	}
 	var noSandbox *pdftext.NoSandboxError
 	if errors.As(err, &noSandbox) {
 		return noSandbox.Error()
