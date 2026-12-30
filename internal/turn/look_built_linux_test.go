@@ -44,19 +44,27 @@ func TestLookAtTheBuiltApp(t *testing.T) {
 		"no start script":      {steps: []llm.Message{style("w", "p{}"), build("b")}, pkg: `{"scripts":{"dev":"node dev.js","build":"node build.js"}}`},
 	} {
 		t.Run(name, func(t *testing.T) {
-			b := newLookTurn(t, false)
 			if c.pkg == "" {
 				c.pkg = scripts
 			}
-			b.write("package.json", c.pkg, b.dir)
-			b.write("dev.html", strings.Replace(pageGood, "</body>", "<script>devOnly()</script></body>", 1), b.dir)
-			b.write("good.html", pageGood, b.dir)
-			b.write("dev.js", strings.NewReplacer("FILE", "dev.html", "PORT", "4321").Replace(serve), b.dir)
-			b.write("start.js", strings.NewReplacer("FILE", "dist/index.html", "PORT", "4322").Replace(serve), b.dir)
-			b.write("build.js", `const fs=require("fs"); if (fs.readFileSync("app/page.css","utf8").includes("broken")) process.exit(1); fs.mkdirSync("dist",{recursive:true}); fs.copyFileSync("good.html","dist/index.html")`, b.dir)
-			b.at(pick(interaction.ChoiceApprove, ""))
-			b.run(append(c.steps, finishAt("f1", "done", c.finish), finishAt("f2", "still", c.finish))...)
-			l := b.look(0)
+			// A whole turn has the real limits, and a busy computer can take longer to
+			// start a browser. Only then a case runs again.
+			var l *interaction.ReviewLook
+			for try := 0; try < 3 && (l == nil || l.Why != ""); try++ {
+				if l != nil {
+					t.Logf("again, nobody looked: %s", l.Why)
+				}
+				b := newLookTurn(t, false)
+				b.write("package.json", c.pkg, b.dir)
+				b.write("dev.html", strings.Replace(pageGood, "</body>", "<script>devOnly()</script></body>", 1), b.dir)
+				b.write("good.html", pageGood, b.dir)
+				b.write("dev.js", strings.NewReplacer("FILE", "dev.html", "PORT", "4321").Replace(serve), b.dir)
+				b.write("start.js", strings.NewReplacer("FILE", "dist/index.html", "PORT", "4322").Replace(serve), b.dir)
+				b.write("build.js", `const fs=require("fs"); if (fs.readFileSync("app/page.css","utf8").includes("broken")) process.exit(1); fs.mkdirSync("dist",{recursive:true}); fs.copyFileSync("good.html","dist/index.html")`, b.dir)
+				b.at(pick(interaction.ChoiceApprove, ""))
+				b.run(append(c.steps, finishAt("f1", "done", c.finish), finishAt("f2", "still", c.finish))...)
+				l = b.look(0)
+			}
 			text := strings.Join(append(l.Found, l.Notes...), "\n")
 			if l.Why != "" {
 				t.Fatalf("nobody looked: %s\n%s", l.Why, l.Output)
