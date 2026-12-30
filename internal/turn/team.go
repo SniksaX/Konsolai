@@ -1,6 +1,7 @@
 package turn
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,6 +18,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/intent"
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/limits"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/safety"
@@ -25,9 +27,21 @@ import (
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
 
-// TeamRun is a turn that a team does. Its run lies on disk, see TeamRunDir: when one
-// of this card is not over, the turn goes on with it.
-type TeamRun struct{ Card team.Card }
+// TeamRun is a turn that a team does. Its run lies on disk, see Dir: when that one is
+// not over, the turn goes on with it.
+type TeamRun struct {
+	Card team.Card
+	// Dir is the folder of the run, or "" for the one of this card in the project.
+	Dir string
+	// Turn hears the team that works, so that the page can stop a worker or raise the
+	// money, and nil at the end. Board hears each change, at most twice a second, and
+	// the report at the end. Both can be nil.
+	Turn  func(t *team.Team)
+	Board func(b team.Board, report string)
+	// Stored says that the session belongs to a team of the database, so its runs are
+	// kept there.
+	Stored bool
+}
 
 // TeamRunsDir holds the runs of the teams in one project.
 func TeamRunsDir(project string) string {
@@ -38,11 +52,31 @@ func TeamRunsDir(project string) string {
 // TeamRunDir is the run of one card in a project. There is one at a time.
 func TeamRunDir(project, card string) string { return filepath.Join(TeamRunsDir(project), card) }
 
+// TeamSessionDir is the run of one conversation of the page, so two conversations of
+// a team can work at the same time.
+func TeamSessionDir(sessionID string) string {
+	return filepath.Join(teamsDir(), "sessions", filepath.Base(sessionID))
+}
+
+// DropTeamSession removes the run of a conversation that is deleted.
+func DropTeamSession(sessionID string) error {
+	if sessionID == "" {
+		return nil
+	}
+	if err := team.Drop(TeamSessionDir(sessionID)); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 func teamsDir() string { return filepath.Join(memory.StateDir(), "teams") }
 
 // teamTurn is what a team needs of the turn it runs in.
 type teamTurn struct {
+	// guard is nil without a folder.
 	guard     *safety.Guard
+	history   []llm.Message
+	lead      *leadShared
 	files     tools.FileLister
 	rec       agent.Recorder
 	mem       *memory.Guard
@@ -81,10 +115,25 @@ func (r *Runner) runTeam(ctx context.Context, req Request, tt teamTurn) (int, st
 	if why := r.teamCannot(req, tt); why != "" {
 		return fail(errors.New(why))
 	}
-	card, project := req.Team.Card, tt.guard.Root()
-	dir := TeamRunDir(project, card.Name)
+	card, project := req.Team.Card, ""
+	if tt.guard != nil {
+		project = tt.guard.Root()
+	}
+	dir := cmp.Or(req.Team.Dir, TeamRunDir(project, card.Name))
+	tt.lead = &leadShared{}
+	log := r.beginTeamLog(ctx, req, tt)
+	defer log.end()
+	free, err := teamSlot(ctx, r.Profile.TeamRuns(), func() {
+		log.queued(card)
+		r.say(event.LevelInfo, "Waits for another team")
+	})
+	if err != nil {
+		return fail(err)
+	}
+	defer free()
 	var lead agent.Config
 	o := r.teamOptions(ctx, req, tt, dir, &lead)
+	o.Board = log.changed
 	t, err := team.Reopen(ctx, o)
 	if errors.Is(err, os.ErrNotExist) {
 		t, err = team.New(ctx, o, card)
@@ -95,7 +144,7 @@ func (r *Runner) runTeam(ctx context.Context, req Request, tt teamTurn) (int, st
 			t, err = team.New(ctx, o, card)
 		}
 	} else if err == nil {
-		r.say(event.LevelInfo, "the team "+card.Name+" goes on with the run that it did not finish; its members are those of then, the limits are those of the card now")
+		r.say(event.LevelInfo, "the team "+card.Shown()+" goes on with the run that it did not finish; its members are those of then, the limits are those of the card now")
 		if err = t.Follow(card); err != nil {
 			t.Close()
 		}
@@ -104,17 +153,25 @@ func (r *Runner) runTeam(ctx context.Context, req Request, tt teamTurn) (int, st
 		return fail(err)
 	}
 	if s, ok := r.Sink.(interface{ TryFirst(on bool) }); ok {
-		s.TryFirst(true)
+		s.TryFirst(project != "")
 	}
-	err = t.Run(ctx, req.Text, req.AfterStop)
+	log.works(t)
+	if err = t.Begin(ctx); err == nil {
+		r.askTeamShared(ctx, tt, t.Snapshot().Card)
+		err = t.Run(ctx, req.Text, req.AfterStop)
+	}
 	t.Close()
+	tt.lead.s.record(ctx, tt.rec)
 	st := t.Snapshot()
-	r.say(event.LevelMuted, teamMoney(st))
+	log.over(t, dir)
+	if req.Team.Dir == "" {
+		r.say(event.LevelMuted, teamMoney(st))
+	}
 	if st.Closed || len(st.Tasks) == 0 && len(st.Spent) == 0 {
 		if derr := team.Drop(dir); derr != nil {
 			r.warnLine("the files of this team run could not be removed: " + derr.Error())
 		}
-	} else {
+	} else if req.Team.Dir == "" {
 		r.say(event.LevelInfo, fmt.Sprintf(`the run of the team %s is not over: "/team %s <job>" goes on with it, "/team drop %s" throws it away`, card.Name, card.Name, card.Name))
 	}
 	if lead.Client == nil {
@@ -122,7 +179,7 @@ func (r *Runner) runTeam(ctx context.Context, req Request, tt teamTurn) (int, st
 	}
 	recordFlow(ctx, lead, tt.dec, err)
 	r.lastOutcome, r.lastStart = lead.Stats.Outcome, startOf(lead, err)
-	if errors.Is(err, team.ErrMoney) {
+	if errors.Is(err, team.ErrHalted) || errors.Is(err, team.ErrMoney) {
 		r.lastReason = err.Error()
 		fmt.Fprintln(r.errw(), "konsolai: stopped:", r.lastReason)
 		return 4, "", 0, false
@@ -130,6 +187,9 @@ func (r *Runner) runTeam(ctx context.Context, req Request, tt teamTurn) (int, st
 	code, answer, _, _ := r.afterRun(ctx, lead, err, tt.mem, tt.sessionID, tt.cwd, req.Trace)
 	return code, answer, 0, false // the lead's talk is not in the window of the main model
 }
+
+// leadShared is what the lead got of the project.
+type leadShared struct{ s *sharedTurn }
 
 func (r *Runner) say(level, text string) {
 	if r.Sink != nil {
@@ -144,7 +204,7 @@ func teamMoney(st *team.State) string {
 		sum += st.Spent[name]
 		each = append(each, fmt.Sprintf("%s $%.2f", name, st.Spent[name]))
 	}
-	return fmt.Sprintf("team %s: $%.2f of $%.2f (%s)", st.Card.Name, sum, st.Card.Limits.Money, strings.Join(each, ", "))
+	return fmt.Sprintf("team %s: $%.2f of $%.2f (%s)", st.Card.Shown(), sum, st.Card.Limits.Money, strings.Join(each, ", "))
 }
 
 // teamOptions gives a team the settings of this turn. lead becomes the configuration
@@ -160,8 +220,14 @@ func (r *Runner) teamOptions(ctx context.Context, req Request, tt teamTurn, dir 
 		return scout.Sink(r.Sink, member)
 	}
 	hide := append(r.hidden(), teamsDir())
+	project := ""
+	if tt.guard != nil {
+		project = tt.guard.Root()
+	}
+	search := tools.NewSearch(prof)
 	return team.Options{
-		Dir: dir, Project: tt.guard.Root(), Engine: r.Sandbox, Hide: hide,
+		Dir: dir, Project: project, Engine: r.Sandbox, Hide: hide, History: SanitizeAnswerHistory(tt.history), Room: limits.Shared().Room,
+		Servers: teamServers(prof), Connect: r.teamServer, Share: r.teamShare(tt),
 		Model: r.teamModel,
 		Provider: func(name string) string {
 			if m, ok := prof.Models[name]; ok && m.Remote() {
@@ -177,12 +243,12 @@ func (r *Runner) teamOptions(ctx context.Context, req Request, tt teamTurn, dir 
 		},
 		Tools: tools.Options{
 			DisplayLines: prof.DisplayLines(), ShellDefaultTimeout: prof.ShellDefaultTimeout(), ShellMaxTimeout: prof.ShellMaxTimeout(),
-			ShellWaitDelay: prof.ShellWaitDelay(), DisableWeb: !prof.WebOn(), Search: tools.NewSearch(prof),
-			ExtraSensitive: prof.Safety.ExtraSensitivePaths, Config: r.Config,
+			ShellWaitDelay: prof.ShellWaitDelay(), DisableWeb: !prof.WebOn(), Search: search,
+			ExtraSensitive: prof.Safety.ExtraSensitivePaths, Config: r.Config, Look: prof.Looks(),
 		},
 		Files: tt.files, WebCache: memory.NewWebCache(tt.mem),
 		Guard: func() (*safety.Guard, error) {
-			g, err := safety.NewAt(tt.guard.Root(), tt.cwd)
+			g, err := safety.NewAt(project, tt.cwd)
 			if err == nil {
 				g.SetExtraDeny(prof.Safety.ExtraReadDeny, prof.Safety.ExtraCommandDeny)
 			}
@@ -207,7 +273,11 @@ func (r *Runner) teamOptions(ctx context.Context, req Request, tt teamTurn, dir 
 			cfg.MaxSteps *= 2 // giving out, waiting and joining are steps too
 			cfg.HideStats, cfg.Plain, cfg.Trace = !prof.ShowStatsLine(), req.Plain, req.Trace
 			cfg.SessionID, cfg.StoredTask, cfg.CallTrace = tt.sessionID, tt.stored, r.callTrace()
-			cfg.Git, cfg.CanUndo = isGit(tt.guard.Root()), tt.mem.Store() != nil
+			cfg.Pictures, cfg.Pick = req.Pictures, req.pick
+			if project != "" {
+				cfg.Git, cfg.CanUndo = isGit(project), tt.mem.Store() != nil
+				cfg.Look = r.teamLook(cfg.Client, m.Model)
+			}
 			r.Serving = cfg.Serving
 			*lead = *cfg
 			lead.Recorder = tt.rec // that of the team saves the copy too, which is gone at the end
@@ -249,6 +319,9 @@ func (r *Runner) teamModel(name, effort string) (team.Model, error) {
 	}
 	m := r.Profile.Models[name]
 	out := team.Model{Client: c, Price: ModelPricing(m), Policy: policy}
+	if m.DayLimit > 0 {
+		out.Spend = r.dayLimitGuard(name)
+	}
 	if m.Remote() {
 		out.Provider = config.URLHost(m.Endpoint)
 		out.OnUsage = func(u llm.Usage) {
