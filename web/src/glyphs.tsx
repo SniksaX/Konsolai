@@ -14,6 +14,9 @@ const PATHS = {
   ],
   warn: ["M4 0h4v8H4zM4 9h4v3H4z"],
   dot: ["M4.3 4.3h3.4v3.4H4.3z"],
+  // A team: somebody works, or sleeps until another one is done.
+  work: ["M0 0h3.4v3.4H0zM4.3 0h3.4v3.4H4.3zM8.6 0H12v3.4H8.6zM8.6 4.3H12v3.4H8.6z"],
+  sleep: ["M0 0h6v3H4v2H3v1h3v3H0V6h1V5h1V3H0zM8 5h4v2h-1v1h-1v1h2v2H8V9h1V8h1V7H8z"],
   sealed: ["M0 0h12v2H2v8h8V2h2v10H0zM4 4h4v4H4z"],
 } as const;
 
