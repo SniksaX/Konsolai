@@ -161,15 +161,20 @@ func (r *Runner) runTeam(ctx context.Context, req Request, tt teamTurn) (int, st
 	defer log.end()
 	free, err := teamSlot(ctx, r.Profile.TeamRuns(), func() {
 		log.queued(card)
-		r.say(event.LevelInfo, "Waits for another team")
+		if !req.Team.Stored { // the page shows it in the card
+			r.say(event.LevelInfo, "Waits for another team")
+		}
 	})
 	if err != nil {
 		return fail(err)
 	}
 	defer free()
+	// "Stop the team" in a question of a worker ends the turn like every other stop.
+	ctx, quit := context.WithCancel(ctx)
+	defer quit()
 	var lead agent.Config
 	o := r.teamOptions(ctx, req, tt, dir, &lead)
-	o.Board = log.changed
+	o.Board, o.Quit = log.changed, quit
 	if req.Team.Stored {
 		// As in every session of the page, a yes counts for the conversation.
 		state, key := config.Runtime().Remote(), "team "+tt.sessionID
@@ -221,6 +226,9 @@ func (r *Runner) runTeam(ctx context.Context, req Request, tt teamTurn) (int, st
 		}
 	} else if !req.Team.Stored {
 		r.say(event.LevelInfo, fmt.Sprintf(`the run of the team %s is not over: "/team %s <job>" goes on with it, "/team drop %s" throws it away`, card.Name, card.Name, card.Name))
+	}
+	if lead.Client == nil && ctx.Err() != nil {
+		return 130, "", 0, false
 	}
 	if lead.Client == nil {
 		return fail(err) // it did not get as far as the lead
