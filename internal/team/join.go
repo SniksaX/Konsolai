@@ -498,7 +498,9 @@ func (t *Team) table() string {
 	return b.String()
 }
 
-// fence marks text that is not Konsolai's own. It cannot close its own fence.
+// Fence marks text that is not Konsolai's own. It cannot close its own fence.
+func Fence(from, text string) string { return fence(from, text) }
+
 func fence(from, text string) string {
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "<team_report", "&lt;team_report"), "</team_report", "&lt;/team_report")
 	return fmt.Sprintf("<team_report from=%q>\n%s\n</team_report>", from, text)
