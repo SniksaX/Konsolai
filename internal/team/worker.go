@@ -430,6 +430,7 @@ func (t *Team) names(m Member) []string {
 func (t *Team) registry(guard *safety.Guard, box *staging.Box, m Member, more served, own ...tools.Tool) (*tools.Registry, error) {
 	opts := t.o.Tools
 	opts.Box, opts.StartApps, opts.Busy, opts.Quiet, opts.OnWebFetch, opts.Recall = box, false, nil, nil, nil, nil
+	opts.Look = opts.Look && m.Name == leadName
 	opts.Scratch = tools.NewScratch() // it lies in the copy, and nothing is made outside
 	files := t.o.Files
 	if guard == nil {
