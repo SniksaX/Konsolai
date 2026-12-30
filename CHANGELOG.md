@@ -1,3 +1,8 @@
+## Unreleased
+
+### Fixed
+- A release no longer waits for a Mac of GitHub. The files for macOS are still built, and they are still run on every pull request and push to `dev` and `prod`.
+
 ## v1.1.1
 
 ### Added
