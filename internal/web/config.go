@@ -169,6 +169,8 @@ func keyLimits(k config.Key) map[string]any {
 	switch k.Check {
 	case config.CheckPositive:
 		return map[string]any{"min": 1}
+	case config.CheckTeamRuns:
+		return map[string]any{"min": 1, "max": config.MaxTeamRuns}
 	case config.CheckNonNeg:
 		return map[string]any{"min": 0}
 	case config.CheckRatio, config.CheckRatioClosed, config.CheckTopP:
