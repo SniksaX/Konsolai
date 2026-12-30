@@ -150,7 +150,7 @@ Sessions of one project share files and notes, see [projects.md](projects.md). I
 
 ## Teams
 
-An experiment, off by default. After `/set team on`, `/team <card> <job>` lets the team of a card do a job: a lead splits it, workers do the parts in sealed copies of their own, and you are asked once at the end. `/team` lists your cards and the open runs of this project, the same command goes on with an open run, and `/team drop <card>` throws it away. A run that reached its money limit ends with exit code 4 and can go on after you raised the limit on the card. See [Teams](design/teams.md) for the card and how it works.
+`/team <name> <job>` lets a team do a job: a lead splits it, workers do the parts in sealed copies of their own, and you are asked once at the end. The teams are those that you made in the page for the project of this folder, and the YAML cards in your config folder. When both have the same name, the file counts, and `/team` says so. `/team` lists the teams and the open runs of this folder, the same command goes on with an open run, and `/team drop <name>` throws it away. A run that reached a money limit ends with exit code 4 and can go on after you raised the limit on the card. `/set team off` switches teams off. What a team does here is not shown under Teams in the page. See [Teams](teams.md), and [how it works](design/teams.md) with the format of a card.
 
 ## Effort
 
