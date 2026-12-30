@@ -171,6 +171,23 @@ func TestWhatIsShared(t *testing.T) {
 	}
 }
 
+// The rules of a try-first turn send what only a test needs to the scratch folder.
+// The members have one too, and nothing of it is shared.
+func TestScratchFolder(t *testing.T) {
+	b := newBench(t, sample, map[string][]step{
+		leadName: {agree("", nil), give(order{"id": "one", "worker": "a", "goal": "Add the page."}), joins("true")},
+		"a": {do("run_shell", obj{"command": "echo jar > cookies.txt && pwd", "cwd": "scratch"}), do("run_shell", obj{"command": "cat cookies.txt", "cwd": "scratch"}),
+			write("page.txt", "page\n"), done("Done.")},
+	})
+	team := b.run(card("a"))
+	if got := strings.Join(b.model.results("a"), "\n"); !strings.Contains(got, "/tmp/scratch") || !strings.Contains(got, "jar") {
+		t.Errorf("the scratch folder does not work:\n%s", got)
+	}
+	if k := team.Snapshot().task("one"); strings.Join(k.Files, " ") != "page.txt" {
+		t.Errorf("shared %q", k.Files)
+	}
+}
+
 // A worker that never solves it ends after the tries of the card.
 func TestTries(t *testing.T) {
 	b := newBench(t, sample, map[string][]step{
