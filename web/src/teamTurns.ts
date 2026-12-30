@@ -99,6 +99,8 @@ export function teamTurns(turns: readonly TurnView[], runs: readonly TeamRun[], 
         }
       }
     }
-    return { turn, run, first, then: then.filter((word) => word.by === "you" || (word.text !== first && word.text !== turn.answerText.trim())) };
+    // A pause is no failure, and the card of the run says why.
+    const paused = run?.board.line.state === "paused" && run.board.line.why.length > 0;
+    return { turn: paused ? { ...turn, failureReason: null } : turn, run, first, then: then.filter((word) => word.by === "you" || (word.text !== first && word.text !== turn.answerText.trim())) };
   });
 }
