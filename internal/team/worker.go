@@ -362,6 +362,7 @@ func (t *Team) guard() (*safety.Guard, error) {
 func (t *Team) registry(guard *safety.Guard, box *staging.Box, m Member, own ...tools.Tool) (*tools.Registry, error) {
 	opts := t.o.Tools
 	opts.Box, opts.StartApps, opts.Busy, opts.Quiet, opts.OnWebFetch, opts.Recall = box, false, nil, nil, nil, nil
+	opts.Scratch = tools.NewScratch() // it lies in the copy, and nothing is made outside
 	files := t.o.Files
 	if guard == nil {
 		files = nil
