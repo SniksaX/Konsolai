@@ -442,6 +442,32 @@ kbd.kbd {
   -webkit-line-clamp: 1;
 }
 
+/* The team of a conversation, before its title. */
+.topbar__team {
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 36px;
+  margin-left: -10px;
+  padding: 0 10px;
+  overflow: hidden;
+  color: var(--text-soft);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.topbar__team:hover {
+  background: var(--panel-3);
+}
+
+.topbar__slash {
+  color: var(--muted);
+}
+
 .topbar__folder {
   flex: none;
   max-width: 45%;
@@ -603,6 +629,35 @@ kbd.kbd {
 
 .glyph--warn {
   color: var(--warn);
+}
+
+.glyph--work {
+  color: var(--accent);
+}
+
+.glyph--sleep {
+  color: var(--muted);
+}
+
+/* The colour of a state, for its mark and its words. */
+.tone--accent {
+  color: var(--accent);
+}
+
+.tone--warn {
+  color: var(--warn);
+}
+
+.tone--ok {
+  color: var(--ok);
+}
+
+.tone--bad {
+  color: var(--bad);
+}
+
+.tone--muted {
+  color: var(--muted);
 }
 
 .glyph--run {
