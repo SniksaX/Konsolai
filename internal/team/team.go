@@ -72,6 +72,8 @@ type Options struct {
 	Agree  func(provider string)
 	// Ask puts a question to the user. who is the member it is about.
 	Ask func(ctx context.Context, who string, q interaction.Question) (interaction.Answer, error)
+	// NoEnds says that "Keep nothing" ends the run. Without it the run stays for later.
+	NoEnds bool
 	// Quit ends the turn after the user stopped the team in a question, or is nil.
 	Quit func()
 	// Tools are the settings of Konsolai's own tools. Files lists the project, and
