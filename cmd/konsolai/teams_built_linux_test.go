@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -668,6 +669,19 @@ func TestBuiltTeamGoesOn(t *testing.T) {
 	h.finish(turn)
 	if fileText(t, dir, "two.txt") != "b\n" {
 		t.Error("it did not go on after the stop")
+	}
+
+	// A normal end of Konsolai is no stop by the user: the run waits for the user.
+	h.models.play("lead of App", teamAgree(""), teamGive(fields{"id": "one", "worker": "api", "goal": "Write three.txt."}), teamJoins("", "It is there."))
+	h.models.play("api", waitFirst(never, teamDone("Done.")))
+	before = strings.Count(h.models.got("api"), "\n")
+	h.say(fields{"text": "And three.txt.", "session_id": talk})
+	h.until("the third job", func() bool { return strings.Count(h.models.got("api"), "\n") > before })
+	_ = h.cmd.Process.Signal(syscall.SIGTERM)
+	_ = h.cmd.Wait()
+	h.start()
+	if run := h.run(talk); run.Board.Line.State != "paused" || run.Board.Line.Why != "Konsolai was closed." || h.needs(talk) != "go_on" {
+		t.Errorf("after a normal end: %+v, needs %q", run, h.needs(talk))
 	}
 }
 
