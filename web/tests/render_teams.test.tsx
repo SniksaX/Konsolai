@@ -1,0 +1,183 @@
+// SSR of the teams: the switch, the sidebar, the run in its conversation, the board, the choices of a general lead and the cards.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as React from "react";
+import { renderToString } from "react-dom/server";
+
+import { QuestionCard } from "../src/components/QuestionCards";
+import { Sidebar } from "../src/components/Sidebar";
+import { SideSwitch } from "../src/components/SideSwitch";
+import { TeamCardPage } from "../src/components/TeamCard";
+import { TeamNew } from "../src/components/TeamNew";
+import { GeneralChoices, TeamRunCard, TeamTalk, WaitingList } from "../src/components/TeamRun";
+import { TeamWork } from "../src/components/TeamWork";
+import { readQuestion } from "../src/live";
+import { readBoard } from "../src/teamBoard";
+import { newCard, readTeams } from "../src/teams";
+
+const nothing = (): void => undefined;
+const draw = (kind: unknown, props: Record<string, unknown>): string => renderToString(React.createElement(kind as never, props as never)).replace(/<!--.*?-->/g, "");
+const words = (html: string): string => html.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|").replaceAll("&#x27;", "'");
+
+const START = Date.UTC(2026, 11, 1, 10, 0);
+const at = (minute: number): string => new Date(START + minute * 60_000).toISOString();
+const member = (name: string, title: string, state: string, task = "", files: readonly string[] = []): unknown => ({ name, title, model: "m", effort: "high", spent: 0.31, state, task, files, added: files.length, removed: 0 });
+const RAW = {
+  line: { state: "works", working: 1, workers: 2, spent: 1.13, money: 5 },
+  members: [member("lead", "Lead", "working"), member("api", "API", "working", "routes", ["server/a.go"]), member("page", "Page", "waiting", "screen")],
+  tasks: [
+    { id: "routes", title: "The routes", worker: "api", status: "working", spans: [{ from: at(1) }] },
+    { id: "screen", title: "The product page", worker: "page", status: "waiting", needs: ["routes"] },
+  ],
+  lead: [{ what: "agreement", from: at(0), to: at(1) }],
+  began: at(0),
+};
+const run = (line: Record<string, unknown> = {}, live = true): unknown => ({ turn: 1, userSeq: 1, live, board: readBoard({ ...RAW, line: { ...RAW.line, ...line } }), report: "", startedAt: START, endedAt: null });
+
+const LIMITS = { money: 5, workers: 4, tries: 3 };
+const CARD = { title: "App", goal: "Build the shop.", lead: { model: "near", effort: "high" }, workers: [{ name: "api", title: "API", role: "Writes the server.", model: "near", effort: "high", may: "changes", mcp: ["db"] }], limits: LIMITS };
+const STATE = readTeams({
+  on: true, defaults: LIMITS, max_workers: 8, hosts: { far: "models.example" }, servers: [{ name: "db", on: true, strangers: false }, { name: "mail", on: true, strangers: true }],
+  teams: [
+    { id: 1, project_id: 7, name: "App", card: CARD, updated_at: "u", conversations: 1, sessions: [{ id: "s1", title: "Search", updated_at: at(0), line: RAW.line, needs: "keep" }] },
+    { id: 2, project_id: null, name: "Texts", card: { ...CARD, title: "Texts" }, updated_at: "u", conversations: 0 },
+  ],
+})!;
+const SHOP = { id: 7, name: "Shop", named: true, folder: "/work/shop", rules: "", notes: [], hosts: [], sessions: 0, files: 0 };
+
+test("switch: three sides, the name of a hidden one and what waits are read out", () => {
+  const html = draw(SideSwitch, { side: "code", waiting: { chat: 0, code: 0, team: 2 }, teams: true, onSide: nothing });
+  assert.equal((html.match(/role="radio"/g) ?? []).length, 3);
+  assert.match(html, /aria-label="Teams, 2 questions for you"/);
+  assert.equal((html.match(/side-switch__wait/g) ?? []).length, 1);
+  const off = draw(SideSwitch, { side: "code", waiting: { chat: 0, code: 0, team: 2 }, onSide: nothing });
+  assert.doesNotMatch(off, /Teams/);
+  assert.equal((off.match(/role="radio"/g) ?? []).length, 2);
+});
+
+const sidebar = (place: number, props: Record<string, unknown> = {}): string =>
+  draw(Sidebar, {
+    projects: [{ id: "/work/shop", name: "shop", workspace: "/work/shop", sessions: [{ id: "c1", title: "A coding session", status: "finished", kind: "code", updated_at: null }] }],
+    shared: [SHOP], openProject: null, onOpenProject: nothing, onMoveSession: nothing, onRenameSession: nothing, onDeleteSession: nothing,
+    side: "team", onSide: nothing, selectedId: null, search: "", onSearch: nothing, onSelect: nothing, onNewSession: nothing, onClose: nothing, onOpenHome: nothing, onOpenUsage: nothing, onOpenSettings: nothing, page: null,
+    team: { teams: STATE.teams, projects: [SHOP], place, onPlace: nothing, openCard: null, onOpenCard: nothing, onNewTeam: nothing },
+    ...props,
+  });
+
+test("sidebar: only the teams of the chosen project, with the state in words", () => {
+  const shop = words(sidebar(7));
+  assert.match(shop, /\|Shop\|/);
+  assert.match(shop, /\|App\|/);
+  assert.match(shop, /\|Search\|/);
+  assert.match(shop, /Asks to keep the work/);
+  assert.doesNotMatch(shop, /Texts|A coding session/);
+  const none = words(sidebar(0));
+  assert.match(none, /\|No project\|/);
+  assert.match(none, /\|Texts\|/);
+  assert.doesNotMatch(none, /\|App\|/);
+});
+
+const runCard = (props: Record<string, unknown> = {}): string => draw(TeamRunCard, { run: run(), now: START + 660_000, live: true, stopping: false, onStop: nothing, onWatch: nothing, ...props });
+
+test("run: who does what, the cost and the time", () => {
+  const text = words(runCard());
+  assert.match(text, /\|API\|The routes\|\$0\.31\|/);
+  assert.match(text, /\|Page\|Sleeps, needs API\|/);
+  assert.match(text, /\|\$1\.13 of \$5 with the lead, 11 minutes\|Stop all\|Watch the work\|/);
+  const html = runCard();
+  assert.match(html, /aria-label="Works"/);
+});
+
+test("run: a worker that asks, a pause with its reason, and the end", () => {
+  assert.match(words(runCard({ asks: "API" })), /\|API\|Waits for your yes\|/);
+  const paused = words(runCard({ run: run({ state: "paused", why: "the daily limit of m is reached" }, false), live: false, onGoOn: nothing }));
+  assert.match(paused, /\|The daily limit of m is reached\.\|/);
+  assert.match(paused, /\|Show the work\|Go on\|/);
+  assert.doesNotMatch(paused, /Stop all/);
+  assert.match(words(runCard({ run: run({ state: "queued" }) })), /It waits for another team/);
+  assert.doesNotMatch(words(runCard({ run: run({ state: "over" }, false), live: false })), /Stop all|Go on/);
+});
+
+test("talk: a message to the lead stands as one of the user", () => {
+  const html = draw(TeamTalk, { words: [{ by: "you", text: "Use blue" }, { by: "lead", text: "Blue it is." }] });
+  assert.match(html, /aria-label="Your message to the lead"/);
+  assert.match(html, /Blue it is\./);
+});
+
+test("general lead: a choice writes and never sends, and the reports it read are links", () => {
+  const board = readBoard({ ...RAW, general: true, reports: [{ team: "App", session_id: "s1", title: "Search" }, { team: "Gone", session_id: "" }], choices: [{ title: "Write about the search", line: "Costs one run", team: "Texts", team_id: 2, message: "Write" }] });
+  const html = draw(GeneralChoices, { board, onWrite: nothing, onOpenReport: nothing });
+  const text = words(html);
+  assert.match(text, /\|Write about the search\|Costs one run\|Write to Texts\|/);
+  assert.match(html, /Nothing is sent\./);
+  assert.match(text, /From the reports of\|App\|Gone\|/);
+  assert.equal((html.match(/<button[^>]*team-from__report/g) ?? []).length, 1, "a deleted conversation is no link");
+  assert.equal(draw(GeneralChoices, { board: readBoard(RAW), onWrite: nothing, onOpenReport: nothing }), "");
+});
+
+test("waiting: one row for each question, with its project", () => {
+  assert.equal(draw(WaitingList, { rows: [], onOpen: nothing }), "");
+  assert.match(words(draw(WaitingList, { rows: [{ sessionId: "s1", team: "App", text: "Asks to keep the work: Search", project: "Shop" }], onOpen: nothing })), /\|Waiting for you\|App\|Asks to keep the work: Search\|Shop\|/);
+});
+
+const work = (props: Record<string, unknown> = {}): string =>
+  draw(TeamWork, { client: {}, sessionId: "s1", job: "Build it", run: run(), now: START + 300_000, live: true, stopping: false, noSandbox: false, hears: true, onEdit: nothing, onStop: nothing, onStopWorker: nothing, onTell: nothing, ...props });
+
+test("board: every member, the state in words, stop for one and for all", () => {
+  const text = words(work());
+  assert.match(text, /\|1 works, 1 sleeps\|/);
+  assert.match(text, /\|The product page\|/);
+  assert.match(text, /Sleeps, needs API/);
+  assert.match(text, /\|Stop all\|/);
+  assert.match(text, /\|Stop only this one\|/);
+  assert.match(text, /Message to the lead/);
+  const over = words(work({ run: run({ state: "over" }, false), live: false, hears: false }));
+  assert.doesNotMatch(over, /Stop all|Stop only|Message to the lead/);
+  assert.doesNotThrow(() => work({ run: null, live: false }));
+});
+
+const cardPage = (props: Record<string, unknown> = {}): string =>
+  draw(TeamCardPage, {
+    client: {}, state: STATE, projects: [SHOP], models: [], place: 7, team: STATE.teams[0], draft: null, sidebarOpen: true, onSaved: nothing, onChanged: nothing, onDeleted: nothing, onCopied: nothing, onStart: nothing, onOpenServers: nothing, onClose: nothing,
+    ...props,
+  });
+
+test("card: a saved team, a new one, and a general lead", () => {
+  const html = cardPage();
+  const text = words(html);
+  assert.match(html, /value="App"/);
+  assert.match(html, /value="API"/);
+  assert.match(text, /\|\$5\|/);
+  assert.match(text, /Copy to another project/);
+  assert.doesNotMatch(text, /Save the team/);
+  const fresh = words(cardPage({ team: null, draft: { general: false, card: newCard(false, "far", "high", LIMITS, "Do it"), why: "The model gave no card." } }));
+  assert.match(fresh, /Save the team/);
+  assert.match(fresh, /The model gave no card\./);
+  assert.match(fresh, /models\.example/, "a new provider is named");
+  assert.doesNotMatch(fresh, /Copy to another project/);
+  assert.doesNotThrow(() => cardPage({ team: null, draft: { general: true, card: newCard(true, "near", "high", LIMITS), why: "" } }));
+});
+
+test("new team: nothing starts, and what is missing stands there", () => {
+  const props = { client: {}, place: 7, why: "", fix: "", canLead: false, onCard: nothing, onEmpty: nothing, onGeneral: nothing };
+  const text = words(draw(TeamNew, props));
+  assert.match(text, /You get a card to check and change\. Nothing starts yet\./);
+  assert.doesNotMatch(text, /general lead/);
+  const missing = words(draw(TeamNew, { ...props, why: "Teams need the sandbox.", fix: "Install bubblewrap.", canLead: true }));
+  assert.match(missing, /Teams need the sandbox\. Install bubblewrap\./);
+  assert.match(missing, /Put a general lead over them/);
+});
+
+test("question: a call that acts outside shows all of it and has no yes for all", () => {
+  const command = "mail__send {\"to\":\"a@shop.example\",\"text\":\"Hello\"}";
+  const question = readQuestion({
+    question_id: "q1", kind: "host_command", title: "Mail wants to use mail__send. It acts outside the sandbox and cannot be taken back.", detail: command, access: { command, why: "it acts outside the sandbox" },
+    choices: [{ key: "y", label: "Yes", decision: "approve" }, { key: "n", label: "No", decision: "reject" }, { key: "q", label: "Stop", decision: "quit" }],
+  });
+  const text = words(draw(QuestionCard, { question, answering: false, onAnswer: nothing })).replaceAll("&quot;", '"');
+  assert.match(text, /Send this message\?/);
+  assert.ok(text.includes(command), text);
+  assert.match(text, /\|Do not send\|/);
+  assert.doesNotMatch(text, /all|always/i);
+});
