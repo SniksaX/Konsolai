@@ -1,31 +1,34 @@
 # Teams
 
-Teams are an experiment behind a setting that is off: `/set team on` (`agent.team`)
-offers the command `/team` in the terminal, on Linux with the sandbox. Without the
-setting nothing changes, and one agent does every turn. The page has no team. Whether
-teams stay is decided after they were compared with one agent, see [Steps](#steps).
-
 A team is a lead and workers. The lead agrees the direction with the user, splits
 the job, gives the tasks out, joins the results and reports. Code is only one use: a
-team can do any work that its tools allow.
+team can do any work that its tools allow. [Teams](../teams.md) is the text for users.
+This one says how it works.
 
-## Using it
+`agent.team` is on by default and does nothing by itself: a team starts only when the
+user writes to one, in the page or with `/team`. Linux with the sandbox only. Whether a
+team does better than one agent was not measured.
 
-1. Write a [team card](#the-team-card) to `~/.config/konsolai/teams/<name>.yaml`
-   (or below `XDG_CONFIG_HOME`). The models are names of `models` in the config.
-2. `/set team on`.
-3. `/team <name> <job>`. You say yes to each provider once, the workers show like
-   sub-agents, and there is one question about the files at the end.
+## Two ways to one engine
+
+| | The page | `/team` in the terminal |
+| --- | --- | --- |
+| the card | a row in `teams` | a YAML file in `~/.config/konsolai/teams/` (or below `XDG_CONFIG_HOME`), or a row in `teams` |
+| a run belongs to | the conversation, so two conversations of a team can work at once | the card and the folder, one at a time |
+| folder of the run, below Konsolai's state folder | `teams/sessions/<session id>` | one for each project and card |
+| what shows it later | `team_runs` | the session, as text |
 
 `/team` lists the cards and the open runs of this project. A run that did not come to
-its end (Stop, the money limit, nothing kept, Konsolai closed) stays on disk:
-`/team <name> <job>` goes on with it, and `/team drop <name>` throws it away. It
-keeps the members it has, but the limits are those of your card now, so you can raise
-the money and go on. There is one run of a card in a project at a time. When a run is
-over, its files are removed.
+its end (Stop, a limit, nothing kept, Konsolai closed) stays on disk:
+`/team <name> <job>`, or "Go on" in the page, goes on with it, and `/team drop <name>`
+throws it away. It keeps the members it has, but the limits are those of the card now, so
+the user can raise the money and go on. When a run is over, its files are removed.
 
-The code is in `internal/team`; `internal/turn/team.go` gives a team the settings of a
-turn, and `internal/commands/team.go` is the command.
+The engine is `internal/team`. `internal/turn/team.go` gives a team the settings of a
+turn, `team_tools.go` the MCP servers and shared files, `team_log.go` the rows in the
+database, `general.go` is the general lead and `team_suggest.go` the card from words.
+`internal/web/teams.go` and `team_runs.go` are the routes, `internal/commands/team.go` is
+the command.
 
 ## How it works
 
@@ -112,8 +115,18 @@ Every tool is one of three kinds.
 | changes files in the sealed copy | runs |
 | acts outside and cannot be taken back | always asks, with the whole call; no "yes for all" answers it |
 
-An unknown tool acts outside, and its answer counts as text of a stranger. MCP tools
-are unknown until the user's settings say what they are.
+An unknown tool acts outside, and its answer counts as text of a stranger.
+
+**MCP.** A worker has the servers that its card names. The key `strangers` of a server
+says whether people that the user does not know can write what it shows. It is true when it
+is not set.
+
+- `strangers: false`: only for a worker that sees the project, and the lead gets it too.
+- `strangers: true`: only for a worker that does not see the project. The lead gets its
+  notes. This worker is asked about every page that it opens, not only about new hosts.
+- A tool that counts as read-only under the trust of the server runs. Every other one acts
+  outside. `allow`, `deny`, `private` and the timeout hold as in a turn.
+- A server that does not answer ends the task with that reason. It is no failed try.
 
 A member that has read text of a stranger cannot act outside, and is not even asked;
 its shell stays without network too. This is checked twice: a card that gives one member
@@ -146,23 +159,89 @@ names the tools of a worker; without it a worker has those for files and the she
 Cards lie in your own folder and never in the project: a project from somebody else
 could bring its own access. A link there that leads into the project is refused.
 
+In the database a card is the same content as JSON, with a `title` for people for the team
+and each worker, and `may` (`reads`, `changes` or `web`) in place of `tools`. The short
+name comes from the title. `Card.Check` is the one place for the rules, for both.
+
+**From words.** One call to the main model gets the words of the user and the models, tools
+and servers that exist. Its answer goes through the same check. A wrong one is tried once
+more; then an empty card opens with the words as the goal and one line that says why. More
+money than the default is lowered, and a server is only named in the job of the worker.
+Nothing is saved.
+
 **Money.** The client asks before each call. A member's last call says what the next
 one costs about, and the running calls of the others count too. A call that costs more
 than the one before can pass the limit by the difference. A remote model without a
 price is refused, because no limit could hold.
 
-**Providers.** The user says yes to each provider for this team, before the first call.
-The client checks it again before every call. `privacy.allow_remote`,
+**Providers.** The user says yes to each provider before the first call: in the page for this
+conversation of the team, in the terminal for this run. The client checks it again before every call. `privacy.allow_remote`,
 `privacy.remote_roles` (role `main`) and `privacy.session_token_cap` hold as for the main
 model, and a host that you declined in this process stays refused. The rule that a
 sub-agent stays on the host of the main model does not hold for a team: its question
 names each host and who uses it.
 
+## What a team knows
+
+The notes and shared files of the project go to the lead and to every worker that sees the
+project, after the question of a normal session for each other computer. Pictures in the
+message go to the lead only. At the end the lead looks at the page like a try-first turn.
+Stored facts and project memory stay out, in both directions: what a team wrote is not
+learned either.
+
+## Limits for all teams together
+
+- **Two teams at once** (`agent.team_runs`, 1 to 4), over all Konsolai programs of the user.
+  One more waits in a line and can be stopped. The place is held while the question at the
+  end is open.
+- **Money.** The limit of the run, the money of the lead and the daily limit of a model pause
+  the run: no failed try, no new call, exit code 4. A money limit of one worker on a YAML
+  card still ends only its task.
+- **Memory.** Before a worker starts and before a check, the free memory is read as for the
+  low memory guard. Without room it waits for somebody to finish. The first one always
+  starts.
+
+## Two teams, one project
+
+Both work on copies. When the second one is kept and a file changed since it began, the
+question says so and keeps nothing by itself. "Bring in the new files" merges file by file
+and line by line into the copy of the lead. Where both changed the same lines, or the old
+version is not known, the file gets marks that the lead has to solve, then the question
+comes again.
+
+## The general lead
+
+A turn with two tools and nothing else. `team_reports` reads the newest report of each team
+of the project that reports to it, and up to five older ones by name. `offer_choices` shows
+at most three choices with the message for a team of this project. Which reports it read
+comes from the calls, not from its text. A report stands between marks that it cannot
+write, and the prompt says that it is data. A remote model is asked about once in each
+conversation, before the first report goes there.
+
+## What is stored
+
+Migration 0027. The files of a run stay on disk; the tables never hold the content of a
+file, and every text goes through the secret mask.
+
+| Table | Holds |
+| --- | --- |
+| `teams` | the card, its project or none, whether it is the general lead or reports to it |
+| `sessions.team_id` | the team of a conversation |
+| `team_runs` | one row for each message: the board (members, tasks, states, reasons, file names, cost), the report, begin and end |
+
+The talks of the members are rows of `agent_runs` when the run is over. While it works they
+are read from its folder. A row that says "works" while nobody holds the lock of the run is
+shown as paused.
+
+Pruning old sessions removes the rows but leaves the folder of a run that was not over.
+
 ## What was tested
 
 All with scripted models and the real sandbox, with both ways to mount the copies. No
-real model has worked in a team yet. The tests are in `internal/team/*_linux_test.go` and
-`internal/commands/team_linux_test.go`; the second file types `/team` as a user does.
+real model has worked in a team yet. The tests are in `internal/team/*_linux_test.go`,
+`internal/turn/*_linux_test.go`, `internal/commands/team_linux_test.go`, which types `/team`
+as a user does, and `cmd/konsolai/teams_built_linux_test.go`, which drives the built program
+over the API.
 
 | Point | Result |
 | --- | --- |
@@ -178,6 +257,12 @@ real model has worked in a team yet. The tests are in `internal/team/*_linux_tes
 | a web worker with a page that gives orders | it has no project to tell about; who reads its notes has no way out |
 | packages of the lead | the workers and the check see them and cannot change them |
 | notes instead of code, and a made-up tool that acts outside | works; the tool waits for the yes and shows the whole call |
+| two teams of two projects at once, a third waits in line | works |
+| two teams of one project change the same file | the second one is told, brings in the new file, and its question comes again |
+| stop, Konsolai closed and started again, then `continue` | the team goes on with the same run |
+| the daily limit of a model in the middle of a run | the run pauses with the reason, nobody tries again; it goes on after more money |
+| a worker wants to send something with an MCP server, answered with no | nothing is sent |
+| a general lead with two reports that contradict each other | it names both, and its choice opens the other team |
 
 ## What a copy costs
 
@@ -201,7 +286,6 @@ together do not, and only a command is stopped, not the team.
 ## Limits
 
 - A worker cannot install packages. It says what is missing, and the lead installs it.
-- MCP tools are not offered to a team yet, and neither are facts and project memory.
 - The lead cannot install anything after it read notes from the web.
 - `/team` drops the quotation marks of a request, as every command does.
 - Each check starts with empty build caches.
@@ -212,55 +296,11 @@ together do not, and only a command is stopped, not the team.
 - A question of one worker holds the questions of the others back until it is answered.
 - When the user stops the lead before anything waits in its copy, the turn ends without
   a question. `/team <name> <job>` goes on.
-- `continue` as a message starts one agent, not the team.
+- A regenerated answer of a team is not possible, and neither is a message to one worker.
+- A run in the terminal is not in `team_runs`.
 
-## What must be stored for good
+## Not here yet
 
-Today the state is a file in the folder of the run, below Konsolai's state folder. This
-comes only if teams stay. One migration, for four tables. The files of a run stay on disk.
-
-| Table | Holds |
-| --- | --- |
-| `team_cards` | the cards of the user, with their versions |
-| `team_runs` | session, card as it was, agreement, approved providers, state, money per member |
-| `team_tasks` | worker, goal, needs, state, tries, reason, report, files, commits |
-| `team_actions` | each call that acts outside: who, what, the answer, when it began, how it ended |
-
-The messages of the members can go to `agent_runs`, which needs `team_run_id` and
-`member`; today it stores a transcript once, at the end, and a team needs it while it
-runs. The private repository and the state file go when the run is over and its hour for
-"Bring it back" has passed, or with the session.
-
-## Later: a second team, and a schedule
-
-A second team at the same time needs one queue for the questions, a money limit over all
-runs, a limit for the number of workers on the computer, and an answer to two teams that
-keep changes of the same file: the second one gets a conflict with the project today.
-The runs themselves are separate already.
-
-A schedule needs a process that runs without a window, a place where questions wait for
-hours, and rules for nobody being there: no kept file, no act outside and no new provider
-without the user. Its card must have been approved before, with its limits.
-
-## Steps
-
-Done, behind the setting:
-
-1. The sandbox parts: `Fill`, `SealGit`, and the packages of the lead.
-2. Workers and joins in the terminal, first with one worker.
-3. More workers, the money limit, mixed providers.
-
-Next: real models on a few jobs that can be split, compared with one agent on the same
-models.
-
-Only if teams are better there:
-
-4. The migration, and the state in the database instead of the file.
-5. The tool kinds for MCP servers in the settings, and the question that shows the call.
-6. The team card: reading, editing, the lead's changes.
-7. The web page, then stop, reload and "Go on" there.
-
-The page needs six things: the card with its editor; a board of the tasks with who waits
-for what; the talk of one worker, with Stop; the agreement and its changes; the joins
-with conflicts and checks; and the question at the end, with the calls that acted
-outside.
+A general lead that gives work to teams, and schedules. A schedule needs a process that runs
+without a window, a place where questions wait for hours, and rules for nobody being there:
+no kept file, no act outside and no new provider without the user.
