@@ -385,6 +385,12 @@ export function teamsAt(teams: readonly Team[], place: TeamPlace): readonly Team
     .sort((a, b) => Number(b.general) - Number(a.general) || a.name.localeCompare(b.name));
 }
 
+/** findTeams looks for conversations. The name of a team finds all of its conversations. */
+export function findTeams(teams: readonly Team[], wanted: string): readonly Team[] {
+  const fits = (text: string): boolean => text.toLowerCase().includes(wanted);
+  return teams.map((team) => (fits(team.name) ? team : { ...team, sessions: team.sessions.filter((session) => fits(session.title)) })).filter((team) => fits(team.name) || team.sessions.length > 0);
+}
+
 export interface PlaceRow {
   readonly place: TeamPlace;
   readonly name: string;
