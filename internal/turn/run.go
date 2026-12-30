@@ -514,6 +514,8 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	req.shared = r.loadShared(ctx, mem, sessionID, client, req.Text, !req.BringBack)
 	r.session.stopped = r.session.stopped || ctx.Err() != nil
 	history = r.withoutShared(req.shared, history)
+	known, knew := req.shared.known(), loadKnown(ctx, mem, sessionID)
+	history = withProjectNote(history, knew, known)
 	req.shared.count(client, history, dec.Intent != intent.Answer || req.isChat())
 	if trace != nil {
 		trace.shared = req.shared.inCall
@@ -540,6 +542,9 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		r.LastPromptTokens = ptok
 	}
 	req.shared.record(ctx, rec)
+	if known != knew && answer != "" && !req.BringBack {
+		recordKnown(ctx, rec, known)
+	}
 	r.lastCode = code
 	r.lastIntent = dec.Intent
 	r.lastLang = dec.Language
