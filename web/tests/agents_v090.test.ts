@@ -628,3 +628,16 @@ test("the task of a scout is shown without the notes that the program adds for t
   assert.equal(agentTaskText("Task: Find the code\nTargets: src\nLead findings so far: OS: Linux\nShell: bash"), "Find the code\nTargets: src");
   assert.equal(agentTaskText("Find the code"), "Find the code");
 });
+
+test("stored agent: a refused and a failed call are no success", () => {
+  const call = (id: string, name: string) => ({ role: "assistant", content: "", toolCalls: [{ id, name, arguments: "{}" }], toolCallId: "", reasoning: "" }) as const;
+  const result = (id: string, content: string) => ({ role: "tool", content, toolCalls: [], toolCallId: id, reasoning: "" }) as const;
+  const stored: LiveAgent = {
+    ...(readAgentRuns([storedParityRun()])[0] as LiveAgent),
+    steps: [],
+    transcript: [call("c1", "web_fetch"), result("c1", "user rejected: the user said no"), call("c2", "read_file"), result("c2", "error: unknown tool read_file"), call("c3", "web_fetch"), result("c3", "a page")],
+  };
+  const rows = rowShapes(storedAgentAnswerView(stored, T0 + 10_000));
+  assert.deepEqual(rows.map((row) => row.status), ["denied", "error", "ok"]);
+  assert.equal(rows[0]?.reason, "the user said no");
+});
