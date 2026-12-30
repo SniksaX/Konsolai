@@ -23,9 +23,6 @@ import (
 // the last one, which has all of it.
 const teamRunFrame = "team_run"
 
-// whyClosed is the reason of a run that no process works on any more.
-const whyClosed = "Konsolai was closed."
-
 func init() {
 	extraRoutes = append(extraRoutes, func(s *Server, mux *http.ServeMux) {
 		mux.HandleFunc("GET /api/sessions/{id}/team", s.teamRoute(s.showTeamRuns))
@@ -210,7 +207,7 @@ func stands(line *team.Line, sessionID string) {
 	}
 	line.State, line.Working = team.RunPaused, 0
 	if line.Why == "" {
-		line.Why = whyClosed
+		line.Why = turn.WhyClosed
 	}
 }
 
