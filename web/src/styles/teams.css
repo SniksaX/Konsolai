@@ -158,6 +158,10 @@
   opacity: 1;
 }
 
+.team-member__name--lead::placeholder {
+  color: var(--text);
+}
+
 .team-card__name {
   height: 38px;
   font-size: 24px;
@@ -205,7 +209,13 @@
 }
 
 .team-member__job {
-  height: 24px;
+  min-height: 24px;
+  max-height: 124px;
+  line-height: 20px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  resize: none;
+  field-sizing: content;
   color: var(--text-soft);
   font-size: 13.5px;
 }
@@ -595,7 +605,7 @@
   white-space: nowrap;
 }
 
-.team-kept__all {
+.fact__row.team-kept__all {
   gap: 8px;
   justify-content: flex-start;
   color: var(--text-soft);
