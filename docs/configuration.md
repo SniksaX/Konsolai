@@ -91,6 +91,7 @@ The `name` column is accepted by `/set` in place of a full key path. The `values
 | flow | auto \| try_first \| plan_first | agent.flow |
 | look | auto \| off | agent.look |
 | team | on \| off | agent.team |
+| team_runs | \<n\> | agent.team_runs |
 | plan | act_low\|act_high\|build on\|off | agent.plan.act_low, agent.plan.act_high, agent.plan.build |
 | trace | on \| off | ui.trace |
 | stats | on \| off | ui.stats |
@@ -105,7 +106,7 @@ The `name` column is accepted by `/set` in place of a full key path. The `values
 | elide | \<trigger\> \<target\> | context.elide_trigger, context.elide_target |
 | ctx | warn\|hot \<pct\> | ui.ctx_warn_pct, ui.ctx_hot_pct |
 | timeout | shell \<sec\> \| model \<sec\> | tools.shell.default_timeout_sec, llm.idle_timeout_seconds |
-| mcp | add stdio \<name\> \<command\> [args...] \| add http \<name\> \<url\> \| remove \| enable \| disable \| trust \<name\> ask\|read_only\|auto \| allow \| deny \<name\> \<glob\> \| header \| env \<name\> \<KEY\> \<value\> | mcp.servers.*, mcp.max_inline_tools |
+| mcp | add stdio \<name\> \<command\> [args...] \| add http \<name\> \<url\> \| remove \| enable \| disable \| trust \<name\> ask\|read_only\|auto \| strangers \<name\> yes\|no \| allow \| deny \<name\> \<glob\> \| header \| env \<name\> \<KEY\> \<value\> | mcp.servers.*, mcp.max_inline_tools |
 | agents | auto \| on \| off \| max_per_turn \<n\> \| token_budget \<n\> \| model \<name\> \| depth \<n\> | agents.mode, agents.max_per_turn, agents.token_budget, agents.model, agents.depth |
 
 ## Models
@@ -334,7 +335,7 @@ Sub-agents read the project as it is on disk. In a turn that works in the sandbo
 
 ## Teams
 
-`agent.team` (`/set team on|off`) is off by default. On, it offers `/team` in the terminal, where a lead and workers share one job. Team cards are YAML files in `~/.config/konsolai/teams/`, or below `XDG_CONFIG_HOME`. See [Teams](design/teams.md).
+`agent.team` (`/set team on|off`, default on) offers teams: a lead and workers share one job, in the third tab of the page and with `/team` in the terminal. Off hides both. Without the sandbox no team starts, and the tab says what is missing. `agent.team_runs` (`/set team_runs <n>`, default 2, 1 to 4) is how many teams work at the same time, over all Konsolai programs of your user on this computer; one more waits. A team keeps its place while it asks you whether to keep its work. The cards of the page lie in the database, those of the terminal are YAML files in `~/.config/konsolai/teams/`, or below `XDG_CONFIG_HOME`. See [Teams](teams.md).
 
 ## Web search
 
