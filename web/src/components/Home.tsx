@@ -16,15 +16,19 @@ export interface HomeProps {
   readonly onStarter: (text: string) => void;
   /** Messages of the page, for example a setting that was not saved. */
   readonly notes?: React.ReactNode;
+  readonly title?: string;
+  /** What stands below the box in place of the starters. */
+  readonly below?: React.ReactNode;
 }
 
-export function Home({ composer, starters, startersHidden = false, onStarter, notes }: HomeProps): React.ReactElement {
+export function Home({ composer, starters, startersHidden = false, onStarter, notes, title = "What are we working on?", below }: HomeProps): React.ReactElement {
   return (
     <div className="home">
       <div className="home__column">
-        <h1 className="home__title">What are we working on?</h1>
+        <h1 className="home__title">{title}</h1>
         {notes}
         <div className="home__box">{composer}</div>
+        {below}
         {starters ? (
           <section className={cx("home__starters", startersHidden && "home__starters--hidden")} aria-label="Things to try">
             {STARTERS.map((starter) => (
