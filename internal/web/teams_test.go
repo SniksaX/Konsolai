@@ -403,6 +403,10 @@ func TestTeamsNeedTheSandbox(t *testing.T) {
 	if raw := s.call("POST", "/api/turns", fmt.Sprintf(`{"text":"a","team":%d}`, app.ID), 409, nil); !strings.Contains(raw, "Install bubblewrap.") {
 		t.Errorf("%s", raw)
 	}
+	s.srv.opts.SandboxWhy = func() (string, string) { return "it is off", "/set sandbox auto" }
+	if l := s.teams(); !strings.Contains(l.Why, "it is off") || l.Fix != "Write /set sandbox auto as a message to turn it on." {
+		t.Errorf("%+v", l)
+	}
 	path := os.Getenv("KONSOLAI_CONFIG")
 	if err := os.WriteFile(path, []byte(teamsConfig+"    agent:\n      team: false\n"), 0o600); err != nil {
 		t.Fatal(err)
