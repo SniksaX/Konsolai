@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 
@@ -103,7 +104,7 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 			return err
 		}
 		t.leadKeep = &keeper{t: t, box: t.lead, member: leadName, line: joinedLine, drops: t.lead.Drops(), also: t.o.Recorder}
-		cfg.Intent, cfg.TryFirst, cfg.Box, cfg.Guard = "build", true, t.lead, guard
+		cfg.Intent, cfg.TryFirst, cfg.Box, cfg.Guard, cfg.BringIn = "build", true, t.lead, guard, t.bringIn
 		cfg.Confirmer, cfg.Recorder, cfg.CheckLimit = voice{t, ctx, leadName}, t.leadKeep, t.o.CheckLimit
 	}
 	if cfg.Tools, err = t.registry(guard, t.lead, m, more, own...); err != nil {
@@ -409,10 +410,39 @@ func (a lastAction) Run(ctx context.Context) (tools.Result, error) {
 	if len(open) > 0 && first {
 		return tools.Result{IsError: true, Output: "finish: these tasks are open: " + strings.Join(open, ", ") + ". Wait for them and join them, or call finish again: then they are stopped.\n" + a.t.table()}, nil
 	}
+	if left := a.t.openMarks(ctx); len(left) > 0 {
+		return tools.Result{IsError: true, Output: "finish: these files in your copy have an open conflict: " + strings.Join(left, ", ") + ". Solve it first."}, nil
+	}
 	for _, id := range open {
 		a.t.stop(id, errLeadStop)
 	}
 	a.t.all.Wait()
 	a.t.listen(false)
 	return a.Action.Run(ctx)
+}
+
+// openMarks lists the files of the lead's copy in which a conflict is open.
+func (t *Team) openMarks(ctx context.Context) (out []string) {
+	if t.leadKeep == nil {
+		return nil
+	}
+	head, _, err := t.leadKeep.save(ctx)
+	if err != nil {
+		return nil // the end says what is wrong with the copy
+	}
+	fs, err := t.repo.files(ctx, head)
+	if err != nil {
+		return nil
+	}
+	data, err := t.repo.read(ctx, slices.Collect(maps.Values(fs))...)
+	if err != nil {
+		return nil
+	}
+	for rel, f := range fs {
+		if hasMarks(data[f.Hash]) {
+			out = append(out, rel)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
