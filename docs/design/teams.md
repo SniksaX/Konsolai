@@ -19,12 +19,13 @@ team does better than one agent was not measured.
 | what shows it later | `team_runs` | the session, as text |
 
 `/team` lists the cards and the open runs of this project. A run that did not come to
-its end (Stop, a limit, Konsolai closed) stays on disk:
+its end (Stop, a limit, Konsolai closed, in the terminal also nothing kept) stays on disk:
 `/team <name> <job>`, or "Go on" in the page, goes on with it, and `/team drop <name>`
 throws it away. It keeps the members it has, but the limits are those of the card now, so
-the user can raise the money and go on. When a run is over, its files are removed. "Keep
-nothing" ends a run too, and its report begins with "The changes of this run were not
-kept." "Stop the team" in a question of a worker stops all of them, like Stop.
+the user can raise the money and go on. When a run is over, its files are removed. In the
+page "Keep nothing" at the end is the end of the run too, and its report begins with "The
+changes of this run were not kept." "Stop the team" in a question of a worker stops all of
+them, like Stop.
 
 The engine is `internal/team`. `internal/turn/team.go` gives a team the settings of a
 turn, `team_tools.go` the MCP servers and shared files, `team_log.go` the rows in the
