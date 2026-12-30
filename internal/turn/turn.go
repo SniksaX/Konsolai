@@ -186,6 +186,8 @@ type Runner struct {
 	scoutMu   sync.Mutex
 	scoutTurn *scout.Turn
 	scoutLast []scout.Result
+	// teamAsk lets one question about a private server of a team stand at a time.
+	teamAsk sync.Mutex
 	// scoutIssued counts the scout names each session used in this runner, for
 	// a session whose runs are not stored; scoutSession is the running turn's.
 	scoutIssued  map[string]int
