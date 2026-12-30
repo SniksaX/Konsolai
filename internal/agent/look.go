@@ -105,7 +105,7 @@ func (cfg Config) lookAt(ctx context.Context, rec Recorder, c *carry, p sandbox.
 	case c.looks >= maxLooks:
 		return not("it already looked twice")
 	}
-	job, dir, ok := cfg.lookJob(c.state, touched, read)
+	job, dir, built, ok := cfg.lookJob(ctx, c.state, pr, touched, read)
 	if !ok {
 		return not("nobody knows how to start the app; the model named no command, and the project has no start script")
 	}
@@ -115,7 +115,7 @@ func (cfg Config) lookAt(ctx context.Context, rec Recorder, c *carry, p sandbox.
 	}
 
 	c.looks++
-	seen, built := pr.withBuilt(pr.recheck())
+	seen, output := pr.withBuilt(pr.recheck())
 	open := cfg.Look.Look
 	if open == nil {
 		open = look.Look
@@ -134,8 +134,11 @@ func (cfg Config) lookAt(ctx context.Context, rec Recorder, c *carry, p sandbox.
 		return false, err
 	}
 	l := &looked{ran: true, mark: p.Mark, chosen: pr.chosen(), page: orStart(job.Path), took: time.Since(start)}
-	if built != "" {
-		l.notes = append(l.notes, "It also saw the build output in "+built+", which is not kept unless you name it.")
+	if built {
+		l.notes = append(l.notes, "It was the app as the last build made it, started with "+job.Start+".")
+	}
+	if output != "" {
+		l.notes = append(l.notes, "It also saw the build output in "+output+", which is not kept unless you name it.")
 	}
 	secret := report.Hide(secrets)
 	l.report, l.why = report, report.Failed
@@ -338,8 +341,10 @@ func picturesOf(r look.Report) (out []llm.Picture) {
 }
 
 // lookJob finds out how to open the page: with the command that finish or
-// start_app named, or else with what the project itself says.
-func (cfg Config) lookJob(state *runState, touched []string, read look.Read) (job look.Job, dir string, ok bool) {
+// start_app named, or else with what the project itself says. built says that it
+// opens the build output of this turn in place of the dev server, which needs
+// much more memory and time.
+func (cfg Config) lookJob(ctx context.Context, state *runState, pr proposal, touched []string, read look.Read) (job look.Job, dir string, built, ok bool) {
 	root := cfg.Guard.Root()
 	place, known := look.Without(touched, read)
 	job, dir = place.Job, filepath.Join(root, filepath.FromSlash(place.Dir))
@@ -350,13 +355,23 @@ func (cfg Config) lookJob(state *runState, touched []string, read look.Read) (jo
 	if named.Start.Command == "" && state.appArgs != "" {
 		_ = json.Unmarshal([]byte(state.appArgs), &named.Start)
 	}
+	from, dev := dir, known && job.Start != ""
 	if line, ok := cfg.boxed(named.Start); ok {
 		job, dir, known = look.Job{Start: line, Port: named.Start.Port}, cfg.Guard.Base(), true
+		if from = named.Start.Cwd; !filepath.IsAbs(from) {
+			from = filepath.Join(dir, from)
+		}
+		dev = look.Dev(named.Start.Command, cfg.inRoot(from), read)
+	}
+	if dev {
+		if line := look.Built(cfg.inRoot(from), read); line != "" && cfg.builtNow(ctx, state, pr, from) {
+			job, dir, built = look.Job{Start: line, Path: job.Path}, from, true
+		}
 	}
 	if page := look.Page(named.Page); page != "" {
 		job.Path = page
 	}
-	return job, dir, known
+	return job, dir, built, known
 }
 
 // boxed is the command as run_shell would run it in the sandbox. ok is false for
