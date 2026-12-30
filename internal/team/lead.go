@@ -149,11 +149,17 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 	if why != "" && err != nil {
 		err = fmt.Errorf("%w: %s", ErrHalted, why)
 	}
+	// A no of the user is an answer too: there is nothing to go on with.
+	over := err == nil || errors.Is(err, agent.ErrRefused) && cfg.Stats.Outcome != "stopped"
+	report := words.text()
+	if cfg.Stats.Outcome == "dropped" {
+		report = "The changes of this run were not kept. " + report
+	}
 	return errors.Join(err, t.change(func(s *State) {
-		if err == nil {
+		if over {
 			s.Closed, s.Halted = true, ""
 		}
-		s.Report = redact.String(words.text())
+		s.Report = redact.String(report)
 	}))
 }
 
