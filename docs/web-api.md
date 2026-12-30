@@ -220,13 +220,14 @@ What they are is in [teams.md](teams.md). They need a database: without one ever
 
 ```json
 {"on": true, "defaults": {"money": 5, "workers": 4, "tries": 3}, "max_workers": 8,
- "servers": [{"name": "testdb", "on": true, "strangers": false}],
+ "servers": [{"name": "testdb", "on": true, "strangers": false}], "hosts": {"big": "models.example"},
  "teams": [{"id": 4, "project_id": 3, "general": false, "to_general": true, "name": "App", "card": {}, "updated_at": "RFC3339", "conversations": 1,
    "sessions": [{"id": "…", "title": "…", "updated_at": "RFC3339", "needs": "keep",
      "line": {"state": "works", "working": 2, "workers": 3, "spent": 1.13, "money": 5, "asks": "keep_files"}}]}]}
 ```
 
 - With `agent.team` off the list is `{"on":false,"teams":[]}`. `why` and `fix` say why no team can start here and what helps.
+- `hosts` has the host of each model that is remote, by its name in the settings.
 - `state` of a run is `queued` (waits for another team), `works`, `paused` or `over`. `why` in `line` says which limit paused it. A run that no Konsolai does any more is `paused`, with "Konsolai was closed."
 - `needs` is what waits for the user: `keep` (the question about the work), `yes` (another question), `decision` (choices of the general lead) or `go_on`. It is missing when nothing waits, also after the user's own stop.
 - The list has the newest 500 conversations of all teams, `conversations` counts all of a team.
