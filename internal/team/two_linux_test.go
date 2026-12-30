@@ -96,14 +96,14 @@ func TestTwoTeamsInOneProject(t *testing.T) {
 // A file that changed in the project between the start of a command and its end was made
 // from a version that nobody has any more. The end still shows a conflict.
 func TestChangedDuringACommand(t *testing.T) {
-	b := newBench(t, map[string]string{"list.txt": "one\n"}, nil)
+	b, slow := newBench(t, map[string]string{"list.txt": "one\n"}, nil), ownSeconds(1)
 	b.model.scripts = map[string][]step{
 		leadName: {agree("", nil), give(order{"id": "one", "worker": "a", "goal": "Change it."}), joins("true")},
-		"a":      {do("read_file", obj{"path": "list.txt"}), shell(`v=$(cat list.txt); sleep 1.73; printf '%s\nmore\n' "$v" > list.txt`), done("Done.")},
+		"a":      {do("read_file", obj{"path": "list.txt"}), shell(`v=$(cat list.txt); sleep ` + slow + `; printf '%s\nmore\n' "$v" > list.txt`), done("Done.")},
 	}
 	team := b.start(card("a"))
 	go func() {
-		waitFor(t, "the command", func() bool { return running("sleep\x001.73") })
+		waitFor(t, "the command", func() bool { return running("sleep\x00" + slow) })
 		writeFiles(t, b.project, map[string]string{"list.txt": "of the other team\n"})
 	}()
 	var lost bool
