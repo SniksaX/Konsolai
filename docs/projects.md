@@ -78,14 +78,14 @@ Migration 0026 adds one column, `shared_projects.notes`, with the notes one by o
 
 What a turn read is one row in `actions` with the tool `shared_files`, which needs no migration. v1.0 shows such a row as a step.
 
-A later kind of object, such as a team, can point to `shared_projects.id`. Nothing for that exists yet.
+A [team](teams.md) points to `shared_projects.id`. A project with teams cannot be deleted; the message says which teams to delete first.
 
 ### Update from v1.0
 
 The first start applies the migration by itself, like every one before it, and says so in one line:
 
 ```
-The database was updated for this version of Konsolai (schema 24 to 26).
+The database was updated for this version of Konsolai (schema 24 to 27).
 ```
 
 To be able to go back to exactly what you had, stop every Konsolai and make a copy first. This one is in the same Postgres; [install.md](install.md#update) has the command for the database in Docker and how the two change names:
@@ -100,6 +100,8 @@ v1.0 opens an updated database, finds every session and can go on with it. It do
 
 v1.1 also opens a database with migration 0026. Its sessions get the same text as before, and its page shows all notes in one box. When the text is changed there, it is one note afterwards.
 
+Teams are migration 0027. [teams.md](teams.md#going-back) says how to take them out alone.
+
 To take only the notes out, stop every Konsolai and run this. The text of all notes stays in `rules`; only the borders between them are lost:
 
 ```sql
@@ -109,14 +111,16 @@ DELETE FROM schema_migrations WHERE version = 26;
 COMMIT;
 ```
 
-To take all of the projects out, stop every Konsolai and run this. **It deletes the shared files and notes**, nothing else:
+To take all of the projects out, stop every Konsolai and run this. **It deletes the shared files and notes, and the teams with what their runs show.** The conversations of the teams stay as normal sessions:
 
 ```sql
 BEGIN;
+ALTER TABLE sessions DROP COLUMN team_id;
+DROP TABLE team_runs, teams;
 ALTER TABLE sessions DROP COLUMN shared_project_id;
 ALTER TABLE llm_calls DROP COLUMN shared_tokens;
 DROP TABLE shared_files, shared_projects;
 DELETE FROM actions WHERE tool = 'shared_files';
-DELETE FROM schema_migrations WHERE version IN (25, 26);
+DELETE FROM schema_migrations WHERE version IN (25, 26, 27);
 COMMIT;
 ```
