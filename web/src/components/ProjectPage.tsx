@@ -9,7 +9,7 @@ import { cx } from "../format";
 import { IconClose, IconSidebar } from "../icons";
 import { sessionTitle } from "../sessionRows";
 import type { NowRow } from "../sessionRows";
-import { knowsText, moveChoices, newName, readProjectDetail, readSharedProject, refusedText, tokensLine, usedText, fileUseText } from "../shared";
+import { hasMasked, knowsText, moveChoices, newName, readProjectDetail, readSharedProject, refusedText, tokensLine, usedText, fileUseText } from "../shared";
 import type { OpenProject, ProjectDetail, SharedFile, SharedProject } from "../shared";
 import type { SessionKind, SessionSummary } from "../types";
 import { useEscape } from "../useEscape";
@@ -469,18 +469,25 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
               ) : null}
             </section>
             <section className="project-page__knows" aria-labelledby="project-knows">
-              <h2 id="project-knows">Every session knows</h2>
+              <h2 id="project-knows">What every session should know</h2>
+              <p className="project-page__hint" id="project-hint">Facts and rules both belong here: what the project is, and how to work in it.</p>
               <label>
-                <span className="sr-only">Rules for every session</span>
+                <span className="sr-only">What every session should know</span>
                 <textarea
                   className="project-page__rules"
-                  placeholder="Rules, one for each line. For example: always use Bun and TypeScript."
+                  aria-describedby="project-hint"
+                  placeholder="For example: this app is a shop for used books. Always use Bun and TypeScript."
                   value={texts.rules}
                   onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => type("rules", event.target.value)}
                   onBlur={() => save("rules")}
                 />
               </label>
               {said("rules")}
+              {hasMasked(project) ? (
+                <p className="project-page__note" role="status">
+                  A value here looks like a secret, so it was saved as [REDACTED]. Sessions do not see it.
+                </p>
+              ) : null}
               <ul className="project-page__files" aria-label="Files">
                 {files.map((file) => (
                   <li key={file.id}>
@@ -544,7 +551,7 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
       {asksDelete && project !== null ? (
         <Dialog
           title="Delete project"
-          description={`The name and the rules of \u201c${project.name}\u201d and its copies of files (${knowsText(project)}) will be deleted.`}
+          description={`The name and the text of \u201c${project.name}\u201d and its copies of files (${knowsText(project)}) will be deleted.`}
           onClose={() => {
             if (!deleting) {
               setAsksDelete(false);
