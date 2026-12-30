@@ -16,8 +16,10 @@ import { PlanOutline } from "./ShownPlan";
 import { Glyph } from "../glyphs";
 import type { GlyphName } from "../glyphs";
 import type { ShownPicture } from "../pictures";
+import { caughtLine, filesLine, workersOf } from "../teamBoard";
+import type { Board } from "../teamBoard";
 import { askReason } from "../shownPlan";
-import { IconInfo, IconWarning } from "../icons";
+import { IconChevron, IconInfo, IconWarning } from "../icons";
 
 type OnAnswer = (decision: Decision, text?: string) => void;
 /** Opens the Changes page at the diff of this file. */
@@ -485,6 +487,22 @@ export function ReviewAnswers({ head, change, answering, onAnswer }: { readonly 
   );
 }
 
+/** TeamRows is what each worker leaves, over the files. */
+function TeamRows({ board }: { readonly board: Board }): React.ReactElement | null {
+  const workers = workersOf(board).filter((member) => member.files.length > 0);
+  return workers.length === 0 ? null : (
+    <ul className="team-kept" aria-label="Who changed what">
+      {workers.map((member) => (
+        <li key={member.name}>
+          <span className="team-kept__name">{member.title}</span>
+          <span className="team-kept__files">{filesLine(member)}</span>
+          <Lines added={member.added} removed={member.removed} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /**
  * ReviewCard is the one question at the end of a turn that worked first. It has
  * what matters for the yes; everything else is on the Changes page.
@@ -494,7 +512,9 @@ function ReviewCard({
   answering,
   onAnswer,
   onOpenFile,
+  board,
 }: {
+  readonly board: Board | null;
   readonly question: Question;
   readonly answering: boolean;
   readonly onAnswer: OnAnswer;
@@ -505,10 +525,16 @@ function ReviewCard({
   const head = reviewHead(safe, useSelected(question.question_id));
   const canKeep = safe.choices.some((choice) => choice.decision === "approve");
   const facts = safe.review !== undefined ? reviewFacts(safe.review, canKeep) : null;
+  const caught = board === null ? "" : caughtLine(board);
+  const files = groupFiles(fileRows(safe));
+  // The files of a team are one line for each worker. What can run code later stays in sight.
+  const team = board !== null && workersOf(board).some((member) => member.files.length > 0);
+  const inSight = team ? files.filter((row) => !("matters" in row) || row.matters.length > 0) : files;
+  const folded = files.filter((row) => !inSight.includes(row));
   return (
     <AskCard
       label="Keep the changes"
-      title={head.title}
+      title={board !== null && head.title === "Keep these changes?" ? "Keep the work of the team?" : head.title}
       tone={head.tone}
       busy={answering}
       actions={
@@ -534,7 +560,7 @@ function ReviewCard({
             </p>
           ))}
           <FactLists lists={facts.lists.filter((list) => list.tone === "bad")} />
-          {facts.check !== null ? <CheckRow check={facts.check} /> : null}
+          {facts.check !== null ? <CheckRow check={caught.length > 0 ? { ...facts.check, notes: [`On the way ${caught}.`, ...facts.check.notes] } : facts.check} /> : null}
           {facts.notTested.length > 0 ? (
             <div className="check check--warn">
               <div className="check__head">
@@ -545,7 +571,17 @@ function ReviewCard({
           ) : null}
           {facts.notWhole.length > 0 ? <p className="card__alert">{facts.notWhole}</p> : null}
           {facts.look !== null ? <LookRow look={facts.look} question={question.question_id} /> : null}
-          <PlainRows label="Files and packages" rows={[...groupFiles(fileRows(safe)), ...facts.packages]} onOpen={onOpenFile} />
+          {team && board !== null ? <TeamRows board={board} /> : null}
+          <PlainRows label="Files and packages" rows={[...inSight, ...facts.packages]} onOpen={onOpenFile} />
+          {folded.length > 0 ? (
+            <details className="fact__group">
+              <summary className="fact__row team-kept__all">
+                <IconChevron size={10} className="chevron" />
+                <span className="fact__name">{folded.length === files.length ? "All files" : "The other files"}</span>
+              </summary>
+              <PlainRows label="Files" rows={folded} onOpen={onOpenFile} />
+            </details>
+          ) : null}
           <ExtraRows id={question.question_id} extras={facts.extras} answering={answering} onOpen={onOpenFile} />
           {facts.stays !== null ? (
             <div className="fact-list fact-list--warn">
@@ -665,11 +701,46 @@ function choiceButtons(question: Question, onAnswer: OnAnswer, labels: Partial<R
   }));
 }
 
+const USE_LABEL: Partial<Record<Decision, string>> = { approve: "Yes, use it", reject: "Don't use it", quit: "Stop the team" };
+const PROVIDER = /^The team (.+) wants to use (\S+)\. (The files, .+)$/;
+
+/** ProviderCard asks before the members of a team send their work to another computer. */
+function ProviderCard({ question, answering, onAnswer }: { readonly question: Question; readonly answering: boolean; readonly onAnswer: OnAnswer }): React.ReactElement {
+  const [, team = "", host = "", rest = ""] = PROVIDER.exec(question.title) ?? [];
+  const title = `May ${team} use ${host}?`;
+  return (
+    <AskCard label={title} title={title} tone="warn" busy={answering} actions={<AnswerButtons answering={answering} buttons={choiceButtons(question, onAnswer, USE_LABEL)} />}>
+      <p>{rest}</p>
+      <pre className="card__command">{question.detail}</pre>
+    </AskCard>
+  );
+}
+
+const OUTSIDE = "it acts outside the sandbox";
+const SEND_LABEL: Partial<Record<Decision, string>> = { approve: "Send", reject: "Do not send", quit: "Stop the team" };
+const CALL_LABEL: Partial<Record<Decision, string>> = { approve: "Allow this call", reject: "Refuse", quit: "Stop the team" };
+
+/** ActCard asks before a worker of a team does something outside, such as a message. The whole call stands in it. */
+function ActCard({ question, answering, onAnswer }: { readonly question: Question; readonly answering: boolean; readonly onAnswer: OnAnswer }): React.ReactElement {
+  const tool = / wants to use (\S+)\. /.exec(question.title)?.[1] ?? "";
+  const sends = /send|post|mail|message|reply|notify/i.test(tool.split("__").at(-1) ?? "");
+  const title = sends ? "Send this message?" : "Allow this call?";
+  return (
+    <AskCard label={title} title={title} tone="warn" busy={answering} actions={<AnswerButtons answering={answering} buttons={choiceButtons(question, onAnswer, sends ? SEND_LABEL : CALL_LABEL)} />}>
+      <p>{question.title}</p>
+      <pre className="card__command">{question.access?.command ?? question.detail}</pre>
+    </AskCard>
+  );
+}
+
 /** AccessCard asks about one command that wants the network or your machine. */
 function AccessCard({ question, answering, onAnswer }: { readonly question: Question; readonly answering: boolean; readonly onAnswer: OnAnswer }): React.ReactElement {
   const access = question.access;
   if (access === undefined) {
-    return <GenericCard question={question} answering={answering} onAnswer={onAnswer} />;
+    return PROVIDER.test(question.title) ? <ProviderCard question={question} answering={answering} onAnswer={onAnswer} /> : <GenericCard question={question} answering={answering} onAnswer={onAnswer} />;
+  }
+  if (access.why === OUTSIDE && question.title.includes(" wants to use ")) {
+    return <ActCard question={question} answering={answering} onAnswer={onAnswer} />;
   }
   const facts = accessFacts(access);
   const diff = safeText(question.diff);
@@ -1293,7 +1364,10 @@ export function QuestionCard({
   onAnswer,
   onCancel,
   onOpenFile,
+  board = null,
 }: {
+  /** The work of the team, when a team asks. */
+  readonly board?: Board | null;
   readonly question: Question;
   readonly plan: PlanData | null;
   readonly answering: boolean;
@@ -1311,7 +1385,7 @@ export function QuestionCard({
   }
   if (question.kind === "keep_files") {
     return (question.options ?? []).length === 0 ? (
-      <ReviewCard question={question} answering={answering} onAnswer={onAnswer} onOpenFile={onOpenFile} />
+      <ReviewCard question={question} answering={answering} onAnswer={onAnswer} onOpenFile={onOpenFile} board={board} />
     ) : (
       <KeepFilesCard question={question} answering={answering} onAnswer={onAnswer} />
     );
