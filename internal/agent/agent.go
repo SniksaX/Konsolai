@@ -340,6 +340,11 @@ type Config struct {
 	// that he is still asked about the work. atQuestion says that the question
 	// about all changes was open. nil or false ends the turn without a question.
 	AfterStop func(atQuestion bool) (context.Context, bool)
+	// BringIn takes the project's version of files that changed there meanwhile into
+	// the Box, together with the changes of the turn. note tells the model about it.
+	// It returns the files that it leaves alone: there the project's version counts,
+	// and the model makes its changes again, as without BringIn.
+	BringIn func(ctx context.Context, files []string) (note string, rest []string, err error)
 	// Hold takes over work that the user did not keep, so that it can come back.
 	// The caller then leaves the Box open.
 	Hold func(*Held)
