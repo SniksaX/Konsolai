@@ -23,6 +23,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/scout"
+	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/team"
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
@@ -70,6 +71,28 @@ func DropTeamSession(sessionID string) error {
 		return err
 	}
 	return nil
+}
+
+// ClearTeamRuns notes the conversations of teams before the history is cleared. The
+// function it returns removes the runs of those that are gone then. Runs of another
+// database stay.
+func ClearTeamRuns(ctx context.Context, svc session.Service, profile string) func(ctx context.Context) error {
+	var ids []string
+	if teams, err := session.Teams(svc); err == nil {
+		rows, _ := teams.TeamSessions(ctx, profile, 1<<20)
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+		}
+	}
+	return func(ctx context.Context) error {
+		var err error
+		for _, id := range ids {
+			if _, gone := svc.SessionByID(ctx, id); errors.Is(gone, session.ErrSessionNotFound) {
+				err = errors.Join(err, DropTeamSession(id))
+			}
+		}
+		return err
+	}
 }
 
 func teamsDir() string { return filepath.Join(memory.StateDir(), "teams") }
@@ -166,7 +189,11 @@ func (r *Runner) runTeam(ctx context.Context, req Request, tt teamTurn) (int, st
 	t.Close()
 	tt.lead.s.record(ctx, tt.rec)
 	st := t.Snapshot()
-	log.over(t, dir)
+	why := ""
+	if err != nil && ctx.Err() == nil {
+		why = strings.TrimPrefix(err.Error(), "agent: ")
+	}
+	log.over(t, dir, why)
 	if req.Team.Dir == "" {
 		r.say(event.LevelMuted, teamMoney(st))
 	}
