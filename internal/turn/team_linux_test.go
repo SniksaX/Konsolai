@@ -3,21 +3,18 @@ package turn
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/interaction"
-	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/team"
 )
 
-// No member of a team gets the text or the files of the project yet. So its turn
-// asks nothing about them, and the next turn of one agent still hears that the
-// project is new to it.
-func TestTeamLeavesTheProjectAlone(t *testing.T) {
+// The lead and a worker that sees the project get its notes and files, each remote model
+// after one question; a web worker gets neither.
+func TestTeamGetsTheProject(t *testing.T) {
 	config.ResetRemoteState()
 	t.Cleanup(config.ResetRemoteState)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -43,25 +40,57 @@ func TestTeamLeavesTheProjectAlone(t *testing.T) {
 		t.Fatalf("the team did not answer: %+v", res)
 	}
 	if len(shared.asked) != 0 {
-		t.Errorf("asked about files that nobody gets: %+v", shared.asked)
+		t.Errorf("asked about a model that is no member: %+v", shared.asked)
 	}
-	if row := sharedRowOf(t, svc, id); row != nil {
-		t.Errorf("the turn says that it had the project: %+v", row)
-	}
-	rows, err := svc.ListActions(context.Background(), id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if slices.ContainsFunc(rows, func(a store.ActionRow) bool { return a.Tool == store.KnownTool }) {
-		t.Error("the turn says that the model knows the project")
+	raw, _ := json.Marshal(messagesOf(t, model, 0))
+	has(t, "the lead", string(raw), "code word is heron", "second-hand books")
+	if row := sharedRowOf(t, svc, id); row == nil || len(row.Read) != 1 {
+		t.Errorf("the turn does not say what the lead had: %+v", row)
 	}
 
 	r.Profile.Roles.Main, r.Client = "near", main
 	n := len(model.bodies)
 	r.RunTurn(context.Background(), Request{Text: "What does the app do?", SessionID: id, Cwd: folder, Intent: "answer", NoBadge: true, FullHistory: true})
-	raw, _ := json.Marshal(messagesOf(t, model, n))
-	if !strings.Contains(string(raw), "changed since your last answer") {
-		t.Errorf("the next turn has no note: %s", raw)
+	raw, _ = json.Marshal(messagesOf(t, model, n))
+	lacks(t, "the next turn", string(raw), "changed since your last answer", "is not in the project any more")
+}
+
+// Every member gets what its own model may see: the notes always, and the files after a
+// yes for its computer. A web worker sees the project never.
+func TestShareOfTheMembers(t *testing.T) {
+	config.ResetRemoteState()
+	t.Cleanup(config.ResetRemoteState)
+	svc := newSharedService(map[string]string{"code.md": "The code word is heron."})
+	svc.project.Rules = shopText
+	r, _, _ := chatRunner(t, svc)
+	r.Profile.Privacy.AllowRemote = true
+	r.Profile.Models = map[string]config.Model{
+		"near": {Endpoint: r.Client.Endpoint(), Model: "m", Context: 32768},
+		"far":  {Endpoint: "http://203.0.113.9/v1", Model: "m", Context: 32768, PriceIn: 1, PriceOut: 1},
+		"web":  {Endpoint: "http://198.51.100.7/v1", Model: "m", Context: 32768, PriceIn: 1, PriceOut: 1}}
+	r.Profile.Roles.Main = "near"
+	shared := &sharedAsk{choice: interaction.ChoiceNo}
+	r.AskRemote = shared.ask
+	id := svc.code(t)
+	tt := teamTurn{mem: r.mem(), sessionID: id, lead: &leadShared{}}
+	card := team.Card{Name: "shop", Goal: "g", Lead: team.Member{Model: "near"}, Workers: []team.Member{
+		{Name: "a", Model: "far", May: team.MayRead}, {Name: "b", Model: "web", May: team.MayWeb}}, Limits: team.DefaultLimits}
+	ctx := context.Background()
+	r.askTeamShared(ctx, tt, card)
+	if len(shared.asked) != 1 || !strings.Contains(shared.asked[0].Title+shared.asked[0].Detail, "203.0.113.9") {
+		t.Fatalf("not one question about the model that sees the project: %+v", shared.asked)
+	}
+	client, err := r.freshClient("far")
+	if err != nil {
+		t.Fatal(err)
+	}
+	give := r.teamShare(tt)
+	got := give(ctx, team.Member{Name: "a", Model: "far"}, client, "do it")
+	raw, _ := json.Marshal(got.Before)
+	has(t, "the notes", got.System, "second-hand books")
+	lacks(t, "a worker after a no", got.System+string(raw), "heron")
+	if got.Files != nil || len(got.Tools) != 0 {
+		t.Error("there are files after a no")
 	}
 }
 
