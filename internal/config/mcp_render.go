@@ -58,6 +58,9 @@ func writeMCPServer(b *strings.Builder, s MCPServer, mask bool, indent int) {
 	fmt.Fprintf(b, "%strust: %s\n", pad, yamlScalar(s.TrustMode()))
 	fmt.Fprintf(b, "%stimeout_ms: %d\n", pad, s.Timeout())
 	fmt.Fprintf(b, "%sprivate: %t\n", pad, s.Private)
+	if s.Known {
+		fmt.Fprintf(b, "%sstrangers: false\n", pad)
+	}
 	if len(s.Tools.Allow) == 0 && len(s.Tools.Deny) == 0 && len(s.Tools.ReadOnly) == 0 {
 		return
 	}
@@ -121,6 +124,7 @@ func writeMCPDiff(b *strings.Builder, base, fileCfg, full Config) {
 			{"trust", func(s MCPServer) string { return s.TrustMode() }, false},
 			{"timeout_ms", func(s MCPServer) string { return fmt.Sprintf("%d", s.Timeout()) }, false},
 			{"private", func(s MCPServer) string { return fmt.Sprintf("%t", s.Private) }, false},
+			{"strangers", func(s MCPServer) string { return fmt.Sprintf("%t", s.Strangers()) }, false},
 			{"tools.allow", func(s MCPServer) string { return flowList(s.Tools.Allow) }, false},
 			{"tools.deny", func(s MCPServer) string { return flowList(s.Tools.Deny) }, false},
 			{"tools.read_only", func(s MCPServer) string { return flowList(s.Tools.ReadOnly) }, false},
