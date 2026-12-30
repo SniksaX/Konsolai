@@ -1,9 +1,9 @@
-// The switch between Chat and Code, below the logo.
+// The switch between Chat, Code and Teams, below the logo.
 import * as React from "react";
 
 import { cx } from "../format";
-import { SIDES, waitingWords } from "../side";
-import type { SessionKind } from "../types";
+import { SIDES, nextSide, waitingWords } from "../side";
+import type { Side } from "../side";
 
 // Squares on a grid of 11 by 9. Each shape has the parts that move on their own.
 const BUBBLE =
@@ -12,8 +12,11 @@ const DOTS = ["M3 3h1v1h-1z", "M5 3h1v1h-1z", "M7 3h1v1h-1z"];
 const LEFT = "M3 1h1v1h-1zM2 2h2v1h-2zM1 3h2v1h-2zM0 4h2v1h-2zM1 5h2v1h-2zM2 6h2v1h-2zM3 7h1v1h-1z";
 const RIGHT = "M7 1h1v1h-1zM7 2h2v1h-2zM8 3h2v1h-2zM9 4h2v1h-2zM8 5h2v1h-2zM7 6h2v1h-2zM7 7h1v1h-1z";
 
+const TEAM = "M4 0h3v1h-3zM4 1h1v1h-1zM6 1h1v1h-1zM4 2h3v1h-3zM5 3h1v1h-1zM1 4h9v1h-9zM1 5h1v1h-1zM9 5h1v1h-1z";
+const WORKERS = ["M0 6h3v1h-3zM0 7h1v1h-1zM2 7h1v1h-1zM0 8h3v1h-3z", "M8 6h3v1h-3zM8 7h1v1h-1zM10 7h1v1h-1zM8 8h3v1h-3z"];
+
 /** SideIcon is the icon of one side; a label makes it more than decoration. */
-export function SideIcon({ side, scale = 1, label }: { readonly side: SessionKind; readonly scale?: number; readonly label?: string }): React.ReactElement {
+export function SideIcon({ side, scale = 1, label }: { readonly side: Side; readonly scale?: number; readonly label?: string }): React.ReactElement {
   return (
     <svg
       className="side-icon"
@@ -31,6 +34,13 @@ export function SideIcon({ side, scale = 1, label }: { readonly side: SessionKin
             <path key={dot} className="side-icon__dot" d={dot} />
           ))}
         </>
+      ) : side === "team" ? (
+        <>
+          <path d={TEAM} />
+          {WORKERS.map((worker) => (
+            <path key={worker} className="side-icon__dot" d={worker} />
+          ))}
+        </>
       ) : (
         <>
           <path className="side-icon__left" d={LEFT} />
@@ -42,28 +52,30 @@ export function SideIcon({ side, scale = 1, label }: { readonly side: SessionKin
 }
 
 export interface SideSwitchProps {
-  readonly side: SessionKind;
+  readonly side: Side;
   /** How many sessions of each side wait for the user. */
-  readonly waiting: Readonly<Record<SessionKind, number>>;
-  readonly onSide: (side: SessionKind) => void;
+  readonly waiting: Readonly<Record<Side, number>>;
+  /** Teams are on. */
+  readonly teams?: boolean;
+  readonly onSide: (side: Side) => void;
 }
 
-export function SideSwitch({ side, waiting, onSide }: SideSwitchProps): React.ReactElement {
-  const buttons = React.useRef<Partial<Record<SessionKind, HTMLButtonElement | null>>>({});
+export function SideSwitch({ side, waiting, teams = false, onSide }: SideSwitchProps): React.ReactElement {
+  const buttons = React.useRef<Partial<Record<Side, HTMLButtonElement | null>>>({});
+  const sides = SIDES.filter(({ kind }) => teams || kind !== "team");
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
     if (event.ctrlKey || event.metaKey || event.altKey || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
       return;
     }
     event.preventDefault();
-    // There are two, so every arrow goes to the other one.
-    const next = side === "chat" ? "code" : "chat";
+    const next = nextSide(side, sides.map(({ kind }) => kind), event.key === "ArrowLeft" || event.key === "ArrowUp");
     onSide(next);
     buttons.current[next]?.focus();
   };
   return (
-    <div className="side-switch" role="radiogroup" aria-label="Kind of sessions" data-side={side} onKeyDown={onKeyDown}>
+    <div className={cx("side-switch", teams && "side-switch--teams")} role="radiogroup" aria-label="Kind of sessions" data-side={side} onKeyDown={onKeyDown}>
       <span className="side-switch__ground" aria-hidden="true" />
-      {SIDES.map(({ kind, name }, index) => {
+      {sides.map(({ kind, name }, index) => {
         const chosen = kind === side;
         const waits = !chosen && waiting[kind] > 0;
         const label = waits ? `${name}, ${waitingWords(kind, waiting[kind])}` : name;
