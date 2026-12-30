@@ -184,6 +184,7 @@
   content: "";
 }
 
+.menu__switch--on,
 .menu__item[aria-checked="true"] .menu__switch {
   justify-content: flex-end;
   background: var(--accent);
