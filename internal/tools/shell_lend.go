@@ -109,8 +109,8 @@ func (t *shellTool) lend(a *shellAction, names []string) error {
 			more = `. If it needs none of them, call it with "files": []`
 		}
 		return fmt.Errorf("run_shell: refused: a command with network sees the project without the changes that wait in the sandbox, and this one could need or overwrite %s. "+
-			"Nothing ran and nothing was lost. Call run_shell again with \"needs\": \"network\" and name every waiting file that the command needs in \"files\", a folder for all below it. The user sees their diffs and is asked. Or run it without network%s",
-			draftNames(need), more)
+			"Nothing ran and nothing was lost. Call run_shell again with \"needs\": \"network\" and put these into \"files\" exactly as they are named here, next to what you named already. Do not name the folder around them: a folder stands for all below it, and one question can show at most %d files. The user sees their diffs and is asked. Or run it without network%s",
+			draftNames(need), maxLent, more)
 	}
 	if len(chosen) == 0 {
 		return nil
