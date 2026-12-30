@@ -718,6 +718,7 @@ function ProviderCard({ question, answering, onAnswer }: { readonly question: Qu
 
 const OUTSIDE = "it acts outside the sandbox";
 const SEND_LABEL: Partial<Record<Decision, string>> = { approve: "Send", reject: "Do not send", quit: "Stop the team" };
+const PAGE_LABEL: Partial<Record<Decision, string>> = { approve: "Open it", reject: "Do not open", quit: "Stop the team" };
 const CALL_LABEL: Partial<Record<Decision, string>> = { approve: "Allow this call", reject: "Refuse", quit: "Stop the team" };
 
 /** ActCard asks before a worker of a team does something outside, such as a message. The whole call stands in it. */
@@ -727,8 +728,20 @@ function ActCard({ question, answering, onAnswer }: { readonly question: Questio
   const title = sends ? "Send this message?" : "Allow this call?";
   return (
     <AskCard label={title} title={title} tone="warn" busy={answering} actions={<AnswerButtons answering={answering} buttons={choiceButtons(question, onAnswer, sends ? SEND_LABEL : CALL_LABEL)} />}>
-      <p>{question.title}</p>
+      <p>{question.title.replace(/^\S+ asks: /, "")}</p>
       <pre className="card__command">{question.access?.command ?? question.detail}</pre>
+    </AskCard>
+  );
+}
+
+const PAGE = /^\S+ asks: (.+ wants to open a page of .+)$/s;
+
+/** PageCard asks before a web worker of a team opens a page. */
+function PageCard({ question, answering, onAnswer }: { readonly question: Question; readonly answering: boolean; readonly onAnswer: OnAnswer }): React.ReactElement {
+  return (
+    <AskCard label="Open this page?" title="Open this page?" tone="warn" busy={answering} actions={<AnswerButtons answering={answering} buttons={choiceButtons(question, onAnswer, PAGE_LABEL)} />}>
+      <p>{PAGE.exec(question.title)?.[1]}</p>
+      <pre className="card__command">{question.detail}</pre>
     </AskCard>
   );
 }
@@ -737,6 +750,9 @@ function ActCard({ question, answering, onAnswer }: { readonly question: Questio
 function AccessCard({ question, answering, onAnswer }: { readonly question: Question; readonly answering: boolean; readonly onAnswer: OnAnswer }): React.ReactElement {
   const access = question.access;
   if (access === undefined) {
+    if (PAGE.test(question.title)) {
+      return <PageCard question={question} answering={answering} onAnswer={onAnswer} />;
+    }
     return PROVIDER.test(question.title) ? <ProviderCard question={question} answering={answering} onAnswer={onAnswer} /> : <GenericCard question={question} answering={answering} onAnswer={onAnswer} />;
   }
   if (access.why === OUTSIDE && question.title.includes(" wants to use ")) {
