@@ -445,8 +445,22 @@ func (cfg Config) goOn(ctx context.Context, rec Recorder, c *carry, conflicts []
 		note = "The user saw the changes and wants something changed. All changes still wait in the sandbox, and nothing is in the project yet."
 	}
 	note = stopped + note
-	if len(conflicts) > 0 {
+	moved := len(conflicts) > 0
+	if moved {
 		c.st.LastCheck = nil // it saw the other version
+		for _, f := range conflicts {
+			delete(c.yes, f)
+			delete(c.no, f)
+		}
+		if cfg.BringIn != nil {
+			said, rest, err := cfg.BringIn(ctx, conflicts)
+			if err != nil {
+				sinkWarnLine(cfg, "the versions of the project could not be brought in: "+err.Error())
+			}
+			note, conflicts = note+said, rest
+		}
+	}
+	if len(conflicts) > 0 {
 		// The project's version counts. The model still has its own edit in
 		// the conversation.
 		if err := cfg.Box.Sync(conflicts...); err != nil {
@@ -454,8 +468,6 @@ func (cfg Config) goOn(ctx context.Context, rec Recorder, c *carry, conflicts []
 		}
 		var list []string
 		for _, f := range conflicts {
-			delete(c.yes, f)
-			delete(c.no, f)
 			list = append(list, sandbox.ShownName(f))
 		}
 		note += " These files changed in the project meanwhile, so the sandbox now has the project's version, without your changes: " + strings.Join(list, ", ") + ". Read them again and make your changes again."
@@ -468,7 +480,7 @@ func (cfg Config) goOn(ctx context.Context, rec Recorder, c *carry, conflicts []
 		c.userIdx = len(c.msgs) - 1
 	}
 	clear(c.state.seenRead)
-	if text != "" || len(conflicts) > 0 || c.stuck != ErrRejected {
+	if text != "" || moved || c.stuck != ErrRejected {
 		// After a circle nothing changed, so the same command stays refused.
 		clear(c.state.shellOK)
 	}
