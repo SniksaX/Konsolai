@@ -151,7 +151,7 @@ test("card: a saved team, a new one, and a general lead", () => {
   assert.match(text, /\|\$5\|/);
   assert.match(text, /Copy to another project/);
   assert.doesNotMatch(text, /Save the team/);
-  const fresh = words(cardPage({ team: null, draft: { general: false, card: newCard(false, "far", "high", LIMITS, "Do it"), why: "The model gave no card." } }));
+  const fresh = words(cardPage({ team: null, draft: { general: false, card: newCard(false, "far", "high", LIMITS, "Do it"), why: "the model gave no card" } }));
   assert.match(fresh, /Save the team/);
   assert.match(fresh, /The model gave no card\./);
   assert.match(fresh, /models\.example/, "a new provider is named");
@@ -172,12 +172,20 @@ test("new team: nothing starts, and what is missing stands there", () => {
 test("question: a call that acts outside shows all of it and has no yes for all", () => {
   const command = "mail__send {\"to\":\"a@shop.example\",\"text\":\"Hello\"}";
   const question = readQuestion({
-    question_id: "q1", kind: "host_command", title: "Mail wants to use mail__send. It acts outside the sandbox and cannot be taken back.", detail: command, access: { command, why: "it acts outside the sandbox" },
+    question_id: "q1", kind: "host_command", title: "mail asks: Mail wants to use mail__send. It acts outside the sandbox and cannot be taken back.", detail: command, access: { command, why: "it acts outside the sandbox" },
     choices: [{ key: "y", label: "Yes", decision: "approve" }, { key: "n", label: "No", decision: "reject" }, { key: "q", label: "Stop", decision: "quit" }],
   });
   const text = words(draw(QuestionCard, { question, answering: false, onAnswer: nothing })).replaceAll("&quot;", '"');
-  assert.match(text, /Send this message\?/);
+  assert.match(text, /Send this message\?\|Mail wants to use mail__send\./);
   assert.ok(text.includes(command), text);
   assert.match(text, /\|Do not send\|/);
   assert.doesNotMatch(text, /all|always/i);
+});
+
+test("question: a page of a web worker shows its whole address", () => {
+  const question = readQuestion({
+    question_id: "q2", kind: "host_command", title: "look asks: Look wants to open a page of shop.example. A yes counts for this page only.", detail: "http://shop.example/a?b=c",
+    choices: [{ key: "y", label: "Yes", decision: "approve" }, { key: "n", label: "No", decision: "reject" }],
+  });
+  assert.match(words(draw(QuestionCard, { question, answering: false, onAnswer: nothing })), /\|Open this page\?\|Look wants to open a page of shop\.example\. A yes counts for this page only\.\|http:\/\/shop\.example\/a\?b=c\|/);
 });
