@@ -196,6 +196,9 @@ func (l *teamLog) end() {
 	l.sending.Unlock()
 	if b.Line.State == team.RunQueued {
 		b.Line.State = team.RunPaused
+		if l.req.Team.Closing != nil && l.req.Team.Closing() {
+			b.Line.Why = WhyClosed
+		}
 		l.finish(b, "")
 	}
 }
