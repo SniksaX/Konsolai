@@ -2,49 +2,98 @@ package team
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/SniksaX/Konsolai/internal/tools"
 )
 
-// Card describes a team. The user writes and edits it. The lead may change it too,
-// but only inside the limits that the user set, see Card.asks.
+// Card describes a team. The user writes and edits it, as a YAML file or in the page.
+// The lead may change it too, but only inside the limits that the user set, see
+// Card.asks.
 type Card struct {
-	Name    string   `yaml:"name"`
-	Goal    string   `yaml:"goal"`
-	Lead    Member   `yaml:"lead"`
-	Workers []Member `yaml:"workers"`
-	Limits  Limits   `yaml:"limits"`
+	// Name is the short internal name. Title is what people read, or "".
+	Name    string   `yaml:"name" json:"name"`
+	Title   string   `yaml:"title,omitempty" json:"title,omitempty"`
+	Goal    string   `yaml:"goal" json:"goal"`
+	Lead    Member   `yaml:"lead" json:"lead"`
+	Workers []Member `yaml:"workers" json:"workers"`
+	Limits  Limits   `yaml:"limits" json:"limits"`
+	// Fixed says that the lead may not change the card at all.
+	Fixed bool `yaml:"fixed,omitempty" json:"fixed,omitempty"`
 }
 
 // Member is the lead or a worker.
 type Member struct {
-	Name   string `yaml:"name,omitempty"`
-	Role   string `yaml:"role,omitempty"`
-	Model  string `yaml:"model"`
-	Effort string `yaml:"effort,omitempty"`
-	// Tools are names. A worker without any has those of the files and the shell. One
-	// with web_fetch or web_search has only these and does not see the project.
-	Tools []string `yaml:"tools,omitempty"`
+	Name   string `yaml:"name,omitempty" json:"name,omitempty"`
+	Title  string `yaml:"title,omitempty" json:"title,omitempty"`
+	Role   string `yaml:"role,omitempty" json:"role,omitempty"`
+	Model  string `yaml:"model" json:"model"`
+	Effort string `yaml:"effort,omitempty" json:"effort,omitempty"`
+	// May is what a worker may do, in one word. Tools names single tools instead.
+	May May `yaml:"may,omitempty" json:"may,omitempty"`
+	// Tools are names. A worker without any and without May has those of the files and
+	// the shell. One with web_fetch or web_search has only these and does not see the
+	// project.
+	Tools []string `yaml:"tools,omitempty" json:"tools,omitempty"`
+	// MCP names servers of the settings. The lead has none of its own: it gets those of
+	// its workers that show nothing of strangers.
+	MCP []string `yaml:"mcp,omitempty" json:"mcp,omitempty"`
 	// Money is the most that this member may use, in dollars. 0 has no limit of
 	// its own.
-	Money float64 `yaml:"money,omitempty"`
+	Money float64 `yaml:"money,omitempty" json:"money,omitempty"`
+}
+
+// May is what a worker may do.
+type May string
+
+const (
+	// MayRead sees the project and writes notes about it.
+	MayRead May = "reads"
+	// MayChange sees the project and changes files in its own copy.
+	MayChange May = "changes"
+	// MayWeb reads the web and never sees the project.
+	MayWeb May = "web"
+)
+
+var mayTools = map[May][]string{
+	MayRead:   {"read_file", "list_dir", "find_files", "search", "outline"},
+	MayChange: workerTools,
+	MayWeb:    {"web_fetch", tools.WebSearchName},
+}
+
+// Known is what the user's settings say about tools and servers.
+type Known struct {
+	Reach map[string]Reach
+	// Servers are the MCP servers that are switched on. The value says whether people
+	// that the user does not know can write what the server shows. nil leaves the
+	// servers of a card unchecked.
+	Servers map[string]bool
+	// NoFolder says that the team has no folder, so nobody can change files.
+	NoFolder bool
 }
 
 // Limits hold for one run.
 type Limits struct {
 	// Money is in dollars, for the lead and all workers together.
-	Money float64 `yaml:"money"`
+	Money float64 `yaml:"money" json:"money"`
 	// Workers is how many the team may have.
-	Workers int `yaml:"workers"`
+	Workers int `yaml:"workers" json:"workers"`
 	// Tries is how often one task may fail before it is given up.
-	Tries int `yaml:"tries"`
+	Tries int `yaml:"tries" json:"tries"`
 }
+
+// DefaultLimits are those of a new card in the page.
+var DefaultLimits = Limits{Money: 5, Workers: 4, Tries: 3}
 
 // LeadName is the name of the lead in the state and the texts.
 const LeadName = "lead"
@@ -60,8 +109,12 @@ func (c Card) Names() []string {
 	return out
 }
 
-// maxWorkers bounds the user's own limit.
-const maxWorkers = 8
+const (
+	// MaxWorkers bounds the user's own limit.
+	MaxWorkers = 8
+	// maxTitle is the longest name that people read.
+	maxTitle = 40
+)
 
 var workerTools = []string{"read_file", "list_dir", "find_files", "search", "outline", "write_file", "edit_file", "run_shell"}
 
@@ -80,46 +133,143 @@ func ParseCard(text []byte) (Card, error) {
 	if err := dec.Decode(new(Card)); !errors.Is(err, io.EOF) {
 		return c, errors.New("team card: one file holds one card")
 	}
-	return c, c.check(nil)
+	return c, c.Check(Known{})
 }
 
-// check says what is wrong with a card. settings are the kinds of tools that the
-// user's settings name.
-func (c Card) check(settings map[string]Reach) error {
+// Named makes the short internal names from the names that people read. They are
+// unique in the team, and none is that of the lead.
+func (c Card) Named() Card {
+	c.Title = strings.TrimSpace(c.Title)
+	c.Name = slug(c.Title, "team")
+	c.Lead.Name, c.Lead.Title = "", ""
+	c.Workers = slices.Clone(c.Workers)
+	taken := map[string]bool{leadName: true}
+	for i := range c.Workers {
+		w := &c.Workers[i]
+		w.Title = strings.TrimSpace(w.Title)
+		base := slug(w.Title, "worker")
+		w.Name = base
+		for n := 2; taken[w.Name]; n++ {
+			w.Name = fmt.Sprintf("%s-%d", base, n)
+		}
+		taken[w.Name] = true
+	}
+	return c
+}
+
+// slug is a simpleName made from free text. It leaves room for a number behind it.
+func slug(text, otherwise string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(text) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case b.Len() > 0 && !strings.HasSuffix(b.String(), "-"):
+			b.WriteByte('-')
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if out == "" {
+		return otherwise
+	}
+	if out[0] <= '9' {
+		out = otherwise + "-" + out
+	}
+	return strings.TrimRight(out[:min(len(out), 27)], "-")
+}
+
+// Shown is the name that people read.
+func (c Card) Shown() string { return cmp.Or(c.Title, c.Name) }
+
+// Shown is the name that people read.
+func (m Member) Shown() string {
+	if m.Name == leadName {
+		return "The lead"
+	}
+	return cmp.Or(m.Title, m.Name)
+}
+
+// goodTitle is free text in one line.
+func goodTitle(s string) bool {
+	return utf8.ValidString(s) && utf8.RuneCountInString(s) <= maxTitle && !strings.ContainsFunc(s, unicode.IsControl)
+}
+
+// Check says what is wrong with a card. It is the same for a file and for a card of
+// the page.
+func (c Card) Check(k Known) error {
 	bad := func(format string, args ...any) error { return fmt.Errorf("team card: "+format, args...) }
 	switch {
+	case !goodTitle(c.Title):
+		return bad("the name of the team must be one line of at most %d characters", maxTitle)
 	case !simpleName.MatchString(c.Name):
 		return bad("name must be small letters, digits and -, such as shop-team")
 	case strings.TrimSpace(c.Goal) == "":
-		return bad("goal is missing")
+		return bad("goal is missing: say what the team is for")
 	case !(c.Limits.Money > 0 && c.Limits.Money <= 1000):
-		return bad("limits.money must be above 0 and at most 1000 dollars")
-	case c.Limits.Workers < 1 || c.Limits.Workers > maxWorkers:
-		return bad("limits.workers must be 1 to %d", maxWorkers)
+		return bad("limits.money, the money for one run, must be above 0 and at most 1000 dollars")
+	case c.Limits.Workers < 1 || c.Limits.Workers > MaxWorkers:
+		return bad("limits.workers must be 1 to %d", MaxWorkers)
 	case c.Limits.Tries < 1 || c.Limits.Tries > 10:
 		return bad("limits.tries must be 1 to 10")
 	case len(c.Workers) == 0:
 		return bad("there is no worker")
 	case len(c.Workers) > c.Limits.Workers:
 		return bad("%d workers, and limits.workers is %d", len(c.Workers), c.Limits.Workers)
+	case c.Lead.May != "" || len(c.Lead.MCP) > 0:
+		return bad("the lead has the tools of its turn and the servers of its workers; it takes no may and no mcp")
 	}
 	seen := map[string]bool{}
 	for _, m := range c.members() {
 		switch {
+		case !goodTitle(m.Title):
+			return bad("the name of a worker must be one line of at most %d characters", maxTitle)
 		case !simpleName.MatchString(m.Name):
 			return bad("the name %q must be small letters, digits and -", m.Name)
 		case seen[m.Name]:
 			return bad("the name %q is taken", m.Name)
 		case strings.TrimSpace(m.Model) == "":
-			return bad("%s has no model", m.Name)
+			return bad("%s has no model", m.Shown())
 		case !(m.Money >= 0):
-			return bad("the money of %s is below 0", m.Name)
-		case bothSides(m.tools(), settings):
-			return bad("%s can see the project and reads what strangers write, such as web pages. Give web_fetch and web_search to a worker that has nothing else", m.Name)
-		case m.web(settings) && slices.ContainsFunc(m.tools(), func(t string) bool { r := reachOf(t, settings); return !r.Stranger || r.Kind != Reads }):
-			return bad("%s reads what strangers write, so it can have only tools for that", m.Name)
+			return bad("the money of %s is below 0", m.Shown())
+		case m.May != "" && mayTools[m.May] == nil:
+			return bad("may of %s must be reads, changes or web", m.Shown())
+		case m.May != "" && len(m.Tools) > 0:
+			return bad("%s has may and tools; take one of them", m.Shown())
+		case bothSides(m.tools(), k.Reach):
+			return bad("%s can see the project and reads what strangers write, such as web pages. Give web_fetch and web_search to a worker that has nothing else", m.Shown())
+		case m.web(k.Reach) && slices.ContainsFunc(m.tools(), func(t string) bool { r := reachOf(t, k.Reach); return !r.Stranger || r.Kind != Reads }):
+			return bad("%s reads what strangers write, so it can have only tools for that", m.Shown())
+		case k.NoFolder && m.Name != leadName && slices.ContainsFunc(m.tools(), func(t string) bool { return reachOf(t, k.Reach).Kind == Changes }):
+			return bad("%s changes files, and this team has no folder. Without a folder a worker can only read and write notes", m.Shown())
+		}
+		if err := m.checkServers(k); err != nil {
+			return bad("%w", err)
 		}
 		seen[m.Name] = true
+	}
+	return nil
+}
+
+// checkServers holds the MCP servers of a member to the same rule as its tools: nobody
+// has private data and text of strangers in one hand. A server that only the user and
+// their team write to shows private data.
+func (m Member) checkServers(k Known) error {
+	for i, name := range m.MCP {
+		if slices.Contains(m.MCP[:i], name) {
+			return fmt.Errorf("%s has the server %s twice", m.Shown(), name)
+		}
+		if k.Servers == nil {
+			continue
+		}
+		strangers, ok := k.Servers[name]
+		switch {
+		case !ok:
+			return fmt.Errorf("%s has the server %s, which is not in the settings or is switched off", m.Shown(), name)
+		case strangers && !m.web(k.Reach):
+			return fmt.Errorf("%s sees the project, and people you don't know can write what %s shows. Only a worker that reads the web can have it, or change the answer in the settings of %s", m.Shown(), name, name)
+		case !strangers && m.web(k.Reach):
+			return fmt.Errorf("%s reads what strangers write, and %s shows data of yours. Give %s to a worker that sees the project", m.Shown(), name, name)
+		}
 	}
 	return nil
 }
@@ -130,15 +280,32 @@ func (m Member) tools() []string {
 	if m.Name == leadName {
 		return append(slices.Clone(workerTools), m.Tools...)
 	}
+	if m.May != "" {
+		return mayTools[m.May]
+	}
 	if len(m.Tools) == 0 {
 		return workerTools
 	}
 	return m.Tools
 }
 
+// access are the tools and the servers of a member.
+func (m Member) access() []string {
+	out := slices.Clone(m.tools())
+	for _, s := range m.MCP {
+		out = append(out, "server "+s)
+	}
+	return out
+}
+
 // web reports a worker that reads what strangers write. It never sees the project.
 func (m Member) web(settings map[string]Reach) bool {
 	return slices.ContainsFunc(m.tools(), func(t string) bool { r := reachOf(t, settings); return r.Stranger && r.Kind == Reads })
+}
+
+// changes reports a worker whose files are joined. The others make notes.
+func (m Member) changes(settings map[string]Reach) bool {
+	return !m.web(settings) && slices.ContainsFunc(m.tools(), func(t string) bool { return reachOf(t, settings).Kind == Changes })
 }
 
 // members are the lead and the workers.
@@ -187,8 +354,8 @@ func (c Card) asks(next Card, provider func(model string) string, approved map[s
 			if old.Money > 0 && (m.Money == 0 || m.Money > old.Money) {
 				out = append(out, "more money for "+m.Name)
 			}
-			for _, t := range m.tools() {
-				if !slices.Contains(old.tools(), t) {
+			for _, t := range m.access() {
+				if !slices.Contains(old.access(), t) {
 					out = append(out, fmt.Sprintf("more access for %s: %s", m.Name, t))
 				}
 			}
@@ -197,9 +364,9 @@ func (c Card) asks(next Card, provider func(model string) string, approved map[s
 		// A new worker may have what one other worker has. Tools of two workers in
 		// one hand are more than each of them had.
 		if !slices.ContainsFunc(c.Workers, func(w Member) bool {
-			return !slices.ContainsFunc(m.tools(), func(t string) bool { return !slices.Contains(w.tools(), t) })
+			return !slices.ContainsFunc(m.access(), func(t string) bool { return !slices.Contains(w.access(), t) })
 		}) {
-			out = append(out, fmt.Sprintf("more access for the new worker %s: %s", m.Name, strings.Join(m.tools(), ", ")))
+			out = append(out, fmt.Sprintf("more access for the new worker %s: %s", m.Name, strings.Join(m.access(), ", ")))
 		}
 	}
 	return out
