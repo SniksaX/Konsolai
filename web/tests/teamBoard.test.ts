@@ -1,0 +1,109 @@
+// The board of a run: who does what in words, and where it stands on the time line.
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { boardTitle, caughtLine, filesLine, memberLine, memberState, needsOf, readBoard, readRuns, runFoot, timeLine, withLive, workersOf } from "../src/teamBoard.ts";
+import type { Board, TeamRun } from "../src/teamBoard.ts";
+
+const at = (minute: number): string => new Date(Date.UTC(2026, 11, 1, 10, minute)).toISOString();
+const ms = (minute: number): number => Date.parse(at(minute));
+
+const member = (name: string, state: string, task = "", more: Record<string, unknown> = {}): Record<string, unknown> => ({ name, title: name.toUpperCase(), model: "m", spent: 0.1, state, task, ...more });
+const RAW = {
+  line: { state: "works", working: 1, workers: 3, spent: 1.13, money: 5 },
+  members: [member("lead", "working"), member("data", "done", "tables", { files: ["db/a.sql", "db/b.sql"] }), member("api", "working", "routes"), member("page", "waiting", "screen")],
+  tasks: [
+    { id: "tables", title: "The tables", worker: "data", status: "joined", caught: 1, spans: [{ from: at(1), to: at(3), red: true }, { from: at(4), to: at(5) }] },
+    { id: "routes", title: "The routes", worker: "api", status: "working", needs: ["tables"], spans: [{ from: at(6) }] },
+    { id: "screen", title: "The page", worker: "page", status: "waiting", needs: ["routes"] },
+  ],
+  lead: [{ what: "agreement", from: at(0), to: at(1) }, { what: "check", task: "tables", from: at(3), to: at(4), red: true }, { what: "check", task: "tables", from: at(5), to: at(6) }],
+  began: at(0),
+};
+const board = (more: Record<string, unknown> = {}): Board => readBoard({ ...RAW, ...more }) as Board;
+const run = (of: Board, live: boolean): TeamRun => ({ turn: 1, userSeq: 1, live, board: of, report: "", startedAt: ms(0), endedAt: live ? null : ms(11) });
+const text = (of: Board, name: string): string => memberLine(of, of.members.find((one) => one.name === name)!).text;
+
+test("board: what is no board is null, and a run without one is left out", () => {
+  assert.equal(readBoard({}), null);
+  assert.equal(readRuns({ team: null }), null);
+  const runs = readRuns({ team: { id: 4, name: "App" }, hears: true, runs: [{ turn: 1, user_seq: 3, live: true, board: RAW, started_at: at(0) }, { turn: 2 }] });
+  assert.equal(runs?.runs.length, 1);
+  assert.equal(runs?.runs[0]!.userSeq, 3);
+  assert.equal(runs?.hears, true);
+});
+
+test("board: each worker in a few words", () => {
+  const now = board();
+  assert.deepEqual(workersOf(now).map((one) => one.name), ["data", "api", "page"]);
+  assert.equal(text(now, "api"), "The routes");
+  assert.equal(text(now, "page"), "Sleeps, needs API");
+  assert.deepEqual(needsOf(now, now.tasks[1]!), [], "a joined task is no reason to wait");
+  assert.equal(boardTitle(now), "1 works, 1 sleeps");
+  assert.equal(caughtLine(now), "it caught one mistake on the way");
+  const memory = board({ tasks: [{ id: "screen", title: "The page", worker: "page", status: "waiting", memory: true }] });
+  assert.equal(text(memory, "page"), "Sleeps, waits for free memory");
+  const failed = board({ members: [member("lead", "working"), member("api", "failed", "routes")], tasks: [{ id: "routes", title: "The routes", worker: "api", status: "failed", why: "The server db does not answer" }] });
+  assert.equal(text(failed, "api"), "Failed: The server db does not answer");
+  assert.equal(boardTitle(failed), "The lead works");
+  const blocked = board({ members: [member("page", "failed", "screen")], tasks: [{ id: "screen", title: "The page", worker: "page", status: "blocked" }] });
+  assert.equal(text(blocked, "page"), "Did not start");
+  for (const [state, title] of [["queued", "Waits for another team"], ["paused", "The team is paused"], ["over", "The team is done"]] as const) {
+    assert.equal(boardTitle(board({ line: { ...RAW.line, state } })), title);
+  }
+});
+
+test("board: every state has its own word", () => {
+  const states = ["working", "waiting", "paused", "failed", "stopped", "done", ""].map((state) => memberState(board({ tasks: [] }), { ...board().members[1]!, state }).text);
+  assert.equal(new Set(states).size, states.length);
+});
+
+test("board: the files of a worker, and the cost with the time", () => {
+  const data = board().members[1]!;
+  assert.equal(filesLine(data), "2 files in db/");
+  assert.equal(filesLine({ ...data, files: ["a.go"] }), "a.go");
+  assert.equal(filesLine({ ...data, files: ["a.go", "db/b.sql"] }), "2 files");
+  assert.equal(filesLine({ ...data, files: [], notes: true }), "Notes for the team");
+  assert.equal(runFoot(run(board(), false), ms(60), true), "$1.13 of $5 with the lead, 11 minutes");
+});
+
+test("board: the newest board of the stream stands in the run that works", () => {
+  const old = run(board(), true);
+  const fresh = board({ check: "go test" });
+  assert.equal(withLive([old], null)[0], old);
+  assert.equal(withLive([old], fresh)[0]!.board, fresh);
+  assert.equal(withLive([run(board(), false)], fresh).length, 2, "a run that the list does not have yet");
+});
+
+test("time line: work up to now, what waits after it, joins with their result", () => {
+  const line = timeLine(run(board(), true), ms(8));
+  assert.deepEqual(line.bars["data"]!.map((bar) => [bar.text, bar.kind]), [["The tables", "done"], ["The tables, again", "done"]]);
+  assert.deepEqual(line.bars["api"]!.map((bar) => bar.kind), ["now"]);
+  assert.deepEqual(line.bars["lead"]!.map((bar) => bar.text), ["Agreement"]);
+  const waits = line.bars["page"]![0]!;
+  assert.equal(waits.kind, "waits");
+  assert.ok(waits.left > line.now && waits.left + waits.width <= 100);
+  assert.deepEqual(line.joins.map((join) => join.label), ["The tables: the checks failed", "The tables joined, checks passed"]);
+  assert.equal(line.ticks.at(-1)!.text, "now");
+  assert.ok(line.links.startsWith("M"));
+  assert.doesNotMatch(line.links, /NaN|Infinity/);
+  const api = line.bars["api"]![0]!;
+  assert.ok(Math.abs(api.left + api.width - line.now) < 0.01, "open work ends now");
+});
+
+test("time line: a run that is over fills the width, and a night in it is cut out", () => {
+  const over = board({ line: { ...RAW.line, state: "over" }, tasks: [{ ...RAW.tasks[0]!, spans: [{ from: at(1), to: at(3) }, { from: at(603), to: at(605) }] }], lead: [] });
+  const line = timeLine(run(over, false), ms(2000));
+  const [first, second] = line.bars["data"]!;
+  assert.ok(first!.width > 30, `the first part is ${first!.width} wide`);
+  assert.ok(second!.left > first!.left + first!.width);
+  assert.ok(second!.left + second!.width <= 98.01);
+  assert.deepEqual(line.ticks.map((tick) => tick.text), ["start", "end"]);
+});
+
+test("time line: a run without any work yet has no broken numbers", () => {
+  const line = timeLine(run(board({ tasks: [], lead: [], began: null }), true), ms(0));
+  assert.deepEqual(line.joins, []);
+  assert.equal(line.links, "");
+  assert.ok(line.ticks.every((tick) => Number.isFinite(tick.at)));
+});
