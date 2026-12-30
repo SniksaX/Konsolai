@@ -13,7 +13,7 @@ The request is one argument. `new` closes resumable sessions so the next request
 
 `!ls` runs that line in `bash` in the working directory. `/cmd` toggles shell mode (`exit` or `/cmd` leaves it). Commands from that mode are attached as context on the next model request.
 
-`@path` attaches a file (32 KiB) or a directory outline. `\@path` stays literal. A missing path is left as text. An email address is not an attachment. When the file is a PNG, JPEG, GIF or WebP picture, `@shot.png` attaches the picture itself, for a model that can read pictures (see [configuration.md](configuration.md#models)): up to 6 in a message, 8 MiB each. Konsolai looks at the content, not at the name. An SVG is attached as text. Its place, camera and text data are removed before it is stored or sent.
+`@path` attaches a file (32 KiB) or a directory outline. `\@path` stays literal. A missing path is left as text. Lines that begin with `> ` at the start of a message are a quote, and a quote attaches nothing: no file, no folder and no shared picture. An email address is not an attachment. When the file is a PNG, JPEG, GIF or WebP picture, `@shot.png` attaches the picture itself, for a model that can read pictures (see [configuration.md](configuration.md#models)): up to 6 in a message, 8 MiB each. Konsolai looks at the content, not at the name. An SVG is attached as text. Its place, camera and text data are removed before it is stored or sent.
 
 A paste of at least `ui.paste_chip_lines` lines (default 11) or `ui.paste_chip_chars` characters (default 1000) is shown as `[pasted #N · L lines]` and expanded before the turn.
 
@@ -124,22 +124,23 @@ From the shell the same commands are `konsolai /history` and so on. The bare wor
 
 ## Projects
 
-Sessions of one project share files and rules, see [projects.md](projects.md). It needs a database.
+Sessions of one project share files and notes, see [projects.md](projects.md). It needs a database.
 
 | Command | Does |
 | --- | --- |
 | `/project` | lists the projects with their sessions, files and folder |
-| `/project show [name]` | files, rules, and what the files cost in the last 7 days |
+| `/project show [name]` | files, notes, and what the files cost in the last 7 days |
 | `/project new <name> [folder]` | makes a project; a folder that is one already gets the name |
 | `/project rename <new name>` | |
-| `/project rules [text\|none]` | shows, replaces or removes the shared rules |
+| `/project note <text>` | adds a note, one of the things that every session should know |
+| `/project rules [text\|none]` | shows the notes; with a text it replaces all of them with one, with `none` it removes them |
 | `/project add <file> ...`, `/project remove <file name> ...` | shares a copy of a file, or deletes that copy |
 | `/project folder <folder\|none>` | gives the project a folder, or takes it away |
 | `/project use <name> [session]` | puts this session, or a number of `/history`, into a project |
 | `/project leave [session]` | takes it out again |
-| `/project delete <name>` | asks, then deletes the project with its files and rules; the sessions stay |
+| `/project delete <name>` | asks, then deletes the project with its files and notes; the sessions stay |
 
-`rename`, `rules`, `add`, `remove` and `folder` work on the project of this session or folder. `--in <name>` names another one, `--yes` answers the question of `delete`. `/project use` before the first message counts for the session that this message starts. The web page cannot run these commands.
+`rename`, `note`, `rules`, `add`, `remove` and `folder` work on the project of this session or folder. `--in <name>` names another one, `--yes` answers the question of `delete`. `/project rules <text>` and `none` need it too when they would replace two notes or more, and say how many. When something in a note looks like a password or a key, it is stored as `[REDACTED:...]` and one line says so. `/project use` before the first message counts for the session that this message starts. The web page cannot run these commands.
 
 ## Sub-agents
 
