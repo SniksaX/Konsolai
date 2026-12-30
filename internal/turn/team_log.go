@@ -170,14 +170,18 @@ func (l *teamLog) stop() {
 	}
 }
 
-// over stores how the run stands at the end of the turn, and what the workers said.
-func (l *teamLog) over(t *team.Team, dir string) {
+// over stores how the run stands at the end of the turn, and what the workers said. why
+// is what ended the turn when it was not the user, or "".
+func (l *teamLog) over(t *team.Team, dir, why string) {
 	l.stop()
 	b, report := t.Board(), ""
 	if b.Line.State == team.RunOver {
 		report = t.Report()
 	} else {
 		b.Line.State = team.RunPaused
+		if b.Line.Why == "" {
+			b.Line.Why = redact.String(why)
+		}
 	}
 	l.end()
 	l.finish(b, report)
