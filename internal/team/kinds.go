@@ -252,6 +252,25 @@ func (a simpleAction) Run(ctx context.Context) (tools.Result, error) {
 	return tools.Result{Output: out, Final: a.final}, nil
 }
 
+// ReadTool is a tool that only reads and tells, so it needs no question.
+func ReadTool[T any](name, about, params string, run func(ctx context.Context, args T) (string, error)) tools.Tool {
+	return quietTool{tool(name, about, params, run)}
+}
+
+type quietTool struct{ tools.Tool }
+
+func (t quietTool) Prepare(raw string) (tools.Action, error) {
+	a, err := t.Tool.Prepare(raw)
+	if err != nil {
+		return nil, err
+	}
+	return quietAction{a}, nil
+}
+
+type quietAction struct{ tools.Action }
+
+func (a quietAction) Kind() tools.ActionKind { return tools.ReadOnly }
+
 func (s simpleTool) Spec() llm.ToolSpec {
 	return llm.ToolSpec{Type: "function", Function: llm.FunctionSpec{Name: s.name, Description: s.about, Parameters: json.RawMessage(s.params)}}
 }
