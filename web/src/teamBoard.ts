@@ -1,0 +1,512 @@
+// A run of a team as the page shows it: who does what, who waits for what, and
+// what it costs. The readers of the API, the words and the places on the time
+// line, without markup.
+
+import type { GlyphName } from "./glyphs.tsx";
+import { isRecord, readArray, readNumber, readStringList, readText, readTrimmed } from "./read.ts";
+import { dollars, minutes, readLine } from "./teams.ts";
+import type { TeamLine, Tone } from "./teams.ts";
+
+export const LEAD = "lead";
+
+export interface BoardMember {
+  readonly name: string;
+  readonly title: string;
+  readonly role: string;
+  readonly model: string;
+  readonly effort: string;
+  readonly spent: number;
+  readonly state: string;
+  readonly task: string;
+  readonly files: readonly string[];
+  readonly added: number;
+  readonly removed: number;
+  /** It changes no files. */
+  readonly notes: boolean;
+}
+
+export interface BoardSpan {
+  readonly what: string;
+  readonly task: string;
+  /** A check that failed. */
+  readonly red: boolean;
+  readonly from: number;
+  /** null: it goes on. */
+  readonly to: number | null;
+}
+
+export interface BoardTask {
+  readonly id: string;
+  readonly title: string;
+  readonly worker: string;
+  readonly status: string;
+  readonly needs: readonly string[];
+  readonly why: string;
+  /** It could start and waits for free memory. */
+  readonly memory: boolean;
+  readonly tries: number;
+  /** The mistakes that the checks found in it. */
+  readonly caught: number;
+  readonly spans: readonly BoardSpan[];
+}
+
+/** A report that the general lead read. */
+export interface ReadReport {
+  readonly team: string;
+  readonly sessionId: string;
+  readonly title: string;
+}
+
+/** One way that the general lead offers. It never sends anything. */
+export interface TeamChoice {
+  readonly title: string;
+  readonly line: string;
+  readonly team: string;
+  readonly teamId: number;
+  readonly message: string;
+}
+
+export interface Board {
+  readonly line: TeamLine;
+  readonly general: boolean;
+  readonly noFolder: boolean;
+  readonly members: readonly BoardMember[];
+  readonly tasks: readonly BoardTask[];
+  /** The steps of the lead: the agreement and the checks. */
+  readonly lead: readonly BoardSpan[];
+  readonly check: string;
+  readonly outside: number;
+  readonly began: number | null;
+  readonly reports: readonly ReadReport[];
+  readonly choices: readonly TeamChoice[];
+}
+
+export interface TeamRun {
+  readonly turn: number;
+  /** The message that began it; null while the page does not know it. */
+  readonly userSeq: number | null;
+  readonly live: boolean;
+  readonly board: Board;
+  readonly report: string;
+  readonly startedAt: number | null;
+  readonly endedAt: number | null;
+}
+
+export interface TeamRuns {
+  readonly id: number;
+  readonly name: string;
+  readonly general: boolean;
+  /** The lead reads messages now. */
+  readonly hears: boolean;
+  readonly runs: readonly TeamRun[];
+}
+
+function time(value: unknown): number | null {
+  const at = Date.parse(readText(value));
+  return Number.isFinite(at) ? at : null;
+}
+
+function readSpans(value: unknown): readonly BoardSpan[] {
+  return readArray(value).flatMap((row): readonly BoardSpan[] => {
+    const from = isRecord(row) ? time(row["from"]) : null;
+    return isRecord(row) && from !== null ? [{ what: readText(row["what"]), task: readText(row["task"]), red: row["red"] === true, from, to: time(row["to"]) }] : [];
+  });
+}
+
+export function readBoard(value: unknown): Board | null {
+  const line = isRecord(value) ? readLine(value["line"]) : null;
+  if (!isRecord(value) || line === null) {
+    return null;
+  }
+  return {
+    line,
+    general: value["general"] === true,
+    noFolder: value["no_folder"] === true,
+    members: readArray(value["members"])
+      .filter(isRecord)
+      .map((row) => ({
+        name: readText(row["name"]),
+        title: readTrimmed(row["title"]) || readText(row["name"]),
+        role: readText(row["role"]),
+        model: readText(row["model"]),
+        effort: readText(row["effort"]),
+        spent: readNumber(row["spent"]) ?? 0,
+        state: readText(row["state"]),
+        task: readText(row["task"]),
+        files: readStringList(row["files"]),
+        added: readNumber(row["added"]) ?? 0,
+        removed: readNumber(row["removed"]) ?? 0,
+        notes: row["notes"] === true,
+      })),
+    tasks: readArray(value["tasks"])
+      .filter(isRecord)
+      .map((row) => ({
+        id: readText(row["id"]),
+        title: readTrimmed(row["title"]) || readText(row["id"]),
+        worker: readText(row["worker"]),
+        status: readText(row["status"]),
+        needs: readStringList(row["needs"]),
+        why: readTrimmed(row["why"]),
+        memory: row["memory"] === true,
+        tries: readNumber(row["tries"]) ?? 0,
+        caught: readNumber(row["caught"]) ?? 0,
+        spans: readSpans(row["spans"]),
+      })),
+    lead: readSpans(value["lead"]),
+    check: readTrimmed(value["check"]),
+    outside: readNumber(value["outside"]) ?? 0,
+    began: time(value["began"]),
+    reports: readArray(value["reports"]).flatMap((row): readonly ReadReport[] => {
+      const team = isRecord(row) ? readTrimmed(row["team"]) : "";
+      return isRecord(row) && team.length > 0 ? [{ team, sessionId: readTrimmed(row["session_id"]), title: readTrimmed(row["title"]) }] : [];
+    }),
+    choices: readArray(value["choices"]).flatMap((row): readonly TeamChoice[] => {
+      const teamId = isRecord(row) ? readNumber(row["team_id"]) : null;
+      return isRecord(row) && teamId !== null
+        ? [{ title: readTrimmed(row["title"]), line: readTrimmed(row["line"]), team: readTrimmed(row["team"]), teamId, message: readText(row["message"]) }]
+        : [];
+    }),
+  };
+}
+
+/** readRuns reads GET /api/sessions/{id}/team; null when it is no answer about a team. */
+export function readRuns(value: unknown): TeamRuns | null {
+  const team = isRecord(value) && isRecord(value["team"]) ? value["team"] : null;
+  const id = team !== null ? readNumber(team["id"]) : null;
+  if (!isRecord(value) || team === null || id === null) {
+    return null;
+  }
+  return {
+    id,
+    name: readTrimmed(team["name"]),
+    general: team["general"] === true,
+    hears: value["hears"] === true,
+    runs: readArray(value["runs"]).flatMap((row): readonly TeamRun[] => {
+      const board = isRecord(row) ? readBoard(row["board"]) : null;
+      return isRecord(row) && board !== null
+        ? [
+            {
+              turn: readNumber(row["turn"]) ?? 0,
+              userSeq: readNumber(row["user_seq"]),
+              live: row["live"] === true,
+              board,
+              report: readTrimmed(row["report"]),
+              startedAt: time(row["started_at"]),
+              endedAt: time(row["ended_at"]),
+            },
+          ]
+        : [];
+    }),
+  };
+}
+
+/** withLive puts the newest board of the stream into the run that works. */
+export function withLive(runs: readonly TeamRun[], board: Board | null): readonly TeamRun[] {
+  if (board === null) {
+    return runs;
+  }
+  const at = runs.findIndex((run) => run.live);
+  if (at < 0) {
+    return [...runs, { turn: 0, userSeq: null, live: true, board, report: "", startedAt: board.began, endedAt: null }];
+  }
+  return runs.map((run, index) => (index === at ? { ...run, board } : run));
+}
+
+// ---- words -------------------------------------------------------------------
+
+export interface MemberState {
+  readonly mark: GlyphName;
+  readonly tone: Tone;
+  /** "Works", or "Sleeps, needs API". */
+  readonly text: string;
+}
+
+function memberTitle(board: Board, name: string): string {
+  return board.members.find((member) => member.name === name)?.title ?? name;
+}
+
+function taskOf(board: Board, member: BoardMember): BoardTask | null {
+  return board.tasks.find((task) => task.id === member.task) ?? null;
+}
+
+const OVER: readonly string[] = ["done", "joined"];
+
+/** needsOf names the workers whose open tasks this one waits for. */
+export function needsOf(board: Board, task: BoardTask): readonly string[] {
+  const open = task.needs.map((id) => board.tasks.find((other) => other.id === id)).filter((other): other is BoardTask => other !== undefined && other.status !== "joined");
+  return [...new Set(open.map((other) => memberTitle(board, other.worker)))];
+}
+
+/** memberState is what a member of the team does now, in a few words. */
+export function memberState(board: Board, member: BoardMember): MemberState {
+  if (member.name === LEAD) {
+    switch (member.state) {
+      case "working":
+        return { mark: "work", tone: "accent", text: board.tasks.length === 0 ? "Makes the plan" : "Watches and joins" };
+      case "waiting":
+      case "queued":
+        return { mark: "sleep", tone: "muted", text: "Waits for another team" };
+      case "paused":
+        return { mark: "warn", tone: "warn", text: "Paused" };
+      default:
+        return { mark: "ok", tone: "ok", text: "Done" };
+    }
+  }
+  const task = taskOf(board, member);
+  switch (member.state) {
+    case "working":
+      return { mark: "work", tone: "accent", text: "Works" };
+    case "waiting": {
+      const needs = task === null ? [] : needsOf(board, task);
+      return { mark: "sleep", tone: "muted", text: task?.memory === true ? "Sleeps, waits for free memory" : needs.length > 0 ? `Sleeps, needs ${needs.join(" and ")}` : "Starts soon" };
+    }
+    case "paused":
+      return { mark: "warn", tone: "warn", text: "Paused" };
+    case "failed":
+      return { mark: "bad", tone: "bad", text: task?.status === "blocked" ? "Did not start" : "Failed" };
+    case "stopped":
+      return { mark: "bad", tone: "muted", text: "Stopped" };
+    case "done":
+      return { mark: "ok", tone: "ok", text: "Done" };
+    default:
+      return { mark: "dot", tone: "muted", text: "No job yet" };
+  }
+}
+
+/** memberLine is the row of a worker in the card of the conversation. */
+export function memberLine(board: Board, member: BoardMember): { readonly text: string; readonly quiet: boolean } {
+  const state = memberState(board, member);
+  const task = taskOf(board, member);
+  switch (member.state) {
+    case "working":
+    case "done":
+      return { text: task?.title ?? state.text, quiet: false };
+    case "failed":
+      return { text: [state.text, task?.why ?? ""].filter((part) => part.length > 0).join(": "), quiet: false };
+    case "paused":
+    case "stopped":
+      return { text: task === null ? state.text : `${state.text}: ${task.title}`, quiet: true };
+    default:
+      return { text: state.text, quiet: true };
+  }
+}
+
+/** workersOf are the members without the lead. */
+export function workersOf(board: Board): readonly BoardMember[] {
+  return board.members.filter((member) => member.name !== LEAD);
+}
+
+/** runLength is how long a run took, or takes until now. */
+export function runLength(run: TeamRun, now: number): number {
+  const from = run.startedAt ?? run.board.began ?? now;
+  return Math.max(0, (run.endedAt ?? (run.live ? now : from)) - from);
+}
+
+/** runFoot is "$1.13 of $5 with the lead, 11 minutes". */
+export function runFoot(run: TeamRun, now: number, lead: boolean): string {
+  const { spent, money } = run.board.line;
+  const length = runLength(run, now);
+  return `${dollars(spent)} of ${dollars(money)}${lead ? " with the lead" : ""}${length > 0 ? `, ${minutes(length)}` : ""}`;
+}
+
+/** boardTitle is "2 work, 1 sleeps". */
+export function boardTitle(board: Board): string {
+  const { line } = board;
+  if (line.state === "queued") {
+    return "Waits for another team";
+  }
+  if (line.state === "over") {
+    return "The team is done";
+  }
+  if (line.state === "paused") {
+    return "The team is paused";
+  }
+  const workers = workersOf(board);
+  const many = (state: string): number => workers.filter((worker) => worker.state === state).length;
+  const say = (number: number, one: string, more: string): readonly string[] => (number === 0 ? [] : [`${number} ${number === 1 ? one : more}`]);
+  const works = say(many("working"), "works", "work");
+  return [...(works.length > 0 ? works : ["The lead works"]), ...say(many("waiting"), "sleeps", "sleep")].join(", ");
+}
+
+/** filesLine is "4 new files in db/" in the words that the board knows: how many files, and where. */
+export function filesLine(member: BoardMember): string {
+  if (member.files.length === 0) {
+    return member.notes ? "Notes for the team" : "No files changed";
+  }
+  if (member.files.length === 1) {
+    return member.files[0] ?? "";
+  }
+  const folders = [...new Set(member.files.map((file) => (file.includes("/") ? `${file.slice(0, file.indexOf("/"))}/` : "")))];
+  const where = folders.length === 1 && folders[0] !== "" ? ` in ${folders[0]}` : "";
+  return `${member.files.length} files${where}`;
+}
+
+/** caughtLine is "it caught one mistake on the way", or "". */
+export function caughtLine(board: Board): string {
+  const caught = board.tasks.reduce((sum, task) => sum + task.caught, 0);
+  return caught === 0 ? "" : caught === 1 ? "it caught one mistake on the way" : `it caught ${caught} mistakes on the way`;
+}
+
+// ---- the time line -----------------------------------------------------------
+
+export interface Bar {
+  readonly key: string;
+  readonly text: string;
+  readonly kind: "done" | "now" | "waits" | "failed";
+  /** Both in percent of the width. */
+  readonly left: number;
+  readonly width: number;
+}
+
+export interface Join {
+  readonly key: string;
+  readonly at: number;
+  readonly ok: boolean;
+  /** null: it runs. */
+  readonly label: string;
+  readonly running: boolean;
+}
+
+export interface TimeLine {
+  /** The bars of each member, by its name. */
+  readonly bars: Readonly<Record<string, readonly Bar[]>>;
+  readonly joins: readonly Join[];
+  /** Where now is, or the end of a run that is over. */
+  readonly now: number;
+  readonly ticks: readonly { readonly at: number; readonly text: string; readonly now: boolean }[];
+  /** The curves between the rows, for a view of 1000 wide and ROW high for each row. */
+  readonly links: string;
+}
+
+/** The height of a row of the board, also in the styles. */
+export const ROW = 72;
+/** The part of the width up to now while something still waits. */
+const NOW_AT = 78.5;
+/** A pause without any work that is longer than this is cut to CUT. */
+const PAUSE = 10 * 60_000;
+const CUT = 30_000;
+const STEPS = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14_400, 28_800, 86_400];
+
+/** stepsOf are the round times below the board: at most four, without the last tenth. */
+function stepsOf(length: number): readonly { readonly ms: number; readonly text: string }[] {
+  const step = STEPS.find((seconds) => length / (seconds * 1000) <= 5) ?? 86_400;
+  const out: { readonly ms: number; readonly text: string }[] = [];
+  for (let ms = step * 1000; ms < length * 0.88; ms += step * 1000) {
+    const seconds = ms / 1000;
+    out.push({ ms, text: seconds % 3600 === 0 ? `${seconds / 3600} h` : seconds % 60 === 0 ? `${seconds / 60} min` : `${seconds} s` });
+  }
+  return out;
+}
+
+/** timeLine places the work of a run on a line from its start to now, and what waits after it. */
+export function timeLine(run: TeamRun, clock: number): TimeLine {
+  const { board } = run;
+  const spans = [...board.lead, ...board.tasks.flatMap((task) => task.spans)];
+  const start = Math.min(board.began ?? Number.POSITIVE_INFINITY, ...spans.map((span) => span.from));
+  const from = Number.isFinite(start) ? start : (run.startedAt ?? clock);
+  const last = Math.max(from, ...spans.map((span) => span.to ?? (run.live ? clock : span.from)));
+  const end = run.live ? Math.max(clock, last) : last;
+  // The nights between two parts of a run are cut out.
+  const marks = [from, ...spans.flatMap((span) => [span.from, span.to ?? end]), end].sort((a, b) => a - b);
+  const cuts: { readonly at: number; readonly gone: number }[] = [];
+  marks.forEach((mark, index) => {
+    const before = marks[index - 1];
+    const idle = before !== undefined && mark - before > PAUSE && !spans.some((span) => span.from <= before && (span.to ?? end) >= mark);
+    if (before !== undefined && idle) {
+      cuts.push({ at: mark, gone: mark - before - CUT });
+    }
+  });
+  const worked = (at: number): number => at - from - cuts.filter((cut) => at >= cut.at).reduce((sum, cut) => sum + cut.gone, 0);
+  const length = Math.max(1, worked(end));
+  const waiting = run.live ? board.tasks.filter((task) => task.status === "waiting") : [];
+  // A little room at the end, so the last mark is whole.
+  const nowAt = waiting.length > 0 ? NOW_AT : 98;
+  const at = (moment: number): number => (Math.max(0, Math.min(length, worked(moment))) / length) * nowAt;
+  const bars: Record<string, Bar[]> = Object.fromEntries(board.members.map((member) => [member.name, []]));
+  const add = (member: string, bar: Bar): void => {
+    (bars[member] ??= []).push(bar);
+  };
+  for (const span of board.lead) {
+    if (span.what === "agreement") {
+      add(LEAD, { key: `agreement-${span.from}`, text: "Agreement", kind: "done", left: at(span.from), width: at(span.to ?? end) - at(span.from) });
+    }
+  }
+  for (const task of board.tasks) {
+    task.spans.forEach((span, index) => {
+      const open = span.to === null && run.live;
+      const lastOne = index === task.spans.length - 1;
+      add(task.worker, {
+        key: `${task.id}-${index}`,
+        text: index === 0 ? task.title : `${task.title}, again`,
+        kind: open ? "now" : lastOne && (task.status === "failed" || task.status === "stopped") ? "failed" : "done",
+        left: at(span.from),
+        width: at(span.to ?? end) - at(span.from),
+      });
+    });
+  }
+  // What waits stands behind now, each after what it needs.
+  const depth = (task: BoardTask, seen: readonly string[] = []): number => {
+    const needs = waiting.filter((other) => task.needs.includes(other.id) && !seen.includes(other.id));
+    return needs.length === 0 ? 0 : 1 + Math.max(...needs.map((other) => depth(other, [...seen, task.id])));
+  };
+  const slots = new Map<string, number>();
+  const taken = new Map<string, number>();
+  for (const task of [...waiting].sort((a, b) => depth(a) - depth(b))) {
+    const slot = Math.max(depth(task), taken.get(task.worker) ?? 0);
+    slots.set(task.id, slot);
+    taken.set(task.worker, slot + 1);
+  }
+  const room = (98.5 - NOW_AT - 1.5) / Math.max(1, ...taken.values());
+  for (const task of waiting) {
+    add(task.worker, { key: task.id, text: task.title, kind: "waits", left: NOW_AT + 1.5 + (slots.get(task.id) ?? 0) * room, width: room - 0.5 });
+  }
+  const titleOf = (id: string): string => board.tasks.find((task) => task.id === id)?.title ?? "All of it";
+  const joins = board.lead
+    .filter((span) => span.what === "check" && span.task.length > 0)
+    .map((span, index): Join => {
+      const running = span.to === null && run.live;
+      return {
+        key: `${span.task}-${index}`,
+        at: at(span.to ?? end),
+        ok: !span.red,
+        running,
+        label: running ? `${titleOf(span.task)}: the checks run` : span.red ? `${titleOf(span.task)}: the checks failed` : `${titleOf(span.task)} joined, checks passed`,
+      };
+    });
+  const row = (member: string): number => Math.max(0, board.members.findIndex((one) => one.name === member)) * ROW + ROW / 2;
+  const curve = (x1: number, y1: number, x2: number, y2: number): string => {
+    const [a, b] = [x1 * 10, x2 * 10];
+    const middle = (a + b) / 2;
+    const n = (value: number): string => String(Math.round(value * 10) / 10);
+    return `M${n(a)} ${y1}C${n(middle)} ${y1} ${n(middle)} ${y2} ${n(b)} ${y2}`;
+  };
+  const agreed = board.lead.find((span) => span.what === "agreement" && span.to !== null);
+  const links: string[] = [];
+  for (const task of board.tasks) {
+    const first = task.spans[0];
+    const waits = bars[task.worker]?.find((bar) => bar.key === task.id && bar.kind === "waits");
+    const begins = first !== undefined ? at(first.from) : waits?.left;
+    if (begins === undefined) {
+      continue;
+    }
+    // From what it needs, else from the agreement.
+    const needed = task.needs
+      .map((id) => board.lead.filter((span) => span.what === "check" && span.task === id && !span.red && span.to !== null).at(-1))
+      .filter((span): span is BoardSpan => span !== undefined);
+    const source = needed.length > 0 ? Math.max(...needed.map((span) => at(span.to ?? end))) : task.needs.length === 0 && agreed !== undefined ? at(agreed.to ?? end) : null;
+    if (source !== null && source <= begins) {
+      links.push(curve(source, row(LEAD), begins, row(task.worker)));
+    }
+    const done = task.spans.at(-1)?.to ?? null;
+    const joined = board.lead.filter((span) => span.what === "check" && span.task === task.id && !span.red && span.to !== null).at(-1);
+    if (done !== null && joined !== undefined && OVER.includes(task.status)) {
+      links.push(curve(at(done), row(task.worker), at(joined.to ?? end), row(LEAD)));
+    }
+  }
+  const ticks = [
+    { at: 0, text: "start", now: false },
+    ...(cuts.length > 0 ? [] : stepsOf(length).map(({ ms, text }) => ({ at: (ms / length) * nowAt, text, now: false }))),
+    { at: nowAt, text: run.live ? "now" : "end", now: true },
+  ];
+  return { bars, joins, now: nowAt, ticks, links: links.join("") };
+}
