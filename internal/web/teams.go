@@ -212,6 +212,9 @@ func (s *Server) teamsMissing() (why, fix string) {
 	if s.opts.SandboxWhy != nil {
 		_, fix = s.opts.SandboxWhy()
 	}
+	if strings.HasPrefix(fix, "/") {
+		return "Teams need the sandbox, and it is off.", "Write " + fix + " as a message to turn it on."
+	}
 	return why, fix
 }
 
