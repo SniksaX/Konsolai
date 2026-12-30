@@ -32,7 +32,8 @@ import (
 // not over, the turn goes on with it.
 type TeamRun struct {
 	Card team.Card
-	// Dir is the folder of the run, or "" for the one of this card in the project.
+	// Dir is the folder of the run, or "" for the one of this card in the project. A
+	// Stored team has one for each conversation instead.
 	Dir string
 	// Turn hears the team that works, so that the page can stop a worker or raise the
 	// money, and nil at the end. Board hears each change, at most twice a second, and
@@ -146,6 +147,9 @@ func (r *Runner) runTeam(ctx context.Context, req Request, tt teamTurn) (int, st
 		project = tt.guard.Root()
 	}
 	dir := cmp.Or(req.Team.Dir, TeamRunDir(project, card.Name))
+	if req.Team.Stored {
+		dir = TeamSessionDir(tt.sessionID)
+	}
 	tt.lead = &leadShared{}
 	log := r.beginTeamLog(ctx, req, tt)
 	defer log.end()
@@ -160,6 +164,12 @@ func (r *Runner) runTeam(ctx context.Context, req Request, tt teamTurn) (int, st
 	var lead agent.Config
 	o := r.teamOptions(ctx, req, tt, dir, &lead)
 	o.Board = log.changed
+	if req.Team.Stored {
+		// As in every session of the page, a yes counts for the conversation.
+		state, key := config.Runtime().Remote(), "team "+tt.sessionID
+		o.Agreed = func(provider string) bool { asked, yes := state.Session(key, provider); return asked && yes }
+		o.Agree = func(provider string) { state.RememberSession(key, provider, true) }
+	}
 	t, err := team.Reopen(ctx, o)
 	if errors.Is(err, os.ErrNotExist) {
 		t, err = team.New(ctx, o, card)
@@ -194,14 +204,14 @@ func (r *Runner) runTeam(ctx context.Context, req Request, tt teamTurn) (int, st
 		why = strings.TrimPrefix(err.Error(), "agent: ")
 	}
 	log.over(t, dir, why)
-	if req.Team.Dir == "" {
+	if !req.Team.Stored {
 		r.say(event.LevelMuted, teamMoney(st))
 	}
 	if st.Closed || len(st.Tasks) == 0 && len(st.Spent) == 0 {
 		if derr := team.Drop(dir); derr != nil {
 			r.warnLine("the files of this team run could not be removed: " + derr.Error())
 		}
-	} else if req.Team.Dir == "" {
+	} else if !req.Team.Stored {
 		r.say(event.LevelInfo, fmt.Sprintf(`the run of the team %s is not over: "/team %s <job>" goes on with it, "/team drop %s" throws it away`, card.Name, card.Name, card.Name))
 	}
 	if lead.Client == nil {
