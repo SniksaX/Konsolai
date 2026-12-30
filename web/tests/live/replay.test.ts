@@ -421,7 +421,7 @@ test("the command list fixture is the documented class split and only data runs"
     }
   }
   assert.equal(counts["data"], 20);
-  assert.equal(counts["interactive"], 10);
+  assert.equal(counts["interactive"], 11);
   assert.equal(counts["terminal_only"], 11);
   assert.equal(byName.get("set")?.["runnable"], false);
   assert.equal(byName.get("exit")?.["runnable"], false);
