@@ -16,8 +16,8 @@ const nothing = (): void => undefined;
 const draw = (kind: unknown, props: Record<string, unknown>): string => renderToString(React.createElement(kind as never, props as never)).replace(/<!--.*?-->/g, "");
 const words = (html: string): string => html.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|").replaceAll("&#x27;", "'");
 
-const SHOP = { id: 1, name: "Shop", named: true, folder: "/work/shop", rules: "Always use Bun.", hosts: ["models.example"], sessions: 2, files: 2 };
-const NOTES = { id: 2, name: "Notes", named: true, folder: "", rules: "", hosts: [], sessions: 0, files: 0 };
+const SHOP = { id: 1, name: "Shop", named: true, folder: "/work/shop", rules: "What the app is\nA shop for used books.\nEveryone sees all of it.\n\nAlways use Bun.", notes: ["What the app is\nA shop for used books.\nEveryone sees all of it.", "Always use Bun."], hosts: ["models.example"], sessions: 2, files: 2 };
+const NOTES = { id: 2, name: "Notes", named: true, folder: "", rules: "", notes: [], hosts: [], sessions: 0, files: 0 };
 const CODE = { id: "s1", title: "Build it", status: "finished", kind: "code", project_id: 1, updated_at: null };
 const CHAT = { id: "s2", title: "Ask about it", status: "finished", kind: "chat", project_id: 1, updated_at: null };
 const ALONE = { id: "s3", title: "Alone", status: "finished", kind: "chat", updated_at: null };
@@ -57,7 +57,7 @@ const page = (props: Record<string, unknown> = {}): string =>
     ...props,
   });
 
-test("project page: folder, sessions of both kinds, rules, files and the tokens", () => {
+test("project page: folder, sessions of both kinds, notes, files and the tokens", () => {
   const html = page();
   const text = words(html);
   assert.match(html, /value="Shop"/);
@@ -74,12 +74,27 @@ test("project page: folder, sessions of both kinds, rules, files and the tokens"
   assert.match(text, /\|Delete project\|/);
 });
 
-test("project page: the box takes facts and rules, and says when a value was masked", () => {
+const SAVED = "What the app is\nA shop for used books.\nEveryone sees all of it.";
+const storage = (draft: unknown, key = "konsolai.web.note.1"): unknown => ({ getItem: (asked: string) => (asked === key ? JSON.stringify(draft) : null), setItem: nothing, removeItem: nothing });
+
+test("project page: a box, the saved notes below it, then the files", () => {
   const html = page();
-  assert.match(words(html), /\|What every session should know\|Facts and rules both belong here: what the project is, and how to work in it\.\|/);
-  assert.doesNotMatch(words(html), /Every session knows|Rules for every session|looks like a secret/);
-  const masked = words(page({ initial: { project: { ...SHOP, rules: "Always use Bun.\nPassword: [REDACTED:kv]" }, files: [], sessions: [], tokens: 0 } }));
+  assert.match(words(html), /\|What every session should know\|New note\|The first line is the title\.\|What the app is\|3 lines\|Always use Bun\.\|a\.md\|/);
+  assert.match(html, /placeholder="Write a fact or a rule, then press Enter"/);
+  assert.match(html, /aria-label="Change What the app is"/);
+  assert.match(html, /aria-label="Remove Always use Bun\."/);
+  assert.doesNotMatch(words(html), /Every session knows|looks like a secret|A shop for used books/);
+  const masked = words(page({ initial: { project: { ...SHOP, rules: "Password: [REDACTED:kv]", notes: ["Password: [REDACTED:kv]"] }, files: [], sessions: [], tokens: 0 } }));
   assert.equal(masked.split("A value here looks like a secret, so it was saved as [REDACTED]. Sessions do not see it.").length, 2);
+});
+
+test("project page: text that was not saved is there again, in the box and in an open note", () => {
+  const typed = page({ storage: storage({ text: "Keep every text short", open: null }) });
+  assert.match(words(typed), /\|Keep every text short\|Enter saves it\. Shift \+ Enter makes a new line\.\|/);
+  const open = page({ storage: storage({ text: "", open: { at: 0, was: SAVED, text: "What it is" } }) });
+  assert.match(words(open), /\|Change the note\|What it is\|Enter saves\. Esc leaves it as it was\.\|Always use Bun\.\|/);
+  assert.doesNotMatch(open, /aria-label="Change What the app is"/);
+  assert.doesNotMatch(words(page({ storage: storage({ text: "of another project", open: null }, "konsolai.web.note.2") })), /another project/);
 });
 
 test("project page: who may read the files, with a button that takes it back", () => {
