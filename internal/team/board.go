@@ -1,0 +1,189 @@
+package team
+
+import (
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/SniksaX/Konsolai/internal/llm"
+)
+
+// Board is a run as the page shows it, and as it is stored: who does what, who waits
+// for what, and what it costs. It never holds the content of a file.
+type Board struct {
+	// Line is the run in a few numbers, for the lists.
+	Line  Line   `json:"line"`
+	Team  string `json:"team"`
+	Goal  string `json:"goal"`
+	Paper bool   `json:"no_folder,omitempty"`
+	// Members begins with the lead.
+	Members []BoardMember `json:"members"`
+	Tasks   []BoardTask   `json:"tasks"`
+	// Lead are the steps of the lead: the agreement and the checks.
+	Lead   []Span `json:"lead"`
+	Check  string `json:"check,omitempty"`
+	Limits Limits `json:"limits"`
+	// Outside counts the calls that acted outside.
+	Outside int       `json:"outside,omitempty"`
+	Began   time.Time `json:"began"`
+}
+
+// Line is the state of a run in one line.
+type Line struct {
+	State   RunState `json:"state"`
+	Working int      `json:"working"`
+	Workers int      `json:"workers"`
+	Spent   float64  `json:"spent"`
+	Money   float64  `json:"money"`
+	// Why says which limit paused the run, or is "".
+	Why string `json:"why,omitempty"`
+	// Asks is the kind of the question that is open, or "".
+	Asks string `json:"asks,omitempty"`
+	// Teams are the names in the choices of a general lead.
+	Teams []string `json:"teams,omitempty"`
+}
+
+// RunState is where a run stands.
+type RunState string
+
+const (
+	// RunQueued waits for another team to end.
+	RunQueued RunState = "queued"
+	RunWorks  RunState = "works"
+	// RunPaused can go on: a limit was reached, the user stopped it, or Konsolai was
+	// closed.
+	RunPaused RunState = "paused"
+	RunOver   RunState = "over"
+)
+
+// BoardMember is the lead or a worker.
+type BoardMember struct {
+	Name   string  `json:"name"`
+	Title  string  `json:"title"`
+	Role   string  `json:"role,omitempty"`
+	Model  string  `json:"model"`
+	Effort string  `json:"effort,omitempty"`
+	Spent  float64 `json:"spent"`
+	// State is working, waiting, done, failed, stopped, paused or idle.
+	State string `json:"state"`
+	// Task is the one it has now, or had last.
+	Task string `json:"task,omitempty"`
+	// Files are the names of what it changed, and Notes says that it changes none.
+	Files   []string `json:"files,omitempty"`
+	Added   int      `json:"added,omitempty"`
+	Removed int      `json:"removed,omitempty"`
+	Notes   bool     `json:"notes,omitempty"`
+}
+
+// BoardTask is one task.
+type BoardTask struct {
+	ID     string   `json:"id"`
+	Title  string   `json:"title"`
+	Worker string   `json:"worker"`
+	Status Status   `json:"status"`
+	Needs  []string `json:"needs,omitempty"`
+	Why    string   `json:"why,omitempty"`
+	// Memory says that it could start and waits for free memory.
+	Memory bool   `json:"memory,omitempty"`
+	Tries  int    `json:"tries,omitempty"`
+	Caught int    `json:"caught,omitempty"`
+	Notes  bool   `json:"notes,omitempty"`
+	Spans  []Span `json:"spans"`
+}
+
+const (
+	boardFiles = 200
+	boardText  = 300
+)
+
+// Board is the run now.
+func (t *Team) Board() Board {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.st.board(t.o.Project == "", t.tight, t.o.Reach)
+}
+
+func (s *State) board(paper bool, tight map[string]bool, reach map[string]Reach) Board {
+	b := Board{Team: s.Card.Shown(), Goal: clip(s.Card.Goal, boardText), Paper: paper, Tasks: []BoardTask{}, Lead: append([]Span{}, s.Lead...),
+		Check: s.Agreement.Check, Limits: s.Card.Limits, Outside: len(s.Outside), Began: s.Began,
+		Line: Line{State: RunWorks, Workers: len(s.Card.Workers), Money: s.Card.Limits.Money, Why: s.Halted}}
+	switch {
+	case s.Closed:
+		b.Line.State = RunOver
+	case s.Halted != "":
+		b.Line.State = RunPaused
+	}
+	for _, v := range s.Spent {
+		b.Line.Spent += v
+	}
+	for _, k := range s.Tasks {
+		title := k.Title
+		if title == "" {
+			title = clip(k.Goal, 60)
+		}
+		b.Tasks = append(b.Tasks, BoardTask{ID: k.ID, Title: title, Worker: k.Worker, Status: k.Status, Needs: slices.Clone(k.Needs), Why: clip(k.Why, boardText),
+			Memory: tight[k.ID], Tries: k.Tries, Caught: k.Caught, Notes: k.Notes, Spans: append([]Span{}, k.Spans...)})
+	}
+	for _, m := range s.Card.members() {
+		row := BoardMember{Name: m.Name, Title: m.Shown(), Role: clip(m.Role, boardText), Model: m.Model, Effort: m.Effort, Spent: s.Spent[m.Name], State: "idle"}
+		if m.Name == leadName {
+			row.State = "working"
+			if b.Line.State != RunWorks {
+				row.State = string(b.Line.State)
+			}
+			b.Members = append(b.Members, row)
+			continue
+		}
+		row.Notes = paper || !m.changes(reach)
+		rank := -1
+		for _, k := range s.Tasks {
+			if k.Worker != m.Name {
+				continue
+			}
+			for _, f := range k.Files {
+				if len(row.Files) < boardFiles && !slices.Contains(row.Files, f) {
+					row.Files = append(row.Files, f)
+				}
+			}
+			row.Added, row.Removed = row.Added+k.Added, row.Removed+k.Removed
+			// What it does now counts more than what waits, and that more than the past.
+			state, r := "done", 1
+			switch k.Status {
+			case Working:
+				state, r = "working", 4
+			case Paused:
+				state, r = "paused", 3
+			case Waiting:
+				state, r = "waiting", 2
+			case Failed, Blocked:
+				state = "failed"
+			case Stopped:
+				state = "stopped"
+			}
+			if r > rank || r == rank && r == 1 {
+				rank, row.State, row.Task = r, state, k.ID
+			}
+		}
+		if row.State == "working" {
+			b.Line.Working++
+		}
+		b.Members = append(b.Members, row)
+	}
+	return b
+}
+
+// Report is the last answer of the lead.
+func (t *Team) Report() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.st.Report
+}
+
+// Talk is what a member said and did, from its file. It works while the member works
+// and as long as the folder of the run is there.
+func Talk(dir, member string) []llm.Message {
+	if !simpleName.MatchString(member) {
+		return nil
+	}
+	return readTalk(filepath.Clean(dir), member)
+}
