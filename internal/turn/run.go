@@ -516,7 +516,9 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if req.ReuseUserMessage && !req.BringBack {
 		store = newReuseUserRecorder(tap)
 	}
-	req.shared = r.loadShared(ctx, mem, sessionID, client, req.Text, !req.BringBack)
+	if req.Team == nil { // no member gets the project yet, so nobody is asked about its files
+		req.shared = r.loadShared(ctx, mem, sessionID, client, req.Text, !req.BringBack)
+	}
 	r.session.stopped = r.session.stopped || ctx.Err() != nil
 	history = r.withoutShared(req.shared, history)
 	known, knew := req.shared.known(), loadKnown(ctx, mem, sessionID)
@@ -547,7 +549,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		r.LastPromptTokens = ptok
 	}
 	req.shared.record(ctx, rec)
-	if known != knew && answer != "" && !req.BringBack {
+	if known != knew && answer != "" && !req.BringBack && req.Team == nil {
 		recordKnown(ctx, rec, known)
 	}
 	r.lastCode = code
