@@ -7,7 +7,7 @@ import { cx } from "../format";
 import { Glyph } from "../glyphs";
 import { memberLine, memberState, runFoot, workersOf } from "../teamBoard";
 import type { Board, TeamRun } from "../teamBoard";
-import { dollars } from "../teams";
+import { dollars, sentence } from "../teams";
 import type { WaitingRow } from "../teams";
 import type { TeamWords } from "../teamTurns";
 
@@ -44,7 +44,7 @@ function pauseText(run: TeamRun): string {
   if (state !== "paused") {
     return "";
   }
-  return why.length > 0 ? `${why[0]?.toUpperCase()}${why.slice(1)}${/[.!?]$/.test(why) ? "" : "."}` : "";
+  return sentence(why);
 }
 
 export interface TeamRunCardProps {
