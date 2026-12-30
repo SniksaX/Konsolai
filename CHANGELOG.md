@@ -12,6 +12,7 @@
 
 ### Fixed
 - Lines that begin with `> ` at the start of a message are a quote, and a quote does nothing by itself: `@path` in it attaches no file, the name of a shared picture sends no picture, and a path in it opens no folder. The title of a new session comes from the question below it.
+- A release no longer waits for a Mac of GitHub. The files for macOS are still built, and they are still run on every pull request and push to `dev` and `prod`.
 
 ## v1.1.1
 

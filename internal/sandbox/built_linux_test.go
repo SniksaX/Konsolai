@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func builtLines(p Packages) string {
@@ -170,12 +171,29 @@ func (b *box) ignoredLeft() string {
 	return ignoredLines(all)
 }
 
+// nextTick returns when the clock of the file system is past every file there is.
+// A file with the time at which a command starts could be from before it, so its
+// folder would keep a question.
+func (b *box) nextTick() {
+	b.t.Helper()
+	before, err := b.l.clock()
+	now := before
+	for end := time.Now().Add(10 * time.Second); err == nil && now <= before && time.Now().Before(end); {
+		time.Sleep(100 * time.Microsecond)
+		now, err = b.l.clock()
+	}
+	if err != nil || now <= before {
+		b.t.Fatalf("the clock of the file system stands still at %d: %v", now, err)
+	}
+}
+
 // TestIgnoredBuildOutput: offline commands made all of the folder, so one line is
 // enough. It is still one record, and what a check finds is named.
 func TestIgnoredBuildOutput(t *testing.T) {
 	onEachParallel(t, func(t *testing.T, e *engine) {
 		b := ignoredBox(t, e)
 		b.runCmd(Command{Line: `mkdir -p client/dist/assets/dist; cd client/dist; echo h > index.html; seq 5000 > assets/app.js; printf '\211PNG\0\1' > assets/dist/logo.png`, Shown: "npm run build"})
+		b.nextTick()
 		b.run(`cd client/dist; ln -s index.html link; echo x > run.sh; chmod +x run.sh; printf 'a\342\200\256b\n' > hidden.js; echo '{"scripts":{"postinstall":"x"}}' > package.json; echo x > tsconfig.json; printf '\177ELF\0\0\0\0\0' > lib.so; ln -s ../../.. away; mkfifo pipe`)
 		const line = "client/dist, 3 files, made by npm run build, git ignores it"
 		p := b.preview()
