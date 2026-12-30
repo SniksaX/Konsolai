@@ -8,7 +8,7 @@ import type { TeamRun } from "../src/teamBoard.ts";
 
 const turn = (userSeq: number | null, userText: string, more: Partial<TurnView> = {}): TurnView =>
   ({ key: `t${userSeq}`, userSeq, userText, live: false, running: false, work: { rows: [] }, answerHtml: null, answerText: "", failureReason: null, files: [], notes: [], ...more }) as unknown as TurnView;
-const run = (userSeq: number | null, live = false): TeamRun => ({ turn: 1, userSeq, live, board: {}, report: "", startedAt: null, endedAt: null }) as unknown as TeamRun;
+const run = (userSeq: number | null, live = false): TeamRun => ({ turn: 1, userSeq, live, board: { line: { state: "over", why: "" } }, report: "", startedAt: null, endedAt: null }) as unknown as TeamRun;
 const user = (seq: number, content: string) => ({ seq, role: "user", content }) as const;
 const lead = (seq: number, content: string) => ({ seq, role: "assistant", content, tool_calls: [{ id: "c", name: "x", arguments: "{}" }] }) as never;
 
@@ -53,4 +53,11 @@ test("the report does not stand there twice", () => {
   const messages = [user(1, "a"), lead(2, "I split it."), user(3, "And b"), lead(4, "It is ready.")];
   const [one] = teamTurns([turn(1, "a", { live: true, answerText: "It is ready." })], [run(1)], [], messages);
   assert.deepEqual(one!.then, [{ by: "you", text: "And b" }]);
+});
+
+test("a pause is no failure: the card of the run says why", () => {
+  const paused = { ...run(1), board: { line: { state: "paused", why: "the daily limit of m would be passed" } } } as unknown as TeamRun;
+  const failed = turn(1, "a", { failureReason: "the team is paused" });
+  assert.equal(teamTurns([failed], [paused], [], [])[0]!.turn.failureReason, null);
+  assert.equal(teamTurns([failed], [run(1)], [], [])[0]!.turn.failureReason, "the team is paused");
 });
