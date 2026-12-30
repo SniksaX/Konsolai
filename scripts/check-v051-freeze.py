@@ -43,8 +43,11 @@ MEMORY_LINE = '  memory_limit: ""   # most memory for all commands and apps toge
 FLOW_LINE = "  flow: auto   # show a plan for bigger work and ask at the end: auto | try_first | plan_first"
 # The look at a changed page adds agent.look, pinned the same way.
 LOOK_LINE = "  look: auto   # look at the page that a turn changed, in a browser in the sandbox: auto | off"
-# So does the switch for teams, agent.team.
-TEAM_LINE = "  team: false   # offer /team in the terminal: a lead and workers share one job"
+# Teams add two, agent.team and agent.team_runs.
+TEAM_LINES = [
+    "  team: true   # offer teams: a lead and workers share one job",
+    "  team_runs: 2   # teams that may work at the same time, 1 to 4; one more waits",
+]
 # The price of cached tokens adds one optional model key. Only a written config
 # lists it while it is not set, so /config show stays the same.
 PRICE_CACHED_LINE = "      price_cached: null   # USD per million cached input tokens; null: they cost price_in"
@@ -83,7 +86,7 @@ ADDED_ONLY = {
         "  " + MEMORY_LINE,
         "  " + FLOW_LINE,
         "  " + LOOK_LINE,
-        "  " + TEAM_LINE,
+        *("  " + line for line in TEAM_LINES),
     ] + ["  " + line for line in SEARCH_LINES] + ["  " + line for line in AGENTS_LINES],
     "internal/commands/testdata/config_show.golden": [
         "  extra_sensitive_paths: []   # extra write globs that need confirmation",
@@ -92,7 +95,7 @@ ADDED_ONLY = {
         MEMORY_LINE,
         FLOW_LINE,
         LOOK_LINE,
-        TEAM_LINE,
+        *TEAM_LINES,
     ] + SEARCH_LINES + AGENTS_LINES,
     "internal/commands/testdata/set_menu.golden": [
         "  safety.extra_sensitive_paths []",
@@ -108,7 +111,8 @@ ADDED_ONLY = {
         '  safety.memory_limit          ""',
         "  agent.flow                   auto",
         "  agent.look                   auto",
-        "  agent.team                   false",
+        "  agent.team                   true",
+        "  agent.team_runs              2",
         "  tools.web.search             exa",
         '  tools.web.searxng_url        ""',
     ],
@@ -140,7 +144,10 @@ FLOW_INSERT = re.compile(
     r" *flow: auto   # show a plan for bigger work and ask at the end: auto \| try_first \| plan_first\\n"
 )
 LOOK_INSERT = re.compile(r" *look: auto   # look at the page that a turn changed, in a browser in the sandbox: auto \| off\\n")
-TEAM_INSERT = re.compile(r" *team: false   # offer /team in the terminal: a lead and workers share one job\\n")
+TEAM_INSERT = re.compile(
+    r" *team: true   # offer teams: a lead and workers share one job\\n"
+    r" *team_runs: 2   # teams that may work at the same time, 1 to 4; one more waits\\n"
+)
 STICKY_INSERT = re.compile(
     r" *sticky_slots: auto   # give each agent its own server slot: auto \(when /slots answers\), on or off\\n"
 )
