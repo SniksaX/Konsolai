@@ -8,7 +8,7 @@ Goal: after a change to a page, Konsolai starts the app in the sandbox, opens it
 
 1. **One box.** A look is one command in the sandbox, run like the last check: on exactly the files that the user would keep, in a new layer that is thrown away. There is no network, and nothing that the app or the browser writes stays.
 2. **Konsolai's own program drives the browser.** The box sees two programs read-only: Konsolai itself and Chromium (`Command.Programs`). Konsolai starts there as `__look` (`look.Main`). It talks to Chromium through a pipe, because the app could reach a port.
-3. **The app.** The command that starts it is the one that the model names at the end of its work. Without one it is the script `dev` or `start` of the `package.json`. A folder of plain pages needs none. The port is not asked for: only the app listens in this box.
+3. **The app.** The command that starts it is the one that the model names at the end of its work. Without one it is the script `dev` or `start` of the `package.json`. When that is a dev server and a build passed in this turn, it is `start` or `preview` instead (`look.Built`), as long as the output is whole and no file changed after the build (`Config.builtNow`). A folder of plain pages needs none. The port is not asked for: only the app listens in this box.
 4. **Two widths at once.** 390 (as a phone, with touch) and 1280. Each has a browser context of its own, so they share no cookie. A picture shows two screens of the page at most.
 5. **What it reads.** Script errors, errors in the console, failed requests and requests without an answer, pictures that do not show, controls outside the screen, what is wider than the screen, text that is cut off, an empty page, a missing viewport, a login. Things that are hidden on purpose do not count: closed menus, rows that scroll, text with an ellipsis, text for screen readers.
 6. **What it cannot check.** Fonts, scripts and data from other computers. They are listed as not checked, never as an error.
@@ -22,7 +22,7 @@ Goal: after a change to a page, Konsolai starts the app in the sandbox, opens it
 | The page loads | 12 seconds, then the picture shows how far it came |
 | The page answers a simple question | 5 seconds, else it counts as an endless loop |
 | Everything | 60 seconds |
-| Memory of app and browser | 1.5 GB (`look.MaxMemory`), kept by the kernel with systemd, by adding up without it (`limits.Group.StartWithin`). They also count for the limit of all commands. With less than half of it free, nobody looks |
+| Memory of app and browser | 4 GB (`look.MaxMemory`), or what `safety.memory_limit` and the free memory leave. Kept by the kernel with systemd, by adding up without it (`limits.Group.StartWithin`). They also count for the limit of all commands. With less than 768 MB nobody looks |
 | Out of the box | 12 MB |
 
 ## 3. Measured
@@ -39,6 +39,15 @@ From the proof, before the kernel held the limit. One computer with 12 cores, Ch
 | An endless loop | 5 to 9 s | 440 MB |
 | A server that never answers | 20 s | 40 MB, no browser started |
 | A page that takes all memory | stopped after 2 to 4 s | 1.6 to 2.3 GB for a moment |
+
+Two small apps with Next.js 15 and React 19, with the limit of 4 GB. "Built" is `next start` after `next build`. With the older limit of 1.5 GB the dev server of the first app was stopped before the page was there.
+
+| App | Way | Time | Memory together | The app | The browser |
+| --- | --- | --- | --- | --- | --- |
+| Tailwind, sign-in page | dev server | 10.3 to 11.2 s | 1850 to 1870 MB | 820 to 850 MB | 1000 to 1050 MB |
+| Tailwind, sign-in page | built | 3.5 to 3.8 s | 810 to 860 MB | 215 MB | 595 to 645 MB |
+| One plain page | dev server | 7.7 s | 1680 to 1720 MB | 735 MB | 940 to 985 MB |
+| One plain page | built | 2.8 to 2.9 s | 710 MB | 125 MB | 580 to 590 MB |
 
 The two pictures of the samples had 15 to 145 KB together.
 
