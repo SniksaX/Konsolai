@@ -37,6 +37,8 @@ export interface MenuButtonProps<T extends string> {
   readonly align?: "left" | "right";
   /** Only three dots: a menu of things to do, so nothing in it is chosen. The label is all its text. */
   readonly dots?: boolean;
+  /** The menu is drawn apart from its button, for one in the sidebar that slides. */
+  readonly apart?: boolean;
 }
 
 function entriesOf(menu: HTMLElement): HTMLElement[] {
@@ -60,6 +62,7 @@ export function MenuButton<T extends string>({
   onOpenChange,
   align = "left",
   dots = false,
+  apart = dots,
 }: MenuButtonProps<T>): React.ReactElement {
   const [ownOpen, setOwnOpen] = React.useState(false);
   const shown = (open ?? ownOpen) && !disabled;
@@ -164,7 +167,7 @@ export function MenuButton<T extends string>({
         )}
       </button>
       {shown ? (
-        <Over apart={dots}>
+        <Over apart={apart}>
           {/* A click outside only closes the menu; the focus stays where it is. */}
           <div className="menu-outside" aria-hidden="true" onMouseDown={(event: React.MouseEvent) => event.preventDefault()} onClick={close} />
           <div ref={menu} className="menu" role="menu" aria-label={label} onKeyDown={onMenuKey}>
@@ -240,6 +243,42 @@ export function MenuSwitch({
         <span className="menu__name">{name}</span> <span className="menu__note">{note}</span>
       </span>
       <span className="menu__switch" aria-hidden="true" />
+    </button>
+  );
+}
+
+/** MenuCheck is one of several entries that can be chosen together; the menu stays open. */
+export function MenuCheck({
+  name,
+  note,
+  on,
+  disabled = false,
+  onChange,
+}: {
+  readonly name: string;
+  readonly note: string;
+  readonly on: boolean;
+  readonly disabled?: boolean;
+  readonly onChange: (on: boolean) => void;
+}): React.ReactElement {
+  return (
+    <button
+      type="button"
+      role="menuitemcheckbox"
+      tabIndex={-1}
+      className="menu__item"
+      aria-checked={on}
+      aria-disabled={disabled ? true : undefined}
+      onClick={() => {
+        if (!disabled) {
+          onChange(!on);
+        }
+      }}
+    >
+      <span className="menu__mark">{on ? <Glyph name="ok" size={12} /> : null}</span>
+      <span className="menu__words">
+        <span className="menu__name">{name}</span> <span className="menu__note">{note}</span>
+      </span>
     </button>
   );
 }
