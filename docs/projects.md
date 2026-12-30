@@ -1,6 +1,6 @@
 # Projects
 
-Sessions that belong together share files and one text with facts and rules. A project needs a database: without one, `/project` and the API say so.
+Sessions that belong together share files and notes with facts and rules. A project needs a database: without one, `/project` and the API say so.
 
 Use them in the web page ([below](#in-the-web-page)), in the terminal ([commands.md](commands.md#projects)) or over the API ([web-api.md](web-api.md#projects-with-shared-files-and-rules)).
 
@@ -9,13 +9,13 @@ Use them in the web page ([below](#in-the-web-page)), in the terminal ([commands
 - A project has a name. A folder is optional, and a folder belongs to one project.
 - Every folder with a coding session is a project by itself. It is called after the folder until you name it.
 - A coding session stands under the project of its folder. Any session, also a chat without a folder, can be put into another project. Taken out again, a coding session goes back to the project of its folder, and a chat belongs to none.
-- A project does not open its folder to a chat. A chat still has no files, no commands and no MCP servers; it gets the shared files and rules only.
-- Deleting a project deletes its files and rules. Its sessions and its folder stay.
+- A project does not open its folder to a chat. A chat still has no files, no commands and no MCP servers; it gets the shared files and notes only.
+- Deleting a project deletes its files and notes. Its sessions and its folder stay.
 
 ## In the web page
 
 - **New project** stands below Search in the sidebar. The titles of the groups are the projects; a click opens the page of one. Chat and Code show the same projects, each with its own sessions, and chats without one stand under "No project".
-- **The page of a project** has its name, its folder, its sessions of both kinds, the box "What every session should know" and the files. Everything saves by itself, about half a second after the last key. Each file says how it is used: read whole, searched, or shown when asked. Below them stands how many tokens the text and the files add to every message, and then which providers may read the files. **Take back** ends that for one of them, and the next message asks again.
+- **The page of a project** has its name, its folder, its sessions of both kinds, the notes under "What every session should know" and the files. The name saves by itself, about half a second after the last key. A note is saved with Enter, see [below](#what-every-session-should-know). Each file says how it is used: read whole, searched, or shown when asked. Below them stands how many tokens the notes and the files add to every message, and then which providers may read the files. **Take back** ends that for one of them, and the next message asks again.
 - **Move a session** with the menu of its row, in the sidebar or on the page of the project. A chat also has its project beside its title.
 - **Below an answer** stand the files that the model had in that turn: those that went whole, those that a tool gave text of, and pictures that were sent. The line comes from what Konsolai sent, never from the text of the answer. It does not count what a command read in `/box/shared`, nor text of an earlier answer that is still in the conversation. A file that was removed since is marked.
 - **Consumption** shows what the shared files took, in the total and for each project, model and session.
@@ -23,12 +23,21 @@ Use them in the web page ([below](#in-the-web-page)), in the terminal ([commands
 
 ## What every session should know
 
-One text of up to 8000 characters with facts and rules: what the project is, such as "a shop for used books", and how to work in it, such as "Always use Bun and TypeScript". In the terminal and the API it is called `rules`.
+Notes with facts and rules: what the project is, such as "a shop for used books", and how to work in it, such as "Always use Bun and TypeScript".
+
+- In the page you write a note into the box and press Enter. Shift + Enter makes a new line. The first line is the title; it stands in the list below the box, above the files, with the number of lines when there are more.
+- A click on a note opens it. Enter saves it, Esc leaves it as it was, and saving it empty changes nothing. The cross removes it at once.
+- Text that is not saved is a draft. No session gets it. It stays in this tab of the browser, also when you leave the page and come back.
+- All notes of a project together can have at most 8,000 characters. When a note cannot be saved, its text stays in the box and the reason stands below it.
+- When a note was changed somewhere else meanwhile, nothing is overwritten: the page loads the notes again and keeps what you typed.
+- In the terminal `/project note <text>` adds a note and `/project rules` shows them all. `/project rules <text>` replaces them all with one.
+
+What the model gets is all notes as one text, with an empty line between them. The API calls this text `rules`.
 
 - It is part of the system prompt of every session of the project, from the next message on. The model is told that "the app" or "the project" means this one, and to answer with the text.
 - A message that asks for something else wins over a rule.
-- When a session was moved, or the text changed, since the last answer, a short note before your next message tells the model that its older answers may be out of date. You do not see the note, and it is not stored in the conversation.
-- Passwords, keys and tokens in it are saved as `[REDACTED:...]`. The page says so in one line under the box, as long as such a mark is in the text.
+- When a session was moved, or a note changed, since the last answer, a short note before your next message tells the model that its older answers may be out of date. You do not see the note, and it is not stored in the conversation.
+- Passwords, keys and tokens in a note are saved as `[REDACTED:...]`. The page says so in one line under the box, as long as such a mark is in a note, and the terminal says it in one line when it saves. When a secret stands over the border of two notes, such as `password:` at the end of one and the word in the next, the two become one note.
 
 ## Shared files
 
@@ -58,12 +67,14 @@ Migration 0025 only adds. No row that exists is changed or moved.
 
 | New | Holds |
 | --- | --- |
-| table `shared_projects` | name, folder, rules, the remote hosts you allowed |
+| table `shared_projects` | name, folder, `rules` (the text that sessions get), the remote hosts you allowed |
 | table `shared_files` | the files with their content |
 | `sessions.shared_project_id` | the project that you chose for a session; empty means the one of its folder |
 | `llm_calls.shared_tokens` | the estimate for one call |
 
 The migration makes one project for each folder with coding sessions: the root of the repository, or the working directory outside of one. The older table `projects` is something else, a list of repositories and their commands.
+
+Migration 0026 adds one column, `shared_projects.notes`, with the notes one by one. It changes no row. `rules` stays the text that sessions get, and every change of a note writes both at the same time. When `rules` is not the joined notes, an older Konsolai wrote it, or a program over the API. Then `rules` wins and is shown as one note. This is also how the one text from v1.1 becomes a note.
 
 What a turn read is one row in `actions` with the tool `shared_files`, which needs no migration. v1.0 shows such a row as a step.
 
@@ -74,7 +85,7 @@ A later kind of object, such as a team, can point to `shared_projects.id`. Nothi
 The first start applies the migration by itself, like every one before it, and says so in one line:
 
 ```
-The database was updated for this version of Konsolai (schema 24 to 25).
+The database was updated for this version of Konsolai (schema 24 to 26).
 ```
 
 To be able to go back to exactly what you had, stop every Konsolai and make a copy first. This one is in the same Postgres; [install.md](install.md#update) has the command for the database in Docker and how the two change names:
@@ -85,9 +96,20 @@ createdb -T <database> <copy>
 
 ### Going back
 
-v1.0 opens an updated database, finds every session and can go on with it. It does not know projects, so it sends no shared files and no rules, and its `/doctor` says that this Konsolai is too old for the database. Going forward again, everything is still there.
+v1.0 opens an updated database, finds every session and can go on with it. It does not know projects, so it sends no shared files and no notes, and its `/doctor` says that this Konsolai is too old for the database. Going forward again, everything is still there.
 
-To take the additions out, stop every Konsolai and run this. **It deletes the shared files and rules**, nothing else:
+v1.1 also opens a database with migration 0026. Its sessions get the same text as before, and its page shows all notes in one box. When the text is changed there, it is one note afterwards.
+
+To take only the notes out, stop every Konsolai and run this. The text of all notes stays in `rules`; only the borders between them are lost:
+
+```sql
+BEGIN;
+ALTER TABLE shared_projects DROP COLUMN notes;
+DELETE FROM schema_migrations WHERE version = 26;
+COMMIT;
+```
+
+To take all of the projects out, stop every Konsolai and run this. **It deletes the shared files and notes**, nothing else:
 
 ```sql
 BEGIN;
@@ -95,6 +117,6 @@ ALTER TABLE sessions DROP COLUMN shared_project_id;
 ALTER TABLE llm_calls DROP COLUMN shared_tokens;
 DROP TABLE shared_files, shared_projects;
 DELETE FROM actions WHERE tool = 'shared_files';
-DELETE FROM schema_migrations WHERE version = 25;
+DELETE FROM schema_migrations WHERE version IN (25, 26);
 COMMIT;
 ```
