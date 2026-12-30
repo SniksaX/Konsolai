@@ -65,6 +65,13 @@ type TurnRequest struct {
 	Kind string `json:"kind"`
 	// Project is the id of the project that a NEW session goes into, or 0.
 	Project int64 `json:"project"`
+	// Team is the id of the team that a NEW session is with, or 0. It decides the
+	// project, the folder and the models.
+	Team int64 `json:"team"`
+	// TeamRun or GeneralRun is what the server made of the team, and live hears it.
+	TeamRun    *turn.TeamRun    `json:"-"`
+	GeneralRun *turn.GeneralRun `json:"-"`
+	live       *liveTeam
 	// UpdateRouting marks a turn whose session row the server pre-created with
 	// a placeholder; the core writes the routed intent and serving model back.
 	UpdateRouting bool `json:"-"`
@@ -149,6 +156,9 @@ type Options struct {
 	// session (group 3f). Nil keeps POST
 	// /api/sessions/{session}/agents/{agent}/messages at 501.
 	StartAgentTurn AgentTurnFunc
+	// SuggestTeam makes a team card from the words of the user. Nil keeps its route
+	// at 501.
+	SuggestTeam func(ctx context.Context, words string, noFolder bool) (turn.Suggestion, error)
 
 	// StatusProbe is the per-model probe behind GET /api/status. The entry
 	// wires it to the same endpoint probe the terminal welcome uses; a nil
@@ -764,7 +774,11 @@ func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
 		}
 		return out[i].Name < out[j].Name
 	})
-	writeJSON(w, http.StatusOK, map[string]any{"projects": out})
+	body := map[string]any{"projects": out}
+	if q != "" {
+		body["team_sessions"] = s.findTeamSessions(r.Context(), q)
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 type messageJSON struct {
@@ -922,6 +936,9 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 	s.addChoice(r.Context(), sess.ID, detail)
 	if project := s.projectOfSession(r.Context(), sess.ID); project != nil {
 		detail["project"] = project
+	}
+	if sess.TeamID != nil {
+		detail["team"] = s.teamOfSession(r.Context(), *sess.TeamID)
 	}
 	if moreChanges {
 		detail["file_changes_more"] = true
