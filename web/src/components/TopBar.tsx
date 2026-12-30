@@ -7,7 +7,7 @@ import type { SharedProject } from "../shared";
 import { MenuButton } from "./Menu";
 import { TitleText } from "./TitleText";
 
-export type ViewTab = "chat" | "trajectory" | "changes";
+export type ViewTab = "chat" | "trajectory" | "changes" | "work";
 
 export interface TopBarProps {
   readonly session: SessionDetail | null;
@@ -33,8 +33,19 @@ export interface TopBarProps {
   readonly chat?: boolean;
   /** The project of a chat, and where the chat can go. Absent without projects. */
   readonly project?: ChatProject | undefined;
-  /** What waits on the hidden side of the sidebar, such as "Code: 1 session waits for you". */
+  /** The team of the conversation. */
+  readonly team?: BarTeam | undefined;
+  /** What waits on the hidden sides of the sidebar, such as "Code: 1 session waits for you". */
   readonly waiting?: string;
+}
+
+export interface BarTeam {
+  readonly name: string;
+  readonly general: boolean;
+  /** It changes no files. */
+  readonly noFolder: boolean;
+  /** Opens its card. */
+  readonly onOpen: () => void;
 }
 
 export interface ChatProject {
@@ -48,6 +59,12 @@ const TABS: readonly { readonly id: ViewTab; readonly label: string }[] = [
   { id: "chat", label: "Chat" },
   { id: "changes", label: "Changes" },
   { id: "trajectory", label: "Trajectory" },
+];
+
+const TEAM_TABS: readonly { readonly id: ViewTab; readonly label: string }[] = [
+  { id: "chat", label: "Conversation" },
+  { id: "work", label: "Work" },
+  { id: "changes", label: "Changes" },
 ];
 
 /** barTitle is "" on Home, where nothing has a title yet. */
@@ -80,6 +97,7 @@ export function TopBar({
   onBackToLead,
   chat = false,
   project,
+  team,
   waiting = "",
 }: TopBarProps): React.ReactElement | null {
   const title = barTitle(session, titleOverride);
@@ -88,7 +106,7 @@ export function TopBar({
   }
   const openLabel = waiting.length > 0 ? `Open the sidebar. ${waiting}` : "Open the sidebar";
   const place = folder.length === 0 || branch === undefined ? folder : `${folder} / ${branch ?? "no git"}`;
-  const tabs = chat ? TABS.filter((item) => item.id !== "changes") : TABS;
+  const tabs = team !== undefined ? TEAM_TABS.filter((item) => !team.noFolder || item.id !== "changes") : chat ? TABS.filter((item) => item.id !== "changes") : TABS;
   const cycleTab = (direction: 1 | -1): void => {
     const index = tabs.findIndex((item) => item.id === tab);
     const next = tabs[(index + direction + tabs.length) % tabs.length];
@@ -114,6 +132,16 @@ export function TopBar({
         ) : null}
         {title.length > 0 ? (
           <div className="topbar__heading">
+            {team !== undefined ? (
+              <>
+                <button type="button" className="topbar__team" title={`Card of the team ${team.name}`} onClick={team.onOpen}>
+                  {team.name}
+                </button>
+                <span className="topbar__slash" aria-hidden="true">
+                  /
+                </span>
+              </>
+            ) : null}
             <h1>
               <TitleText key={place} text={agentName ?? title} room=".topbar__heading" />
             </h1>
@@ -146,7 +174,7 @@ export function TopBar({
             {connection}
           </span>
         ) : null}
-        {title.length > 0 ? (
+        {title.length > 0 && team?.general !== true ? (
           <div className="tabs" role="tablist" aria-label="Session views">
             {tabs.map((item) => (
               <button
