@@ -13,6 +13,8 @@ export interface UsageRow {
   readonly day: string;
   readonly session_id: string;
   readonly title: string;
+  /** The team that worked in the session, or "". */
+  readonly team: string;
   readonly project: string;
   readonly model: string;
   readonly turns: number;
@@ -126,6 +128,8 @@ export function readUsage(value: unknown): UsageAnswer {
       day,
       session_id: session,
       title: text("title"),
+      // Only a conversation of a team has one.
+      team: row["team"] === undefined ? "" : text("team"),
       project: text("project"),
       model: text("model"),
       turns: count("turns"),
@@ -216,7 +220,7 @@ export function groupRows(rows: readonly UsageRow[], by: UsageGroupBy): readonly
       const first = group[0] as UsageRow;
       const sum = sumRows(group);
       if (by === "session") {
-        return { key, name: first.title || "Untitled session", note: first.project, sum };
+        return { key, name: first.title || "Untitled session", note: [first.team, first.project].filter((part) => part.length > 0).join(", "), sum };
       }
       if (by === "model") {
         return { key, name: key || "Unknown model", note: group.every((row) => row.local) ? "this machine" : "", sum };
