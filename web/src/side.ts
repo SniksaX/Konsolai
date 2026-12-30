@@ -1,24 +1,34 @@
-// The two sides of the sidebar, Chat and Code: which one is shown, what stands
-// on it, and what waits on the one that is hidden.
+// The sides of the sidebar, Chat, Code and Teams: which one is shown, what stands
+// on it, and what waits on the ones that are hidden.
 
 import { sessionsOf } from "./sessionRows.ts";
 import type { NowRow } from "./sessionRows.ts";
 import type { ProjectGroup, SessionKind, SessionSummary } from "./types.ts";
 
-export const SIDES: readonly { readonly kind: SessionKind; readonly name: string }[] = [
+export type Side = SessionKind | "team";
+
+/** Teams stand on their side only when the setting is on. */
+export const SIDES: readonly { readonly kind: Side; readonly name: string }[] = [
   { kind: "chat", name: "Chat" },
   { kind: "code", name: "Code" },
+  { kind: "team", name: "Teams" },
 ];
+
+/** nextSide is where an arrow key goes: round through all of them. */
+export function nextSide(side: Side, sides: readonly Side[], back: boolean): Side {
+  const at = sides.indexOf(side);
+  return sides[(at + (back ? sides.length - 1 : 1)) % sides.length] ?? side;
+}
 
 /** The storage key of the last side. */
 export const SIDE_KEY = "konsolai.side";
 
 /** readSide is the last side: that of this tab, else that of the browser, else Code. */
-export function readSide(...stores: readonly (Pick<Storage, "getItem"> | null | undefined)[]): SessionKind {
+export function readSide(...stores: readonly (Pick<Storage, "getItem"> | null | undefined)[]): Side {
   for (const store of stores) {
     try {
       const value = store?.getItem(SIDE_KEY);
-      if (value === "chat" || value === "code") {
+      if (value === "chat" || value === "code" || value === "team") {
         return value;
       }
     } catch {
@@ -28,7 +38,7 @@ export function readSide(...stores: readonly (Pick<Storage, "getItem"> | null | 
   return "code";
 }
 
-export function writeSide(side: SessionKind, ...stores: readonly (Pick<Storage, "setItem"> | null | undefined)[]): void {
+export function writeSide(side: Side, ...stores: readonly (Pick<Storage, "setItem"> | null | undefined)[]): void {
   for (const store of stores) {
     try {
       store?.setItem(SIDE_KEY, side);
@@ -42,8 +52,8 @@ function groupSide(project: ProjectGroup): SessionKind {
   return project.chats === true ? "chat" : "code";
 }
 
-/** onSide keeps the groups of one side. */
-export function onSide(projects: readonly ProjectGroup[], side: SessionKind): readonly ProjectGroup[] {
+/** onSide keeps the groups of one side. The sessions of teams are in none. */
+export function onSide(projects: readonly ProjectGroup[], side: Side): readonly ProjectGroup[] {
   return projects.filter((project) => project !== null && typeof project === "object" && groupSide(project) === side);
 }
 
@@ -60,7 +70,10 @@ export function waitingBySide(rows: readonly NowRow[]): Readonly<Record<SessionK
 }
 
 /** waitingWords is "1 session waits for you". */
-export function waitingWords(side: SessionKind, count: number): string {
+export function waitingWords(side: Side, count: number): string {
+  if (side === "team") {
+    return count === 1 ? "1 question for you" : `${count} questions for you`;
+  }
   const name = side === "chat" ? "chat" : "session";
   return count === 1 ? `1 ${name} waits for you` : `${count} ${name}s wait for you`;
 }
