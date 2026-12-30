@@ -42,6 +42,15 @@ export function placeholderFor(state: { readonly home: boolean; readonly chat?: 
   return state.chat === true ? "Ask anything. No folder needed." : "Describe it, or paste a screenshot";
 }
 
+/**
+ * entersText says that a key saves or sends what stands in a field. Shift + Enter
+ * makes a new line, and an Enter that ends the input of a Japanese, Chinese or
+ * Korean word belongs to that word (Safari says it only with the code 229).
+ */
+export function entersText(event: { readonly key: string; readonly shiftKey: boolean; readonly nativeEvent: { readonly isComposing: boolean; readonly keyCode: number } }): boolean {
+  return event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229;
+}
+
 export const FLOW_NAMES: Readonly<Record<AgentFlow, string>> = { auto: "Auto", try_first: "Try first", plan_first: "Plan first" };
 
 /**
