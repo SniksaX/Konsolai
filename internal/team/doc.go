@@ -1,5 +1,5 @@
-// Package team lets a lead and workers share one job. It is an experiment behind the
-// setting agent.team, which is off, see docs/design/teams.md.
+// Package team lets a lead and workers share one job, see docs/design/teams.md. The
+// setting agent.team switches it off.
 //
 // The lead is an ordinary turn that works first and asks at the end. Its own
 // sealed copy holds what is joined so far, so the one question at the end, the
