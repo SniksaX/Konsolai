@@ -517,12 +517,15 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if req.ReuseUserMessage && !req.BringBack {
 		store = newReuseUserRecorder(tap)
 	}
-	if req.Team == nil { // no member gets the project yet, so nobody is asked about its files
+	if req.Team == nil { // each member of a team gets it for its own model
 		req.shared = r.loadShared(ctx, mem, sessionID, client, quote.Without(req.Text), !req.BringBack)
 	}
 	r.session.stopped = r.session.stopped || ctx.Err() != nil
 	history = r.withoutShared(req.shared, history)
 	known, knew := req.shared.known(), loadKnown(ctx, mem, sessionID)
+	if req.Team != nil {
+		known = r.projectOnly(ctx, mem, sessionID).known() // the lead always sees it
+	}
 	history = withProjectNote(history, knew, known)
 	req.shared.count(client, history, dec.Intent != intent.Answer || req.isChat())
 	if trace != nil {
@@ -550,7 +553,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		r.LastPromptTokens = ptok
 	}
 	req.shared.record(ctx, rec)
-	if known != knew && answer != "" && !req.BringBack && req.Team == nil {
+	if known != knew && answer != "" && !req.BringBack {
 		recordKnown(ctx, rec, known)
 	}
 	r.lastCode = code
@@ -698,6 +701,9 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 	}
 	lang := agent.ReplyInstruction(dec.Language)
 	snap.Model = r.modelFacts("main")
+	if req.Team != nil && req.isChat() {
+		return r.runTeam(ctx, req, teamTurn{history: history, rec: rec, mem: mem, sessionID: sessionID, asker: confirmer, dec: *dec, lang: lang, stored: storedText})
+	}
 	if req.isChat() {
 		return r.runChat(ctx, client, req, dec, chatTurn{system: snap.Model.String() + facts, lang: lang, history: history, rec: rec,
 			mem: mem, sessionID: sessionID, confirmer: confirmer, storedText: storedText, think: thinkMode, plan: plan})
@@ -775,7 +781,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		return repo.Files(ctx, root)
 	}
 	if req.Team != nil {
-		return r.runTeam(ctx, req, teamTurn{guard: sg, files: lister, rec: rec, mem: mem, sessionID: sessionID, cwd: cwd, asker: confirmer, dec: *dec, lang: lang, stored: storedText})
+		return r.runTeam(ctx, req, teamTurn{guard: sg, history: history, files: lister, rec: rec, mem: mem, sessionID: sessionID, cwd: cwd, asker: confirmer, dec: *dec, lang: lang, stored: storedText})
 	}
 	toolOut := r.toolOutput()
 	onWeb := func(url, title, text string) {
