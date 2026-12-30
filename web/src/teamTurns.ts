@@ -76,7 +76,9 @@ export function teamTurns(turns: readonly TurnView[], runs: readonly TeamRun[], 
   }
   return groups.map((parts, index) => {
     const turn = joined(parts);
-    const run = runs.find((one) => one.userSeq !== null && one.userSeq === turn.userSeq) ?? (turn.live ? (runs.filter((one) => one.live).at(-1) ?? null) : null);
+    // Just after its end a run can still be listed as working, and without its message.
+    const newest = index === groups.length - 1 ? runs.filter((one) => one.live).at(-1) : undefined;
+    const run = runs.find((one) => one.userSeq !== null && one.userSeq === turn.userSeq) ?? newest ?? null;
     const from = turn.userSeq ?? run?.userSeq ?? null;
     const known = from === null ? [] : wordsIn(messages, from, groups[index + 1]?.[0]?.userSeq ?? Number.POSITIVE_INFINITY);
     // The stream can be ahead of the history.
@@ -97,6 +99,6 @@ export function teamTurns(turns: readonly TurnView[], runs: readonly TeamRun[], 
         }
       }
     }
-    return { turn, run, first, then: then.filter((word) => word.by === "you" || word.text !== first) };
+    return { turn, run, first, then: then.filter((word) => word.by === "you" || (word.text !== first && word.text !== turn.answerText.trim())) };
   });
 }
