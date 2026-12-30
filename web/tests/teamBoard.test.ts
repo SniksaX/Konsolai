@@ -53,6 +53,12 @@ test("board: each worker in a few words", () => {
   }
 });
 
+test("board: the lead of a paused run does not work", () => {
+  const paused = board({ line: { ...RAW.line, state: "paused" } });
+  assert.equal(memberState(paused, paused.members[0]!).text, "Paused");
+  assert.equal(memberState(board(), board().members[0]!).text, "Watches and joins");
+});
+
 test("board: every state has its own word", () => {
   const states = ["working", "waiting", "paused", "failed", "stopped", "done", ""].map((state) => memberState(board({ tasks: [] }), { ...board().members[1]!, state }).text);
   assert.equal(new Set(states).size, states.length);
