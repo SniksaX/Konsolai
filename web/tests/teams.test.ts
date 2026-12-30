@@ -28,7 +28,7 @@ const ANSWER = {
       { id: "s1", title: "Search", updated_at: "2026-12-02T10:00:00Z", line: line("works", { working: 2 }) },
       { id: "s2", title: "Login", updated_at: "2026-12-01T10:00:00Z", line: line("over"), needs: "keep" },
     ] },
-    { id: 2, project_id: 7, name: "Data", card: card("Data"), updated_at: "u2", conversations: 1, sessions: [{ id: "s3", title: "", updated_at: "2026-12-03T10:00:00Z", line: line("paused", { why: "The daily limit is reached" }), needs: "go_on" }] },
+    { id: 2, project_id: 7, name: "Data", card: card("Data"), updated_at: "u2", conversations: 1, sessions: [{ id: "s3", title: "", updated_at: "2026-12-03T10:00:00Z", line: line("paused", { why: "the daily limit is reached" }), needs: "go_on" }] },
     { id: 3, project_id: 7, general: true, name: "The lead", card: { title: "The lead" }, updated_at: "u3", conversations: 0 },
     { id: 4, project_id: null, name: "Texts", card: card("Texts"), updated_at: "u4", conversations: 0 },
     { id: 0, name: "no team" },
@@ -87,7 +87,7 @@ test("teams: the last project is remembered, and a deleted one is not", () => {
 
 test("teams: what waits stands with its project, the newest first", () => {
   assert.deepEqual(waitingRows(STATE.teams, PROJECTS), [
-    { sessionId: "s3", team: "Data", text: "Paused, can go on: New conversation. The daily limit is reached", project: "Shop" },
+    { sessionId: "s3", team: "Data", text: "Paused, can go on: New conversation. The daily limit is reached.", project: "Shop" },
     { sessionId: "s2", team: "App", text: "Asks to keep the work: Login", project: "Shop" },
   ]);
 });
