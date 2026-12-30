@@ -6,15 +6,18 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/session"
+	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/team"
 	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
-const teamUsage = `usage: /team lists the cards and the open runs
+const teamUsage = `usage: /team lists the teams and the open runs
        /team <card> <job> lets that team do a job, or goes on with its open run
        /team drop <card> throws the open run of a card away`
 
@@ -27,7 +30,7 @@ func runTeam(ctx context.Context, env *Env, args []string) int {
 	project := projectRoot(env.Cwd)
 	switch {
 	case len(args) == 0:
-		return listTeams(env, project)
+		return listTeams(ctx, env, project)
 	case args[0] == "drop":
 		// Also with the setting off: what is left can always go.
 		if len(args) != 2 || !cardName(args[1]) {
@@ -47,9 +50,12 @@ func runTeam(ctx context.Context, env *Env, args []string) int {
 	case env.Runner == nil:
 		return fail("a team works only in the terminal", 1)
 	}
-	card, err := readCard(args[0], project)
+	card, both, err := findCard(ctx, env, args[0], project)
 	if err != nil {
 		return fail(err.Error(), 1)
+	}
+	if both {
+		fmt.Fprintf(env.out(), "%s is in your cards and in the page; the file counts\n", args[0])
 	}
 	text := strings.TrimSpace(strings.Join(args[1:], " "))
 	if text == "" {
@@ -124,14 +130,86 @@ func readCard(name, project string) (team.Card, error) {
 	return card, err
 }
 
-func listTeams(env *Env, project string) int {
+// findCard takes the card of the file, and otherwise the one of the database. both says
+// that there are two with this name.
+func findCard(ctx context.Context, env *Env, name, project string) (card team.Card, both bool, err error) {
+	stored, serr := storedCards(ctx, env, project)
+	at := slices.IndexFunc(stored, func(c team.Card) bool { return c.Name == name })
+	if at < 0 || slices.Contains(cardNames(), name) {
+		card, err = readCard(name, project)
+		if err != nil && serr != nil && !slices.Contains(cardNames(), name) {
+			err = fmt.Errorf("%w; the teams of the page could not be read: %v", err, serr)
+		}
+		return card, at >= 0, err
+	}
+	card = stored[at]
+	return card, false, card.Check(turn.TeamKnown(env.Profile, false))
+}
+
+// storedCards are the teams of the page for this project. The general lead does no job.
+func storedCards(ctx context.Context, env *Env, project string) ([]team.Card, error) {
+	if env.Mem == nil {
+		return nil, nil
+	}
+	teams, err := session.Teams(env.Mem.Service())
+	if err != nil {
+		return nil, nil // without a database there are none
+	}
+	projects, err := session.Projects(env.Mem.Service())
+	if err != nil {
+		return nil, nil
+	}
+	ps, err := projects.SharedProjects(ctx, env.Profile.Name)
+	if err != nil {
+		return nil, err
+	}
+	at := slices.IndexFunc(ps, func(p store.SharedProject) bool { return p.Folder == project })
+	if at < 0 {
+		return nil, nil
+	}
+	all, err := teams.Teams(ctx, env.Profile.Name)
+	if err != nil {
+		return nil, err
+	}
+	var out []team.Card
+	for _, t := range all {
+		if t.General || t.ProjectID != ps[at].ID {
+			continue
+		}
+		card, err := turn.StoredCard(t)
+		if err != nil {
+			return nil, err
+		}
+		// Two names that people read can have the same short one.
+		base := card.Name
+		for n := 2; slices.ContainsFunc(out, func(c team.Card) bool { return c.Name == card.Name }) || card.Name == "drop"; n++ {
+			card.Name = fmt.Sprintf("%s-%d", base, n)
+		}
+		out = append(out, card)
+	}
+	return out, nil
+}
+
+func cardLine(card team.Card) string {
+	var who []string
+	for _, w := range card.Workers {
+		who = append(who, w.Name)
+	}
+	return fmt.Sprintf("%s: %s (workers %s; at most $%.2f)", card.Name, clipTask(card.Goal), strings.Join(who, ", "), card.Limits.Money)
+}
+
+func listTeams(ctx context.Context, env *Env, project string) int {
 	out := env.out()
 	if !teamsOn(env) {
 		fmt.Fprintln(out, "teams are off; /set team on offers them")
 	}
 	names := cardNames()
-	if len(names) == 0 {
-		fmt.Fprintln(out, "no team cards; put them in", config.TeamCardsDir())
+	stored, err := storedCards(ctx, env, project)
+	if err != nil {
+		fmt.Fprintln(out, "the teams of the page could not be read:", err)
+	}
+	if len(names)+len(stored) == 0 {
+		fmt.Fprintln(out, "no teams for this project; make one in the page, or put a card in", config.TeamCardsDir())
 	}
 	for _, name := range names {
 		card, err := readCard(name, project)
@@ -139,11 +217,14 @@ func listTeams(env *Env, project string) int {
 			fmt.Fprintf(out, "%s: %s\n", name, strings.TrimPrefix(err.Error(), "team card: "))
 			continue
 		}
-		var who []string
-		for _, w := range card.Workers {
-			who = append(who, w.Name)
+		fmt.Fprintln(out, cardLine(card))
+	}
+	for _, card := range stored {
+		if slices.Contains(names, card.Name) {
+			fmt.Fprintf(out, "%s: a team of the page has this name too; the file counts\n", card.Name)
+			continue
 		}
-		fmt.Fprintf(out, "%s: %s (workers %s; at most $%.2f)\n", name, clipTask(card.Goal), strings.Join(who, ", "), card.Limits.Money)
+		fmt.Fprintln(out, cardLine(card)+", from the page")
 	}
 	for _, run := range team.Runs(turn.TeamRunsDir(project)) {
 		state := "paused"
@@ -174,7 +255,16 @@ func cardNames() []string {
 func teamTree(env *Env) []Choice {
 	drop := Choice{Value: "drop", Description: "throw the open run of a card away"}
 	var out []Choice
-	for _, name := range cardNames() {
+	names := cardNames()
+	if env != nil {
+		stored, _ := storedCards(context.Background(), env, projectRoot(env.Cwd))
+		for _, card := range stored {
+			if !slices.Contains(names, card.Name) {
+				names = append(names, card.Name)
+			}
+		}
+	}
+	for _, name := range names {
 		out = append(out, Choice{Value: name, Description: "let this team do a job", Next: []Choice{{
 			Terminal: true, Description: "what the team should do", FreeText: &FreeText{Placeholder: "<job>", Validate: nonEmpty},
 		}}})
