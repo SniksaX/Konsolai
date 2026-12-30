@@ -72,6 +72,8 @@ type Options struct {
 	Agree  func(provider string)
 	// Ask puts a question to the user. who is the member it is about.
 	Ask func(ctx context.Context, who string, q interaction.Question) (interaction.Answer, error)
+	// Quit ends the turn after the user stopped the team in a question, or is nil.
+	Quit func()
 	// Tools are the settings of Konsolai's own tools. Files lists the project, and
 	// WebCache is nil for none.
 	Tools    tools.Options
@@ -318,6 +320,9 @@ func (t *Team) askProvider(ctx context.Context, card Card, provider string) erro
 		return err
 	}
 	if !yes {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return fmt.Errorf("%w: %s", errProvider, provider)
 	}
 	if t.o.Agree != nil {
@@ -341,7 +346,17 @@ func (t *Team) ask(ctx context.Context, who string, q interaction.Question) (int
 	if ctx.Err() != nil {
 		return interaction.Answer{}, ctx.Err()
 	}
-	return t.o.Ask(ctx, who, q)
+	a, err := t.o.Ask(ctx, who, q)
+	if err == nil && a.Choice == interaction.ChoiceQuit {
+		// It stops all of them, and is nobody's failed try.
+		t.mu.Lock()
+		t.pause()
+		t.mu.Unlock()
+		if t.o.Quit != nil {
+			t.o.Quit()
+		}
+	}
+	return a, err
 }
 
 // change edits the state, saves it, starts what can start and wakes who waits.
