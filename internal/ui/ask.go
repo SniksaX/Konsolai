@@ -450,6 +450,10 @@ func (i *Interactor) lookReview(ctx context.Context, q interaction.Question, w i
 			lines := hang("  ", []seg{{"›", asAccent}, plain(" ")}, valid, nil, LookWidth())
 			return strings.Join(lines, "\n"), true
 		}
+		if numbers := extraAnswer(q, text); numbers != "" {
+			ans = interaction.Answer{Choice: interaction.ChoiceKeepSome, Text: numbers}
+			return "", true // what follows says it
+		}
 		choice := reviewChoice(q, text)
 		if choice == "" {
 			open.hint(d.frame.keyNames()...)

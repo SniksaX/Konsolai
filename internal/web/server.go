@@ -782,6 +782,8 @@ type messageJSON struct {
 	// A tool result is capped in the API view only; the stored row is untouched.
 	ContentTruncated bool `json:"content_truncated"`
 	ContentBytes     int  `json:"content_bytes"`
+	// CreatedAt is when it was stored (RFC 3339); absent when nobody knows it.
+	CreatedAt string `json:"created_at,omitempty"`
 }
 
 type actionJSON struct {
@@ -819,6 +821,9 @@ type actionJSON struct {
 	Path      string `json:"path,omitempty"`
 	StartedAt string `json:"started_at,omitempty"`
 	Waiting   bool   `json:"waiting,omitempty"`
+	// Repeated: the command already succeeded in this turn, so it was not
+	// repeated.
+	Repeated bool `json:"repeated,omitempty"`
 	// Description is the call's short description (v0.8.3); absent when the
 	// model gave none.
 	Description string `json:"description,omitempty"`

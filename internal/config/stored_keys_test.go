@@ -30,6 +30,14 @@ func TestStoredKeys(t *testing.T) {
 	has("value-of-far", "the variable FAR_ACCESS")
 	has("value-of-shop", "the variable SHOP_API_KEY")
 	has("value-of-color", "")
+	t.Setenv("PWD", "/work/shop")
+	t.Setenv("OLDPWD", "/work/other")
+	t.Setenv("SSH_AUTH_SOCK", "/run/user/1000/agent.sock")
+	t.Setenv("DB_PWD", "/work/db")
+	has("/work/shop", "")
+	has("/work/other", "")
+	has("/run/user/1000/agent.sock", "")
+	has("/work/db", "the variable DB_PWD")
 	if err := WriteSecret("far", "value=in=file"); err != nil {
 		t.Fatal(err)
 	}

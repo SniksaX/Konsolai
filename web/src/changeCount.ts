@@ -14,7 +14,7 @@ export function ofPackages(path: string, fileCount = 0): boolean {
 }
 
 /** The names of safety.BuildFolders. */
-const BUILD_FOLDERS: ReadonlySet<string> = new Set(["dist", "build", "out", ".next", ".nuxt", ".svelte-kit"]);
+const BUILD_FOLDERS: ReadonlySet<string> = new Set(["dist", "build", "out", "target", ".next", ".nuxt", ".svelte-kit", "coverage"]);
 
 /** ofBuild: a new file in a folder of build output. The server stores no word about who made it. */
 function ofBuild(path: string): boolean {

@@ -210,3 +210,16 @@ func TestOwnServerOnLocalhost(t *testing.T) {
 	d.has("own server", d.sh("python3 -m http.server 8123 >/dev/null 2>&1 & for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.3; curl -s localhost:8123/a.txt && break; done; kill %1"), "served", "!error")
 	d.has("no answer", d.sh("sleep 1 & curl -sS localhost:8124"), "Read the server's output", "!"+OfflineNote)
 }
+
+// After a build, a network command of the package manager needs the manifests
+// that wait in the build output. The refusal names them, and exactly those names
+// are enough: the whole folder is too much for one question.
+func TestRefusalNamesWhatToPass(t *testing.T) {
+	d := newDrafts(t, false, map[string]string{"a.txt": "a\n"})
+	d.sh(`echo '{"name":"shop"}' > package.json; echo '{}' > package-lock.json; mkdir -p .next/types; echo '{}' > .next/package.json; echo '{}' > .next/types/package.json; for i in $(seq 60); do echo $i > .next/$i.js; done`)
+	first := d.ask("npm audit", nil)
+	d.has("without names", first, "error: ", ".next/package.json, .next/types/package.json, package-lock.json, package.json.", "exactly as they are named here", "at most 50 files")
+	d.has("some names", d.ask("npm audit", []string{"package.json", "package-lock.json"}), "error: ", "overwrite .next/package.json, .next/types/package.json.", "next to what you named already")
+	d.has("the folder", d.ask("npm audit", []string{"package.json", "package-lock.json", ".next"}), "error: ", "stands for 64 waiting files")
+	d.has("the names", d.ask("npm audit", []string{"package.json", "package-lock.json", ".next/package.json", ".next/types/package.json"}), "get .next/package.json", "get package.json", "unseen .next/1.js")
+}

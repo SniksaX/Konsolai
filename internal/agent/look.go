@@ -105,7 +105,7 @@ func (cfg Config) lookAt(ctx context.Context, rec Recorder, c *carry, p sandbox.
 	case c.looks >= maxLooks:
 		return not("it already looked twice")
 	}
-	job, dir, ok := cfg.lookJob(c.state, touched, read)
+	job, dir, built, ok := cfg.lookJob(ctx, c.state, pr, touched, read)
 	if !ok {
 		return not("nobody knows how to start the app; the model named no command, and the project has no start script")
 	}
@@ -115,6 +115,7 @@ func (cfg Config) lookAt(ctx context.Context, rec Recorder, c *carry, p sandbox.
 	}
 
 	c.looks++
+	seen, output := pr.withBuilt(pr.recheck())
 	open := cfg.Look.Look
 	if open == nil {
 		open = look.Look
@@ -122,7 +123,7 @@ func (cfg Config) lookAt(ctx context.Context, rec Recorder, c *carry, p sandbox.
 	busy := startBusy(cfg, "look", "looking at the page")
 	start := time.Now()
 	report, err := open(ctx, cfg.Look.Tools, job, func(ctx context.Context, line string, programs map[string]string, out *look.Output) error {
-		check := pr.recheck()
+		check := seen
 		check.Line, check.Dir = "cd "+quoteWord(dir)+" && "+line, cfg.Guard.Root()
 		check.Programs, check.Memory, check.Out = programs, look.MaxMemory, out
 		_, _, err := cfg.Box.Recheck(ctx, check)
@@ -133,6 +134,12 @@ func (cfg Config) lookAt(ctx context.Context, rec Recorder, c *carry, p sandbox.
 		return false, err
 	}
 	l := &looked{ran: true, mark: p.Mark, chosen: pr.chosen(), page: orStart(job.Path), took: time.Since(start)}
+	if built {
+		l.notes = append(l.notes, "It was the app as the last build made it, started with "+job.Start+".")
+	}
+	if output != "" {
+		l.notes = append(l.notes, "It also saw the build output in "+output+", which is not kept unless you name it.")
+	}
 	secret := report.Hide(secrets)
 	l.report, l.why = report, report.Failed
 	c.st.Looks, c.st.LookTime = c.st.Looks+1, c.st.LookTime+l.took
@@ -334,8 +341,10 @@ func picturesOf(r look.Report) (out []llm.Picture) {
 }
 
 // lookJob finds out how to open the page: with the command that finish or
-// start_app named, or else with what the project itself says.
-func (cfg Config) lookJob(state *runState, touched []string, read look.Read) (job look.Job, dir string, ok bool) {
+// start_app named, or else with what the project itself says. built says that it
+// opens the build output of this turn in place of the dev server, which needs
+// much more memory and time.
+func (cfg Config) lookJob(ctx context.Context, state *runState, pr proposal, touched []string, read look.Read) (job look.Job, dir string, built, ok bool) {
 	root := cfg.Guard.Root()
 	place, known := look.Without(touched, read)
 	job, dir = place.Job, filepath.Join(root, filepath.FromSlash(place.Dir))
@@ -346,13 +355,23 @@ func (cfg Config) lookJob(state *runState, touched []string, read look.Read) (jo
 	if named.Start.Command == "" && state.appArgs != "" {
 		_ = json.Unmarshal([]byte(state.appArgs), &named.Start)
 	}
+	from, dev := dir, known && job.Start != ""
 	if line, ok := cfg.boxed(named.Start); ok {
 		job, dir, known = look.Job{Start: line, Port: named.Start.Port}, cfg.Guard.Base(), true
+		if from = named.Start.Cwd; !filepath.IsAbs(from) {
+			from = filepath.Join(dir, from)
+		}
+		dev = look.Dev(named.Start.Command, cfg.inRoot(from), read)
+	}
+	if dev {
+		if line := look.Built(cfg.inRoot(from), read); line != "" && cfg.builtNow(ctx, state, pr, from) {
+			job, dir, built = look.Job{Start: line, Path: job.Path}, from, true
+		}
 	}
 	if page := look.Page(named.Page); page != "" {
 		job.Path = page
 	}
-	return job, dir, known
+	return job, dir, built, known
 }
 
 // boxed is the command as run_shell would run it in the sandbox. ok is false for
@@ -457,6 +476,29 @@ func (pr proposal) recheck() (c sandbox.Check) {
 	}
 	c.Links, c.Without = pr.links, pr.without
 	return c
+}
+
+// withBuilt adds the build output that is not kept to c. folders names it, or is
+// "" when there is none.
+func (pr proposal) withBuilt(c sandbox.Check) (with sandbox.Check, folders string) {
+	var names []string
+	c.Files, c.Folders = slices.Clone(c.Files), slices.Clone(c.Folders)
+	for _, x := range pr.extras {
+		if x.Folder == "" || slices.ContainsFunc(pr.also, func(a sandbox.Extra) bool { return a.Folder == x.Folder }) {
+			continue
+		}
+		names = append(names, x.Folder)
+		for _, h := range x.Offers {
+			c.Files = append(c.Files, h.Path)
+		}
+		if x.Entry != nil {
+			c.Folders = append(c.Folders, x.Entry.Path)
+		}
+	}
+	if len(names) == 0 {
+		return c, ""
+	}
+	return c, shortList(names)
 }
 
 // chosen tells two choices of the same files apart.

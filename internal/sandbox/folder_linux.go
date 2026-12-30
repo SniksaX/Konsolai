@@ -24,7 +24,8 @@ const reasonTooLong = "its path is too long"
 
 // wholeFolders replaces the files of each new folder that git ignores, and of each
 // new one in a folder of installed packages that git does not track, by one entry.
-func (l *layer) wholeFolders(ctx context.Context, all []Entry) ([]Entry, error) {
+// x can add the new folders of build output.
+func (l *layer) wholeFolders(ctx context.Context, all []Entry, x *extras) ([]Entry, error) {
 	fresh := map[string]bool{} // a folder on the way, and whether it is new
 	var ask []string
 	folded := map[string]bool{}
@@ -43,7 +44,9 @@ func (l *layer) wholeFolders(ctx context.Context, all []Entry) ([]Entry, error) 
 				isNew = errors.Is(err, os.ErrNotExist)
 				fresh[dir] = isNew
 				// A folder like .husky runs its files whatever git ignores.
-				if isNew && !hasGitPart(dir) && !hidesText(dir) && !safety.CodeRunningFolder(dir, l.turn.ExtraSensitive) {
+				if x != nil && x.fold[dir] {
+					folded[dir] = true
+				} else if isNew && !hasGitPart(dir) && !hidesText(dir) && !safety.CodeRunningFolder(dir, l.turn.ExtraSensitive) {
 					if folded[dir] = l.top(dir+"/x") != ""; !folded[dir] {
 						ask = append(ask, dir)
 					}

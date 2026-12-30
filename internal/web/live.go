@@ -25,6 +25,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/pictures"
 	"github.com/SniksaX/Konsolai/internal/redact"
+	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/tools"
@@ -196,7 +197,7 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	if end.status == event.StatusFailed && res.UseModel != nil {
 		end.useModel, end.reason = res.UseModel, reasonWrongModel
 	}
-	end.goOn = end.status == event.StatusFailed && res.GoOn
+	end.goOn = (end.status == event.StatusFailed || end.exitCode == turn.ExitDoneWithWarnings) && res.GoOn
 	s.keepUseModel(lt.session, end.useModel)
 	if end.reason == "" && strings.TrimSpace(res.Reason) != "" {
 		end.reason = sanitizeReason(res.Reason)
@@ -205,6 +206,9 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 		end.reason = turnReason(end.exitCode, cancelled, sink.errorText())
 	}
 	s.persistTurnReason(tctx, lt.session, end.status, end.reason)
+	if end.status == event.StatusFailed {
+		s.logTurnFailure(lt, end.reason, sink.errorText())
+	}
 	endLevel := trace.LevelInfo
 	if end.status == "failed" {
 		endLevel = trace.LevelError
@@ -262,6 +266,19 @@ func (s *Server) logTurnPanic(lt *liveTurn, value any) {
 		logw = os.Stderr
 	}
 	fmt.Fprintf(logw, "konsolai web: turn %s panicked: %v\n%s\n", lt.id, value, debug.Stack())
+}
+
+// logTurnFailure writes to the terminal of the server why a turn failed. The page
+// has only a short phrase; here stands what the core said last, without secrets.
+func (s *Server) logTurnFailure(lt *liveTurn, reason, said string) {
+	const most = 5
+	lines := strings.Split(strings.TrimSpace(said), "\n")
+	lines = lines[max(0, len(lines)-most):]
+	text := sandbox.Visible(redact.String(sandbox.NoColors(strings.Join(lines, "\n"))))
+	if text == "" {
+		text = reason
+	}
+	fmt.Fprintf(s.configLogWriter(), "konsolai web: turn %s failed: %s\n", lt.id, strings.ReplaceAll(text, "\n", "\n  "))
 }
 
 // maxRetainedTurns bounds the finished turns whose rings stay replayable, so a
@@ -375,6 +392,7 @@ const (
 	reasonDropped        = "The connection to the provider dropped and did not come back. The work so far stays."
 	reasonSilent         = "the model server stopped responding"
 	reasonUnreachable    = "the model server is unreachable"
+	reasonUnavailable    = "the model server is not available right now"
 	reasonStayedHere     = "nothing was sent to the remote model, as you chose"
 )
 
@@ -406,11 +424,18 @@ func turnReason(exitCode int, cancelled bool, captured string) string {
 }
 
 // canGoOn tells from the stored reason of the last turn that only the connection
-// to the model failed, for a page that was loaded after it. A turn that ends in
+// to the model or its server failed, for a page that was loaded after it. A turn that ends in
 // another way replaces or clears the reason.
 func canGoOn(reason string) bool {
-	return reason == reasonDropped || reason == reasonSilent || reason == reasonUnreachable
+	if kept, ok := strings.CutPrefix(reason, keptAfterStop); ok { // the user kept the work of the turn
+		return strings.HasPrefix(kept, "the connection to the provider dropped") || strings.HasPrefix(kept, reasonSilent) || strings.HasPrefix(kept, reasonUnreachable) || strings.HasPrefix(kept, reasonUnavailable)
+	}
+	return reason == reasonDropped || reason == reasonSilent || reason == reasonUnreachable || reason == reasonUnavailable
 }
+
+// keptAfterStop begins the reason of a turn that stopped early and whose changes
+// the user kept, see agent.ErrStoppedKept.
+const keptAfterStop = "stopped early, and the changes were kept: "
 
 // classifyTurnError maps the core's last error line to one short stable phrase.
 // Anything unrecognized is sanitized and truncated: a reason never carries a
@@ -428,6 +453,8 @@ func classifyTurnError(captured string) string {
 	switch {
 	case strings.Contains(lower, "connection to the provider dropped"):
 		return reasonDropped
+	case strings.HasPrefix(lower, "konsolai: "+reasonUnavailable):
+		return reasonUnavailable
 	case strings.HasPrefix(lower, "konsolai: the daily limit of"):
 		return dayLimitReason(line)
 	case strings.Contains(lower, "all its output on reasoning"):
@@ -456,8 +483,6 @@ func classifyTurnError(captured string) string {
 		return "aborted"
 	case strings.Contains(lower, "model server returned an error"):
 		return "the model server returned an error"
-	case strings.Contains(lower, "session"), strings.Contains(lower, "sql"), strings.Contains(lower, "postgres"):
-		return "the session store failed"
 	}
 	return sanitizeReason(line)
 }
@@ -737,7 +762,7 @@ func questionFields(p *pendingQuestion) map[string]any {
 	// The same as detail, as facts. Both are the real text and never masked.
 	if p.q.Review != nil {
 		fields["review"] = p.q.Review
-		if diff := p.q.Diff + p.q.Review.BuiltDiff; diff != "" {
+		if diff := p.q.Diff + p.q.Review.ExtraDiff; diff != "" {
 			fields["diff"] = diff
 		}
 	}

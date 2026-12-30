@@ -172,6 +172,8 @@ export interface Message {
   readonly content_truncated?: boolean;
   /** Original byte size, present with content_truncated. */
   readonly content_bytes?: number;
+  /** When it was stored (RFC 3339); absent when the server does not know it. */
+  readonly created_at?: string;
   /** The pictures of a user message; absent without any. */
   readonly attachments?: readonly Attachment[];
   /** The element of the running app that went with a user message, see readPicked. */
@@ -258,6 +260,8 @@ export interface SessionAction {
   readonly started_at?: string;
   /** 0.7.1: refused by the plan gate; it runs once a plan is approved. */
   readonly waiting?: boolean;
+  /** The command already succeeded in this turn, so it was not repeated. */
+  readonly repeated?: boolean;
   /** v0.8.3: the model's short description of the call, when it gave one. */
   readonly description?: string;
   /** v0.8.3: the folder a shell call named; absent for the workspace root. */
@@ -591,10 +595,21 @@ export interface ReviewCommand {
   readonly partly?: boolean;
 }
 
-/** One folder of build output, such as "client/dist". Its files are not in the files of the review. */
-export interface ReviewBuilt {
+/**
+ * One folder of build output, such as ".next", or what test commands left. Its
+ * files are not in the files of the review, and it is kept only when the answer
+ * keep_some has its number, which counts from 1.
+ */
+export interface ReviewExtra {
   readonly folder: string;
+  /** It is what test commands left, and names has every file. */
+  readonly tests?: boolean;
   readonly files: number;
+  /** How many of them no diff can show. */
+  readonly no_diff?: number;
+  /** How many more cannot be copied in any case. */
+  readonly left?: number;
+  readonly network?: boolean;
   readonly command: string;
   readonly names: readonly string[];
   /** Git ignores the folder, so its files are in no diff of git. */
@@ -625,6 +640,10 @@ export interface ReviewView {
 
 export interface Review {
   readonly stopped?: string;
+  /** It stopped the same way as before the last "go on". */
+  readonly same_again?: boolean;
+  /** Says of a turn that stopped early that nobody checked the whole. */
+  readonly not_whole?: string;
   /** The user stopped the turn, and this asks about the work so far. */
   readonly by_user?: boolean;
   readonly problem?: string;
@@ -632,7 +651,7 @@ export interface Review {
   readonly not_tested?: string;
   readonly look?: ReviewLook;
   readonly files?: readonly ReviewFile[];
-  readonly built?: readonly ReviewBuilt[];
+  readonly extras?: readonly ReviewExtra[];
   readonly installs?: readonly ReviewInstall[];
   readonly parts?: readonly ReviewParts[];
   readonly locks?: readonly ReviewItem[];
@@ -782,6 +801,8 @@ export interface ToolRejectedData {
   readonly tool: string;
   readonly reason: string;
   readonly args?: string;
+  /** The command already succeeded in this turn, so it was not repeated. */
+  readonly repeated?: boolean;
 }
 
 export interface PlanData {

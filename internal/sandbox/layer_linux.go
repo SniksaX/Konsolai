@@ -115,6 +115,11 @@ type layer struct {
 	foreign map[node]bool
 	// built remembers what builtFolder found in a folder.
 	built map[string]builtFound
+	// through remembers what lookThrough found in a folder.
+	through map[string]through
+	// offered says that Preview was called: a report about test coverage is an
+	// Extra then, and not a tool cache.
+	offered bool
 	// settled are the staged paths and folders after the last command, see
 	// settleNew.
 	settled map[string]bool
@@ -144,7 +149,7 @@ func (e *engine) open(ctx context.Context, t Turn, method, state string, network
 	if err != nil {
 		return nil, err
 	}
-	l := &layer{e: e, turn: t, method: method, dir: dir, network: network, mu: make(ctxLock, 1), base: map[string]fingerprint{}, mirror: map[string]bool{}, brought: map[string]origin{}, foreign: map[node]bool{}, built: map[string]builtFound{}, named: map[string]bool{}}
+	l := &layer{e: e, turn: t, method: method, dir: dir, network: network, mu: make(ctxLock, 1), base: map[string]fingerprint{}, mirror: map[string]bool{}, brought: map[string]origin{}, foreign: map[node]bool{}, built: map[string]builtFound{}, through: map[string]through{}, named: map[string]bool{}}
 	if l.turn.Since.IsZero() {
 		l.turn.Since = time.Now()
 	}

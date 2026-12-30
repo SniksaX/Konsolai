@@ -74,6 +74,24 @@ func VisibleName(s string) string {
 	return Visible(strings.NewReplacer("\n", "<U+000A>", "\t", "<U+0009>").Replace(s))
 }
 
+// ShownCommand is Visible for a command. Its line breaks stay, and every line
+// after the first begins with "> ", as in a shell, so that none of them can look
+// like a line of Konsolai. Every other invisible character is marked.
+func ShownCommand(s string) string {
+	s = strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n"))
+	return strings.ReplaceAll(Visible(strings.ReplaceAll(s, "\t", "<U+0009>")), "\n", "\n> ")
+}
+
+// FirstLine is the first line of a command, for the middle of a sentence. It says
+// when there is more.
+func FirstLine(s string) string {
+	first, _, more := strings.Cut(strings.TrimSpace(s), "\n")
+	if first = VisibleName(strings.TrimSuffix(first, "\r")); more {
+		first += " ..."
+	}
+	return first
+}
+
 // ShownName is VisibleName for a name inside a sentence or a list. A name with
 // spaces, commas or other marks is put in quotes, so that it cannot read as two
 // names or as words of Konsolai.

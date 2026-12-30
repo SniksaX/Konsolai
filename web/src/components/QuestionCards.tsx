@@ -3,10 +3,10 @@ import type { Decision, PlanData, Question, SharedCard as SharedCardFacts } from
 import { cx, humanKind, reveal } from "../format";
 import { planPreviewAddsDetail, readPlan, readQuestionLoose } from "../live";
 import { CLARIFY_TEXT_MAX, clarifyKeyAction, clarifyOptions, clarifyText } from "../clarify";
-import { CHANGE_TEXT_MAX, groupNumbers, keepReviewDraft, reviewDraft } from "../answer";
+import { CHANGE_TEXT_MAX, groupNumbers, keepReviewDraft, onSelection, reviewDraft, selectExtra, selectedExtras } from "../answer";
 import { parseUnifiedDiff, plainName, splitDiffs } from "../diff";
 import { STILL_ASKS, accessFacts, countOf, fileRows, groupFiles, isLocalServiceQuestion, isWebSearchQuestion, reviewFacts, reviewHead } from "../review";
-import type { BuiltFacts, CheckFacts, FactList, FactRow, FileGroup, LookFacts, ReviewHead, Tone } from "../review";
+import type { CheckFacts, ExtraFacts, FactList, FactRow, FileGroup, LookFacts, ReviewHead, Tone } from "../review";
 import "../styles/ask.css";
 import { WithCode } from "./CodeBlock";
 import { CollapsibleText } from "./CollapsibleText";
@@ -162,8 +162,58 @@ function RowText({ row }: { readonly row: FactRow | FileGroup }): React.ReactEle
   );
 }
 
-function builtRow({ name, text }: BuiltFacts): FactRow {
-  return { name, matters: "", text, added: 0, removed: 0, files: 0, kind: "new", own: true };
+/** useSelected is which extras of a question are selected, as "1,3". */
+export function useSelected(id: string): string {
+  const [selected, setSelected] = React.useState(() => selectedExtras(id));
+  React.useEffect(() => {
+    const read = (): void => { setSelected(selectedExtras(id)); };
+    read();
+    return onSelection(read);
+  }, [id]);
+  return selected;
+}
+
+/** The box of one extra. Nothing of it is kept until the user checks it. */
+export function ExtraBox({ id, extra, answering, children }: { readonly id: string; readonly extra: ExtraFacts; readonly answering: boolean; readonly children: React.ReactNode }): React.ReactElement {
+  const selected = useSelected(id);
+  return (
+    <label className="clarify-option">
+      <input
+        type="checkbox"
+        checked={selected.split(",").includes(String(extra.number))}
+        disabled={answering}
+        onChange={(event: React.ChangeEvent<HTMLInputElement>) => { selectExtra(id, extra.number, event.target.checked); }}
+      />
+      <span>{children}</span>
+    </label>
+  );
+}
+
+/** Build output and what test commands left, each with one box for all of it. */
+function ExtraRows({ id, extras, answering, onOpen }: { readonly id: string; readonly extras: readonly ExtraFacts[]; readonly answering: boolean; readonly onOpen: OnOpenFile | undefined }): React.ReactElement {
+  const part = (title: string, list: readonly ExtraFacts[]): React.ReactElement | null =>
+    list.length === 0 ? null : (
+      <div className="fact-list">
+        <p className="fact-list__title">{title}</p>
+        <ul aria-label={title}>
+          {list.map((extra) => (
+            <li key={extra.number}>
+              <ExtraBox id={id} extra={extra} answering={answering}>
+                {extra.tests ? extra.paths.map((path, index) => <React.Fragment key={path}>{index > 0 ? ", " : null}<code>{path}</code></React.Fragment>) : <code>{extra.name}</code>}
+                <span className="fact__text"> {extra.text}</span>
+              </ExtraBox>
+              {onOpen !== undefined ? <button type="button" className="button button--ghost" onClick={() => { onOpen(extra.name); }}>Show files</button> : null}
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  return (
+    <>
+      {part("Build output, not kept because a build makes it again. Select it to keep it too:", extras.filter((extra) => !extra.tests))}
+      {part("Left by test commands, not kept. Select it to keep it too:", extras.filter((extra) => extra.tests))}
+    </>
+  );
 }
 
 /** Files whose diffs are the question: each one opens in place. A diff without a row gets one, so nothing is lost. */
@@ -427,7 +477,7 @@ export function ReviewAnswers({ head, change, answering, onAnswer }: { readonly 
           if (button.decision === "change") {
             change.show(true);
           } else {
-            onAnswer(button.decision);
+            onAnswer(button.decision, button.text);
           }
         },
       }))}
@@ -452,7 +502,7 @@ function ReviewCard({
 }): React.ReactElement {
   const safe = readQuestionLoose(question);
   const change = useChangeText(question.question_id);
-  const head = reviewHead(safe);
+  const head = reviewHead(safe, useSelected(question.question_id));
   const canKeep = safe.choices.some((choice) => choice.decision === "approve");
   const facts = safe.review !== undefined ? reviewFacts(safe.review, canKeep) : null;
   return (
@@ -493,8 +543,10 @@ function ReviewCard({
               </div>
             </div>
           ) : null}
+          {facts.notWhole.length > 0 ? <p className="card__alert">{facts.notWhole}</p> : null}
           {facts.look !== null ? <LookRow look={facts.look} question={question.question_id} /> : null}
-          <PlainRows label="Files and packages" rows={[...groupFiles(fileRows(safe)), ...facts.built.map(builtRow), ...facts.packages]} onOpen={onOpenFile} />
+          <PlainRows label="Files and packages" rows={[...groupFiles(fileRows(safe)), ...facts.packages]} onOpen={onOpenFile} />
+          <ExtraRows id={question.question_id} extras={facts.extras} answering={answering} onOpen={onOpenFile} />
           {facts.stays !== null ? (
             <div className="fact-list fact-list--warn">
               {facts.stays.texts.map((text) => (
@@ -668,7 +720,7 @@ function SharedCard({ question, shared, answering, onAnswer, onStop }: { readonl
       actions={<AnswerButtons answering={answering} buttons={[{ key: "stop", label: "Stop", main: false, onClick: onStop }, ...choiceButtons(question, onAnswer, SHARED_LABEL)]} />}
     >
       <p>
-        They leave this machine. A yes counts for every session of this project, also for files that you add later, until you take it back on the page of the project. A no counts for this chat only. The rules of the project go along either way.
+        They leave this machine. A yes counts for every session of this project, also for files that you add later, until you take it back on the page of the project. A no counts for this chat only. What you wrote about the project goes along either way.
       </p>
       <ul className="card__files" aria-label="Files of the project">
         {shared.files.map((name) => (

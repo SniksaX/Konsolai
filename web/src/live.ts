@@ -56,6 +56,8 @@ export interface LiveActivity {
   readonly durationNs: number | null;
   readonly reason: string | null;
   readonly inPlan: boolean;
+  /** The command already succeeded in this turn, so it was not repeated. */
+  readonly repeated?: boolean;
   /** Wall-clock start of a running tool (the server's start time when sent). */
   readonly startedAtMs?: number | null;
   /** 0.7.1 A5: the server display target (path, command, pattern or URL). */
@@ -185,6 +187,8 @@ export interface LiveState {
   readonly nowMs: number;
   /** v0.8 R13: wall-clock start of the followed turn (for elapsing labels). */
   readonly turnStartedAt: number | null;
+  /** When the last piece of the answer came. */
+  readonly answerAt?: number;
   /** How long the turn waited for the user until nowMs. It is not the turn's time. */
   readonly waitedMs: number;
   /** The id of the question that ended last. */
@@ -1770,7 +1774,7 @@ function applyFrame(
         existing !== undefined
           ? { ...existing, detail: text, duration_ms: start === null ? null : Math.max(0, now - start) }
           : trajectoryEvent("live-answer", "ASSISTANT", "model", "streaming answer", text, iso(now));
-      return { ...state, streamText: text, trajectory: upsertTrajectory(state.trajectory, answerEvent) };
+      return { ...state, streamText: text, answerAt: now, trajectory: upsertTrajectory(state.trajectory, answerEvent) };
     }
     case "answer_ended": {
       if (data === null) {
@@ -1803,6 +1807,7 @@ function applyFrame(
       return {
         ...state,
         streamText: text.length > 0 ? text : state.streamText,
+        answerAt: now,
         trajectory: upsertTrajectory(state.trajectory, answerEvent),
       };
     }
@@ -1926,6 +1931,7 @@ function applyFrame(
         durationNs: null,
         reason: reason.length > 0 ? reason : null,
         inPlan: false,
+        ...(data["repeated"] === true ? { repeated: true } : {}),
         startedAtMs: existing?.startedAtMs ?? now,
         ...(target.length > 0 ? { target } : {}),
         ...(path.length > 0 ? { path } : {}),

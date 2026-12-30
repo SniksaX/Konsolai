@@ -55,7 +55,7 @@ const REVIEW = {
     file("run.sh", { kind: "new", approved: true, runs_later: true, hidden: "you approved its diff" }),
     file("build/", { kind: "new", added: 0, removed: 0, files: 77, approved: true, runs_later: true }),
   ],
-  built: [{ folder: "client/dist", files: 14, command: "npm run build", names: ["client/dist/index.html", "client/dist/a.js"] }],
+  extras: [{ folder: "client/dist", files: 14, command: "npm run build", names: ["client/dist/index.html", "client/dist/a.js"] }],
   installs: [{
     command: "npm install --save-dev vitest", packages: 35, files: 601, programs: 5, replaced: 8, deleted: 3,
     folders: [{ path: "node_modules", packages: 35, files: 601, programs: 5, old: 2, replaced: 8, deleted: 3 }],
@@ -165,8 +165,10 @@ test("what decides is on the card alone", () => {
   }
 });
 
-test("build output is one line on the card", () => {
+test("build output is one line on the card, with one box that is not checked", () => {
   const card = cardOf(keep(REVIEW));
+  assert.ok(card.includes("Build output, not kept because a build makes it again."), card);
+  assert.equal(card.includes("Left by test commands"), false);
   assert.ok(card.includes("client/dist 14 files, made by npm run build"), card);
   assert.equal(card.includes("index.html"), false);
 });

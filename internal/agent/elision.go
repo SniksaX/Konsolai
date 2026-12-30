@@ -308,12 +308,22 @@ func purgeElidedReads(spans []readSpan, msgs []llm.Message) []readSpan {
 	return out
 }
 
+// elideOneTool shortens the oldest long part outside the last messages: the
+// arguments of a message with calls, or the result of one call.
 func elideOneTool(msgs []llm.Message, spans *[]readSpan, seen map[string]struct{}) bool {
 	limit := len(msgs) - protectLastMsgs
 	if limit <= 0 {
 		return false
 	}
 	for i := 0; i < limit; i++ {
+		if calls := msgs[i].ToolCalls; msgs[i].Role == llm.RoleAssistant && elideCalls(&msgs[i]) {
+			for _, c := range calls {
+				if seen != nil {
+					delete(seen, c.Function.Name+"\x00"+canonicalJSON(c.Function.Arguments))
+				}
+			}
+			return true
+		}
 		if msgs[i].Role != llm.RoleTool || isElided(msgs[i].Content) {
 			continue
 		}
@@ -404,6 +414,12 @@ func aggressiveTrim(msgs []llm.Message, userIdx int) []llm.Message {
 	}
 	if userIdx >= 0 && userIdx < len(msgs) {
 		keep[userIdx] = true
+	}
+	for i, m := range msgs {
+		// What the user wrote while the turn ran belongs to the request.
+		if userIdx >= 0 && i > userIdx && m.Role == llm.RoleUser && m.Content != MaxStepsNote {
+			keep[i] = true
+		}
 	}
 	for i, m := range msgs {
 		if m.Role != llm.RoleTool || !isPlanTool(msgs, i) {

@@ -130,9 +130,9 @@ konsolai /set rerank off
 
 ## When the connection drops
 
-A model call that fails on its way is made again: up to `llm.retries` times (default `3`), with waits that grow from `llm.retry_wait_ms` (default `2000`), so about 2, 5 and 15 seconds. This counts for a connection that drops before or in the middle of an answer, and for a server that answers 502, 503 or 504. Half an answer is thrown away, and half a tool call never runs. Text that a pipe or a plain terminal already printed cannot be taken back; a line on stderr says that it does not count. A server that stays silent for `llm.idle_timeout_seconds` gets one extra try, and one that refuses the connection gets one at once. `0` means no extra try.
+A model call that fails on its way is made again: up to `llm.retries` times (default `3`), with waits that grow from `llm.retry_wait_ms` (default `2000`), so about 2, 5 and 15 seconds. This counts for a connection that drops before or in the middle of an answer, and for a server that answers 500, 502, 503, 504 or 529. Only the fast model gets no extra try after 500 or 529: the main model takes over at once. Half an answer is thrown away, and half a tool call never runs. Text that a pipe or a plain terminal already printed cannot be taken back; a line on stderr says that it does not count. A server that stays silent for `llm.idle_timeout_seconds` gets one extra try, and one that refuses the connection gets one at once. `0` means no extra try.
 
-When all tries fail, the work so far stays. In an act or build turn with changes, the last question says that the connection dropped and offers to go on. Otherwise the message says it, and "Go on" on the page or `continue` in the terminal goes on from there.
+When all tries fail, the work so far stays. In an act or build turn with changes, the last question says in one sentence what happened (the connection dropped, or the model server is not available right now) and offers to go on. Otherwise the message says it, and "Go on" on the page or `continue` in the terminal goes on from there.
 
 ## Cloud models
 
@@ -199,7 +199,12 @@ A model entry can name the environment variable that holds its bearer key: `api_
 
 A model also accepts `max_tokens_field` (`max_tokens` or `max_completion_tokens`), `send_temperature` (default true; some providers reject the field), `context` (the size of the context window in tokens, at least 4096; see below), and optional `price_in` / `price_out` in USD per million tokens.
 
-`context` is how much text a model can work with. While it is not set, or `0`, Konsolai takes the number that the server reports, then the one of the provider's preset, found by the address of the endpoint. If nobody says it, Konsolai works with 32,768 tokens and says so once in the session, in `/doctor` and in the model settings, because long work can stop there. `/set model context <name> <tokens>` stores the number, and `default` in place of it unsets it. `/set model` shows the number and where it comes from.
+`context` is how much text a model can work with. While it is not set, or `0`, Konsolai takes the number that the server reports, then the one of the provider's preset, found by the address of the endpoint. If nobody says it, Konsolai works with 32,768 tokens and says so once in the session, in `/doctor` and in the model settings, because long work can stop there. `/set model context <name> <tokens>` stores the number, and `default` in place of it unsets it. `/set model` shows the number and where it comes from. The preset of DeepSeek says 400,000. Its models take more, but each step sends everything again, so a very full window costs more.
+
+When a long turn fills the window, Konsolai makes room, and the turn goes on:
+
+- Above `context.elide_trigger` (0.6 of the window) the long texts of the older steps get shorter, the oldest first, down to `context.elide_target` (0.4): what tools gave back, and what the model sent, which is the content of `write_file`, the two texts of `edit_file`, and a long command. The call keeps the name of its file and says how much was left out. The files in your project do not change.
+- When that is not enough, the older steps go and a summary takes their place: the goal, what is done, what was tried with its result, and what is open. Konsolai writes it from what really ran. No model is asked for it, so it costs nothing.
 
 `price_cached` is the price of the input tokens that the provider served from its cache, also in USD per million. While it is not set (absent or `null`), these tokens cost `price_in`; `0` means they are free. `/set model price_in|price_out|price_cached <name> <usd>` stores a price, and `/set model price_cached <name> off` unsets it.
 
@@ -279,9 +284,11 @@ A value other than these two is refused, also in the file, so a typo cannot chan
 
 The plan of `auto` is about the direction only. A yes allows no file, no command and no network. There are at most 3 plans in a turn, and none after the first change. In a folder without source files an act or build turn starts with a plan. After Stop nothing has changed, and `continue` shows the same plan again; a terminal without a database forgets that plan when it is closed. `auto` needs the same things as `try_first`; without them the turn plans first.
 
+Your message counts more than the flow. When it says to wait for your yes before any code is written, a turn with `auto` or `try_first` only answers and changes nothing; see [safety.md](safety.md#work-first-ask-at-the-end).
+
 `agent.look` (default `auto`) opens the page that such a turn changed in a browser in the sandbox before the question at the end; see [safety.md](safety.md#looking-at-the-page). `/set look off` turns it off, from the next turn. It needs Chromium or Chrome, or `KONSOLAI_CHROME` with the path of one. The first look can cost one more round of the model, with two pictures when the model reads pictures.
 
-Every act and build turn, and a lookup that asked you something, stores one row named `turn_flow` in the `actions` table with the flow, the steps, the questions, the working time, your answering time, the last check and what became of the changes. `args` holds them as JSON, so the two flows can be compared. The row of an `auto` turn also has `plans`, how many were shown, and `plan`, the last answer: `approved`, `changed` or `stopped`. `looks` and `look_ms` say how often Konsolai looked at the page of the changes and how long that took. The row of a lookup has no flow:
+Every act and build turn, and a lookup that asked you something, stores one row named `turn_flow` in the `actions` table with the flow, the steps, the questions, the working time, your answering time, the last check and what became of the changes. `args` holds them as JSON, so the two flows can be compared. The row of an `auto` turn also has `plans`, how many were shown, and `plan`, the last answer: `approved`, `changed` or `stopped`. `looks` and `look_ms` say how often Konsolai looked at the page of the changes and how long that took. The row of a lookup has no flow, and neither has that of a turn that only answered because its message wants a yes first; that one has `waits`:
 
 ```sql
 SELECT args->>'flow' AS flow, count(*), avg((args->>'questions')::int) AS questions, avg((args->>'work_ms')::bigint) AS work_ms
