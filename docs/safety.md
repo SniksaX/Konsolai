@@ -203,7 +203,8 @@ When a turn that works first changed a page, Konsolai opens it in a browser befo
 - It runs only in the sandbox, without network: it reaches the app in the same sandbox and nothing else. Fonts and data from other computers are listed as "not checked", never as an error.
 - It runs with `--no-sandbox`, because its own sandbox does not start there and allowing it would weaken the sandbox for every command. A page that breaks out of the browser has the rights of the app next to it, not yours.
 - The app is started with the command that the model names, or with `dev` or `start` of the `package.json`, as `run_shell` would run it in the sandbox. A command that would need a question is not run, and nothing asks you.
-- Browser and app together get at most 1.5 GB, count for the [memory limit](#memory-limit) of all commands, and do not start when less than half of that is free. A look ends after 60 seconds. Nothing that they write stays.
+- When a build passed in this turn and no file changed after it, the built app is opened in place of a dev server, with `start` or `preview` of the `package.json`. It needs less than half of the memory, and the question says so.
+- Browser and app together get at most 4 GB, and never more than the [memory limit](#memory-limit) of all commands and the free memory leave. With less than 768 MB they do not start. A look ends after 60 seconds. Nothing that they write stays.
 
 **Where the pictures go.**
 
