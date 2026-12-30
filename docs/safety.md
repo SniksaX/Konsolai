@@ -261,8 +261,8 @@ A chat that you put into a project also gets the shared files and rules of that 
 
 ## Teams
 
-Teams are off (`agent.team`), and `/team` is the only way to one. See
-[Teams](design/teams.md) for how they work. What holds for them:
+Teams are on (`agent.team`), and nothing starts one but you. [Teams](teams.md) says what they
+are, and [the design](design/teams.md) how they work. What holds for them:
 
 - A team works only in the sandbox and only where somebody can answer. Every member has
   a sealed copy of its own, `.git` is read-only in it, and its
@@ -270,20 +270,36 @@ Teams are off (`agent.team`), and `/team` is the only way to one. See
   question at the end.
 - The shell of a worker has no network, and no worker can ask for it. The lead can ask,
   as in every turn, until it has read text from the web.
-- A worker either sees the project or reads the web, never both. A web worker knows only
-  its task and the agreement. Both are written by the lead, so what the lead puts there
+- A worker either sees the project or reads text of strangers, never both. That is the web,
+  or an [MCP server](mcp.md#teams) with `strangers: true`, which is every server until you
+  say no. Such a worker gets no notes and no shared files of the project either. It knows
+  only its task and the agreement. Both are written by the lead, so what the lead puts there
   can reach the web: you are asked about each new host with
-  the whole address, and `web_search` has its usual question.
-- Notes of a web worker are text from strangers for everyone who gets them, also through
-  a report, a joined file or a task. Such a member has no network and cannot act outside.
-- You say yes to each provider of the card before the first call, for this team only.
+  the whole address, and `web_search` has its usual question. A worker with both the web and
+  such a server is asked about every page.
+- Notes of such a worker are text from strangers for everyone who gets them, also through
+  a report, a joined file or a task. Who has them has no network and cannot act outside.
+- A call of an MCP tool that does not only read always asks and shows the whole call. No
+  "yes for all" and no approval setting answers it.
+- You say yes to each provider of the card before the first call. In the page the yes counts
+  for this conversation of the team, in the terminal for this run.
   `privacy.allow_remote`, the roles and the token cap hold too. A team can use other
   hosts than that of your main model; a sub-agent still cannot.
-- Each call is held to the money limit of the card, and a remote model without a price
-  is refused.
-- Cards count only from your own folder, not from the project.
+- Each call is held to the money limit of the card and to the daily limits of the models, and
+  a remote model without a price is refused. At a limit the run pauses.
+- The lead can change the team only inside the limits of the card. More money, a new provider
+  or more access asks you.
+- The general lead has two tools: one reads reports of the teams of its project, one shows you
+  choices. It has no files, no shell, no network and no MCP server, and nothing it writes is
+  sent. A choice puts a message into the box, and you send it. A report can repeat text of a
+  stranger, so read the message before you send it.
+- A card from words is only shown. It cannot have more money than the default and no MCP
+  server.
+- YAML cards count only from your own folder, not from the project.
 - The files of a run, with the talks of its members, lie in Konsolai's state folder with
-  access for you alone. They are removed when the run is over, or with `/team drop`.
+  access for you alone. They are removed when the run is over, with its conversation, or
+  with `/team drop`. The database has what the page shows (names, states, reasons, file
+  names, costs and the report), after the secret mask, and no file content.
 
 ## Shell process groups
 
