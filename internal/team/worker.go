@@ -761,13 +761,14 @@ func (t *Team) collect(ctx context.Context, box *staging.Box, c sandbox.Changes)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	fs, data := files{}, map[string][]byte{}
+	fs, data, moved := files{}, map[string][]byte{}, map[string]bool{}
 	for _, rel := range paths {
 		if ignored[rel] {
 			note(rel, "named in .gitignore")
 			continue
 		}
 		f, err := box.Read(ctx, rel)
+		moved[rel] = f.Moved
 		switch {
 		case ctx.Err() != nil || errors.Is(err, sandbox.ErrLayerGone):
 			return nil, nil, nil, errors.Join(err, ctx.Err())
@@ -784,7 +785,7 @@ func (t *Team) collect(ctx context.Context, box *staging.Box, c sandbox.Changes)
 	if len(fs) > maxFiles {
 		return nil, nil, nil, fmt.Errorf("%d files were changed, and at most %d can be shared", len(fs), maxFiles)
 	}
-	return fs, data, left, t.noteStart(ctx, fs)
+	return fs, data, left, t.noteStart(ctx, fs, moved)
 }
 
 // under lists the project's files at a path that a copy deleted: the file itself,
@@ -809,8 +810,10 @@ func (t *Team) under(rel string) ([]string, error) {
 }
 
 // noteStart remembers the project's version of each path before somebody shares
-// another one. Every line is read with it.
-func (t *Team) noteStart(ctx context.Context, fs files) error {
+// another one. Every line is read with it. moved are those that changed in the project
+// after the copy took them: the version that they were made from is not there any more,
+// so a word stands in its place, and the end shows a conflict.
+func (t *Team) noteStart(ctx context.Context, fs files, moved map[string]bool) error {
 	t.saving.Lock()
 	defer t.saving.Unlock()
 	root, err := os.OpenRoot(t.o.Project)
@@ -827,6 +830,12 @@ func (t *Team) noteStart(ctx context.Context, fs files) error {
 			continue
 		}
 		more, next[rel] = true, file{}
+		if moved[rel] {
+			b := []byte("the version before is not known\n")
+			h := blobHash(b)
+			next[rel], data[h] = file{Hash: h}, b
+			continue
+		}
 		if fi, err := root.Lstat(filepath.FromSlash(path.Clean(rel))); err != nil || !fi.Mode().IsRegular() {
 			continue
 		} else if b, err := root.ReadFile(rel); err != nil {
@@ -845,6 +854,106 @@ func (t *Team) noteStart(ctx context.Context, fs files) error {
 	}
 	t.start = next
 	return nil
+}
+
+// bringIn is agent.Config.BringIn for the lead: files that changed in the project since
+// the team began get both versions, line by line. Nobody works while the user is asked, so
+// the version of the project now is the one that the team goes on from.
+func (t *Team) bringIn(ctx context.Context, paths []string) (note string, rest []string, err error) {
+	t.joining.Lock()
+	defer t.joining.Unlock()
+	head, _, err := t.leadKeep.save(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	joined, err := t.repo.files(ctx, head)
+	if err != nil {
+		return "", nil, err
+	}
+	paths = slices.DeleteFunc(slices.Clone(paths), func(rel string) bool {
+		_, ours := joined[rel]
+		if !ours {
+			rest = append(rest, rel)
+		}
+		return !ours
+	})
+	if len(paths) == 0 {
+		return "", rest, nil
+	}
+	// First the project's version counts in the copy, so that a change after this line
+	// is a new conflict.
+	if err := t.lead.Sync(paths...); err != nil {
+		return "", nil, err
+	}
+	start := t.starts()
+	if err := t.newStart(ctx, paths); err != nil {
+		return "", nil, err
+	}
+	now, data := t.starts(), map[string][]byte{}
+	var both, open, fill []string
+	for _, rel := range paths {
+		before, theirs, ours := start[rel], now[rel], joined[rel]
+		switch {
+		case ours == theirs:
+			delete(joined, rel) // both teams wrote the same
+			continue
+		case theirs == before:
+		default:
+			m, text, err := t.repo.mergeText(ctx, before, theirs, ours, "project", "team")
+			if err != nil {
+				return "", nil, err
+			}
+			joined[rel], data[m.file.Hash] = m.file, text
+			if m.conflict || before.Hash == "" || theirs.Hash == "" || ours.Hash == "" {
+				open = append(open, rel)
+			} else {
+				both = append(both, rel)
+			}
+		}
+		fill = append(fill, rel)
+	}
+	if _, err := t.repo.commit(ctx, joinedLine, "versions of the project brought in", []string{head}, joined, data); err != nil {
+		return "", nil, err
+	}
+	if len(fill) > 0 {
+		if err := t.fill(ctx, t.lead, joined, fill); err != nil {
+			return "", nil, err
+		}
+	}
+	note = " Files changed in the project meanwhile. Your copy has the new versions now."
+	if len(both) > 0 {
+		note += " In these the changes of both sides are together: " + strings.Join(both, ", ") + "."
+	}
+	if len(open) > 0 {
+		note += " In these both sides changed the same place: " + strings.Join(open, ", ") + ". The two versions stand between the marks <<<<<<< project and >>>>>>> team; a file without marks has only the project's version. Make one version that keeps what the project has and what the team did, and remove the marks."
+	}
+	return note + " Run the check again before you finish.", rest, nil
+}
+
+// newStart takes the project's versions of these files as those that the team goes on
+// from.
+func (t *Team) newStart(ctx context.Context, paths []string) error {
+	t.saving.Lock()
+	next := files{}
+	for rel, f := range t.start {
+		if !slices.Contains(paths, rel) {
+			next[rel] = f
+		}
+	}
+	old := t.start
+	t.start = next
+	t.saving.Unlock()
+	want := files{}
+	for _, rel := range paths {
+		want[rel] = file{}
+	}
+	err := t.noteStart(ctx, want, nil)
+	if err != nil {
+		t.saving.Lock()
+		t.start = old
+		t.saving.Unlock()
+	}
+	return err
 }
 
 // short cuts a text in the middle.
