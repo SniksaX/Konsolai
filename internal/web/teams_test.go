@@ -358,7 +358,7 @@ func TestTeamConversation(t *testing.T) {
 	}
 	s.call("POST", "/api/turns/"+made.Turn+"/cancel", "", 204, nil)
 	s.idle()
-	if one := line(); one.Needs != "go_on" || one.Line.State != team.RunPaused || one.Line.Why != whyClosed || one.Line.Working != 0 {
+	if one := line(); one.Needs != "go_on" || one.Line.State != team.RunPaused || one.Line.Why != turn.WhyClosed || one.Line.Working != 0 {
 		t.Errorf("%+v", one)
 	}
 
