@@ -22,7 +22,10 @@ func (l *layer) Read(ctx context.Context, rel string) (File, error) {
 	if l.gone {
 		return File{}, ErrLayerGone
 	}
-	return l.readStaged(path.Clean(rel))
+	rel = path.Clean(rel)
+	f, err := l.readStaged(rel)
+	f.Moved = f.Staged && !f.Dir && l.conflict(rel, l.fingerprintOf(rel))
+	return f, err
 }
 
 func (l *layer) readStaged(rel string) (File, error) {
