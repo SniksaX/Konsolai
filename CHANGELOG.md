@@ -1,7 +1,12 @@
 ## Unreleased
 
 ### Added
-- Teams, as an experiment in the terminal that is off by default: with `agent.team: true` (`/set team on`), `/team <card> <job>` lets a lead and workers share one job, each in a sealed copy of its own, with one question at the end. The card is a YAML file in your config folder with the models, tools and limits. You say yes to each provider for that team, every call is held to its money limit, and a run that was stopped goes on later. A worker sees the project or the web, never both. Without the setting nothing changes. See `docs/design/teams.md`.
+- Teams: a lead and up to eight workers share one job, each worker in a sealed copy of its own, with one question at the end. They are new, and a team costs more than one agent. A team belongs to a project or to "No project" and has a card with the models, what each worker may do, its MCP servers and the limits ($5 for one run, 4 workers and 3 tries when you do not change them). You say yes to each provider, and a run that reaches a money limit pauses and can go on. They need Linux with the sandbox. Details in docs/teams.md and docs/design/teams.md.
+- `/team` in the terminal lists and starts the teams of the project of this folder, and YAML cards in your config folder. `agent.team` is on by default; `/set team off` hides teams. `agent.team_runs` (2, 1 to 4) is how many teams work at the same time.
+- One general lead for each project reads the reports of the teams, compares them and offers choices. It never starts anything.
+- An MCP server has the key `strangers`, true when it is not set: can people you don't know write what it shows? With `false` a worker that sees the project can have the server, with `true` only one that does not see it.
+- New API routes under `/api/teams`, `/api/sessions/{id}/team` and `/api/mcp`, and the event `team_run` on the stream. Details in docs/web-api.md.
+- Migration 0027 adds the tables `teams` and `team_runs` and the column `sessions.team_id`. It changes no row. v1.1.1 still opens the database and shows the conversations of teams as normal sessions.
 - Web page: "What every session should know" is a list of notes now. Write a note, press Enter, and it is saved; its first line is the title. A click opens a note, the cross removes it. Text that is not saved is a draft that no session gets. The text of today becomes one note. Details in docs/projects.md.
 - Web page: mark a part of an answer and press Mention to ask about it. The quote and the question go out as one message.
 - `/project note <text>` adds a note. New API routes add, change and remove one note, and a project has `notes`.
