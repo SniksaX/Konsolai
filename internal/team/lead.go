@@ -121,7 +121,9 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 	}
 	ctx = t.mayHalt(ctx)
 	defer t.mayHalt(nil)
+	stopped := false
 	cfg.AfterStop = func(atQuestion bool) (context.Context, bool) {
+		stopped = true
 		t.listen(false)
 		t.Pause()
 		if afterStop == nil || t.Snapshot().Halted != "" {
@@ -149,8 +151,8 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 	if why != "" && err != nil {
 		err = fmt.Errorf("%w: %s", ErrHalted, why)
 	}
-	// A no of the user is an answer too: there is nothing to go on with.
-	over := err == nil || errors.Is(err, agent.ErrRefused) && cfg.Stats.Outcome != "stopped"
+	// A no at the end can be the end. After a stop there is still work to go on with.
+	over := err == nil || t.o.NoEnds && !stopped && errors.Is(err, agent.ErrRefused) && cfg.Stats.Outcome != "stopped"
 	report := words.text()
 	if cfg.Stats.Outcome == "dropped" {
 		report = "The changes of this run were not kept. " + report
