@@ -1,6 +1,6 @@
 import * as React from "react";
 import type { ApprovalPolicy, UseModel } from "../types";
-import { cx } from "../format";
+import { cx, formatSentAt, formatTimestamp } from "../format";
 import { answerHtmlFromMarkdown, plainText } from "../markdown";
 import type { FileLinkResolver } from "../markdown";
 import { appAddress } from "../apps";
@@ -117,6 +117,7 @@ function AnswerPanel({
 export function MessageActions({
   of,
   text,
+  at = null,
   onCopy,
   onRegenerate,
   regenerating = false,
@@ -124,6 +125,8 @@ export function MessageActions({
 }: {
   readonly of: "answer" | "message";
   readonly text: string;
+  /** When it was sent (RFC 3339); without it no time stands here. */
+  readonly at?: string | null | undefined;
   readonly onCopy: (value: string) => Promise<boolean> | void;
   /** Only the last answer can be made again. */
   readonly onRegenerate?: (() => void) | undefined;
@@ -131,8 +134,14 @@ export function MessageActions({
   readonly regenerateUnavailable?: boolean;
 }): React.ReactElement {
   const [copied, copy] = useCopied(() => onCopy(text));
+  const sent = formatSentAt(at);
   return (
     <div className={cx("message-actions", `message-actions--${of}`, regenerating && "message-actions--busy")}>
+      {sent.length > 0 ? (
+        <time className="message-time" dateTime={at ?? undefined} title={formatTimestamp(at)}>
+          {sent}
+        </time>
+      ) : null}
       {text.trim().length > 0 ? (
         <button type="button" className="message-action" aria-label={copied === "idle" ? `Copy ${of}` : copied === "copied" ? `Copy ${of}: Copied` : `Copy ${of}: Copy failed`} onClick={copy}>
           {copied === "copied" ? <IconCheck /> : <IconCopy />} {copied === "copied" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy"}
@@ -171,7 +180,7 @@ function rowMark(row: WorkRow): { readonly name: GlyphName; readonly label: stri
     return { name: "run", label: "running" };
   }
   if (row.status === "not_run") {
-    return { name: "dot", label: "not run" };
+    return { name: "dot", label: row.chip ?? "not run" };
   }
   return row.status === "ok" ? { name: "ok", label: "done" } : row.status === "waiting" ? { name: "warn", label: "waiting" } : { name: "bad", label: "failed" };
 }
@@ -700,7 +709,7 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
       ) : null}
       {turn.userSeq !== null || turn.userText.length > 0 ? (
         <UserBubble text={turn.userText} pictures={turn.pictures ?? []} picked={turn.picked ?? null} onOpenFile={turn.live ? undefined : props.onOpenFile} onOpenPicture={props.onOpenPicture} {...(onOpenMention !== undefined ? { onOpenMention } : {})}>
-          <MessageActions of="message" text={turn.userText} {...actions} />
+          <MessageActions of="message" text={turn.userText} at={turn.sentAt} {...actions} />
         </UserBubble>
       ) : null}
       <WorkCard
@@ -766,7 +775,7 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
           streaming={turn.streaming}
           {...linkProps}
         >
-          <MessageActions of="answer" text={turn.running ? "" : turn.answerText} {...actions} />
+          <MessageActions of="answer" text={turn.running ? "" : turn.answerText} at={turn.answeredAt} {...actions} />
         </AnswerPanel>
       ) : null}
       {hasAnswer && !turn.running && (turn.shared ?? null) !== null ? <SharedLine shared={turn.shared as TurnShared} onOpen={props.onOpenProject} /> : null}

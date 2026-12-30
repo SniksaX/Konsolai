@@ -303,9 +303,13 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	case req.held != nil:
 		dec, continued = req.held.dec, true
 		dec.Reason = "held"
-	case !req.FullHistory:
-		dec, continued = r.continueDecision(req.Text)
+	default:
+		dec, continued = r.agreed(ctx, mem, cmp.Or(req.SessionID, req.ResumeSession), req)
+		if !continued && !req.FullHistory {
+			dec, continued = r.continueDecision(req.Text)
+		}
 	}
+	r.waited, req.waits = nil, req.held == nil && intent.AsksToWait(req.Text)
 	if !continued && req.Intent == "" && r.lastIntent == "" && IsContinue(req.Text) {
 		dec, continued = storedContinue(ctx, mem, cmp.Or(req.SessionID, req.ResumeSession), req.ReuseUserMessage)
 	}
@@ -360,9 +364,12 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		// The agent has the messages of that turn, and adds this one to them.
 	} else if dec.Reason == "continue-promise" && r.lastUser != "" {
 		req.Text = r.lastUser
+		req.waits = intent.AsksToWait(req.Text)
 		r.lastPromise = false
 	} else if dec.Reason == "contradict-claim" && r.lastUser != "" {
 		req.Text = intent.WithPreviousExchange(spoken, r.lastUser, r.lastAssistant)
+	} else if dec.Reason == "agreed" {
+		req.Text, req.plan.agreed = strings.TrimSpace(req.Text)+"\n\n"+agreedNote, true
 	} else if dec.Reason == "clarification" {
 		req.Text = intent.WithPreviousExchange(req.Text, r.lastUser, r.lastAssistant)
 	} else {
@@ -417,6 +424,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		// Before the arguments of older calls are shortened.
 		req.plan.stopped, _ = agent.StoppedPlan(history)
 		req.plan.agreed = agent.AgreedPlan(history)
+		req.waits = waitsAgain(history)
 	}
 	r.setStatSession(sessionID)
 	r.setRemoteSession(sessionID)
@@ -490,7 +498,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	r.asked.to(rec)
 	trace := r.beginTrajectory(sessionID)
 	if trace != nil {
-		trace.window = r.LastWindow
+		trace.window = client.ContextWindow
 	}
 	r.trace.Store(trace)
 	defer r.endTrajectory()
@@ -506,6 +514,8 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	req.shared = r.loadShared(ctx, mem, sessionID, client, req.Text, !req.BringBack)
 	r.session.stopped = r.session.stopped || ctx.Err() != nil
 	history = r.withoutShared(req.shared, history)
+	known, knew := req.shared.known(), loadKnown(ctx, mem, sessionID)
+	history = withProjectNote(history, knew, known)
 	req.shared.count(client, history, dec.Intent != intent.Answer || req.isChat())
 	if trace != nil {
 		trace.shared = req.shared.inCall
@@ -532,6 +542,9 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		r.LastPromptTokens = ptok
 	}
 	req.shared.record(ctx, rec)
+	if known != knew && answer != "" && !req.BringBack {
+		recordKnown(ctx, rec, known)
+	}
 	r.lastCode = code
 	r.lastIntent = dec.Intent
 	r.lastLang = dec.Language
@@ -681,6 +694,15 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		return r.runChat(ctx, client, req, dec, chatTurn{system: snap.Model.String() + facts, lang: lang, history: history, rec: rec,
 			mem: mem, sessionID: sessionID, confirmer: confirmer, storedText: storedText, think: thinkMode, plan: plan})
 	}
+	if req.waits && (dec.Intent == intent.Answer || dec.Intent == intent.Lookup) {
+		// The code comes after the yes, so this is the first half of a build.
+		build := *dec
+		build.Intent = intent.Build
+		if on, _ := r.tryFirst(req, &build, confirmer); on {
+			dec.Intent = intent.Build
+			r.setStatIntent(string(dec.Intent))
+		}
+	}
 	if dec.Intent == intent.Answer {
 		prompt := agent.AnswerPrompt + "\n" + lang
 		if tools.NewSearch(r.Profile) != nil {
@@ -790,13 +812,19 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 	for attempt := 0; attempt < 2; attempt++ {
 		var box *staging.Box
 		tryFirst, planWhy := r.tryFirst(req, dec, confirmer)
+		mode := dec.Intent // what the turn may do
 		if req.held != nil {
 			box, tryFirst, planWhy = req.held.box, true, ""
 			req.held.used = true
 		} else {
+			if tryFirst && req.waits {
+				// The user's own rule counts more than to work first.
+				mode, tryFirst = intent.Lookup, false
+			}
 			// A lookup keeps nothing, so its box starts empty and ends with it.
-			box = r.openBox(ctx, sg, dec.Intent == intent.Lookup, tryFirst, req.shared.forBox())
+			box = r.openBox(ctx, sg, mode == intent.Lookup, tryFirst, req.shared.forBox())
 		}
+		waits := mode != dec.Intent
 		current = box
 		var work *agent.Held
 		boxHeld := false
@@ -819,13 +847,13 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			r.warnLine("no sandbox here: " + box.Reason + "; every command asks")
 		}
 		reg := r.Tools
-		starts := r.startsApps(req, dec, confirmer)
+		starts := !waits && r.startsApps(req, dec, confirmer)
 		var looks *agent.LookOptions
 		if tryFirst {
 			looks = r.lookOptions(client)
 		}
 		opts := tools.Options{
-			ReadOnlyShell:       dec.Intent == intent.Lookup,
+			ReadOnlyShell:       mode == intent.Lookup,
 			DocsTask:            dec.Task == intent.TaskDocs,
 			Request:             request,
 			OnWebFetch:          onWeb,
@@ -863,7 +891,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			// G2(b): a private MCP server's results need the same explicit
 			// consent as a remote model, so --yes/approve-all never passes the
 			// gate: only the explicit confirmation hook can say yes.
-			if extra, hidden, unloaded, mcpErr := r.MCPRuntime.ToolsForCatalog(ctx, r.chat(), string(dec.Intent), r.Profile.Main().Remote(), false, r.MCPPrivateConfirm); mcpErr == nil {
+			if extra, hidden, unloaded, mcpErr := r.MCPRuntime.ToolsForCatalog(ctx, r.chat(), string(mode), r.Profile.Main().Remote(), false, r.MCPPrivateConfirm); mcpErr == nil {
 				mcpUnloaded = unloaded
 				for _, mt := range extra {
 					mcpOffered = append(mcpOffered, mt.Spec().Function.Name)
@@ -938,7 +966,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			PlanThink:         r.Profile.PlanThink(),
 			Trace:             req.Trace,
 			SessionID:         sessionID,
-			Intent:            string(dec.Intent),
+			Intent:            string(mode),
 			RouterTime:        routerTime,
 			Err:               r.errw(),
 			Plain:             req.Plain,
@@ -975,7 +1003,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		if inSubproject(cwd, root) {
 			sub = "\n" + agent.SubprojectNote
 		}
-		switch dec.Intent {
+		switch mode {
 		case intent.Lookup:
 			// Group 4: include the legacy scout in the registry so an old
 			// recorded call still decodes, but hide it from the offered specs
@@ -992,6 +1020,9 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			cfg.MaxSteps = plan.steps(r.Profile, "lookup")
 			cfg.ExploreBudget = r.Profile.ExploreBudgetFor("lookup", string(dec.Task))
 			cfg.ExploreNote = agent.ExploreNoteLookup
+			if waits {
+				waitConfig(&cfg, lang+sub)
+			}
 		case intent.Build:
 			cfg.Prompt = agent.CodePrompt + "\n" + lang + "\n" + agent.ScopeRule + sub
 			cfg.MaxSteps = plan.steps(r.Profile, "build")
@@ -1008,12 +1039,12 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		}
 		// Group 4: on every intent the legacy blocking scout is hidden from the
 		// offered specs while the non-blocking board tools take its place.
-		if board != nil && dec.Intent != intent.Lookup {
+		if board != nil && mode != intent.Lookup {
 			cfg.Tools = cfg.Tools.Hide(scout.ToolName)
 		}
 		// v0.8.2: the main agent of an act or build turn may ask one clarifying
 		// question before its plan; scouts and lookup or answer turns never can.
-		cfg.Clarify = dec.Intent == intent.Act || dec.Intent == intent.Build
+		cfg.Clarify = mode == intent.Act || mode == intent.Build
 		// Tools kept from this turn are named to the model: which server, how
 		// many, why, and the command that offers them.
 		if note := tools.MCPHiddenNote(mcpHidden); note != "" {
@@ -1062,7 +1093,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 
 		cfg.Serving = r.servingModel(ctx, client, "main")
 		r.Serving = cfg.Serving
-		cfg.OnToolsOffered = offeredToolsTracer(dec.Intent, cfg.RequirePlan)
+		cfg.OnToolsOffered = offeredToolsTracer(mode, cfg.RequirePlan)
 		err = agent.Run(ctx, cfg, sys, req.Text)
 		if dec.Intent == intent.Lookup && errors.Is(err, tools.ErrLookupMutating) {
 			// Once at most, also after a step up from answer: it is no lookup then.
@@ -1088,6 +1119,10 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			err = agent.ErrNothingChanged
 		}
 		recordFlow(ctx, cfg, *dec, err)
+		if waits && err == nil {
+			waiting := *dec
+			r.waited = &waiting
+		}
 		r.lastStart = startOf(cfg, err)
 		if tryFirst {
 			r.lastOutcome = cfg.Stats.Outcome
@@ -1124,6 +1159,17 @@ func (r *Runner) afterRun(ctx context.Context, cfg agent.Config, err error, mem 
 	if errors.Is(err, agent.ErrAborted) {
 		fmt.Fprintln(r.errw(), "konsolai: aborted")
 		return 3, "", tok, true
+	}
+	if errors.Is(err, agent.ErrStoppedKept) {
+		// The user saw the reason and kept the work, so this is no failure.
+		r.goOn = llm.ConnectionFailed(err)
+		var checks []store.ActionRow
+		if cfg.Stats != nil {
+			checks = checkRows(cfg.Stats.LastCheck, nil)
+		}
+		r.lastReason = redact.String(strings.TrimPrefix(err.Error(), "agent: ")) + lastCheckWords(checks, cwd) + " · nobody checked the whole"
+		fmt.Fprintf(r.errw(), "konsolai: %s\n", r.lastReason)
+		return ExitDoneWithWarnings, "", tok, true
 	}
 	var lastCheck *agent.CheckRun
 	if cfg.Stats != nil {
@@ -1180,6 +1226,7 @@ func (r *Runner) afterRun(ctx context.Context, cfg agent.Config, err error, mem 
 		return 1, "", tok, true
 	}
 	if errors.Is(err, agent.ErrContextOverflow) {
+		r.lastReason = reasonOverflow
 		fmt.Fprintln(r.errw(), err.Error())
 		return 1, "", tok, true
 	}
@@ -1188,6 +1235,22 @@ func (r *Runner) afterRun(ctx context.Context, cfg agent.Config, err error, mem 
 		return 6, "", tok, true
 	}
 	return 1, "", tok, true
+}
+
+const (
+	reasonOverflow = "the conversation no longer fits the model's context; start a new session"
+	reasonStore    = "the session store failed"
+)
+
+// storeFailed reports an error of the database and says what it was, without
+// secrets. The page gets only the short reason.
+func (r *Runner) storeFailed(err error) bool {
+	if !store.Failed(err) {
+		return false
+	}
+	r.lastReason = reasonStore
+	fmt.Fprintf(r.errw(), "konsolai: %s: %s\n", reasonStore, redact.String(strings.Join(strings.Fields(err.Error()), " ")))
+	return true
 }
 
 const fastWindowFillPct = 60
@@ -1335,6 +1398,7 @@ func (r *Runner) runAnswerWithStored(ctx context.Context, main, client *llm.Clie
 			return 130, out, ptok, usedMain, ""
 		}
 		if errors.Is(streamErr, agent.ErrContextOverflow) {
+			r.lastReason = reasonOverflow
 			fmt.Fprintln(r.errw(), streamErr.Error())
 			return 1, out, ptok, usedMain, ""
 		}
@@ -1829,7 +1893,7 @@ func failureReasonFor(err error, maxSteps int, checks []store.ActionRow, cwd str
 	case errors.Is(err, agent.ErrMaxSteps):
 		reason = stepLimitReason(maxSteps)
 	case errors.Is(err, agent.ErrRejected):
-		reason = "stopped after rejected actions"
+		reason = "stopped: it went round in circles"
 	case errors.Is(err, agent.ErrStalled):
 		reason = "stopped after steps with no new result"
 	case limitCode(err) != 0:
@@ -1842,16 +1906,21 @@ func failureReasonFor(err error, maxSteps int, checks []store.ActionRow, cwd str
 	if reason == "" {
 		return ""
 	}
-	if cmd, code, ok := lastCheck(checks, cwd); ok {
-		if len(checks) == 1 && checks[0].Meta == noTestsRan {
-			reason += fmt.Sprintf(" · no tests ran in the last check: %s (exit %d)", cmd, code)
-		} else if code == 0 {
-			reason += fmt.Sprintf(" · last check passed: %s (exit 0)", cmd)
-		} else {
-			reason += fmt.Sprintf(" · last check failed: %s (exit %d)", cmd, code)
-		}
+	return reason + lastCheckWords(checks, cwd)
+}
+
+// lastCheckWords is what a reason adds about the last check, or "".
+func lastCheckWords(checks []store.ActionRow, cwd string) string {
+	cmd, code, ok := lastCheck(checks, cwd)
+	switch {
+	case !ok:
+		return ""
+	case len(checks) == 1 && checks[0].Meta == noTestsRan:
+		return fmt.Sprintf(" · no tests ran in the last check: %s (exit %d)", cmd, code)
+	case code == 0:
+		return fmt.Sprintf(" · last check passed: %s (exit 0)", cmd)
 	}
-	return reason
+	return fmt.Sprintf(" · last check failed: %s (exit %d)", cmd, code)
 }
 
 // checkRows is the turn's own last check (from the agent's stats, turn-scoped

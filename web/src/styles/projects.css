@@ -213,6 +213,13 @@
   border-radius: 16px;
 }
 
+.project-page__hint {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 19px;
+}
+
 .project-page__knows > label {
   margin: 12px -6px 22px;
 }

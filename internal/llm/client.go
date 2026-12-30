@@ -102,24 +102,26 @@ func (e *HTTPError) Error() string {
 }
 
 type Client struct {
-	baseURL            string
-	model              string
-	modelName          string
-	http               *http.Client
-	idleTimeout        time.Duration
-	retryWait          time.Duration
-	rateWait           func(time.Duration)
-	onRateLimit        func(int)
-	mu                 sync.Mutex
-	contextWindow      int
-	windowReady        bool
-	windowFrom         WindowSource
-	providerWindow     int
-	tokensPerChar      float64
-	fallbackWindow     int
-	sendThinkKwargs    bool
-	windowPinned       bool
-	retries            int
+	baseURL         string
+	model           string
+	modelName       string
+	http            *http.Client
+	idleTimeout     time.Duration
+	retryWait       time.Duration
+	rateWait        func(time.Duration)
+	onRateLimit     func(int)
+	mu              sync.Mutex
+	contextWindow   int
+	windowReady     bool
+	windowFrom      WindowSource
+	providerWindow  int
+	tokensPerChar   float64
+	fallbackWindow  int
+	sendThinkKwargs bool
+	windowPinned    bool
+	retries         int
+	// fast is the optional small model, whose step the main model takes over.
+	fast               bool
 	onCall             func(CallInfo)
 	apiKey             func() (string, error)
 	maxTokensField     string
@@ -389,6 +391,7 @@ func (c *Client) Child() *Client {
 		sendThinkKwargs:    c.sendThinkKwargs,
 		windowPinned:       pinned,
 		retries:            c.retries,
+		fast:               c.fast,
 		apiKey:             c.apiKey,
 		maxTokensField:     c.maxTokensField,
 		sendTemperature:    c.sendTemperature,
@@ -417,6 +420,7 @@ func (c *Client) Child() *Client {
 func NewFast(baseURL, model string) *Client {
 	c := New(baseURL, model)
 	c.sendThinkKwargs = false
+	c.fast = true
 	c.contextWindow = defaultFastWindow
 	c.fallbackWindow = defaultFastWindow
 	return c

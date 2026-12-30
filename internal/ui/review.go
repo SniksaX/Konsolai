@@ -62,6 +62,9 @@ func (i *Interactor) askReview(ctx context.Context, q interaction.Question, out 
 		texts[0].text = "[y] keep anyway"
 		texts[0], texts[1], texts[2] = texts[2], texts[0], texts[1]
 	}
+	if q.Review != nil && q.Review.SameAgain {
+		texts = append(texts[1:3:3], texts[0], texts[3]) // going on brought the same
+	}
 	if q.Kind == interaction.ShowPlan {
 		texts[0].text, texts[3].text = "[y] build it", "[q] stop"
 	}
@@ -70,6 +73,9 @@ func (i *Interactor) askReview(ctx context.Context, q interaction.Question, out 
 			options, keys = append(options, o.text), append(keys, o.text[1:2])
 		}
 	}
+	if q.ChoiceAllowed(interaction.ChoiceKeepSome) {
+		options, keys = append(options, "["+extraNumbers(q)+"] "+keepTooLabel(q)), append(keys, extraNumbers(q))
+	}
 	prompt := "choice [" + strings.Join(keys, "/") + "]: "
 	for {
 		// As text, so that they stay on the screen whatever the editor draws.
@@ -77,6 +83,9 @@ func (i *Interactor) askReview(ctx context.Context, q interaction.Question, out 
 		line, err := read(prompt)
 		if err != nil {
 			return interaction.Answer{}, err
+		}
+		if numbers := extraAnswer(q, line); numbers != "" {
+			return interaction.Answer{Choice: interaction.ChoiceKeepSome, Text: numbers}, nil
 		}
 		choice := reviewChoice(q, line)
 		if choice == "" {
@@ -118,6 +127,34 @@ func reviewChoice(q interaction.Question, text string) (c interaction.Choice) {
 		return ""
 	}
 	return c
+}
+
+// extraAnswer reads the numbers of what is kept too, as in "1" or "1,2", or
+// gives "".
+func extraAnswer(q interaction.Question, text string) string {
+	if !q.ChoiceAllowed(interaction.ChoiceKeepSome) {
+		return ""
+	}
+	numbers, err := q.ValidateText(interaction.ChoiceKeepSome, text)
+	if err != nil {
+		return ""
+	}
+	return numbers
+}
+
+// extraNumbers are the numbers that extraAnswer takes, as "1" or "1-3".
+func extraNumbers(q interaction.Question) string {
+	if q.Review == nil || len(q.Review.Extras) < 2 {
+		return "1"
+	}
+	return fmt.Sprintf("1-%d", len(q.Review.Extras))
+}
+
+func keepTooLabel(q interaction.Question) string {
+	if q.ChoiceAllowed(interaction.ChoiceApprove) {
+		return "keep all and that too"
+	}
+	return "keep that"
 }
 
 // maxLate bounds how many late Ctrl+C one question ignores.

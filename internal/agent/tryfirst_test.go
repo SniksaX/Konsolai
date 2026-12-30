@@ -19,7 +19,9 @@ import (
 // emptyLayer is a sandbox in which nothing waits.
 type emptyLayer struct{ sandbox.Layer }
 
-func (emptyLayer) Preview(context.Context) (sandbox.Preview, error) { return sandbox.Preview{}, nil }
+func (emptyLayer) Preview(context.Context, bool) (sandbox.Preview, error) {
+	return sandbox.Preview{}, nil
+}
 func (emptyLayer) Changed(context.Context) (sandbox.Changes, error) { return sandbox.Changes{}, nil }
 func (emptyLayer) Close() error                                     { return nil }
 
@@ -140,7 +142,7 @@ func TestTryFirstPrompt(t *testing.T) {
 
 func TestTurnCheck(t *testing.T) {
 	run := func(cmd string, exit int, check bool) commandRun {
-		return commandRun{cmd: cmd, exit: exit, check: check, run: tools.ShellRun{Place: tools.InSandbox}}
+		return commandRun{cmd: cmd, exit: exit, check: check, known: check, run: tools.ShellRun{Place: tools.InSandbox}}
 	}
 	all := func(commandRun) bool { return true }
 	named := func(cmd string) namedCheck { return namedCheck{text: cmd, cmd: cmd} }
@@ -157,6 +159,24 @@ func TestTurnCheck(t *testing.T) {
 	}
 	if _, ok := turnCheck(runs[3:], named("ls"), ""); ok {
 		t.Error("ls became a check")
+	}
+	// A script counts only when the model names it, and code in the line never.
+	script, inline := run("node server.js --once", 0, true), run("node -e 'x'", 0, true)
+	script.known, inline.known, inline.inline = false, false, true
+	for _, tc := range []struct {
+		r     commandRun
+		named string
+		want  bool
+	}{{script, "", false}, {script, "ls", false}, {script, script.cmd, true}, {inline, "", false}, {inline, inline.cmd, false}} {
+		if _, ok := turnCheck([]commandRun{tc.r}, named(tc.named), ""); ok != tc.want {
+			t.Errorf("%s, named %q: %v", tc.r.cmd, tc.named, ok)
+		}
+	}
+	if note := plainCheckNote([]commandRun{inline}, named(inline.cmd), ""); !strings.Contains(note, "its code stands in the command line") {
+		t.Errorf("note %q", note)
+	}
+	if note := plainCheckNote([]commandRun{script}, named(script.cmd), ""); note != "" {
+		t.Errorf("note %q", note)
 	}
 	at := func(folder string, exit int) commandRun {
 		r := run("go test ./...", exit, true)
@@ -321,11 +341,11 @@ func TestSameResult(t *testing.T) {
 // The user sees the whole command that runs again.
 func TestWholeLine(t *testing.T) {
 	long := "go test " + strings.Repeat("x", 500) + " || true"
-	if got := wholeLine(long); got != long {
+	if got := wholeCommand(long); got != long {
 		t.Errorf("cut: %q", got)
 	}
-	got := wholeLine("start" + strings.Repeat("x", 5000) + "\n|| true")
-	if !strings.HasPrefix(got, "start") || !strings.HasSuffix(got, "<U+000A>|| true") || !strings.Contains(got, "characters not shown") || len(got) > 2100 {
+	got := wholeCommand("start" + strings.Repeat("x", 5000) + "\n|| true")
+	if !strings.HasPrefix(got, "start") || !strings.HasSuffix(got, "\n> || true") || !strings.Contains(got, "characters not shown") || len(got) > 2100 {
 		t.Errorf("%q", got)
 	}
 }

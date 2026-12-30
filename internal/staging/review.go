@@ -19,7 +19,7 @@ func (b *Box) Preview(ctx context.Context) (sandbox.Preview, error) {
 	if b.layer == nil {
 		return sandbox.Preview{}, nil
 	}
-	p, err := b.layer.Preview(ctx)
+	p, err := b.layer.Preview(ctx, true)
 	if errors.Is(err, sandbox.ErrLayerGone) {
 		return sandbox.Preview{}, nil
 	}

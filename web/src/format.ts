@@ -37,6 +37,21 @@ export function formatTimestamp(value: string | null | undefined): string {
   return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
+/**
+ * formatSentAt is the small time under a message: only the time today, with the
+ * day before it when it is older, in the language and time zone of the browser.
+ */
+export function formatSentAt(value: string | null | undefined, now = new Date(), locale?: string, timeZone?: string): string {
+  const at = new Date(typeof value === "string" && value.length > 0 ? value : NaN);
+  if (Number.isNaN(at.getTime())) {
+    return "";
+  }
+  const zone = timeZone === undefined ? {} : { timeZone };
+  const day = (date: Date): string => date.toLocaleDateString("en-CA", { ...zone, year: "numeric", month: "2-digit", day: "2-digit" });
+  const time = at.toLocaleTimeString(locale, { ...zone, hour: "2-digit", minute: "2-digit" });
+  return day(at) === day(now) ? time : `${at.toLocaleDateString(locale, { ...zone, day: "numeric", month: "short" })}, ${time}`;
+}
+
 export function formatMs(ms: number | null | undefined): string {
   if (typeof ms !== "number" || !Number.isFinite(ms)) {
     return "n/a";

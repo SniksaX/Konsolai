@@ -18,13 +18,17 @@ const (
 const DefaultContextWindow = defaultContextWindow
 
 // SetProviderWindow gives the window that the provider's models are known to
-// have, for a server that does not say it. 0 is an unknown provider.
+// have, for a server that does not say it. It also counts until the server was
+// asked, which for a remote model is only its first call. 0 is an unknown provider.
 func (c *Client) SetProviderWindow(n int) {
 	if c == nil {
 		return
 	}
 	c.mu.Lock()
 	c.providerWindow = max(n, 0)
+	if n > 0 && !c.windowReady && !c.windowPinned {
+		c.contextWindow = n
+	}
 	c.mu.Unlock()
 }
 

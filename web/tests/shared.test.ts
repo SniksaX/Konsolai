@@ -36,14 +36,15 @@ test("a deleted project leaves its sessions in the sidebar", () => {
 
 test("a chat can stand alone, a coding session goes back to its folder", () => {
   const names = (session: SessionSummary): string[] => moveChoices(session, [SHOP, NOTES]).map((choice) => `${choice.name} | ${choice.note} | ${choice.to}`);
-  assert.deepEqual(names(row("c", { kind: "chat" })), ["Move to Shop | 2 files, 2 rules | 1", "Move to Notes | No files, no rules | 2"]);
-  assert.deepEqual(names(row("c", { kind: "chat", project_id: 2 })), ["Move to Shop | 2 files, 2 rules | 1", "Take out of Notes | It stays as a chat by itself | null"]);
-  assert.deepEqual(names(row("s", { kind: "code", project_id: 1 })), ["Move to Notes | No files, no rules | 2"]);
+  assert.deepEqual(names(row("c", { kind: "chat" })), ["Move to Shop | 2 files, 2 lines of text | 1", "Move to Notes | No files, no text | 2"]);
+  assert.deepEqual(names(row("c", { kind: "chat", project_id: 2 })), ["Move to Shop | 2 files, 2 lines of text | 1", "Take out of Notes | It stays as a chat by itself | null"]);
+  assert.deepEqual(names(row("s", { kind: "code", project_id: 1 })), ["Move to Notes | No files, no text | 2"]);
   assert.deepEqual(names(row("s", { kind: "code", project_id: 2, project_home: 1 })), ["Take out of Notes | It goes back to Shop | null"]);
 });
 
 test("words of the project page", () => {
-  assert.equal(knowsText(SHOP), "2 files, 2 rules");
+  assert.equal(knowsText(SHOP), "2 files, 2 lines of text");
+  assert.equal(knowsText(project(4, "One", { files: 1, rules: "One.\n" })), "1 file, 1 line of text");
   assert.deepEqual((["whole", "search", "ask", "none"] as const).map((use) => fileUseText(use)), ["read whole", "searched", "shown when asked", "the model sees no pictures"]);
   assert.equal(fileUseText("search", true), "text of the PDF, searched");
   assert.equal(tokensLine(0), "Text, code, pictures and PDF");

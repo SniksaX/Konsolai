@@ -173,10 +173,15 @@ function count(number: number, one: string, none: string): string {
   return number === 0 ? none : number === 1 ? `1 ${one}` : `${number} ${one}s`;
 }
 
-/** knowsText is "4 files, 3 rules". Each line with text is a rule. */
+/** knowsText is "4 files, 3 lines of text". The text holds facts and rules. */
 export function knowsText(project: SharedProject): string {
-  const rules = project.rules.split("\n").filter((line) => line.trim().length > 0).length;
-  return `${count(project.files, "file", "No files")}, ${count(rules, "rule", "no rules")}`;
+  const lines = project.rules.split("\n").filter((line) => line.trim().length > 0).length;
+  return `${count(project.files, "file", "No files")}, ${lines === 0 ? "no text" : `${count(lines, "line", "")} of text`}`;
+}
+
+/** hasMasked says that the server saved the text with a mark in place of a secret. */
+export function hasMasked(project: SharedProject | null): boolean {
+  return project !== null && project.rules.includes("[REDACTED:");
 }
 
 export function fileUseText(use: FileUse, pdf = false): string {
@@ -184,7 +189,7 @@ export function fileUseText(use: FileUse, pdf = false): string {
   return pdf ? `text of the PDF, ${how}` : how;
 }
 
-/** tokensLine says what the rules and the files add to every message. */
+/** tokensLine says what the text and the files add to every message. */
 export function tokensLine(tokens: number): string {
   if (tokens <= 0) {
     return "Text, code, pictures and PDF";

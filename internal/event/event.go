@@ -33,7 +33,8 @@ const (
 	StatusAborted  = "aborted"
 	StatusFailed   = "failed"
 	// StatusDoneWithWarnings: the turn stopped (stall rule or step limit) after
-	// its most recent check passed. It is stored as finished with a reason.
+	// its most recent check passed, or it stopped early and the user kept the
+	// changes. It is stored as finished with a reason.
 	StatusDoneWithWarnings = "done_with_warnings"
 )
 
@@ -195,6 +196,8 @@ type ToolRejected struct {
 	// Refused marks a call the user refused at the approval prompt. The
 	// historical terminal output already shows that prompt and prints nothing.
 	Refused bool `json:"refused,omitempty"`
+	// Repeated marks a command that already succeeded and was not repeated.
+	Repeated bool `json:"repeated,omitempty"`
 }
 
 // PlanShown carries the plan block to display.

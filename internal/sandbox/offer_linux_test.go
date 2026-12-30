@@ -17,7 +17,7 @@ import (
 
 func (b *box) preview() Preview {
 	b.t.Helper()
-	p, err := b.l.Preview(context.Background())
+	p, err := b.l.Preview(context.Background(), true)
 	if err != nil {
 		b.t.Fatal(err)
 	}
@@ -391,7 +391,7 @@ func TestTooLongPathInAFolder(t *testing.T) {
 		b := newBox(t, e, map[string]string{".gitignore": "deps/\n", "a.txt": "one\n"})
 		git(t, b.project, "init", "-q")
 		b.run(`echo two > a.txt; mkdir deps; cd deps; echo k > k; n=$(printf %0200d 7); for i in $(seq 25); do mkdir $n; cd $n; done; echo deep > f`)
-		p, err := b.l.Preview(context.Background())
+		p, err := b.l.Preview(context.Background(), true)
 		if err != nil || len(p.Folders) != 1 || len(p.Offers) != 1 || len(p.Folders[0].Left) != 1 || p.Folders[0].Left[0].Reason != reasonTooLong {
 			t.Fatalf("%+v %v", p, err)
 		}
@@ -412,7 +412,7 @@ func TestPreviewLooksIntoAFolder(t *testing.T) {
 		b.run(`mkdir -p deps/x/.git deps/y; echo a > deps/f; ln -s f deps/in; ln -s /etc/hostname deps/out; echo c > deps/x/.git/config; echo k > deps/x/k; mkfifo deps/y/p`)
 		look := func() Entry {
 			t.Helper()
-			p, err := b.l.Preview(context.Background())
+			p, err := b.l.Preview(context.Background(), true)
 			if err != nil || len(p.Folders) != 1 {
 				t.Fatalf("%+v %v", p, err)
 			}
@@ -450,7 +450,7 @@ func TestReasonIsPlainText(t *testing.T) {
 	onEachParallel(t, func(t *testing.T, e *engine) {
 		b := newBox(t, e, nil)
 		b.run(`printf '{"scripts":{"a":"x\342\200\256y"},"main":"m.js"}' > package.json`)
-		p, err := b.l.Preview(context.Background())
+		p, err := b.l.Preview(context.Background(), true)
 		if err != nil || len(p.Offers) != 1 {
 			t.Fatalf("%+v %v", p, err)
 		}

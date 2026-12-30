@@ -1,3 +1,34 @@
+## v1.1.1
+
+### Added
+- Web page: under every message and every answer stands when it was sent, such as `14:32`, or `28 Dec, 14:32` when it was not today, in the language and time zone of the browser. Messages in `GET /api/sessions/{id}` have `created_at`.
+
+### Changed
+- Your own rules count more than the wish to work first. When a message asks to wait before any code is written, such as "Then wait for my confirmation before writing code", a turn with `auto` or `try_first` answers and changes nothing. A yes in the next message starts the work, without a second question about the plan. Details in docs/safety.md.
+- Errors 500 and 529 of a model provider are tried again like 502, 503 and 504, after 2, 5 and 15 seconds. When all tries fail, one sentence says that the model server is not available right now, and "Go on" goes on from there. Before, the turn stopped at once and showed the raw error. The fast model does not wait: the main model takes over at once.
+- Build output that commands made (`.next`, `.nuxt`, `.svelte-kit`, `dist`, `build`, `out`, `target`, `coverage`, `*.tsbuildinfo`) is one line in "Keep these changes?" and is not kept unless you select it, because a build makes it again. Before, a build could ask for its files one by one. The line says how many files no diff can show.
+- All other files that need a yes of their own are one list with the reason for each, not one question after the other. No file is kept without being named.
+- What test commands left, such as cookies, logs and saved responses, is a group of its own and is not kept unless you select it. The model is told to put such files into a scratch folder.
+- "Passed" stands only for a test, a build, a type check, a linter, or a script that the model names as the check. Inline code such as `node -e` never counts. A turn that stopped early says that nobody checked the whole.
+- The last check runs without build output. If it needs some, it runs a second time with it, and the question says that a build is needed first.
+- After "Keep anyway" a turn that stopped early is not "failed" any more. It ends with exit code 7 and one short answer: what works, what does not, what was not tested.
+- The `deepseek` preset has a context window of 400,000 tokens. A `context` in your config stays.
+- Web page: the box "Rules" of a project is now "What every session should know", for facts and rules. The API and `/project rules` keep their name. When a value in it is masked while it is saved, a line under the box says so.
+- When Konsolai looks at the page, the app and the browser may use up to 4 GB together, but never more than `safety.memory_limit` and the free memory leave. Before it was 1.5 GB, too little for `next dev` of a small app.
+- When the last build of a turn passed and the project has a script to start it, Konsolai looks at the built app and not at the dev server. That takes about a third of the time and half of the memory. After a later change of the source it uses the dev server again.
+- For programs that use the web API: `review.built` is now `review.extras`, and a yes does not keep it. `keep_some` with the numbers does. New are `same_again` and `not_whole` in `review` and `repeated` on a step. Details in docs/web-api.md.
+
+### Fixed
+- A long turn no longer forgets what it was doing. When the window gets full, the long texts of old `write_file`, `edit_file` and `run_shell` calls are shortened too, not only results. If older steps still have to go, a summary takes their place: the goal, what is done, what was tried with its result, and what is open.
+- A command that already ran with exit 0 is not run again while nothing changed, and its step says so. The model reads the last lines of the output again and is no longer told to finish, because exit 0 does not mean that the app works. After a file changed, the same command runs again. When the model goes round in circles, the question says that in plain words. "Go on" tells the model what it repeated and that it must try something else, and if it stops the same way again, "Change something" is the main button.
+- "The session store failed" stands only for a real error of the database. Before, any error with the word "session" in it was shown like that, such as a conversation that no longer fits the window. The terminal of `konsolai web` now prints the real reason of a failed turn, without secrets.
+- A command with several lines is shown with its line breaks, not with `<U+000A>`. Other invisible characters are still marked.
+- Web page: the ring in the message box shows how full the window of a remote model really is. Before, the first turn after a start could count with 32,768 tokens and show 100% too early.
+- A turn no longer stops with "three steps in a row brought nothing new" while its steps fail in different ways: a failure that the model has not seen yet is news. The same failure again without a change in between, and a refused call, are not. When a command would not see waiting changes, the refusal now names what to put into `files`, so the next try works.
+- A session uses what you wrote about its project. The prompt says that the text is about "the app" and is there to answer with, and when a session was moved or the text changed, the model is told that its older answers may be out of date. Before, a chat could say that it knows nothing about the project it is in.
+- "Auth: custom email/password" in a text is not masked any more. After `auth:` normal words about signing in stay readable when a sentence goes on after them. Any other word, and every value under names such as `password` or `token`, is masked as before.
+- `PWD` is not a secret. Because it counted as one, the model got no picture of a page that showed the path of its folder. Also readable now are a path under a name that ends in `FILE`, `PATH`, `DIR` or `SOCK`, such as `SSH_AUTH_SOCK`, and a number under a name that ends in a time, such as `ACCESS_TOKEN_EXPIRE_MINUTES`. Any other value under such a name is still masked.
+
 ## v1.1.0
 
 ### Added

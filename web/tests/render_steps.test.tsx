@@ -414,3 +414,24 @@ test("the line of a started app stands under the answer that was written before 
   assert.ok(html.indexOf("Your app started") < html.indexOf("Kept in your project"));
   assert.doesNotMatch(render(turnProps(stored(), undefined, T0)), /turn-end--started/);
 });
+
+test("the time stands under the message and the answer, live and stored", () => {
+  const times = (html: string): string[] => [...html.matchAll(/<time[^>]*dateTime="([^"]*)"/gi)].map((match) => match[1] ?? "");
+  const bare = stored();
+  assert.deepEqual(times(render(turnProps(bare, undefined, T0))), [], "an old message without a time");
+  const session = {
+    ...bare,
+    messages: bare.messages.map((message, index) => ({ ...message, created_at: new Date(T0 + index * 60_000).toISOString() })),
+  } as SessionDetail;
+  const answer = session.messages.findLast((message) => message.role === "assistant");
+  assert.deepEqual(times(render(turnProps(session, undefined, T0))), [session.messages[0]?.created_at, answer?.created_at]);
+
+  // At work only the message has one. It is the time of the server.
+  const sent = new Date(T0).toISOString();
+  const live = working();
+  assert.deepEqual(times(render(turnProps(EMPTY, live, T0 + 5000))), [sent]);
+  const writing = feed(live, [["text_delta", { text: "Added vitest" }]], T0 + 60_000);
+  assert.deepEqual(times(render(turnProps(EMPTY, writing, T0 + 60_000))), [sent]);
+  const done = feed(writing, [["answer_ended", { text: "Added vitest.", kind: "final" }], ["turn_ended", { status: "finished", exit_code: 0 }]], T0 + 120_000);
+  assert.deepEqual(times(render(turnProps(EMPTY, done, T0 + 500_000))), [sent, new Date(T0 + 120_000).toISOString()]);
+});

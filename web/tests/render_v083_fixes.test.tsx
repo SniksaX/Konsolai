@@ -89,7 +89,7 @@ test("v0.8.3 fixes: a stop after a failed check is still a failure", () => {
 
 const REFUSED: readonly [string, Record<string, unknown>][] = [
   ["guard rule", { blocked: true, decision: "invalid", reason: "denied by rule escape: /tmp/x", command: "ls /tmp/x" }],
-  ["repeated command", { blocked: true, decision: "invalid", reason: "this command already succeeded at step 4 with exit 0; if the task is done, call finish", command: "pytest -q" }],
+  ["repeated command", { blocked: true, decision: "invalid", reason: "this command already ran at step 4 with exit 0, and it is not run again while nothing changed", command: "pytest -q" }],
   ["approval refused", { denied: true, decision: "rejected", reason: "approval refused", command: "rm -rf build" }],
   ["cwd rule", { blocked: true, decision: "invalid", reason: "cwd outside the project: ../x", command: "ls" }],
 ];
@@ -176,6 +176,27 @@ test("a try that did not run is muted and opens its text, live and after a reloa
     assert.match(html, /work-row__side--not_run"><span>not run</);
     assert.match(html, /aria-label="Show the output of npm test"/);
     assert.doesNotMatch(html, /glyph--bad|work-row__reason|invalid arguments/);
+  }
+});
+
+test("a command that already ran says so, also when it ended the turn, live and after a reload", () => {
+  const REASON = "this command already ran at step 2 with exit 0, and it is not run again while nothing changed";
+  const empty = { ...session([]), messages: [], turns: [] } as unknown as SessionDetail;
+  let live = beginTurn("s1", NOW);
+  for (const [type, data] of [
+    ["turn_started", { session: "s1", intent: "act", model: "m" }],
+    ["tool_rejected", { id: "c4", tool: "run_shell", reason: REASON, args: "npm test", target: "npm test", repeated: true }],
+    ["turn_ended", { status: "failed", exit_code: 5 }],
+  ] as const) {
+    live = reduceLive(live, { type, data }, { now: NOW });
+  }
+  const stored = { ...TRIED, repeated: true, output: REASON, reason: REASON };
+  for (const turns of [
+    buildConversation({ session: empty, live, turnActive: false, now: NOW }),
+    buildConversation({ session: session([stored]), turnActive: false, now: NOW }),
+  ]) {
+    const row = turns[turns.length - 1]?.work?.rows[0];
+    assert.deepEqual([row?.status, row?.chip], ["not_run", "already ran, not repeated"]);
   }
 });
 

@@ -26,11 +26,11 @@ func TestW31FailureReasons(t *testing.T) {
 		{"rejected with last check", agent.ErrRejected, []store.ActionRow{
 			checkAction(1, "go test ./...", 0),
 			checkAction(2, "cd /tmp/w31/project && bun test", 1),
-		}, false, "stopped after rejected actions · last check failed: cd . && bun test (exit 1)"},
-		{"rejected", agent.ErrRejected, nil, false, "stopped after rejected actions"},
+		}, false, "stopped: it went round in circles · last check failed: cd . && bun test (exit 1)"},
+		{"rejected", agent.ErrRejected, nil, false, "stopped: it went round in circles"},
 		{"step limit with last check", agent.ErrMaxSteps, []store.ActionRow{checkAction(1, "go test ./...", 1)}, false, "step limit reached (40 steps) · last check failed: go test ./... (exit 1)"},
 		{"step limit", agent.ErrMaxSteps, nil, false, "step limit reached (40 steps)"},
-		{"model stopped", agent.ErrRejected, nil, false, "stopped after rejected actions"},
+		{"model stopped", agent.ErrRejected, nil, false, "stopped: it went round in circles"},
 		{"silent stop with last check", agent.ErrNoAnswer, []store.ActionRow{checkAction(1, "go test ./...", 1)}, false, "model stopped without finishing · last check failed: go test ./... (exit 1)"},
 		{"verification", nil, []store.ActionRow{checkAction(1, "go test ./...", 1)}, true, "checks failed: go test ./... (exit 1)"},
 	}

@@ -1,6 +1,6 @@
 # Projects
 
-Sessions that belong together share files and rules. A project needs a database: without one, `/project` and the API say so.
+Sessions that belong together share files and one text with facts and rules. A project needs a database: without one, `/project` and the API say so.
 
 Use them in the web page ([below](#in-the-web-page)), in the terminal ([commands.md](commands.md#projects)) or over the API ([web-api.md](web-api.md#projects-with-shared-files-and-rules)).
 
@@ -15,15 +15,20 @@ Use them in the web page ([below](#in-the-web-page)), in the terminal ([commands
 ## In the web page
 
 - **New project** stands below Search in the sidebar. The titles of the groups are the projects; a click opens the page of one. Chat and Code show the same projects, each with its own sessions, and chats without one stand under "No project".
-- **The page of a project** has its name, its folder, its sessions of both kinds, the rules and the files. Everything saves by itself, about half a second after the last key. Each file says how it is used: read whole, searched, or shown when asked. Below them stands how many tokens the rules and the files add to every message, and then which providers may read the files. **Take back** ends that for one of them, and the next message asks again.
+- **The page of a project** has its name, its folder, its sessions of both kinds, the box "What every session should know" and the files. Everything saves by itself, about half a second after the last key. Each file says how it is used: read whole, searched, or shown when asked. Below them stands how many tokens the text and the files add to every message, and then which providers may read the files. **Take back** ends that for one of them, and the next message asks again.
 - **Move a session** with the menu of its row, in the sidebar or on the page of the project. A chat also has its project beside its title.
 - **Below an answer** stand the files that the model had in that turn: those that went whole, those that a tool gave text of, and pictures that were sent. The line comes from what Konsolai sent, never from the text of the answer. It does not count what a command read in `/box/shared`, nor text of an earlier answer that is still in the conversation. A file that was removed since is marked.
 - **Consumption** shows what the shared files took, in the total and for each project, model and session.
 - A change in one tab reaches the other tabs of the browser at once. A change in the terminal is there when you come back to the page.
 
-## Shared rules
+## What every session should know
 
-One text of up to 8000 characters, such as "Always use Bun and TypeScript". It is part of the system prompt of every session of the project, from the next message on. A message that asks for something else wins.
+One text of up to 8000 characters with facts and rules: what the project is, such as "a shop for used books", and how to work in it, such as "Always use Bun and TypeScript". In the terminal and the API it is called `rules`.
+
+- It is part of the system prompt of every session of the project, from the next message on. The model is told that "the app" or "the project" means this one, and to answer with the text.
+- A message that asks for something else wins over a rule.
+- When a session was moved, or the text changed, since the last answer, a short note before your next message tells the model that its older answers may be out of date. You do not see the note, and it is not stored in the conversation.
+- Passwords, keys and tokens in it are saved as `[REDACTED:...]`. The page says so in one line under the box, as long as such a mark is in the text.
 
 ## Shared files
 
