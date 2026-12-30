@@ -133,7 +133,11 @@ func (cfg Config) noteRun(ctx context.Context, state *runState, action tools.Act
 	if action.Kind() != tools.ReadOnly {
 		state.acted = true
 	}
-	run.mark = cfg.waitingMark(ctx)
+	left, err := cfg.Box.Changes(ctx)
+	if err == nil {
+		run.mark = left.Mark
+	}
+	state.noteBuild(run, left, err == nil)
 	switch {
 	case run.run.Place == tools.WithNetwork:
 		run.changed = state.before != run.mark
