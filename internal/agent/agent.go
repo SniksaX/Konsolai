@@ -590,6 +590,8 @@ type runState struct {
 	before string
 	// fails counts equal failures of the same command.
 	fails map[string]int
+	// failedWith has every failure that the model saw, see newFailure.
+	failedWith map[string]bool
 	// work is the time of the model and the tools in this round.
 	work time.Duration
 	// plans counts the plans of an Auto turn, and planCalls the requests that
@@ -2039,28 +2041,26 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			}
 			if result.IsError {
 				state.consecFail++
+				cmd, _ := commandOf(action)
+				if state.newFailure(call.Function.Name, call.Function.Arguments, actionCwd(action, cfg.Guard), cmd, result.Output) {
+					stepProgress = true
+				}
 				sum := sha256.Sum256([]byte(result.Output))
 				key := call.Function.Name + call.Function.Arguments + string(sum[:])
-				_, mcpCall := tool.(tools.MCPBacked)
 				if cfg.TryFirst && call.Function.Name == "run_shell" && result.ExitCode != nil {
-					// After an edit the same failure is news, so it is counted, up
-					// to a limit. A missing network is no failure of the work.
-					cmd, _ := commandOf(action)
+					// After an edit the same failure is counted, up to a limit. A
+					// missing network is no failure of the work.
 					looks := kind == tools.ReadOnly // such as a grep that finds nothing
 					if !looks && !strings.Contains(result.Output, tools.OfflineNote) {
 						sameFails = max(sameFails, state.sameFailure(actionCwd(action, cfg.Guard), cmd, result.Output))
 					}
 					if sameFails >= sameFailNote {
-						content += fmt.Sprintf("\n\nnote: this command failed %d times with the same result. Change the approach. After %d times the turn stops.", sameFails, sameFailStop)
+						content += fmt.Sprintf("\n\nnote: this command failed %d times with the same result. Change the approach. After %d times the turn stops, and sooner when you change nothing in between.", sameFails, sameFailStop)
 					}
 				} else if _, dup := state.seenFail[key]; dup {
 					content += "\n\nnote: this exact call already failed with identical output. Do not retry it; inspect files or change approach."
 				} else {
 					state.seenFail[key] = struct{}{}
-					stepProgress = true
-				}
-				if !mcpCall && call.Function.Name != tools.MCPFindToolName {
-					stepProgress = true
 				}
 			} else {
 				state.consecFail = 0
