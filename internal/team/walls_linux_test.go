@@ -209,12 +209,12 @@ func TestStrangers(t *testing.T) {
 	c.Lead.Tools = []string{"send_text"}
 	both := c
 	both.Lead.Tools = []string{"send_text", "read_post"}
-	if err := both.check(b.opts.Reach); err == nil {
+	if err := both.Check(b.opts.known()); err == nil {
 		t.Error("a card with all three in one hand must be refused")
 	}
 	both = c
 	both.Workers = []Member{{Name: "reader", Model: "test", Tools: []string{"read_post", "write_file"}}}
-	if err := both.check(b.opts.Reach); err == nil {
+	if err := both.Check(b.opts.known()); err == nil {
 		t.Error("a worker that sees the project and reads what strangers write must be refused")
 	}
 	c.Workers[0].Tools = []string{"read_post"}
