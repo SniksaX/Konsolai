@@ -726,3 +726,12 @@ test("brought back: the question is open again under the answer, without a line 
   hasNone(html, ["Nothing was kept", "Bring it back", "(empty message)"]);
   assert.ok(html.indexOf("The slug is fixed.") < html.indexOf("Keep these changes?"));
 });
+
+test("a message with a quote shows the quote as a block and the question below it", () => {
+  const user = (content: string): string => chat({ session: { ...SESSION, messages: [{ seq: 1, role: "user", content, html: null }] }, turnActive: false });
+  const html = user("> return n + 1\n> }\n\nWhy + 1?");
+  assert.match(html, /<blockquote class="message__quote">return n \+ 1\n\}<\/blockquote>/);
+  hasAll(html, ["Why + 1?"]);
+  hasNone(html, ["> return"]);
+  assert.doesNotMatch(user("Is a > b here?"), /blockquote/);
+});

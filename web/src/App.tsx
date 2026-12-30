@@ -3307,6 +3307,7 @@ export function App(): React.ReactElement {
                 }}
                 onMove={(moved, to) => moveToProject(moved.id, to)}
                 onClose={closeProject}
+                storage={safeSessionStorage()}
               />
             ) : shownTab === "chat" ? (
               sessionError !== null ? (
@@ -3444,6 +3445,13 @@ export function App(): React.ReactElement {
                       setPick(null);
                     }
                     sendTurnRef.current(text, model, pictures, sent);
+                  }}
+                  onMention={(text, model) => {
+                    if (agentScope) {
+                      scopeData.composer.send(text);
+                      return;
+                    }
+                    sendTurnRef.current(text, model);
                   }}
                   now={clock}
                   {...(composerDraft !== undefined && composerDraft.session === selectedKey ? { draft: composerDraft } : {})}

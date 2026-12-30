@@ -243,6 +243,10 @@ export interface WebClient {
   createProject?(project: ProjectChange & { readonly name: string }): Promise<unknown>;
   /** last: the page goes away, so the request has to outlive it. */
   changeProject?(id: number, change: ProjectChange, last?: boolean): Promise<unknown>;
+  /** The notes of a project. at counts from 0 and was is the text that the page saw there. The answer is the project. */
+  addProjectNote?(id: number, text: string): Promise<unknown>;
+  changeProjectNote?(id: number, at: number, was: string, text: string): Promise<unknown>;
+  removeProjectNote?(id: number, at: number, was: string): Promise<unknown>;
   deleteProject?(id: number): Promise<void>;
   addProjectFile?(id: number, file: File): Promise<unknown>;
   removeProjectFile?(id: number, file: number): Promise<void>;
@@ -874,6 +878,18 @@ export class ApiClient implements WebClient {
 
   async changeProject(id: number, change: ProjectChange, last = false): Promise<unknown> {
     return this.told(this.request<unknown>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(change), keepalive: last }));
+  }
+
+  async addProjectNote(id: number, text: string): Promise<unknown> {
+    return this.told(this.request<unknown>(`/api/projects/${id}/notes`, { method: "POST", body: JSON.stringify({ text }) }));
+  }
+
+  async changeProjectNote(id: number, at: number, was: string, text: string): Promise<unknown> {
+    return this.told(this.request<unknown>(`/api/projects/${id}/notes/${at}`, { method: "PATCH", body: JSON.stringify({ was, text }) }));
+  }
+
+  async removeProjectNote(id: number, at: number, was: string): Promise<unknown> {
+    return this.told(this.request<unknown>(`/api/projects/${id}/notes/${at}`, { method: "DELETE", body: JSON.stringify({ was }) }));
   }
 
   async deleteProject(id: number): Promise<void> {

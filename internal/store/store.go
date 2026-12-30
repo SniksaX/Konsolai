@@ -327,7 +327,7 @@ var RequiredColumns = map[string][]string{
 	"messages":    {"cwd"},
 	"turn_stats":  {"reasoning_tokens"},
 
-	"shared_projects": {"profile", "name", "folder", "rules", "remote_hosts"},
+	"shared_projects": {"profile", "name", "folder", "rules", "remote_hosts", "notes"},
 	"shared_files":    {"project_id", "name", "kind", "content", "size", "sha256"},
 }
 
@@ -355,6 +355,8 @@ func schemaFix(table, column string) string {
 	case table == "agent_tasks", table == "llm_calls" && column == "agent",
 		table == "agent_runs" && (column == "name" || column == "effort"):
 		return "0021_agent_tasks.sql"
+	case table == "shared_projects" && column == "notes":
+		return "0026_project_notes.sql"
 	case table == "shared_projects", table == "shared_files", column == "shared_project_id", column == "shared_tokens":
 		return "0025_shared_projects.sql"
 	case table == "llm_calls":

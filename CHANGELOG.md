@@ -2,6 +2,18 @@
 
 ### Added
 - Teams, as an experiment in the terminal that is off by default: with `agent.team: true` (`/set team on`), `/team <card> <job>` lets a lead and workers share one job, each in a sealed copy of its own, with one question at the end. The card is a YAML file in your config folder with the models, tools and limits. You say yes to each provider for that team, every call is held to its money limit, and a run that was stopped goes on later. A worker sees the project or the web, never both. Without the setting nothing changes. See `docs/design/teams.md`.
+- Web page: "What every session should know" is a list of notes now. Write a note, press Enter, and it is saved; its first line is the title. A click opens a note, the cross removes it. Text that is not saved is a draft that no session gets. The text of today becomes one note. Details in docs/projects.md.
+- Web page: mark a part of an answer and press Mention to ask about it. The quote and the question go out as one message.
+- `/project note <text>` adds a note. New API routes add, change and remove one note, and a project has `notes`.
+- Migration 0026 adds one column, `shared_projects.notes`. It changes no row.
+
+### Changed
+- `/project rules` shows the notes one after the other. `/project rules <text>` still replaces everything, but with two notes or more it needs `--yes`.
+- `/project` says in one line when something in a note was stored as `[REDACTED]`.
+
+### Fixed
+- Lines that begin with `> ` at the start of a message are a quote, and a quote does nothing by itself: `@path` in it attaches no file, the name of a shared picture sends no picture, and a path in it opens no folder. The title of a new session comes from the question below it.
+- A release no longer waits for a Mac of GitHub. The files for macOS are still built, and they are still run on every pull request and push to `dev` and `prod`.
 
 ## v1.1.1
 

@@ -16,6 +16,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/intent"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
+	"github.com/SniksaX/Konsolai/internal/quote"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
@@ -73,7 +74,7 @@ func FindCandidates(ctx context.Context, mem *memory.Guard, prof config.Profile,
 func lastUserOf(msgs []llm.Message) string {
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].Role == llm.RoleUser {
-			s := msgs[i].Content
+			s := quote.Without(msgs[i].Content)
 			if utf8.RuneCountInString(s) > 120 {
 				s = string([]rune(s)[:120])
 			}
@@ -205,7 +206,7 @@ func DecideIntentFloor(ctx context.Context, client *llm.Client, forceIntent, req
 // (B4): the answer call would hit the same host and only add a second provider
 // call sequence. The decision is still the safe fallback.
 func DecideIntentFloorWithError(ctx context.Context, client *llm.Client, forceIntent, request string, newSession bool, cands []intent.Candidate, inRepo bool, verbs, targets []string, prev string, mcpServers []string) (intent.Decision, error) {
-	floor, hasFloor := intent.ActionFloorPrev(request, prev, verbs, targets, inRepo)
+	floor, hasFloor := intent.ActionFloorPrev(quote.Without(request), prev, verbs, targets, inRepo)
 	if forceIntent != "" {
 		n := 0
 		if !newSession && len(cands) > 0 {
@@ -314,7 +315,7 @@ var identityAccents = strings.NewReplacer(
 
 // identityFloor reports whether text asks which model is answering.
 func identityFloor(text string) bool {
-	folded := " " + foldIdentity(text) + " "
+	folded := " " + foldIdentity(quote.Without(text)) + " "
 	for _, phrase := range identityPhrases {
 		if strings.Contains(folded, " "+phrase+" ") {
 			return true
@@ -349,7 +350,7 @@ func identityLanguage(r *Runner, text string) string {
 			return strings.ToLower(strings.TrimSpace(r.Profile.Language.Mode))
 		}
 	}
-	if lang := intent.Detect(text, nil); lang != "" {
+	if lang := intent.Detect(quote.Without(text), nil); lang != "" {
 		return lang
 	}
 	if r != nil {

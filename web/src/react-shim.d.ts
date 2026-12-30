@@ -72,6 +72,7 @@ declare module "react" {
     readonly ctrlKey: boolean;
     readonly shiftKey: boolean;
     readonly altKey: boolean;
+    readonly nativeEvent: globalThis.KeyboardEvent;
     preventDefault(): void;
     stopPropagation(): void;
   }
