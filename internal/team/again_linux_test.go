@@ -3,6 +3,7 @@ package team
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,13 +63,17 @@ func running(word string) bool {
 	return false
 }
 
+// ownSeconds is a time that only this test process sleeps, so that running finds no
+// command of another one.
+func ownSeconds(whole int) string { return fmt.Sprintf("%d.%d", whole, os.Getpid()) }
+
 // Point e: Konsolai is killed in the middle and started again. Once two workers are
 // at work, one in a model call and one in a command, and once a join runs its check.
 func TestKilled(t *testing.T) {
 	for _, when := range []string{"at work", "in a join"} {
 		t.Run(when, func(t *testing.T) {
 			atWork, check := make(chan struct{}), unittest
-			slow := "sleep 31.41" + map[string]string{"at work": "1", "in a join": "2"}[when]
+			slow := "sleep " + ownSeconds(31) + map[string]string{"at work": "1", "in a join": "2"}[when]
 			b := newBench(t, sample, nil)
 			lead := []step{write("README.md", "Notes\n"), agree(check, nil),
 				give(order{"id": "api-1", "worker": "api", "goal": "Make app/api.py."}, order{"id": "tests-1", "worker": "tests", "goal": "Test the title."}, order{"id": "page-1", "worker": "page", "goal": "Make the page.", "needs": []string{"api-1"}}),
