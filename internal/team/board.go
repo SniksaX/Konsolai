@@ -103,6 +103,13 @@ func (t *Team) Board() Board {
 	return t.st.board(t.o.Project == "", t.tight, t.o.Reach)
 }
 
+// EmptyBoard is a run that did not begin yet.
+func EmptyBoard(c Card, noFolder bool) Board {
+	b := (&State{Card: c, Began: time.Now()}).board(noFolder, nil, nil)
+	b.Members[0].State = "waiting"
+	return b
+}
+
 func (s *State) board(paper bool, tight map[string]bool, reach map[string]Reach) Board {
 	b := Board{Team: s.Card.Shown(), Goal: clip(s.Card.Goal, boardText), Paper: paper, Tasks: []BoardTask{}, Lead: append([]Span{}, s.Lead...),
 		Check: s.Agreement.Check, Limits: s.Card.Limits, Outside: len(s.Outside), Began: s.Began,
