@@ -66,6 +66,10 @@ type Options struct {
 	Model func(name, effort string) (Model, error)
 	// Provider is that of a model, without a client.
 	Provider func(name string) string
+	// Agreed says that the user agreed to a provider in this conversation before, and
+	// Agree keeps a new yes. Both can be nil.
+	Agreed func(provider string) bool
+	Agree  func(provider string)
 	// Ask puts a question to the user. who is the member it is about.
 	Ask func(ctx context.Context, who string, q interaction.Question) (interaction.Answer, error)
 	// Tools are the settings of Konsolai's own tools. Files lists the project, and
@@ -280,10 +284,20 @@ func (t *Team) Begin(ctx context.Context) error {
 	t.mu.Unlock()
 	for _, m := range card.members() {
 		p := t.o.Provider(m.Model)
-		if p == "" || slices.Contains(approved, p) {
+		if p == "" {
 			continue
 		}
-		if err := t.askProvider(ctx, card, p); err != nil {
+		if slices.Contains(approved, p) {
+			if t.o.Agree != nil {
+				t.o.Agree(p) // it was before a restart
+			}
+			continue
+		}
+		if t.o.Agreed != nil && t.o.Agreed(p) {
+			if err := t.change(func(s *State) { s.Approved = append(s.Approved, p) }); err != nil {
+				return err
+			}
+		} else if err := t.askProvider(ctx, card, p); err != nil {
 			return err
 		}
 		approved = append(approved, p)
@@ -298,13 +312,16 @@ func (t *Team) askProvider(ctx context.Context, card Card, provider string) erro
 			who = append(who, m.Shown()+" ("+m.Model+")")
 		}
 	}
-	title := fmt.Sprintf("The team %s wants to use %s. The files, commands and messages of these members go there. This yes counts for this team only.", card.Shown(), provider)
+	title := fmt.Sprintf("The team %s wants to use %s. The files, commands and messages of these members go there. This yes counts for this conversation of the team.", card.Shown(), provider)
 	yes, err := t.askUser(ctx, leadName, interaction.HostCommandQuestion(title, strings.Join(who, "\n")))
 	if err != nil {
 		return err
 	}
 	if !yes {
 		return fmt.Errorf("%w: %s", errProvider, provider)
+	}
+	if t.o.Agree != nil {
+		t.o.Agree(provider)
 	}
 	return t.change(func(s *State) { s.Approved = append(s.Approved, provider) })
 }
