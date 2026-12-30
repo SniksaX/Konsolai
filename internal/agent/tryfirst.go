@@ -215,7 +215,7 @@ func (s *runState) nextRound() {
 		// Nobody asked the user before a round after a look, so its time goes on.
 		s.check, s.start, s.look, s.work = "", nil, nil, 0
 	}
-	s.fails, s.stuckOn, s.closed = nil, "", false
+	s.fails, s.failedWith, s.stuckOn, s.closed = nil, nil, "", false
 	clear(s.seenFail)
 }
 
