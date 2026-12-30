@@ -494,8 +494,15 @@
   font-weight: 600;
 }
 
-.team-waiting__text {
+/* A reason can need a second line. */
+.team-waiting__row > .team-waiting__text {
+  display: -webkit-box;
+  padding: 6px 0;
   color: var(--text-soft);
+  overflow-wrap: anywhere;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .team-waiting__of {
@@ -1077,8 +1084,19 @@ button.team-from__report:hover {
     display: none;
   }
 
+  /* The button that takes a worker away stands next to its name. */
+  .team-member {
+    position: relative;
+  }
+
   .team-member__end {
-    margin-left: auto;
+    position: absolute;
+    top: 6px;
+    right: -8px;
+  }
+
+  .team-member__name {
+    max-width: calc(100% - 32px);
   }
 
   .team-card__status {
@@ -1108,6 +1126,15 @@ button.team-from__report:hover {
     grid-template-columns: 12px minmax(0, 1fr) auto;
     gap: 0 12px;
     padding: 6px 0;
+  }
+
+  .team-run__foot {
+    padding-top: 6px;
+    justify-content: flex-end;
+  }
+
+  .team-run__sum {
+    flex-basis: 100%;
   }
 
   .team-run__text {
