@@ -44,8 +44,9 @@ type MCPServer struct {
 	TimeoutMS int               `yaml:"timeout_ms"`
 	Private   bool              `yaml:"private"`
 	// Known is strangers: false. Nobody that the user does not know can write what
-	// this server shows. Without the key anybody can.
-	Known bool `yaml:"-"`
+	// this server shows. Without the key anybody can. The tag is for copies of the
+	// settings; a file has strangers.
+	Known bool `yaml:"known"`
 }
 
 // Strangers says that people the user does not know can write what the server shows,
