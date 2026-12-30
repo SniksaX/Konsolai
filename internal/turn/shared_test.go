@@ -266,7 +266,7 @@ func TestSharedFilesAskBeforeARemoteHost(t *testing.T) {
 		}
 	}
 	if len(a.asked) != 1 || a.asked[0].Kind != interaction.RemoteConfirm || a.asked[0].Default != interaction.ChoiceNo ||
-		a.asked[0].Title != "May 203.0.113.9 read the files of Shop?" || !strings.Contains(a.asked[0].Detail, "The rules of the project go along either way.") ||
+		a.asked[0].Title != "May 203.0.113.9 read the files of Shop?" || !strings.Contains(a.asked[0].Detail, "What you wrote about the project goes along either way.") ||
 		a.asked[0].Shared == nil || !slices.Equal(a.asked[0].Shared.Files, []string{"code.md", "handbook.md"}) {
 		t.Fatalf("%+v", a.asked)
 	}
