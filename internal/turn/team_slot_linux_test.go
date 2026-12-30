@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/SniksaX/Konsolai/internal/team"
 )
 
 // Only so many teams work at a time. The others wait in the order they came, hear it
@@ -49,4 +51,22 @@ func TestTeamSlots(t *testing.T) {
 		t.Errorf("the line ended as %d, %d", a, b)
 	}
 	second()
+}
+
+// A team that Konsolai leaves in the line waits for the user, one that the user stops there
+// does not.
+func TestTeamStopsInTheLine(t *testing.T) {
+	for closing, want := range map[bool]string{true: WhyClosed, false: ""} {
+		var last team.Board
+		req := Request{Team: &TeamRun{Board: func(b team.Board, _ string) { last = b }, Closing: func() bool { return closing }}}
+		log := (&Runner{}).beginTeamLog(context.Background(), req, teamTurn{})
+		log.queued(team.Card{Name: "app"})
+		if last.Line.State != team.RunQueued {
+			t.Errorf("%+v", last.Line)
+		}
+		log.end()
+		if last.Line.State != team.RunPaused || last.Line.Why != want {
+			t.Errorf("closing %t: %+v", closing, last.Line)
+		}
+	}
 }
