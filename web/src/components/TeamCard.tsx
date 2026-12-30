@@ -9,7 +9,7 @@ import { ENTRY_PREFIX, modelChoices } from "../composer";
 import { EFFORT_PRESETS, effortLabel, effortNote, readEffort } from "../effort";
 import { cx } from "../format";
 import { IconClose } from "../icons";
-import { ACCESS, NAME_MAX, NO_PLACE, cardGap, cardHosts, dollars, newWorker, placeName, readTeam, serverNote, teamsAt } from "../teams";
+import { ACCESS, NAME_MAX, NO_PLACE, cardGap, cardHosts, dollars, newWorker, placeName, readTeam, sentence, serverNote, teamsAt } from "../teams";
 import type { Access, CardLead, CardWorker, Team, TeamCard, TeamsState } from "../teams";
 import type { SharedProject } from "../shared";
 import type { ModelInfo } from "../types";
@@ -54,12 +54,7 @@ const MONEY = [0.25, 0.5, 1, 2, 3, 5, 8, 10, 15, 20, 30, 50, 100, 200, 500, 1000
 
 function reason(error: unknown): string {
   // The server says these in whole sentences.
-  return error instanceof ApiError && error.status >= 400 && error.status < 500 ? sentence(error.message) : describeApiError(error);
-}
-
-function sentence(text: string): string {
-  const own = text.replace(/^team card: /, "");
-  return own.length === 0 ? own : `${own[0]?.toUpperCase()}${own.slice(1)}${/[.!?]$/.test(own) ? "" : "."}`;
+  return error instanceof ApiError && error.status >= 400 && error.status < 500 ? sentence(error.message.replace(/^team card: /, "")) : describeApiError(error);
 }
 
 /** Stepper is a number with a button on each side. */
