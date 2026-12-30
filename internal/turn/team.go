@@ -43,7 +43,13 @@ type TeamRun struct {
 	// Stored says that the session belongs to a team of the database, so its runs are
 	// kept there.
 	Stored bool
+	// Closing says that Konsolai stops and not the user, so the run waits for them. It
+	// can be nil.
+	Closing func() bool
 }
+
+// WhyClosed is why a run waits that Konsolai left.
+const WhyClosed = "Konsolai was closed."
 
 // byTeam reports a turn that somebody else than the main model does.
 func (req Request) byTeam() bool { return req.Team != nil || req.General != nil }
@@ -202,6 +208,8 @@ func (r *Runner) runTeam(ctx context.Context, req Request, tt teamTurn) (int, st
 	why := ""
 	if err != nil && ctx.Err() == nil {
 		why = strings.TrimPrefix(err.Error(), "agent: ")
+	} else if err != nil && req.Team.Closing != nil && req.Team.Closing() {
+		why = WhyClosed
 	}
 	log.over(t, dir, why)
 	if !req.Team.Stored {
