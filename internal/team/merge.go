@@ -58,14 +58,14 @@ func (r *privateRepo) merge(ctx context.Context, base, ours, theirs, start files
 			m.files[rel] = t
 		case b.Hash == "" || o.Hash == "" || t.Hash == "":
 			// One deleted what the other changed, or both made the file.
-			f, data, err := r.mergeText(ctx, b, o, t, who)
+			f, data, err := r.mergeText(ctx, b, o, t, "joined", who)
 			if err != nil {
 				return merged{}, err
 			}
 			m.files[rel], m.data[f.file.Hash] = f.file, data
 			m.conflicts = append(m.conflicts, rel)
 		default:
-			f, data, err := r.mergeText(ctx, b, o, t, who)
+			f, data, err := r.mergeText(ctx, b, o, t, "joined", who)
 			if err != nil {
 				return merged{}, err
 			}
@@ -84,7 +84,7 @@ type mergedFile struct {
 	conflict bool
 }
 
-func (r *privateRepo) mergeText(ctx context.Context, b, o, t file, who string) (mergedFile, []byte, error) {
+func (r *privateRepo) mergeText(ctx context.Context, b, o, t file, ours, who string) (mergedFile, []byte, error) {
 	data, err := r.read(ctx, b, o, t)
 	if err != nil {
 		return mergedFile{}, nil, err
@@ -102,7 +102,7 @@ func (r *privateRepo) mergeText(ctx context.Context, b, o, t file, who string) (
 		}
 		names = append(names, p)
 	}
-	out, err := r.run(ctx, nil, append([]string{"merge-file", "-p", "--diff3", "-L", "joined", "-L", "before", "-L", who}, names...)...)
+	out, err := r.run(ctx, nil, append([]string{"merge-file", "-p", "--diff3", "-L", ours, "-L", "before", "-L", who}, names...)...)
 	res := mergedFile{file: file{Exec: o.Exec}}
 	if b.Exec == o.Exec {
 		res.file.Exec = t.Exec
