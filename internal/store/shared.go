@@ -62,7 +62,8 @@ type SharedProject struct {
 	// RemoteHosts may see the files.
 	RemoteHosts []string
 	UpdatedAt   time.Time
-	// Files, Bytes and Sessions count what belongs to the project.
+	// Files, Bytes and Sessions count what belongs to the project. The
+	// conversations of its teams are no Sessions.
 	Files    int
 	Bytes    int64
 	Sessions int
@@ -145,6 +146,10 @@ func (s *Store) sharedTx(ctx context.Context, what string, do func(context.Conte
 				return ErrSharedNameTaken
 			case "shared_projects_folder":
 				return ErrSharedFolderTaken
+			case "teams_name":
+				return ErrTeamNameTaken
+			case "teams_general":
+				return ErrGeneralTaken
 			}
 		}
 		return fmt.Errorf("store: %s: %w", what, err)
@@ -213,7 +218,7 @@ func maskNotes(notes []string) []string {
 }
 
 // SharedProjects lists the projects of a profile, the last used first. A folder
-// without sessions, name, rules and files is not one.
+// without sessions, name, rules, files and teams is not one.
 func (s *Store) SharedProjects(ctx context.Context, profile string) ([]SharedProject, error) {
 	var out []SharedProject
 	err := s.sharedTx(ctx, "projects", func(ctx context.Context, tx pgx.Tx) error {
@@ -222,10 +227,10 @@ func (s *Store) SharedProjects(ctx context.Context, profile string) ([]SharedPro
 		}
 		rows, err := tx.Query(ctx, `
 			WITH used AS (
-				SELECT `+sessionProject+` AS id, count(*) AS n, max(s.last_activity_at) AS last
+				SELECT `+sessionProject+` AS id, count(*) FILTER (WHERE s.team_id IS NULL) AS n, max(s.last_activity_at) AS last
 				FROM sessions s WHERE s.profile = $1 GROUP BY 1
 			)
-			SELECT `+sharedColumns+`, COALESCE(u.n, 0)
+			SELECT `+sharedColumns+`, COALESCE(u.n, 0), EXISTS (SELECT 1 FROM teams t WHERE t.project_id = p.id)
 			FROM shared_projects p LEFT JOIN used u ON u.id = p.id
 			WHERE p.profile = $1
 			ORDER BY GREATEST(u.last, p.updated_at) DESC, p.id DESC`, profile)
@@ -235,11 +240,12 @@ func (s *Store) SharedProjects(ctx context.Context, profile string) ([]SharedPro
 		defer rows.Close()
 		for rows.Next() {
 			var n int
-			p, err := scanShared(rows, &n)
+			var teams bool
+			p, err := scanShared(rows, &n, &teams)
 			if err != nil {
 				return err
 			}
-			if p.Sessions = n; n > 0 || p.Name != "" || p.Rules != "" || p.Files > 0 {
+			if p.Sessions = n; n > 0 || teams || p.Name != "" || p.Rules != "" || p.Files > 0 {
 				out = append(out, p)
 			}
 		}
@@ -251,7 +257,7 @@ func (s *Store) SharedProjects(ctx context.Context, profile string) ([]SharedPro
 func sharedByID(ctx context.Context, tx pgx.Tx, profile string, id int64) (SharedProject, error) {
 	var n int
 	p, err := scanShared(tx.QueryRow(ctx, `
-		SELECT `+sharedColumns+`, (SELECT count(*) FROM sessions s WHERE s.profile = $1 AND `+sessionProject+` = p.id)
+		SELECT `+sharedColumns+`, (SELECT count(*) FROM sessions s WHERE s.profile = $1 AND s.team_id IS NULL AND `+sessionProject+` = p.id)
 		FROM shared_projects p WHERE p.profile = $1 AND p.id = $2`, profile, id), &n)
 	p.Sessions = n
 	return p, err
@@ -304,6 +310,7 @@ func (s *Store) UpdateSharedProject(ctx context.Context, profile string, id int6
 				WHERE p.profile = $1 AND p.folder = $2 AND p.id <> $3 AND p.name = '' AND p.rules = ''
 				  AND EXISTS (SELECT 1 FROM shared_projects me WHERE me.profile = $1 AND me.id = $3)
 				  AND NOT EXISTS (SELECT 1 FROM shared_files f WHERE f.project_id = p.id)
+				  AND NOT EXISTS (SELECT 1 FROM teams t WHERE t.project_id = p.id)
 				  AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.shared_project_id = p.id)`, profile, *c.Folder, id); err != nil {
 				return err
 			}
@@ -384,9 +391,15 @@ func (s *Store) changeNotes(ctx context.Context, profile string, id int64, chang
 }
 
 // DeleteSharedProject deletes the files and rules of a project. Its sessions
-// stay, and go back to the project of their folder.
+// stay, and go back to the project of their folder. One with teams is a
+// ProjectTeamsError.
 func (s *Store) DeleteSharedProject(ctx context.Context, profile string, id int64) error {
 	return s.sharedTx(ctx, "delete project", func(ctx context.Context, tx pgx.Tx) error {
+		if names, err := teamsOfProject(ctx, tx, profile, id); err != nil {
+			return err
+		} else if len(names) > 0 {
+			return &ProjectTeamsError{Names: names}
+		}
 		tag, err := tx.Exec(ctx, `DELETE FROM shared_projects WHERE profile = $1 AND id = $2`, profile, id)
 		if err == nil && tag.RowsAffected() == 0 {
 			err = ErrNoSharedProject
@@ -441,14 +454,14 @@ func (s *Store) SessionSharedProject(ctx context.Context, sessionID string) (p S
 }
 
 // SharedProjectSessions lists the sessions of a project, chats and code
-// together, the last used first.
+// together, the last used first, without the conversations of its teams.
 func (s *Store) SharedProjectSessions(ctx context.Context, profile string, id int64, limit int) ([]Session, error) {
 	var out []Session
 	err := s.sharedTx(ctx, "sessions of project", func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT s.id::text, s.kind, s.profile, s.project_id, s.cwd, s.mode, s.model, s.title, s.status, s.started_at,
 				s.last_activity_at, s.ended_at, COALESCE(s.approval_mode, 'ask'), COALESCE(s.last_reason, '')
-			FROM sessions s WHERE s.profile = $1 AND `+sessionProject+` = $2
+			FROM sessions s WHERE s.profile = $1 AND s.team_id IS NULL AND `+sessionProject+` = $2
 			ORDER BY s.last_activity_at DESC, s.id LIMIT $3`, profile, id, limit)
 		if err != nil {
 			return err
