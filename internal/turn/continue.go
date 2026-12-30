@@ -165,7 +165,7 @@ func lastFlow(ctx context.Context, mem *memory.Guard, sessionID string, current 
 	for _, a := range acts {
 		var row flowRow
 		switch {
-		case from == 0 || a.Seq <= from || a.Tool == store.ChoiceTool || a.Tool == store.QuestionTool || a.Tool == store.SharedTool:
+		case from == 0 || a.Seq <= from || a.Tool == store.ChoiceTool || a.Tool == store.QuestionTool || a.Tool == store.SharedTool || a.Tool == store.KnownTool:
 		case a.Tool == store.FlowTool:
 			// Work that was brought back has a second row, and that one counts.
 			if json.Unmarshal(a.Args, &row) == nil {
