@@ -123,11 +123,12 @@ func cardJSON(name string, change func(c *team.Card)) string {
 }
 
 type teamsList struct {
-	On      bool             `json:"on"`
-	Why     string           `json:"why"`
-	Fix     string           `json:"fix"`
-	Teams   []teamJSON       `json:"teams"`
-	Servers []teamServerJSON `json:"servers"`
+	On      bool              `json:"on"`
+	Why     string            `json:"why"`
+	Fix     string            `json:"fix"`
+	Teams   []teamJSON        `json:"teams"`
+	Servers []teamServerJSON  `json:"servers"`
+	Hosts   map[string]string `json:"hosts"`
 }
 
 func (s sharedSite) project(name string, folder bool) int64 {
@@ -166,6 +167,9 @@ func TestTeamCards(t *testing.T) {
 	app := s.team(shop, cardJSON("App", func(c *team.Card) { c.Workers[0].May = team.MayChange }), `,"to_general":true`)
 	if app.Card.Workers[0].Name != "weekly-numbers" || app.ProjectID == nil || *app.ProjectID != shop || !app.ToGeneral {
 		t.Fatalf("%+v", app)
+	}
+	if hosts := s.teams().Hosts; len(hosts) != 2 || hosts["far"] != "203.0.113.9" {
+		t.Errorf("the hosts of the remote models: %v", hosts)
 	}
 	free := s.team(0, cardJSON("Alone", nil), "")
 	if free.ProjectID != nil {
