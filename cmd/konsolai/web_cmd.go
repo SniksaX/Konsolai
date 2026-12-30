@@ -248,6 +248,9 @@ func runWebCommand(args []string) int {
 			StartAgentTurn: func(ctx context.Context, req web.AgentTurnRequest) (web.AgentTurn, error) {
 				return core.Load().startAgentTurn(ctx, req)
 			},
+			SuggestTeam: func(ctx context.Context, words string, noFolder bool) (turn.Suggestion, error) {
+				return core.Load().suggestTeam(ctx, words, noFolder)
+			},
 			Setup: &web.SetupOptions{
 				Test: func(ctx context.Context, m config.Model) error {
 					return testSetupModel(ctx, core.Load().profile, m)
