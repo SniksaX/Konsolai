@@ -294,13 +294,17 @@ func (s *sharedTurn) text() string {
 
 func (s *sharedTurn) hasFiles() bool { return s != nil && len(s.files) > 0 }
 
-// rules is the part of the system prompt with the rules of the project.
+// rules is the part of the system prompt with what the user wrote about the
+// project. It says that this is the app that the user talks about, since a model
+// that only reads "rules" answers that it knows nothing about the project.
 func (s *sharedTurn) rules() string {
 	if s == nil || s.project.Rules == "" {
 		return ""
 	}
-	return "\n\nRules of the project " + strconv.Quote(s.project.Title) +
-		". The user wrote them for every session of it. Follow them, unless the user's message asks for something else:\n" + s.project.Rules
+	return "\n\nThis session belongs to the project " + strconv.Quote(s.project.Title) +
+		". The text below is what the user wrote about the project and about how to work in it, for every session of it. " +
+		"When a message says \"the app\" or \"the project\" and names no other, it means this one. You know this text: use it to answer. " +
+		"When it does not hold the answer, say what is missing. Follow its rules, unless the user's message asks for something else:\n" + s.project.Rules
 }
 
 // system is what the system prompt says about the project. inBox names the
