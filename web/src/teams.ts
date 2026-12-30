@@ -428,6 +428,11 @@ export function writePlace(place: TeamPlace, store: Pick<Storage, "setItem"> | n
   }
 }
 
+/** sentence begins with a capital letter and ends with a full stop. */
+export function sentence(text: string): string {
+  return text.length === 0 ? text : `${text[0]?.toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
+}
+
 /** One row of "Waiting for you". */
 export interface WaitingRow {
   readonly sessionId: string;
@@ -442,13 +447,13 @@ export function waitingRows(teams: readonly Team[], projects: readonly SharedPro
       team.sessions
         .filter((session) => session.needs !== null)
         .map((session) => {
-          const why = session.needs === "go_on" ? (session.line?.why ?? "") : "";
+          const why = session.needs === "go_on" ? sentence(session.line?.why ?? "") : "";
           return {
             at: session.updatedAt,
             row: {
               sessionId: session.id,
               team: team.name,
-              text: `${conversationState(session, team.general).text}: ${session.title}${why.length > 0 ? `. ${why}` : ""}`,
+              text: `${conversationState(session, team.general).text}: ${session.title}${why.length > 0 ? `${/[.!?]$/.test(session.title) ? "" : "."} ${why}` : ""}`,
               project: placeName(team.projectId ?? NO_PLACE, projects),
             },
           };
