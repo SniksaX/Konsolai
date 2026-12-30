@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -66,10 +67,14 @@ type liveTurn struct {
 	baseChangeSeq int
 	// userSeq is the stored user message of the turn, 0 without one.
 	userSeq int
+	// team is who does the turn, nil for a normal one.
+	team *liveTeam
 
-	mu        sync.Mutex
-	frames    []frame
-	nextID    uint64
+	mu     sync.Mutex
+	frames []frame
+	nextID uint64
+	// evicted is the id of the newest frame that the ring lost.
+	evicted   uint64
 	subs      map[chan struct{}]struct{}
 	done      bool
 	exit      int
@@ -136,8 +141,11 @@ func (s *Server) newTurn(ctx context.Context, sessionID, workspace string, req T
 	lt := &liveTurn{
 		id: randomID(), session: sessionID, workspace: workspace, cancel: cancel,
 		startedAt: time.Now().UTC(),
-		intent:    req.Intent, model: model,
+		intent:    req.Intent, model: model, team: req.live,
 		subs: map[chan struct{}]struct{}{}, cancelC: make(chan struct{}),
+	}
+	if lt.team != nil {
+		lt.team.lt = lt
 	}
 	s.snapshotTurnBaseline(ctx, lt)
 	if req.ReuseUserMessage && s.opts.Sessions != nil {
@@ -702,12 +710,17 @@ func (lt *liveTurn) publish(typ string, data []byte) {
 // never repeat, so a reconnecting page can dedupe and resume by Last-Event-ID.
 func (lt *liveTurn) appendLocked(typ string, data []byte) []chan struct{} {
 	lt.nextID++
+	if typ == teamRunFrame {
+		// The new state says all that the one before said.
+		lt.frames = slices.DeleteFunc(lt.frames, func(f frame) bool { return f.typ == teamRunFrame })
+	}
 	lt.frames = append(lt.frames, frame{id: lt.nextID, typ: typ, data: data})
 	if !quietFrame(typ) {
 		trace.Info("sse", "frame", "turn", lt.id, "type", typ, "seq", lt.nextID)
 	}
-	if len(lt.frames) > ringMax {
-		lt.frames = lt.frames[len(lt.frames)-ringMax:]
+	if over := len(lt.frames) - ringMax; over > 0 {
+		lt.evicted = lt.frames[over-1].id
+		lt.frames = lt.frames[over:]
 	}
 	subs := make([]chan struct{}, 0, len(lt.subs))
 	for ch := range lt.subs {
@@ -721,7 +734,7 @@ func (lt *liveTurn) appendLocked(typ string, data []byte) []chan struct{} {
 // the tool, provider and turn lines (0.7.1 A17).
 func quietFrame(typ string) bool {
 	switch typ {
-	case "busy", "model_status", "text_delta", "reasoning_delta", "tool_output":
+	case "busy", "model_status", "text_delta", "reasoning_delta", "tool_output", teamRunFrame:
 		return true
 	}
 	return false
@@ -839,15 +852,17 @@ func (lt *liveTurn) pendingQuestionJSONLocked() json.RawMessage {
 }
 
 // activeTurnViews snapshots every active turn for GET /api/turns/active and
-// the bootstrap's active_turns list. It is never nil: an idle process answers
-// an empty list.
+// the bootstrap's active_turns list, without those of teams, which have their own
+// list. It is never nil: an idle process answers an empty list.
 func (s *Server) activeTurnViews() []activeTurnJSON {
 	s.turnMu.Lock()
 	defer s.turnMu.Unlock()
 	turns := s.activeTurnsLocked()
 	out := make([]activeTurnJSON, 0, len(turns))
 	for _, lt := range turns {
-		out = append(out, lt.view())
+		if lt.team == nil {
+			out = append(out, lt.view())
+		}
 	}
 	return out
 }
@@ -1241,10 +1256,10 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
 	defer trace.Info("sse", "stream close", "turn", lt.id, "session", lt.session)
 	signal := make(chan struct{}, 1)
 	lt.mu.Lock()
-	if lastID > 0 && len(lt.frames) > 0 && lastID < lt.frames[0].id-1 {
+	if lastID > 0 && lastID < lt.evicted {
 		reset, _ := json.Marshal(map[string]any{"version": event.Version, "type": "context_reset", "data": map[string]any{"reason": "history evicted"}})
 		_, _ = fmt.Fprintf(w, "event: context_reset\ndata: %s\n\n", reset)
-		lastID = lt.frames[0].id - 1
+		lastID = lt.evicted
 	}
 	lt.subs[signal] = struct{}{}
 	lt.mu.Unlock()
@@ -1349,7 +1364,13 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 		writeError(w, http.StatusRequestEntityTooLarge, "bad_request", "turn too large")
 		return
 	}
-	status, message := s.takeChoice(r.Context(), &req)
+	if !s.startTeam(w, r, &req) {
+		return
+	}
+	status, message := 0, ""
+	if req.live == nil {
+		status, message = s.takeChoice(r.Context(), &req)
+	}
 	if status == http.StatusConflict {
 		writeError(w, status, "model_gone", message)
 		return
@@ -1428,7 +1449,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 		}
 		return
 	}
-	if newSession {
+	if newSession && req.live == nil {
 		s.keepChoice(r.Context(), sessionID, req)
 	}
 	// The regenerate route's destructive pre-step runs here, under the same lock
@@ -1478,7 +1499,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 			return
 		}
 	}
-	if !newSession {
+	if !newSession && req.live == nil {
 		s.keepChoice(r.Context(), sessionID, req)
 	}
 	lt, tctx := s.newTurn(r.Context(), sessionID, sessionCWD, req)
@@ -1531,7 +1552,7 @@ func (s *Server) turnSessionID(w http.ResponseWriter, r *http.Request, req *Turn
 		Model: s.turnTraceModelID(req.Model), Title: title,
 		// A new session starts with the process default; the page can change it
 		// per session and later turns read the row.
-		ApprovalMode: s.opts.Approval,
+		ApprovalMode: s.opts.Approval, TeamID: req.Team,
 	})
 	if err != nil {
 		s.writeSessionCreateError(w, err)
