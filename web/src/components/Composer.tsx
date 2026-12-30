@@ -73,6 +73,18 @@ export interface ComposerFolder {
   readonly onBrowse: () => void;
 }
 
+/** ComposerTeam makes the box the one of a team: a lead has its model and limits from the card. */
+export interface ComposerTeam {
+  /** What the box is for, read out. */
+  readonly label: string;
+  /** The choice of the team, only on the start screen. */
+  readonly menu?: React.ReactNode;
+  /** What stands at the right side, such as "Up to $5". */
+  readonly note?: string;
+  /** The first message has a button with a word. */
+  readonly start?: boolean;
+}
+
 /** ContextRing says how full the context of the session is. */
 function ContextRing({ percent }: { readonly percent: number }): React.ReactElement {
   return (
@@ -178,6 +190,7 @@ export function Composer({
   picked = null,
   pickLevels = null,
   onRemovePick,
+  team = null,
 }: {
   readonly bootstrap: Bootstrap;
   readonly models?: readonly ModelInfo[];
@@ -241,6 +254,7 @@ export function Composer({
   /** What is around it, while the app is shown. */
   readonly pickLevels?: PickLevels | null;
   readonly onRemovePick?: () => void;
+  readonly team?: ComposerTeam | null;
 }): React.ReactElement {
   const listed = models ?? bootstrap.models;
   const displayModels = (Array.isArray(listed) ? listed : []).filter(
@@ -302,7 +316,7 @@ export function Composer({
     onChoose?.(name);
   };
   const shownPictures = takesPictures ? pictures : [];
-  const blocked = goneBlock(displayModels, gone) ?? (shownPictures.length > 0 ? pictureBlock(displayModels, selectedModel) : null);
+  const blocked = team !== null ? null : goneBlock(displayModels, gone) ?? (shownPictures.length > 0 ? pictureBlock(displayModels, selectedModel) : null);
   const addFiles = (files: readonly File[]): void => {
     const taken = files.slice(0, Math.max(0, MAX_PICTURES - pictures.length - reading));
     setPictureNote(files.length > taken.length ? TOO_MANY : "");
@@ -577,7 +591,7 @@ export function Composer({
         }}
       >
         <label className="sr-only" htmlFor="composer-text">
-          Ask Konsolai
+          {team?.label ?? "Ask Konsolai"}
         </label>
         {suggestions.length > 0 ? (
           <ul className="slash-palette" role="listbox" aria-label="Slash commands">
@@ -786,7 +800,8 @@ export function Composer({
               </button>
             </>
           ) : null}
-          {chat && folder === undefined ? null : (
+          {team?.menu}
+          {team !== null || (chat && folder === undefined) ? null : (
             <div className={cx("composer__fold", chat && "composer__fold--closed")}>
               <div className="composer__fold-in">
                 {folder !== undefined ? (
@@ -840,7 +855,7 @@ export function Composer({
               </div>
             </div>
           )}
-          {onEffortChange !== undefined ? (
+          {onEffortChange !== undefined && team === null ? (
             <MenuButton
               label="Effort"
               text={`${effortLabel(effort ?? DEFAULT_EFFORT)} effort`}
@@ -852,6 +867,9 @@ export function Composer({
           ) : null}
           <span className="composer__end">
             {usedContext !== null ? <ContextRing percent={usedContext} /> : null}
+            {team !== null ? (
+              (team.note ?? "").length > 0 ? <span className="composer__note">{team.note}</span> : null
+            ) : (
             <MenuButton
               label="Model"
               text={selectedModel !== null ? modelDisplayName(selectedModel) : gone.length > 0 ? gone : "No model"}
@@ -865,7 +883,9 @@ export function Composer({
               disabled={disabled || displayModels.length === 0}
               align="right"
             />
-            {active ? (
+            )}
+            {/* While a team works a message goes to its lead, so with words in the box it is Send. */}
+            {active && (team === null || text.trim().length === 0) ? (
               <button
                 type="button"
                 className="composer__send composer__send--stop"
@@ -880,7 +900,8 @@ export function Composer({
                 </svg>
               </button>
             ) : (
-              <button type="button" className="composer__send" aria-label="Send" title="Send" disabled={disabled || blocked !== null || reading > 0} onClick={submit}>
+              <button type="button" className={cx("composer__send", team?.start === true && "composer__send--start")} aria-label={team?.start === true ? "Start" : "Send"} title={team?.start === true ? "Start" : "Send"} disabled={disabled || blocked !== null || reading > 0} onClick={submit}>
+                {team?.start === true ? <span>Start</span> : null}
                 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
                 </svg>
