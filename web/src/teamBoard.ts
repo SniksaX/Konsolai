@@ -240,7 +240,8 @@ export function needsOf(board: Board, task: BoardTask): readonly string[] {
 /** memberState is what a member of the team does now, in a few words. */
 export function memberState(board: Board, member: BoardMember): MemberState {
   if (member.name === LEAD) {
-    switch (member.state) {
+    // The row of a run that was cut off still says that the lead works.
+    switch (board.line.state === "paused" ? "paused" : member.state) {
       case "working":
         return { mark: "work", tone: "accent", text: board.tasks.length === 0 ? "Makes the plan" : "Watches and joins" };
       case "waiting":
