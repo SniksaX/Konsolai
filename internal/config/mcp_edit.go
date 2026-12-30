@@ -48,6 +48,11 @@ func writeMCPServerNode(body *yaml.Node, server MCPServer) {
 	setMCPScalar(body, "trust", server.TrustMode(), "!!str")
 	setMCPScalar(body, "timeout_ms", strconv.Itoa(server.Timeout()), "!!int")
 	setMCPScalar(body, "private", boolText(server.Private), "!!bool")
+	if server.Known {
+		setMCPScalar(body, "strangers", "false", "!!bool")
+	} else {
+		deleteKey(body, "strangers") // it is what no key means
+	}
 	if server.Command == "" {
 		deleteKey(body, "command")
 	} else {
