@@ -1086,6 +1086,12 @@ func (s *Server) waitTurns(limit time.Duration) bool {
 	}
 }
 
+func (s *Server) isClosing() bool {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	return s.closing
+}
+
 // refuseClosing answers a request for a turn while the server stops. The caller
 // holds turnMu.
 func (s *Server) refuseClosing(w http.ResponseWriter) bool {
