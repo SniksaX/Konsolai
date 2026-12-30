@@ -98,8 +98,13 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	// as a folder that the user named, reads the words of the user.
 	req.Text, req.pick, req.picked = design.Split(req.Text)
 	req.Kind = r.kindOf(ctx, req)
+	if req.General != nil && !req.isChat() {
+		return Result{SessionID: req.SessionID, ExitCode: 1, Reason: "the general lead has no folder"}
+	}
 	if req.Team != nil {
 		req.Intent = string(intent.Build) // no model has to find that out
+	} else if req.General != nil {
+		req.Intent = string(intent.Answer)
 	}
 	cwd := req.Cwd
 	if req.isChat() {
@@ -231,7 +236,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	// A remote main is resolved by its first real call, after the gate, so a
 	// turn served by local models never probes (or prompts for) the remote
 	// host. Local mains keep the early check.
-	if !r.Profile.ModelRemote(r.Profile.Roles.Main) && !req.BringBack && req.Team == nil {
+	if !r.Profile.ModelRemote(r.Profile.Roles.Main) && !req.BringBack && !req.byTeam() {
 		if _, err := client.ResolveModel(ctx); err != nil {
 			r.modelFailed(r.Profile.MainEndpoint(), err, req.Trace)
 			code := 1
@@ -394,7 +399,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		}
 	}
 	r.RouterModel = routeClient.ModelID()
-	if r.RouterModel == "" && !req.BringBack && req.Team == nil {
+	if r.RouterModel == "" && !req.BringBack && !req.byTeam() {
 		if id, err := routeClient.ResolveModel(ctx); err == nil {
 			r.RouterModel = id
 		}
@@ -441,7 +446,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	win := client.ContextWindow()
 	r.LastWindow = win
-	if req.held == nil && req.Team == nil && ShouldCompactRatio(r.LastPromptTokens, win, r.Profile.CompactThreshold()) && len(history) > compactKeep {
+	if req.held == nil && !req.byTeam() && ShouldCompactRatio(r.LastPromptTokens, win, r.Profile.CompactThreshold()) && len(history) > compactKeep {
 		before := client.EstimatePromptTokens(history, nil)
 		sum, upto, cerr := CompactMessages(ctx, client, history)
 		if cerr != nil && ctx.Err() == nil && r.Sink != nil {
@@ -474,7 +479,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if intent.LooksLikeMemory(quote.Without(req.Text)) {
 		dec.NeedsMemory = true
 	}
-	if req.held != nil || req.Team != nil {
+	if req.held != nil || req.byTeam() {
 		// Its messages have what was recalled then, and a team has its own.
 	} else if hits := r.sessionMemoryHits(ctx, mem, projectID, req.Text, dec.NeedsMemory, req.isChat()); len(hits) > 0 {
 		history = AppendRecallBackground(history, hits)
@@ -517,7 +522,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if req.ReuseUserMessage && !req.BringBack {
 		store = newReuseUserRecorder(tap)
 	}
-	if req.Team == nil { // each member of a team gets it for its own model
+	if !req.byTeam() { // each member of a team gets it for its own model
 		req.shared = r.loadShared(ctx, mem, sessionID, client, quote.Without(req.Text), !req.BringBack)
 	}
 	r.session.stopped = r.session.stopped || ctx.Err() != nil
@@ -525,6 +530,8 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	known, knew := req.shared.known(), loadKnown(ctx, mem, sessionID)
 	if req.Team != nil {
 		known = r.projectOnly(ctx, mem, sessionID).known() // the lead always sees it
+	} else if req.General != nil {
+		known = knew
 	}
 	history = withProjectNote(history, knew, known)
 	req.shared.count(client, history, dec.Intent != intent.Answer || req.isChat())
@@ -572,7 +579,8 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 			}
 		}
 	}
-	if code == 0 && answer != "" && r.Ingest != nil && (dec.Intent == intent.Answer || dec.Intent == intent.Lookup || dec.Intent == intent.Act || dec.Intent == intent.Build) {
+	// What a team made stays out of the memory of the project, like the memory out of it.
+	if code == 0 && answer != "" && r.Ingest != nil && !req.byTeam() && (dec.Intent == intent.Answer || dec.Intent == intent.Lookup || dec.Intent == intent.Act || dec.Intent == intent.Build) {
 		title := session.AutoTitle(req.Text)
 		r.Ingest.EnqueueTurn(projectID, llm.Message{Content: req.Text, Pictures: req.Pictures}.Text(), answer, sessionID, title, 0)
 	}
@@ -701,6 +709,9 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 	}
 	lang := agent.ReplyInstruction(dec.Language)
 	snap.Model = r.modelFacts("main")
+	if req.General != nil {
+		return r.runGeneral(ctx, req, teamTurn{history: history, rec: rec, mem: mem, sessionID: sessionID, asker: confirmer, dec: *dec, lang: lang, stored: storedText})
+	}
 	if req.Team != nil && req.isChat() {
 		return r.runTeam(ctx, req, teamTurn{history: history, rec: rec, mem: mem, sessionID: sessionID, asker: confirmer, dec: *dec, lang: lang, stored: storedText})
 	}
