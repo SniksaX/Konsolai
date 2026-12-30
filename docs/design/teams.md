@@ -19,10 +19,12 @@ team does better than one agent was not measured.
 | what shows it later | `team_runs` | the session, as text |
 
 `/team` lists the cards and the open runs of this project. A run that did not come to
-its end (Stop, a limit, nothing kept, Konsolai closed) stays on disk:
+its end (Stop, a limit, Konsolai closed) stays on disk:
 `/team <name> <job>`, or "Go on" in the page, goes on with it, and `/team drop <name>`
 throws it away. It keeps the members it has, but the limits are those of the card now, so
-the user can raise the money and go on. When a run is over, its files are removed.
+the user can raise the money and go on. When a run is over, its files are removed. "Keep
+nothing" ends a run too, and its report begins with "The changes of this run were not
+kept." "Stop the team" in a question of a worker stops all of them, like Stop.
 
 The engine is `internal/team`. `internal/turn/team.go` gives a team the settings of a
 turn, `team_tools.go` the MCP servers and shared files, `team_log.go` the rows in the
@@ -241,7 +243,8 @@ All with scripted models and the real sandbox, with both ways to mount the copie
 real model has worked in a team yet. The tests are in `internal/team/*_linux_test.go`,
 `internal/turn/*_linux_test.go`, `internal/commands/team_linux_test.go`, which types `/team`
 as a user does, and `cmd/konsolai/teams_built_linux_test.go`, which drives the built program
-over the API.
+over the API. The page was looked at by hand in a browser, 1440 and 390 wide, dark and
+light, with up to 12 projects and 21 teams.
 
 | Point | Result |
 | --- | --- |
@@ -262,6 +265,7 @@ over the API.
 | stop, Konsolai closed and started again, then `continue` | the team goes on with the same run |
 | the daily limit of a model in the middle of a run | the run pauses with the reason, nobody tries again; it goes on after more money |
 | a worker wants to send something with an MCP server, answered with no | nothing is sent |
+| the same, answered with "Stop the team" | nothing is sent, the run pauses without a failed try and can go on |
 | a general lead with two reports that contradict each other | it names both, and its choice opens the other team |
 
 ## What a copy costs
