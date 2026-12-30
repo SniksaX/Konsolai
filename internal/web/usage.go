@@ -15,10 +15,12 @@ import (
 // usageRowJSON is what one session used of one model on one day. Cost is null
 // when no price is known.
 type usageRowJSON struct {
-	Day          string   `json:"day"`
-	SessionID    string   `json:"session_id"`
-	Title        string   `json:"title"`
-	Project      string   `json:"project"`
+	Day       string `json:"day"`
+	SessionID string `json:"session_id"`
+	Title     string `json:"title"`
+	Project   string `json:"project"`
+	// Team is who did the session, absent for a normal one.
+	Team         string   `json:"team,omitempty"`
 	Model        string   `json:"model"`
 	Turns        int      `json:"turns"`
 	InputTokens  int      `json:"input_tokens"`
@@ -89,7 +91,7 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 			if name := named[u.ProjectID]; name != "" {
 				project = name
 			}
-			rows = append(rows, usageRowJSON{Day: u.Day, SessionID: u.SessionID, Title: u.Title, Project: project,
+			rows = append(rows, usageRowJSON{Day: u.Day, SessionID: u.SessionID, Title: u.Title, Project: project, Team: u.Team,
 				Model: u.Model, Turns: u.Turns, InputTokens: u.InputTokens, CachedTokens: u.CachedTokens,
 				OutputTokens: u.OutputTokens, Cost: cost, Local: local, SharedTokens: u.SharedTokens, SharedCost: sharedCost(cfg, u)})
 		}
