@@ -109,6 +109,9 @@ func TestWalls(t *testing.T) {
 		t.Errorf("the run ended with %v", err)
 	}
 	b.status(team, map[string]Status{"try": Joined, "other": Joined})
+	if st := team.Snapshot(); !st.Closed || st.Halted != "" || !strings.HasPrefix(st.Report, "The changes of this run were not kept.") {
+		t.Errorf("after a no the run is not over: closed %v, halted %q, report %q", st.Closed, st.Halted, st.Report)
+	}
 	if results != 2*len(tries) {
 		t.Errorf("%d tries have %d results", len(tries), results)
 	}
