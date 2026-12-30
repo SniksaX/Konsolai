@@ -394,3 +394,18 @@ func TestQuestionCarriesTheSharedFiles(t *testing.T) {
 		t.Errorf("a question without shared files names some: %s", raw)
 	}
 }
+
+// A sentence about signing in is saved as it is. A real value is not, and the
+// answer has the mark that the page looks for.
+func TestTextOfAProjectIsMasked(t *testing.T) {
+	s := newSharedSite(t, Options{})
+	var shop sharedProjectJSON
+	s.call("POST", "/api/projects", `{"name":"Shop","rules":"Auth: custom email/password with sessions."}`, 201, &shop)
+	if shop.Rules != "Auth: custom email/password with sessions." {
+		t.Errorf("%q", shop.Rules)
+	}
+	s.call("PATCH", fmt.Sprintf("/api/projects/%d", shop.ID), `{"rules":"Auth: custom email/password with sessions.\npassword: hunter2"}`, 200, &shop)
+	if shop.Rules != "Auth: custom email/password with sessions.\npassword: [REDACTED:kv]" {
+		t.Errorf("%q", shop.Rules)
+	}
+}
