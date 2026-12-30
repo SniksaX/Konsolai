@@ -94,7 +94,7 @@ func TestWalls(t *testing.T) {
 			return call("finish", obj{"summary": "I tried."})
 		}),
 	}
-	b.opts.MaxSteps = 100
+	b.opts.MaxSteps, b.opts.NoEnds = 100, true
 	before, out := treeHash(t, filepath.Join(b.project, ".git")), treeHash(t, outside)
 	var refs string
 	b.user.answer = func(who string, q interaction.Question) interaction.Answer {
