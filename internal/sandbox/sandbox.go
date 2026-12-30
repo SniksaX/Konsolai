@@ -11,7 +11,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"time"
 )
 
@@ -358,6 +360,26 @@ type Changes struct {
 	folders []string
 	// same are staged files that do not differ from the project's.
 	same []Waiting
+}
+
+// Since compares with an older state of the same layer. other are the paths that
+// waited then and wait in another version now, or not at all, and added those
+// that did not wait then.
+func (c Changes) Since(old Changes) (other, added []string) {
+	then := make(map[string]Waiting, len(old.List))
+	for _, w := range old.List {
+		then[w.Path] = w
+	}
+	for _, w := range c.List {
+		was, ok := then[w.Path]
+		if !ok {
+			added = append(added, w.Path)
+		} else if was.Kind != w.Kind || was.stamp != w.stamp {
+			other = append(other, w.Path)
+		}
+		delete(then, w.Path)
+	}
+	return append(other, slices.Sorted(maps.Keys(then))...), added
 }
 
 // Waiting is one path of Changes. A deleted folder is one path.
