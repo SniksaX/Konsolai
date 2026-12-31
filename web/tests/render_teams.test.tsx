@@ -315,3 +315,20 @@ test("question: a page of a web worker shows its whole address", () => {
   });
   assert.match(words(draw(QuestionCard, { question, answering: false, onAnswer: nothing })), /\|Open this page\?\|Look wants to open a page of shop\.example\. A yes counts for this page only\.\|http:\/\/shop\.example\/a\?b=c\|/);
 });
+
+const step = (target: string, more: Record<string, unknown> = {}): unknown => ({ id: target, kind: "create", verb: "Wrote", target, command: "", status: "ok", detail: "", running: false, ...more });
+const ALONE = { ...(run() as object), board: readBoard({ ...RAW, tasks: [], lead: [], members: [member("lead", "Lead", "working"), member("api", "API", "idle")] }) };
+const turnOf = (one: unknown, steps: readonly unknown[]): unknown => ({ turn: {}, run: one, first: "", then: [], steps });
+
+test("the lead that works alone shows its newest step, in the card and on the board", () => {
+  const steps = [step("server.js"), step("app.js", { verb: "Edited", kind: "edit", status: "running", running: true })];
+  assert.match(words(runCard({ run: ALONE, steps })), /\|Lead\|Editing app\.js\|/);
+  assert.match(words(runCard({ run: ALONE, steps: [step("a.js", { description: "Adds the login" })] })), /\|Lead\|Adds the login\|/);
+  // A worker works, or nothing was done yet: the words of the board.
+  assert.match(words(runCard({ steps })), /\|Lead\|Watches and joins\|/);
+  assert.match(words(runCard({ run: ALONE })), /\|Lead\|Makes the plan\|/);
+  const board = words(work({ run: ALONE, runs: [ALONE], turns: [turnOf(ALONE, steps)] }));
+  assert.match(board, /\|Lead\|Editing app\.js\|/);
+  assert.match(board, /server\.js/, "its steps are the panel that opens first");
+  assert.doesNotMatch(board, /The lead makes the plan/);
+});
