@@ -39,6 +39,10 @@ type Line struct {
 	Money   float64  `json:"money"`
 	// Why says which limit paused the run, or is "".
 	Why string `json:"why,omitempty"`
+	// Trouble says that a model does not answer, so another one can help. Details is the
+	// error of the program.
+	Trouble bool   `json:"trouble,omitempty"`
+	Details string `json:"details,omitempty"`
 	// Asks is the kind of the question that is open, or "".
 	Asks string `json:"asks,omitempty"`
 	// Teams are the names in the choices of a general lead.
@@ -117,7 +121,7 @@ func EmptyBoard(c Card, noFolder bool) Board {
 func (s *State) board(paper bool, tight map[string]bool, reach map[string]Reach) Board {
 	b := Board{Team: s.Card.Shown(), Goal: clip(s.Card.Goal, boardText), Paper: paper, Tasks: []BoardTask{}, Lead: append([]Span{}, s.Lead...),
 		Check: s.Agreement.Check, Limits: s.Card.Limits, Outside: len(s.Outside), Began: s.Began,
-		Line: Line{State: RunWorks, Workers: len(s.Card.Workers), Money: s.Card.Limits.Money, Why: s.Halted}}
+		Line: Line{State: RunWorks, Workers: len(s.Card.Workers), Money: s.Card.Limits.Money, Why: s.Halted, Trouble: s.Trouble, Details: s.Details}}
 	switch {
 	case s.Closed:
 		b.Line.State = RunOver
