@@ -52,6 +52,8 @@ export interface PageUndo {
 
 export interface TurnEndInput {
   readonly flow?: TurnFlow | undefined;
+  /** The folder of the project, as the page writes it: "~/shop". */
+  readonly folder?: string | undefined;
   /** What the turn kept, when it ended in this page. */
   readonly kept?: KeptData | null;
   /** The answer to the last question, when it was given in this page. */
@@ -88,9 +90,10 @@ export function turnEnd(input: TurnEndInput): TurnEnd | null {
 }
 
 function filesEnd(input: TurnEndInput): TurnEnd | null {
-  const { flow, kept = null, decision = null, pageUndo = null, changes, onMachine = false, bringBack = false } = input;
+  const { flow, folder = "", kept = null, decision = null, pageUndo = null, changes, onMachine = false, bringBack = false } = input;
   const still = changes > 0;
   const dropped = (text: string): TurnEnd => ({ kind: "dropped", text, commit: false, undo: still, ...(bringBack ? { bring: true } : {}) });
+  const keptText = folder.length > 0 ? `Kept in ${folder}` : "Kept in your project";
   if (pageUndo !== null) {
     return pageUndo.skipped === 0
       ? { kind: "undone", text: "Undone. The project is as it was before.", commit: false, undo: false }
@@ -105,11 +108,11 @@ function filesEnd(input: TurnEndInput): TurnEnd | null {
     return { kind: "undone", text: "Undone.", commit: false, undo: false };
   }
   if (kept !== null && kept.size.length > 0) {
-    return { kind: "kept", text: "Kept in your project", commit: kept.commit, undo: still };
+    return { kind: "kept", text: keptText, commit: kept.commit, undo: still };
   }
   if (flow !== undefined && worksFirst(flow)) {
     if (flow.outcome === "kept") {
-      return { kind: "kept", text: "Kept in your project", commit: false, undo: still };
+      return { kind: "kept", text: keptText, commit: false, undo: still };
     }
     if (flow.outcome === "dropped") {
       return dropped(rest(still, onMachine));
