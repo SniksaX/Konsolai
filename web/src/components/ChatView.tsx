@@ -39,6 +39,7 @@ import type { ComposerDraft, ComposerFolder } from "./Composer";
 import { GeneralChoices, LeadWords, TeamRunCard, TeamTalk } from "./TeamRun";
 import { teamTurns } from "../teamTurns";
 import type { TeamTurn } from "../teamTurns";
+import { whoAsks } from "../teamBoard";
 import type { TeamRun } from "../teamBoard";
 import { Home } from "./Home";
 import { MentionBox } from "./MentionBox";
@@ -232,13 +233,6 @@ export interface ChatViewProps {
   readonly onSubAgentsChange?: (mode: SubAgentsMode) => void;
   /** Set when a team works in this conversation. */
   readonly team?: TeamChat | null;
-}
-
-/** whoAsks is the worker whose call waits for a yes, or "". */
-function whoAsks(question: Question | null): string {
-  const title = question === null ? "" : safeText(question.title);
-  const at = title.indexOf(" wants to use ");
-  return at > 0 ? title.slice(0, at) : "";
 }
 
 function NoticeList({ notices }: { readonly notices: readonly NoticeData[] }): React.ReactElement | null {
@@ -613,7 +607,7 @@ export function ChatView({
                 now={clock}
                 live={turn.live && turnActive}
                 stopping={stopping}
-                asks={turn.live ? whoAsks(pendingQuestion) : ""}
+                asks={turn.live ? whoAsks(run.board, pendingQuestion === null ? null : safeText(pendingQuestion.title)) : ""}
                 {...(turn.live ? { onStop } : {})}
                 {...(!team.general && turn.last ? { onWatch: team.onWatch } : {})}
                 {...(paused ? { onGoOn: team.onGoOn, onEdit: team.onEdit } : {})}
