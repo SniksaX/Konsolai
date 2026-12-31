@@ -91,7 +91,7 @@ func UnusedSecrets(path string) ([]string, error) {
 	if err != nil || len(keys) == 0 {
 		return nil, err
 	}
-	used, err := modelsOfAllProfiles(path, "")
+	used, err := modelsOfAllProfiles(path, "", "")
 	if err != nil {
 		return nil, err
 	}
@@ -108,16 +108,16 @@ func UnusedSecrets(path string) ([]string, error) {
 
 // ModelStays says that a model of this name is still there after /set or the
 // page removed it from the config file at path. They remove it from the
-// defaults, and a profile or the default config file can have its own.
-func ModelStays(path, name string) (bool, error) {
-	left, err := modelsOfAllProfiles(path, name)
+// defaults and from this profile. Another profile or the default config file can have its own.
+func ModelStays(path, profile, name string) (bool, error) {
+	left, err := modelsOfAllProfiles(path, profile, name)
 	return left[name], err
 }
 
 // modelsOfAllProfiles are the names of the models of every profile, without the
-// one that the defaults of the file at path have under the name removed. It only
-// reads.
-func modelsOfAllProfiles(path, removed string) (map[string]bool, error) {
+// one that the defaults and this profile of the file at path have under the name removed.
+// It only reads.
+func modelsOfAllProfiles(path, profile, removed string) (map[string]bool, error) {
 	paths := []string{DefaultPath()}
 	if path != "" && path != paths[0] {
 		paths = append(paths, path)
@@ -139,6 +139,7 @@ func modelsOfAllProfiles(path, removed string) (map[string]bool, error) {
 		}
 		if p == path && removed != "" {
 			deleteKey(mapValue(f.defaults, "models"), removed)
+			deleteKey(mapValue(f.profileNodes[selectProfile(f, profile)], "models"), removed)
 		}
 		if err := f.addModelNames(names); err != nil {
 			return nil, err
