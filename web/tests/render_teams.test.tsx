@@ -200,6 +200,18 @@ test("card: a saved team, a new one, and a general lead", () => {
   assert.doesNotThrow(() => cardPage({ team: null, draft: { general: true, card: newCard(true, "near", "high", LIMITS), why: "" } }));
 });
 
+test("a long model name: the last part shows, and the whole name is on hover and read out", () => {
+  const long = "/data/models/a-model-with-a-name-that-is-quite-long-27B-Q4";
+  const short = "a-model-with-a-name-that-is-quite-long-27B-Q4";
+  const model = { entry: "near", name: "near", model: long, status: "ready" };
+  const html = cardPage({ models: [model] });
+  assert.match(html, new RegExp(`aria-label="Model of [^"]*: ${long}" title="${long}"`));
+  assert.match(html, new RegExp(`<span class="menu-button__text">${short}</span>`));
+  const board = readBoard({ ...RAW, members: [member("lead", "Lead", "working"), { ...(member("api", "API", "working") as object), model: long }] });
+  const row = work({ run: { ...(run() as object), board } });
+  assert.match(row, new RegExp(`title="${long}"><span aria-hidden="true">${short}</span><span class="sr-only">${long}</span>`));
+});
+
 test("card: the project stands near the top, and workers that write files need one", () => {
   const files = { ...newCard(false, "near", "high", LIMITS, "Do it"), title: "Files", workers: STATE.teams[0]!.card.workers };
   const draft = { general: false, card: files, why: "" };
