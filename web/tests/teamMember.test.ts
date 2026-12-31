@@ -2,6 +2,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import type { LiveAgent } from "../src/agents.ts";
+import { storedAgentAnswerView } from "../src/conversation.ts";
 import { readBoard } from "../src/teamBoard.ts";
 import type { BoardMember, TeamRun } from "../src/teamBoard.ts";
 import { memberParts, toMember, wordsFor } from "../src/teamMember.ts";
@@ -55,6 +57,13 @@ test("while it works: the steps go on, and a message that was just sent stands t
 test("a worker that has only its task works already, also before the run has its number", () => {
   const live = run(0, 0, [["one", 1]], { live: true, endedAt: null });
   assert.deepEqual(short(memberParts({ member: page("working"), talks: [{ turn: 1, started_at: at(0), transcript: FIRST.slice(0, 1) }], runs: [live], messages: [], said: [] })), ["lead: Make the page.", "page: ..."]);
+});
+
+test("a step with a whole file in it says the file, not the tool", () => {
+  const cut = { role: "assistant", content: "", tool_calls: [{ id: "c9", type: "function", function: { name: "write_file", arguments: '{"path":"tip.js","content":"const a' } }] };
+  const parts = memberParts({ member: page(), talks: [{ turn: 1, started_at: at(0), steps: [{ call_id: "c9", tool: "write_file", target: "tip.js", path: "tip.js", ok: true }], transcript: [FIRST[0], cut, result("ok", "c9")] }], runs: [run(1, 0, [["one", 1]])], messages: [], said: [] });
+  const steps = (parts[1] as { steps: LiveAgent }).steps;
+  assert.deepEqual(storedAgentAnswerView(steps, START).rows.map((row) => [row.verb, row.target]), [["Created", "tip.js"]]);
 });
 
 test("a second round of a task says why, and not the task again; strange rows change nothing", () => {
