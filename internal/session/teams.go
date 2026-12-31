@@ -10,7 +10,7 @@ import (
 )
 
 // ErrNoTeams is for the user.
-var ErrNoTeams = errors.New("Teams need a database. Set one with /set database.")
+var ErrNoTeams = errors.New("Teams need a database. Set one in a terminal with konsolai /set database, then start Konsolai again. docs/install.md shows how, under Keep your sessions.")
 
 // TeamsService is the optional extension for teams. Only a database keeps them,
 // so Memory does not have it.
