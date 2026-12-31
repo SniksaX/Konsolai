@@ -1,7 +1,6 @@
 package team
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -188,17 +187,38 @@ func (r *privateRepo) mergeText(ctx context.Context, b, o, t file, ours, who str
 	return res, out, nil
 }
 
-// hasMarks reports text in which a conflict is still open.
-func hasMarks(text []byte) bool {
-	open := false
-	for _, line := range bytes.Split(text, []byte("\n")) {
-		s := string(line)
-		switch {
-		case strings.HasPrefix(s, "<<<<<<< "):
-			open = true
-		case open && strings.HasPrefix(s, ">>>>>>> "):
-			return true
+// open lists those of the paths in which a conflict is still open. Only the marks that a
+// join or bringIn wrote count, and not those that the project had before, as in a text
+// about git.
+func (r *privateRepo) open(ctx context.Context, fs, start files, paths []string) (out []string, err error) {
+	var list []file
+	for _, rel := range paths {
+		list = append(list, fs.at(rel, start), start[rel])
+	}
+	data, err := r.read(ctx, list...)
+	if err != nil {
+		return nil, err
+	}
+	for _, rel := range paths {
+		if marks(data[fs.at(rel, start).Hash]) > marks(data[start[rel].Hash]) {
+			out = append(out, rel)
 		}
 	}
-	return false
+	slices.Sort(out)
+	return out, nil
+}
+
+func marks(text []byte) (n int) {
+	open := false
+	for _, line := range strings.Split(string(text), "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		switch {
+		case line == "<<<<<<< joined", line == "<<<<<<< project":
+			open = true
+		case open && strings.HasPrefix(line, ">>>>>>> "):
+			open = false
+			n++
+		}
+	}
+	return n
 }
