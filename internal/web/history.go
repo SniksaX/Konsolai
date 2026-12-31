@@ -251,7 +251,19 @@ func (s *Server) clearHistory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "busy", "a turn is active in this process; stop it before clearing history")
 		return
 	}
-	dropRuns := turn.ClearTeamRuns(r.Context(), hm, s.opts.Profile)
+	if scope == clearScopeAll {
+		busy, err := turn.TeamsKeepHistory(r.Context(), hm, s.opts.Profile)
+		if err != nil {
+			s.logHistoryError("clear history", err)
+			writeError(w, http.StatusInternalServerError, "internal", "could not clear history")
+			return
+		}
+		if busy {
+			writeError(w, http.StatusConflict, "busy", "a team works in another Konsolai; stop it before clearing history")
+			return
+		}
+	}
+	dropRuns := turn.ClearTeamRuns(r.Context(), hm)
 	counts, err := hm.ClearSessions(r.Context(), s.opts.Profile, s.opts.CWD, scope == clearScopeAll, body.IncludeFacts)
 	if err != nil {
 		s.logHistoryError("clear history", err)
