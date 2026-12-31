@@ -30,7 +30,7 @@ import {
 import type { NoteDraft, OpenProject, ProjectDetail, SharedFile, SharedProject } from "../shared";
 import type { SessionKind, SessionSummary } from "../types";
 import { useEscape } from "../useEscape";
-import { basename, readSessions } from "../workspace";
+import { basename, homePath, readSessions } from "../workspace";
 import { Dialog } from "./Dialog";
 import { MenuButton } from "./Menu";
 import { ProjectNotes } from "./ProjectNotes";
@@ -42,6 +42,8 @@ export interface ProjectPageProps {
   readonly client: ProjectsClient;
   /** What was opened. A new project gets its number while the page is open. */
   readonly open: OpenProject;
+  /** The home folder, so that a path is short. */
+  readonly home?: string;
   readonly projects: readonly SharedProject[];
   /** The sessions that wait or run now. */
   readonly live: ReadonlyMap<string, NowRow>;
@@ -82,7 +84,7 @@ const CHANGED = "The notes were changed somewhere else meanwhile.";
 const missing = (error: unknown): boolean => error instanceof ApiError && error.status === 404;
 
 export function ProjectPage(props: ProjectPageProps): React.ReactElement {
-  const { client, open, projects, live, stamp, sidebarOpen, onOpenSidebar, initial } = props;
+  const { client, open, projects, live, stamp, sidebarOpen, onOpenSidebar, initial, home = "" } = props;
   const latest = React.useRef(props);
   latest.current = props;
   const [phase, setPhase] = React.useState<Phase>(open.id === null || initial !== undefined ? "ready" : "loading");
@@ -509,7 +511,7 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
               </h1>
               {said("name")}
               <div className="project-page__folder">
-                {folder.length > 0 ? <span className="project-page__path">{folder}</span> : <span>No folder, so it has only chats.</span>}
+                {folder.length > 0 ? <span className="project-page__path" title={folder}>{homePath(folder, home)}</span> : <span>No folder, so it has only chats.</span>}
                 <button type="button" className="button button--ghost" onClick={chooseFolder}>
                   {folder.length > 0 ? "Change" : "Choose a folder"}
                 </button>
