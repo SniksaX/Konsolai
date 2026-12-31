@@ -1847,6 +1847,8 @@ test("F13 the real ApiClient implements every settings WebClient name and route"
     await client.addModel({ name: "fast", model: "mini", endpoint: "" });
     await client.updateModel("default", { roles: ["main", "fast"] });
     await client.deleteModel("default");
+    await client.deleteModel("default", true);
+    await client.deleteSecret("old key");
     await client.probeModel("default");
     await client.getAbout();
 
@@ -1861,6 +1863,8 @@ test("F13 the real ApiClient implements every settings WebClient name and route"
       { method: "POST", path: "/api/config/models", body: { name: "fast", model: "mini", endpoint: "" } },
       { method: "PATCH", path: "/api/config/models/default", body: { roles: ["main", "fast"] } },
       { method: "DELETE", path: "/api/config/models/default", body: null },
+      { method: "DELETE", path: "/api/config/models/default?key=delete", body: null },
+      { method: "DELETE", path: "/api/config/secrets/old%20key", body: null },
       { method: "POST", path: "/api/config/models/default/probe", body: null },
       { method: "GET", path: "/api/about", body: null },
     ]);
