@@ -824,7 +824,8 @@ export function Sidebar({
             <IconTeam />
             <span className="sb-item__name">New team</span>
           </button>
-        ) : shared !== null ? (
+        ) : null}
+        {shared !== null ? (
           <button
             type="button"
             className="sb-item"
