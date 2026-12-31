@@ -15,6 +15,7 @@ import {
   fileUseText,
   followNotes,
   hasMasked,
+  holdsNothing,
   knowsText,
   moveChoices,
   newName,
@@ -55,9 +56,12 @@ export interface ProjectPageProps {
   /** Opens another project: the one that a chosen folder already has. */
   readonly onOpenProject: (open: OpenProject) => void;
   readonly onChanged: () => void;
-  readonly onDeleted: (project: SharedProject) => void;
+  /** empty: there was nothing in it. */
+  readonly onDeleted: (project: SharedProject, empty: boolean) => void;
   readonly onOpenSession: (id: string) => void;
   readonly onStart: (kind: SessionKind, project: SharedProject) => void;
+  /** On the Teams side: a new team in this project. */
+  readonly onNewTeam?: (project: SharedProject) => void;
   readonly onPickFolder: (pick: (path: string) => void) => void;
   readonly onMove: (session: SessionSummary, to: number | null) => void;
   readonly onClose: () => void;
@@ -103,6 +107,7 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
   const typed = React.useRef(first);
   const saved = React.useRef(first);
   const id = React.useRef(open.id);
+  const page = React.useRef<HTMLDivElement>(null);
   const timer = React.useRef(0);
   const stored = React.useRef<readonly string[]>(initial?.project.notes ?? []);
   const storage = props.storage ?? null;
@@ -233,6 +238,41 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
       note("name");
     });
   };
+  /**
+   * leaveName is for a name that was made empty. A project with nothing in it goes; one
+   * with a session, a note, a file, a host or a folder gets its name back.
+   */
+  const leaveName = (closing: boolean): void => {
+    void inTurn("name", async () => {
+      const number = id.current;
+      if (number === null || typed.current.trim().length > 0) {
+        return;
+      }
+      const answer = await client.getProject(number);
+      const now = readProjectDetail(answer, readSessions);
+      const draft = drafted.current;
+      if (typed.current.trim().length > 0) {
+        return; // a new name came meanwhile
+      }
+      if (now === null || !holdsNothing(answer) || draft.text.trim().length > 0 || draft.open !== null) {
+        write(saved.current);
+        return;
+      }
+      try {
+        await client.deleteProject(number);
+      } catch (error) {
+        write(saved.current); // it has teams, or the server did not answer
+        throw error;
+      }
+      if (closing) {
+        latest.current.onChanged();
+      } else {
+        latest.current.onDeleted(now.project, true);
+      }
+    });
+  };
+  const leaveRef = React.useRef(leaveName);
+  leaveRef.current = leaveName;
   const type = (text: string): void => {
     write(text);
     window.clearTimeout(timer.current);
@@ -322,6 +362,9 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
     return () => {
       window.removeEventListener("pagehide", now);
       now();
+      if (typed.current.trim().length === 0) {
+        leaveRef.current(true);
+      }
     };
   }, []);
   useEscape(props.onClose, sidebarOpen);
@@ -418,6 +461,15 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
       }
     });
   };
+  const newTeam = (): void => {
+    save();
+    void inTurn("page", async () => {
+      const next = readProjectDetail(await client.getProject(await ensure()), readSessions);
+      if (next !== null) {
+        latest.current.onNewTeam?.(next.project);
+      }
+    });
+  };
   const confirmDelete = (): void => {
     if (project === null) {
       return;
@@ -429,7 +481,7 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
     void inTurn("page", async () => {
       try {
         await client.deleteProject(project.id);
-        latest.current.onDeleted(project);
+        latest.current.onDeleted(project, false);
       } finally {
         setDeleting(false);
         setAsksDelete(false);
@@ -476,7 +528,7 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
       </div>
     );
   return (
-    <div className="project-page">
+    <div className="project-page" ref={page}>
       {bar}
       <div className="project-page__scroll">
         <div className="project-page__body">
@@ -500,11 +552,16 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
                         save();
                       }
                     }}
-                    onBlur={() => {
-                      if (typed.current.trim().length === 0 && id.current !== null) {
-                        write(saved.current);
-                      }
+                    onBlur={(event: { readonly relatedTarget: EventTarget | null }) => {
                       save();
+                      if (typed.current.trim().length === 0 && id.current !== null) {
+                        // Another control of this page needs the project, so its name comes back.
+                        if (event.relatedTarget !== null && page.current?.contains(event.relatedTarget as Node) === true) {
+                          write(saved.current);
+                        } else {
+                          leaveName(false);
+                        }
+                      }
                     }}
                   />
                 </label>
@@ -519,11 +576,16 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
               {said("folder")}
             </div>
             <div className="project-page__start">
+              {props.onNewTeam !== undefined ? (
+                <button type="button" className="button button--primary" onClick={newTeam}>
+                  New team
+                </button>
+              ) : null}
               <button type="button" className="button" onClick={() => start("chat")}>
                 New chat
               </button>
               {folder.length > 0 ? (
-                <button type="button" className="button button--primary" onClick={() => start("code")}>
+                <button type="button" className={cx("button", props.onNewTeam === undefined && "button--primary")} onClick={() => start("code")}>
                   New coding session
                 </button>
               ) : null}
