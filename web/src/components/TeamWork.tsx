@@ -186,6 +186,11 @@ function MemberPanel({ props, run, member, onOpen }: { readonly props: TeamWorkP
   );
 }
 
+/** endOf ends a title with a full stop, unless it has an end. */
+function endOf(title: string): string {
+  return title.length === 0 || /[.!?\u2026]$/.test(title) ? title : `${title}.`;
+}
+
 export function TeamWork(props: TeamWorkProps): React.ReactElement {
   const { run, now, live } = props;
   // null: the first one that works.
@@ -240,7 +245,7 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
             <div className="team-work__what">
               <h2>{boardTitle(board)}</h2>
               <p title={props.job}>
-                <span className="team-work__job">{props.job}</span> {runFoot(run, now, false)}
+                {endOf(props.job)} {runFoot(run, now, false)}
               </p>
             </div>
             <button type="button" className="button button--ghost" onClick={props.onEdit}>
