@@ -127,6 +127,8 @@ type Task struct {
 	Told bool `json:"told,omitempty"`
 	// Next is what the worker is told when its next round starts.
 	Next string `json:"next,omitempty"`
+	// Said are messages of the user that the worker has not read yet.
+	Said []string `json:"said,omitempty"`
 	// Conflicts are files that came back with two versions in them.
 	Conflicts []string `json:"conflicts,omitempty"`
 	// Added and Removed count the changed lines of Files.
