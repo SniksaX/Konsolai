@@ -155,6 +155,9 @@ func differs(old, next Card) []string {
 	if old.Goal != next.Goal {
 		out = append(out, "The goal of the team is new.")
 	}
+	if old.Words != next.Words {
+		out = append(out, "What the user wrote about the team is new: "+next.Words)
+	}
 	if old.Limits != next.Limits {
 		out = append(out, fmt.Sprintf("The limits are now %s for the run, %d workers and %d tries.", dollars(next.Limits.Money), next.Limits.Workers, next.Limits.Tries))
 	}
