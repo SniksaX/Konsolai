@@ -10,7 +10,7 @@ const turn = (userSeq: number | null, userText: string, more: Partial<TurnView> 
   ({ key: `t${userSeq}`, userSeq, userText, live: false, running: false, work: { rows: [] }, answerHtml: null, answerText: "", failureReason: null, files: [], notes: [], ...more }) as unknown as TurnView;
 const run = (userSeq: number | null, live = false): TeamRun => ({ turn: 1, userSeq, live, board: { line: { state: "over", why: "" } }, report: "", startedAt: null, endedAt: null }) as unknown as TeamRun;
 const user = (seq: number, content: string) => ({ seq, role: "user", content }) as const;
-const lead = (seq: number, content: string) => ({ seq, role: "assistant", content, tool_calls: [{ id: "c", name: "x", arguments: "{}" }] }) as never;
+const lead = (seq: number, content: string, name = "x") => ({ seq, role: "assistant", content, tool_calls: [{ id: "c", function: { name, arguments: "{}" } }] }) as never;
 
 test("a message to the lead is a part of the run, not a turn of its own", () => {
   const messages = [user(1, "Build it"), lead(2, "I split it."), user(4, "Use blue"), lead(5, "Blue it is."), lead(6, "To myself."), { seq: 7, role: "assistant", content: "The report" } as never];
@@ -19,7 +19,7 @@ test("a message to the lead is a part of the run, not a turn of its own", () => 
   assert.equal(one!.turn.userText, "Build it");
   assert.equal(one!.turn.answerHtml, "<p>The report</p>");
   assert.equal(one!.first, "I split it.");
-  assert.deepEqual(one!.then, [{ by: "you", text: "Use blue" }, { by: "lead", text: "Blue it is." }]);
+  assert.deepEqual(one!.then, [{ by: "you", text: "Use blue" }, { by: "lead", text: "Blue it is." }, { by: "lead", text: "To myself." }]);
   assert.equal(one!.run?.userSeq, 1);
 });
 
@@ -53,6 +53,19 @@ test("the report does not stand there twice", () => {
   const messages = [user(1, "a"), lead(2, "I split it."), user(3, "And b"), lead(4, "It is ready.")];
   const [one] = teamTurns([turn(1, "a", { live: true, answerText: "It is ready." })], [run(1)], [], messages);
   assert.deepEqual(one!.then, [{ by: "you", text: "And b" }]);
+});
+
+test("the report stands only after the card, also its beginning and one that was changed", () => {
+  const report = "**Done.** The page has a field for the bill.\n\n- The tip is 15 percent.";
+  const messages = [user(1, "a"), lead(2, "I split it.\n\n- One\n- Two"), lead(3, "An older report.", "finish"), lead(4, "Done. The page has a fie"), lead(5, report, "finish"), { seq: 6, role: "assistant", content: report } as never];
+  const row = { narration: true, target: "Done. The page has a fie" };
+  const at = (more: Partial<TurnView>, ended = ""): readonly unknown[] => teamTurns([turn(1, "a", more)], [{ ...run(1), report: ended }], [], messages);
+  for (const [one] of [at({ answerText: report }), at({ answerHtml: "<p>Done</p>" }, report)] as unknown as readonly { readonly first: string; readonly then: readonly unknown[] }[][]) {
+    assert.equal(one!.first, "I split it.\n\n- One\n- Two", "whole");
+    assert.deepEqual(one!.then, []);
+  }
+  const [live] = teamTurns([turn(1, "a", { live: true, running: true, work: { rows: [row] } as never })], [run(1, true)], [], messages.slice(0, 2));
+  assert.deepEqual(live!.then, [], "the cut words of the stream do not stand there");
 });
 
 test("a pause is no failure: the card of the run says why", () => {
