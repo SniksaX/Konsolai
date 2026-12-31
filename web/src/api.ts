@@ -227,6 +227,7 @@ export interface WebClient {
   setConfig?(input: { readonly key: string; readonly value: unknown }): Promise<unknown>;
   getSecrets?(): Promise<unknown>;
   setSecret?(input: { readonly name: string; readonly value: string }): Promise<void>;
+  deleteSecret?(name: string): Promise<void>;
   getProfiles?(): Promise<unknown>;
   setProfile?(input: { readonly name: string }): Promise<unknown>;
   getModels?(): Promise<unknown>;
@@ -237,7 +238,8 @@ export interface WebClient {
   /** First-run setup: ask one detected model for a short reply. */
   testSetupModel?(input: { readonly server: string; readonly model: string }): Promise<unknown>;
   updateModel?(name: string, patch: Readonly<Record<string, unknown>>): Promise<unknown>;
-  deleteModel?(name: string): Promise<void>;
+  /** withKey: its stored key goes too. */
+  deleteModel?(name: string, withKey?: boolean): Promise<void>;
   probeModel?(name: string): Promise<unknown>;
   getAbout?(): Promise<unknown>;
   /** The hosts that need no question, see "Always for this host". */
@@ -762,6 +764,10 @@ export class ApiClient implements WebClient {
     });
   }
 
+  async deleteSecret(name: string): Promise<void> {
+    await this.requestEmpty(`/api/config/secrets/${encodeURIComponent(name)}`, { method: "DELETE" });
+  }
+
   async getProfiles(): Promise<unknown> {
     return this.request<unknown>("/api/config/profiles");
   }
@@ -802,8 +808,8 @@ export class ApiClient implements WebClient {
     });
   }
 
-  async deleteModel(name: string): Promise<void> {
-    await this.requestEmpty(`/api/config/models/${encodeURIComponent(name)}`, { method: "DELETE" });
+  async deleteModel(name: string, withKey = false): Promise<void> {
+    await this.requestEmpty(`/api/config/models/${encodeURIComponent(name)}${withKey ? "?key=delete" : ""}`, { method: "DELETE" });
   }
 
   async getAbout(): Promise<unknown> {
