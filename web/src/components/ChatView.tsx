@@ -612,6 +612,7 @@ export function ChatView({
             {run === null || (team.general && !turn.running) ? null : (
               <TeamRunCard
                 run={run}
+                steps={part.steps}
                 now={clock}
                 live={turn.live && turnActive}
                 stopping={stopping}
