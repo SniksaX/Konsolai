@@ -41,15 +41,23 @@ export function FolderMenu({
 
 /** PathEntry is what the menu holds: the whole path and the way to take it along. */
 export function PathEntry({ path }: { readonly path: string }): React.ReactElement {
-  const [state, copy] = useCopied(() => copyText(path));
+  const button = React.useRef<HTMLButtonElement>(null);
+  const [state, copy] = useCopied(async () => {
+    const done = await copyText(path);
+    // Without the clipboard of the browser the copy takes the focus, and the keys of the menu with it.
+    button.current?.focus();
+    return done;
+  });
+  const said = state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : "";
   return (
     <>
       <p className="menu__path">{path}</p>
-      <button type="button" role="menuitem" tabIndex={-1} className="menu__item menu__item--plain" onClick={copy}>
-        <span className="menu__name" role="status">
-          {state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : "Copy path"}
-        </span>
+      <button ref={button} type="button" role="menuitem" tabIndex={-1} className="menu__item menu__item--plain" onClick={copy}>
+        <span className="menu__name">{said.length > 0 ? said : "Copy path"}</span>
       </button>
+      <span className="sr-only" role="status">
+        {said}
+      </span>
     </>
   );
 }
