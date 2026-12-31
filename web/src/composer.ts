@@ -1,6 +1,6 @@
 // The words of the message box: its placeholder, the line without a sandbox,
 // the context, and the short line of each choice in its menus.
-import { modelDisplayName } from "./format.ts";
+import { modelDisplayName, modelFullName } from "./format.ts";
 import type { MenuChoice } from "./menu.ts";
 import type { AgentFlow } from "./home.ts";
 import type { ModelInfo } from "./types.ts";
@@ -158,6 +158,7 @@ export function modelChoices(models: readonly ModelInfo[]): readonly MenuChoice<
       value: key,
       // Two entries of the config can use one model; then the name tells them apart.
       name: models.some((other) => other !== model && modelDisplayName(other) === name) ? `${name} (${key.replace(ENTRY_PREFIX, "")})` : name,
+      ...(modelFullName(model).length > 0 && modelFullName(model) !== modelDisplayName(model) ? { full: modelFullName(model) } : {}),
       note: state.length > 0 ? `${place} ${state[0]?.toUpperCase()}${state.slice(1)}.` : place,
     };
   });
