@@ -204,11 +204,39 @@ type State struct {
 	// agreement, the checks and the end.
 	Began time.Time `json:"began,omitzero"`
 	Lead  []Span    `json:"lead_spans,omitempty"`
+	// Waits are the times when the run waited for the user. What is the member that asked,
+	// or "" for a run that stood still until the user let it go on.
+	Waits []Span `json:"waits,omitempty"`
 }
 
 func (k *Task) endSpan() {
 	if n := len(k.Spans); n > 0 && k.Spans[n-1].To.IsZero() {
 		k.Spans[n-1].To = time.Now()
+	}
+}
+
+// stoodSince books the time from the last word of a run until it goes on.
+func (s *State) stoodSince(dir string) {
+	info, err := os.Stat(filepath.Join(dir, "state.json"))
+	if err != nil || s.Closed || s.Began.IsZero() {
+		return
+	}
+	// What was open when Konsolai was closed ended then. A check without an end has no result.
+	closed := func(list []Span) {
+		for i := range list {
+			if list[i].To.IsZero() {
+				list[i].To = info.ModTime()
+			}
+		}
+	}
+	closed(s.Waits)
+	for _, k := range s.Tasks {
+		closed(k.Spans)
+	}
+	s.Lead = slices.DeleteFunc(s.Lead, func(one Span) bool { return one.To.IsZero() })
+	now := time.Now()
+	if now.After(info.ModTime()) {
+		s.Waits = append(s.Waits, Span{From: info.ModTime(), To: now})
 	}
 }
 
