@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -24,8 +25,10 @@ import (
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/scout"
 	"github.com/SniksaX/Konsolai/internal/session"
+	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/team"
 	"github.com/SniksaX/Konsolai/internal/tools"
+	"github.com/SniksaX/Konsolai/internal/trace"
 )
 
 // TeamRun is a turn that a team does. Its run lies on disk, see Dir: when that one is
@@ -80,26 +83,63 @@ func DropTeamSession(sessionID string) error {
 	return nil
 }
 
-// ClearTeamRuns notes the conversations of teams before the history is cleared. The
-// function it returns removes the runs of those that are gone then. Runs of another
-// database stay.
-func ClearTeamRuns(ctx context.Context, svc session.Service, profile string) func(ctx context.Context) error {
-	var ids []string
-	if teams, err := session.Teams(svc); err == nil {
-		rows, _ := teams.TeamSessions(ctx, profile, 1<<20)
-		for _, row := range rows {
-			ids = append(ids, row.ID)
+// teamRunSessions are the conversations of this database that have a run on disk. Runs of
+// another database lie there too.
+func teamRunSessions(ctx context.Context, svc session.Service) ([]store.Session, error) {
+	dirs, err := os.ReadDir(filepath.Join(teamsDir(), "sessions"))
+	if errors.Is(err, os.ErrNotExist) || svc == nil {
+		return nil, nil
+	}
+	var out []store.Session
+	for _, dir := range dirs {
+		sess, serr := svc.SessionByID(ctx, dir.Name())
+		if serr == nil {
+			out = append(out, sess)
+		} else if !errors.Is(serr, session.ErrSessionNotFound) {
+			err = errors.Join(err, serr)
 		}
 	}
+	return out, err
+}
+
+// TeamsAtWork are the conversations of teams that a Konsolai on this computer works on.
+func TeamsAtWork(ctx context.Context, svc session.Service) ([]store.Session, error) {
+	all, err := teamRunSessions(ctx, svc)
+	return slices.DeleteFunc(all, func(one store.Session) bool { return !team.InUse(TeamSessionDir(one.ID)) }), err
+}
+
+// TeamsKeepHistory says that a team of this profile works in some Konsolai, so the whole
+// history cannot be cleared now.
+func TeamsKeepHistory(ctx context.Context, svc session.Service, profile string) (bool, error) {
+	busy, err := TeamsAtWork(ctx, svc)
+	return slices.ContainsFunc(busy, func(one store.Session) bool { return one.TeamID != nil && one.Profile == profile }), err
+}
+
+// ClearTeamRuns notes the conversations with a run on disk before some are deleted. The
+// function it returns removes the runs of those that are gone then.
+func ClearTeamRuns(ctx context.Context, svc session.Service) func(ctx context.Context) error {
+	had, err := teamRunSessions(ctx, svc)
 	return func(ctx context.Context) error {
-		var err error
-		for _, id := range ids {
-			if _, gone := svc.SessionByID(ctx, id); errors.Is(gone, session.ErrSessionNotFound) {
-				err = errors.Join(err, DropTeamSession(id))
+		err := err
+		for _, one := range had {
+			if _, gone := svc.SessionByID(ctx, one.ID); errors.Is(gone, session.ErrSessionNotFound) {
+				err = errors.Join(err, DropTeamSession(one.ID))
 			}
 		}
 		return err
 	}
+}
+
+// Prune applies the retention, also to what the runs of teams left on disk.
+func Prune(ctx context.Context, svc session.Service, days int) error {
+	drop := ClearTeamRuns(ctx, svc)
+	if err := svc.PruneIfDue(ctx, days); err != nil {
+		return err
+	}
+	if err := drop(ctx); err != nil {
+		trace.Error("team", "the files of old runs", "error", err)
+	}
+	return nil
 }
 
 func teamsDir() string { return filepath.Join(memory.StateDir(), "teams") }
