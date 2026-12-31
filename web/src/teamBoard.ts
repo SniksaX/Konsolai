@@ -296,8 +296,7 @@ export function whoAsks(board: Board, title: string | null): string {
   if (title === null) {
     return "";
   }
-  const name = /^(\S+) asks: /.exec(title)?.[1];
-  return workersOf(board).find((worker) => worker.name === name || title.startsWith(`${worker.title} wants to `))?.name ?? LEAD;
+  return workersOf(board).find((worker) => title.startsWith(`${worker.title} asks: `) || title.startsWith(`${worker.title} wants to `))?.name ?? LEAD;
 }
 
 /** WAITS_FOR_USER is the state of the member whose question is open. */
@@ -373,7 +372,7 @@ export function runFoot(run: TeamRun, now: number, lead: boolean): string {
   return `${dollars(spent)} of ${dollars(money)}${lead ? " with the lead" : ""}${length > 0 ? `, ${minutes(length)}` : ""}`;
 }
 
-/** boardTitle is "2 work, 1 sleeps". */
+/** boardTitle is "2 workers at work, 1 sleeps". */
 export function boardTitle(board: Board): string {
   const { line } = board;
   if (line.state === "queued") {
@@ -388,7 +387,7 @@ export function boardTitle(board: Board): string {
   const workers = workersOf(board);
   const many = (state: string): number => workers.filter((worker) => worker.state === state).length;
   const say = (number: number, one: string, more: string): readonly string[] => (number === 0 ? [] : [`${number} ${number === 1 ? one : more}`]);
-  const works = say(many("working"), "works", "work");
+  const works = say(many("working"), "worker at work", "workers at work");
   return [...(works.length > 0 ? works : ["The lead works"]), ...say(many("waiting"), "sleeps", "sleep")].join(", ");
 }
 
