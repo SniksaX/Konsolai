@@ -129,6 +129,7 @@ import { canLoadOlder, prependOlderPage, truncateAfterLastUserPrompt } from "./s
 import { DEFAULT_THEME_NAME, effectiveThemeName, readAppearance, readThemePreference, readThemes, resolveTheme, isLightAppearance, themeVariables } from "./theme";
 import {
   basename,
+  homePath,
   chatsGroup,
   withChats,
   workspacesToProjects,
@@ -3316,6 +3317,7 @@ export function App(): React.ReactElement {
   const sideRoom = { windowWidth, other: sidebarOpen ? panelWidths.sidebar : 0 };
   const sideWidth = appVisible ? clampPanelWidth("app", panelWidths.app, sideRoom) : panelWidths.panel;
   const folderPath = selectedId !== null ? linkWorkspaceRoot : "";
+  const home = boot.phase === "ready" ? (boot.bootstrap.home ?? "") : "";
   const waitingReview = live.question?.kind === "keep_files" ? live.question.review : undefined;
   const changeCount = agentScope ? 0 : changedFileCount(session, waitingReview, turnActive ? live.liveFileChanges : []);
   const lead = agentScope ? null : session;
@@ -3330,6 +3332,7 @@ export function App(): React.ReactElement {
       : turnEnd({
           flow: lastFlow,
           start: canStart && lastStart?.command !== againStart ? lastStart : undefined,
+          folder: homePath(folderPath, home),
           kept: live.kept,
           decision: live.review?.decision ?? null,
           pageUndo: pageUndo?.undo ?? null,
@@ -3514,8 +3517,8 @@ export function App(): React.ReactElement {
           <TopBar
             session={session}
             titleOverride={optimisticSession?.title ?? ""}
-            folder={folderPath.length > 0 ? basename(folderPath) : ""}
             folderPath={folderPath}
+            home={home}
             branch={selectedId === null ? undefined : session?.branch}
             tab={shownTab}
             chat={isChat}
@@ -3861,6 +3864,7 @@ export function App(): React.ReactElement {
                   onRegenerate={agentScope ? () => undefined : regenerate}
                   regenerating={agentScope ? false : regenBusy}
                   workspaceRoot={linkWorkspaceRoot}
+                  home={home}
                   resolveFileLinks={(reference) => {
                     const key = `${reference.path}|${reference.lineStart ?? ""}|${reference.lineEnd ?? ""}`;
                     return resolvedLinks.get(key) ?? null;
