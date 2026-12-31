@@ -65,8 +65,10 @@ func (r *Runner) SuggestTeam(ctx context.Context, words string, noFolder bool) (
 	if model.OnUsage != nil {
 		client.SetUsageHook(model.OnUsage)
 	}
-	known := TeamKnown(prof, noFolder)
-	msgs := []llm.Message{{Role: llm.RoleSystem, Content: suggestRules(prof, known)}, {Role: llm.RoleUser, Content: words}}
+	// Without a folder a worker can still get "changes": the user then chooses a project
+	// before the card is saved.
+	known := TeamKnown(prof, false)
+	msgs := []llm.Message{{Role: llm.RoleSystem, Content: suggestRules(prof, known, noFolder)}, {Role: llm.RoleUser, Content: words}}
 	var wrong error
 	for range 2 {
 		m, _, err := client.Complete(ctx, msgs, nil, llm.ChatOptions{MaxTokens: 4000, Temperature: 0.2})
@@ -90,7 +92,7 @@ func (r *Runner) SuggestTeam(ctx context.Context, words string, noFolder bool) (
 	return Suggestion{EmptyCard(prof, words), "The model suggested a card that does not work, twice: " + strings.TrimPrefix(wrong.Error(), "team card: ")}, nil
 }
 
-func suggestRules(prof config.Config, known team.Known) string {
+func suggestRules(prof config.Config, known team.Known, noFolder bool) string {
 	var models, servers []string
 	for _, name := range prof.ModelNames() {
 		m := prof.Models[name]
@@ -113,8 +115,8 @@ func suggestRules(prof config.Config, known team.Known) string {
 		}
 	}
 	may := `"changes" (sees the project, runs commands and changes files in its own copy), "reads" (sees the project and writes notes), "web" (reads web pages and writes notes, and sees nothing of the project)`
-	if known.NoFolder {
-		may = `"reads" (thinks and writes texts, there is no folder), "web" (reads web pages and writes notes)`
+	if noFolder {
+		may = `"changes" (writes files and runs commands: for every worker whose result is a file, a page, an app or code; the user then chooses a folder), "reads" (thinks and writes texts, without files), "web" (reads web pages and writes notes)`
 	}
 	none := "there is none"
 	d := team.DefaultLimits
