@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 import { nextSide, onSide, readSide, waitingWords } from "../src/side.ts";
 import {
-  anyTeamWorks, cardGap, cardHosts, conversationState, dollars, findTeams, minutes, newCard, newWorker, NO_PLACE, placeRows, projectLine, questionsOf, readCard, readLine, readPlace, readTeams, serverNote,
+  anyTeamWorks, cardGap, cardHosts, cardSaves, cardsSaved, conversationState, dollars, findTeams, minutes, newCard, newWorker, NO_PLACE, placeRows, projectLine, questionsOf, readCard, readLine, readPlace, readTeams, serverNote,
   teamOf, teamsAt, waitingRows, writePlace,
 } from "../src/teams.ts";
 import type { TeamsState } from "../src/teams.ts";
@@ -158,4 +158,17 @@ test("the switch goes round through three sides, and teams are in no list of the
   assert.equal(readSide({ getItem: () => "team" }), "team");
   assert.deepEqual(onSide([{ id: "/w", name: "w", workspace: "/w", sessions: [] }] as unknown as readonly ProjectGroup[], "team"), []);
   assert.equal(waitingWords("team", 1), "1 question for you");
+});
+
+test("a turn waits for the card that is on its way", async () => {
+  const order: string[] = [];
+  let arrives = (): void => undefined;
+  cardSaves(new Promise<void>((resolve) => { arrives = resolve; }).then(() => { order.push("card"); }));
+  cardSaves(Promise.reject(new Error("the second one was refused")));
+  const turn = cardsSaved().then(() => { order.push("turn"); });
+  await Promise.resolve();
+  assert.deepEqual(order, []);
+  arrives();
+  await turn;
+  assert.deepEqual(order, ["card", "turn"]);
 });
