@@ -108,7 +108,11 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 		rules = agent.TryFirstPrompt(agent.ActPrompt) + "\n" + leadRules
 		t.lead = t.box(ctx, sandbox.Turn{Shared: shared.Files}, false)
 		defer func() { t.lead.Close(); t.lead, t.leadKeep = nil, nil }()
-		fs, err := t.repo.files(ctx, t.repo.head(ctx, joinedLine))
+		err := t.caughtUp(ctx)
+		var fs files
+		if err == nil {
+			fs, err = t.repo.files(ctx, t.repo.head(ctx, joinedLine))
+		}
 		if err == nil {
 			err = t.fill(ctx, t.lead, fs, nil)
 		}
@@ -181,6 +185,12 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 	// is no end: nothing of it is thrown away.
 	t.Pause()
 	left := over && t.anyOpen()
+	if t.lead != nil && (left || !over) {
+		// The user can have kept something. Now nobody else changed it yet.
+		if werr := t.caughtUp(context.WithoutCancel(ctx)); werr != nil {
+			err = errors.Join(err, werr)
+		}
+	}
 	report := words.text()
 	if cfg.Stats.Outcome == "dropped" {
 		report = "The changes of this run were not kept. " + report
@@ -490,6 +500,11 @@ func (t *Team) openMarks(ctx context.Context) (out []string) {
 			out = append(out, rel)
 		}
 	}
+	for _, rel := range t.Snapshot().Aside {
+		if fs[rel].Hash != "" {
+			out = append(out, rel)
+		}
+	}
 	slices.Sort(out)
-	return out
+	return slices.Compact(out)
 }
