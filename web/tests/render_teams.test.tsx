@@ -99,6 +99,12 @@ test("run: a worker that asks, a pause with its reason, and the end", () => {
   assert.doesNotMatch(words(runCard({ run: run({ state: "over" }, false), live: false })), /Stop all|Go on/);
 });
 
+test("run: one that goes on with a changed card says so", () => {
+  const changed = { ...(run() as Record<string, unknown>), board: readBoard({ ...RAW, new_card: true }) };
+  assert.match(words(runCard({ run: changed })), /\|Goes on with the new card\|/);
+  assert.doesNotMatch(words(runCard()), /new card/);
+});
+
 test("talk: a message to the lead stands as one of the user", () => {
   const html = draw(TeamTalk, { words: [{ by: "you", text: "Use blue" }, { by: "lead", text: "Blue it is." }] });
   assert.match(html, /aria-label="Your message to the lead"/);
