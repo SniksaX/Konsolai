@@ -431,6 +431,41 @@ summary.fact__row:hover {
   font-size: 13.5px;
 }
 
+.start-teams {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.start-teams__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+}
+
+.start-teams__team {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.start-teams__side {
+  color: var(--muted);
+  font-size: 13.5px;
+}
+
+.start-teams__message {
+  margin: 2px 0 0;
+  color: var(--text-soft);
+  font-size: 14.5px;
+  line-height: 22px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .plan__note {
   margin: 0;
   color: var(--text-soft);
