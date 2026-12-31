@@ -145,8 +145,8 @@ type Team struct {
 	// saving guards the branches and start, the versions of the project.
 	saving sync.Mutex
 	start  files
-	// asking lets one question of a worker stand at a time.
-	asking sync.Mutex
+	// asking lets one question of a worker stand at a time. Who has put something in it asks.
+	asking chan struct{}
 	// packN and packMark are the last copy of the lead's packages, and packUse counts
 	// who uses one. hosts are those the user let a web worker open.
 	packN    int
@@ -229,7 +229,7 @@ func open(ctx context.Context, o Options, s *State, now *Card) (*Team, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &Team{o: o, st: s, lock: lock, live: map[string]*round{}, news: make(chan struct{}), next: map[string]float64{}, last: map[string]float64{}, packUse: map[string]int{}, hosts: map[string]bool{}, tight: map[string]bool{}}
+	t := &Team{o: o, st: s, lock: lock, live: map[string]*round{}, news: make(chan struct{}), asking: make(chan struct{}, 1), next: map[string]float64{}, last: map[string]float64{}, packUse: map[string]int{}, hosts: map[string]bool{}, tight: map[string]bool{}}
 	fail := func(err error) (*Team, error) {
 		lock.Close()
 		return nil, err
@@ -333,8 +333,11 @@ func (t *Team) ask(ctx context.Context, who string, q interaction.Question) (int
 	if t.o.Ask == nil {
 		return interaction.Answer{Choice: interaction.ChoiceReject}, nil
 	}
-	t.asking.Lock()
-	defer t.asking.Unlock()
+	select { // a stop must not wait for the question of somebody else
+	case t.asking <- struct{}{}:
+		defer func() { <-t.asking }()
+	case <-ctx.Done():
+	}
 	if ctx.Err() != nil {
 		return interaction.Answer{}, ctx.Err()
 	}
