@@ -249,6 +249,16 @@ export function newWorker(others: readonly CardWorker[], model: string, effort: 
   return { name: "", title: `Worker ${number}`, role: "", model, effort, may: "reads", mcp: [] };
 }
 
+/** withWorker adds a worker. The number of workers grows with it, up to max. */
+export function withWorker(card: TeamCard, max: number, model: string): TeamCard {
+  if (card.workers.length >= max) {
+    return card;
+  }
+  const last = card.workers.at(-1);
+  const workers = [...card.workers, newWorker(card.workers, last?.model ?? model, last?.effort ?? "medium")];
+  return { ...card, workers, limits: { ...card.limits, workers: Math.max(card.limits.workers, workers.length) } };
+}
+
 /** What stands on a card whose workers write files while the team has no folder. */
 export const NEEDS_FOLDER = "These workers write files. Choose a project first.";
 
