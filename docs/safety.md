@@ -332,6 +332,7 @@ On macOS there is no memory limit. Commands that you type yourself (`!cmd`, `/cm
 
 - You are asked every time, also with `--yes`, `approve: all_safe` or `a`. The question shows the whole command, the folder, the port, and the app that it replaces. The button Start it on the page asks the same question, with the command that the turn named.
 - It starts only what is in your project. While changes of the turn wait, it waits too. When you did not keep all of them, the app is not offered.
+- A folder with an HTML page and nothing that starts it is an app too. The model leaves the command out, and Konsolai shows the folder with a small server that only this machine can reach. The question shows its command. When the page is not named `index.html`, the link opens the list of the files.
 - It is only for keeping a program running. A command that installs packages or writes files that run code later is refused there; such a command has its own question.
 - "Runs" is only said of an app that answers on its port. Until then the model is told that it was started and has not answered yet, and while changes wait, that it has not started and that Konsolai shows the user how the start goes.
 - There is one app for each project. A port that another program uses is refused.
