@@ -411,7 +411,7 @@ func TestUpsertMCPServerKeepsComments(t *testing.T) {
 	server.Headers = map[string]string{"X-Client": "konsolai"}
 	server.Tools.Allow = []string{"read_*"}
 	server.Private = true
-	if err := UpsertMCPServer(path, "files", server, false); err != nil {
+	if err := UpsertMCPServer(path, "", "files", server, false); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(path)
@@ -440,7 +440,7 @@ func TestUpsertMCPServerKeepsComments(t *testing.T) {
 		t.Fatalf("reloaded maps %+v %+v", got.Env, got.Headers)
 	}
 
-	if err := UpsertMCPServer(path, "files", MCPServer{}, true); err != nil {
+	if err := UpsertMCPServer(path, "", "files", MCPServer{}, true); err != nil {
 		t.Fatal(err)
 	}
 	f, err = Load(path)
@@ -456,5 +456,48 @@ func TestUpsertMCPServerKeepsComments(t *testing.T) {
 	}
 	if c.MCP.MaxInlineTools != 5 {
 		t.Fatalf("remove changed max_inline_tools to %d", c.MCP.MaxInlineTools)
+	}
+}
+
+// A server of a profile is changed in the profile, and no other profile gets it.
+func TestUpsertMCPServerInAProfile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	body := "default_profile: home\ndefaults:\n  mcp:\n    servers:\n      both: {transport: stdio, command: x, strangers: false}\nprofiles:\n  home:\n    mcp:\n      servers:\n        mail: {transport: stdio, command: x, strangers: false} # mine\n        both: {enabled: true}\n  other: {}\n"
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	servers := func(profile string) map[string]MCPServer {
+		f, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := f.Resolve(profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.MCP.Servers
+	}
+	for _, name := range []string{"mail", "both"} {
+		server := servers("home")[name]
+		server.Known = false
+		if err := UpsertMCPServer(path, "", name, server, false); err != nil {
+			t.Fatal(err)
+		}
+		if !servers("home")[name].Strangers() {
+			t.Errorf("%s: the yes is lost", name)
+		}
+	}
+	other := servers("other")
+	if _, ok := other["mail"]; ok || other["both"].Strangers() {
+		t.Errorf("the other profile has now %+v", other)
+	}
+	if raw, _ := os.ReadFile(path); !strings.Contains(string(raw), "# mine") {
+		t.Errorf("a comment is gone:\n%s", raw)
+	}
+	if err := UpsertMCPServer(path, "home", "mail", MCPServer{}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := servers("home")["mail"]; ok {
+		t.Error("the server was not removed")
 	}
 }
