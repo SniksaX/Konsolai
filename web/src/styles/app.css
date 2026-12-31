@@ -475,7 +475,8 @@ kbd.kbd {
 }
 
 .topbar__folder .menu-button__button {
-  margin: 0 -10px;
+  margin: 0 -10px 0 -4px;
+  padding: 0 10px 0 4px;
   color: var(--muted);
   font-family: var(--mono);
   font-size: 12px;
