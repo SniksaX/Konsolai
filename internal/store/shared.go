@@ -152,6 +152,9 @@ func (s *Store) sharedTx(ctx context.Context, what string, do func(context.Conte
 				return ErrGeneralTaken
 			}
 		}
+		if errors.As(err, &taken) && taken.Code == "23503" && taken.ConstraintName == "teams_project_id_fkey" {
+			return ErrNoSharedProject // it was deleted a moment ago
+		}
 		return fmt.Errorf("store: %s: %w", what, err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -395,6 +398,10 @@ func (s *Store) changeNotes(ctx context.Context, profile string, id int64, chang
 // ProjectTeamsError.
 func (s *Store) DeleteSharedProject(ctx context.Context, profile string, id int64) error {
 	return s.sharedTx(ctx, "delete project", func(ctx context.Context, tx pgx.Tx) error {
+		// The lock waits for a team that is being made, and keeps a new one out.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM shared_projects WHERE profile = $1 AND id = $2 FOR UPDATE`, profile, id); err != nil {
+			return err
+		}
 		if names, err := teamsOfProject(ctx, tx, profile, id); err != nil {
 			return err
 		} else if len(names) > 0 {
