@@ -1564,6 +1564,11 @@ kbd.kbd {
     flex-wrap: wrap;
   }
 
+  /* The names stand under each other here. */
+  .topbar__slash {
+    display: none;
+  }
+
   .topbar__folder {
     max-width: 100%;
   }
