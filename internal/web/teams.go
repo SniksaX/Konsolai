@@ -451,7 +451,7 @@ func (s *Server) suggestTeam(_ session.TeamsService, w http.ResponseWriter, r *h
 			return nil
 		}
 	}
-	got, err := s.opts.SuggestTeam(r.Context(), body.Text, paper)
+	got, err := s.opts.SuggestTeam(r.Context(), body.Text, paper, s.offlineModels())
 	switch {
 	case r.Context().Err() != nil:
 		return nil // nobody waits for it
