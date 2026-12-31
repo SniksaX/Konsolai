@@ -141,6 +141,7 @@ type Client struct {
 	// observer) and the last reasoning fallback note. The web frontend shares
 	// one client across concurrent turns, and each turn installs its own hooks.
 	hookMu            sync.RWMutex
+	onFail            func(error)
 	lastReasoningNote string
 	traceProfile      string
 	traceModel        string
@@ -830,6 +831,12 @@ func (c *Client) SetIdleTimeout(d time.Duration) {
 // An ambiguous or mismatched list fails with the served ids instead of making
 // up an id the server does not serve.
 func (c *Client) ResolveModel(ctx context.Context) (string, error) {
+	id, err := c.resolveModel(ctx)
+	c.failed(err)
+	return id, err
+}
+
+func (c *Client) resolveModel(ctx context.Context) (string, error) {
 	if policy := c.preRequestPolicy(); policy != nil {
 		if err := policy(); err != nil {
 			return "", err
@@ -1196,18 +1203,20 @@ func estimateReasoningTokens(chars int, ratio float64) int {
 
 // Complete sends a streaming chat completion and returns the assembled assistant message.
 func (c *Client) Complete(ctx context.Context, msgs []Message, tools []ToolSpec, opts ChatOptions) (Message, Usage, error) {
-	return c.complete(ctx, msgs, tools, opts, nil)
+	return c.StreamTools(ctx, msgs, tools, opts, nil)
 }
 
 // Stream sends a chat completion request and invokes onDelta for each content token.
 func (c *Client) Stream(ctx context.Context, msgs []Message, opts ChatOptions, onDelta func(string) error) (Usage, error) {
-	_, usage, err := c.complete(ctx, msgs, nil, opts, onDelta)
+	_, usage, err := c.StreamTools(ctx, msgs, nil, opts, onDelta)
 	return usage, err
 }
 
 // StreamTools streams content deltas and returns the full assistant message, including tool calls.
 func (c *Client) StreamTools(ctx context.Context, msgs []Message, tools []ToolSpec, opts ChatOptions, onDelta func(string) error) (Message, Usage, error) {
-	return c.complete(ctx, msgs, tools, opts, onDelta)
+	msg, usage, err := c.complete(ctx, msgs, tools, opts, onDelta)
+	c.failed(err)
+	return msg, usage, err
 }
 
 // chatPayload builds the request body, omitting temperature when the provider
@@ -1749,7 +1758,7 @@ func (c *Client) completeAttempt(ctx context.Context, msgs []Message, tools []To
 			return Message{}, Usage{}, err
 		}
 	}
-	model, err := c.ResolveModel(ctx)
+	model, err := c.resolveModel(ctx)
 	if err != nil {
 		return Message{}, Usage{}, err
 	}
