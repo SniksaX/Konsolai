@@ -518,6 +518,39 @@ func (t *Team) Tell(text string) bool {
 	return true
 }
 
+// ToWorker is a message of the user to one worker, as the conversation of the team has it.
+// reads says that the worker reads it itself.
+func ToWorker(name, text string, reads bool) string {
+	if reads {
+		return "To " + name + ", who reads it now: " + text
+	}
+	return "To " + name + ": " + text
+}
+
+// TellWorker gives a message of the user to one worker, which reads it before its next
+// step. The lead gets it too: to know it, or as a wish for this worker when the worker has
+// nothing to do now. said is how it stands in the conversation. ok is that of Tell.
+func (t *Team) TellWorker(worker, text string) (said string, ok bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	m, there := t.st.Card.member(worker)
+	if !there || worker == leadName || !t.hears || t.st.Halted != "" {
+		return "", false
+	}
+	reads := false
+	for _, k := range t.st.Tasks {
+		if k.Worker == worker && k.Status == Working && t.live[k.ID] != nil {
+			k.Said, reads = append(k.Said, text), true
+			_ = writeState(t.o.Dir, t.st)
+			break
+		}
+	}
+	said = ToWorker(m.Shown(), text, reads)
+	t.words = append(t.words, said)
+	t.wake()
+	return said, true
+}
+
 // heard gives the lead what the user wrote.
 func (t *Team) heard() []string {
 	t.mu.Lock()
@@ -587,7 +620,12 @@ func (t *Team) stop(id string, why error) bool {
 // end runs with mu held.
 func (t *Team) end(k *Task, s Status, why string) {
 	k.Status, k.Why = s, why
-	t.st.News = append(t.st.News, News{k.ID, string(s) + ": " + why})
+	text := string(s) + ": " + why
+	if len(k.Said) > 0 {
+		text += ". It did not read any more what the user wrote to it: " + strings.Join(k.Said, " ")
+		k.Said = nil
+	}
+	t.st.News = append(t.st.News, News{k.ID, text})
 }
 
 // Snapshot is the state now. A page that was reloaded needs nothing else.
