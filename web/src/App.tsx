@@ -3706,6 +3706,7 @@ export function App(): React.ReactElement {
                 key={projectPage.visit}
                 client={client as ProjectsClient}
                 open={projectPage}
+                home={home}
                 projects={projects ?? []}
                 live={new Map(liveRows.map((row) => [row.sessionId, row]))}
                 stamp={projectStamp}
@@ -3853,6 +3854,7 @@ export function App(): React.ReactElement {
                         folder: {
                           current: draftWorkspace === null ? null : { name: draftChoice?.name ?? basename(draftWorkspace), path: draftWorkspace },
                           recent: choices,
+                          home,
                           onPick: pickDraftProject,
                           onBrowse: () => {
                             setPickerOpen(true);
