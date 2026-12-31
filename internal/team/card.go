@@ -22,9 +22,11 @@ import (
 // Card.asks.
 type Card struct {
 	// Name is the short internal name. Title is what people read, or "".
-	Name    string   `yaml:"name" json:"name"`
-	Title   string   `yaml:"title,omitempty" json:"title,omitempty"`
-	Goal    string   `yaml:"goal" json:"goal"`
+	Name  string `yaml:"name" json:"name"`
+	Title string `yaml:"title,omitempty" json:"title,omitempty"`
+	Goal  string `yaml:"goal" json:"goal"`
+	// Words are what the user wrote when the team was made, or "". Only the lead gets them.
+	Words   string   `yaml:"words,omitempty" json:"words,omitempty"`
 	Lead    Member   `yaml:"lead" json:"lead"`
 	Workers []Member `yaml:"workers" json:"workers"`
 	Limits  Limits   `yaml:"limits" json:"limits"`
@@ -194,6 +196,9 @@ func goodTitle(s string) bool {
 	return utf8.ValidString(s) && utf8.RuneCountInString(s) <= maxTitle && !strings.ContainsFunc(s, unicode.IsControl)
 }
 
+// MaxWords is the longest description of a job, in characters.
+const MaxWords = 8000
+
 // GoodName reports a name that people can read: one line that is not empty.
 func GoodName(s string) bool { return strings.TrimSpace(s) != "" && goodTitle(s) }
 
@@ -213,6 +218,8 @@ func (c Card) Check(k Known) error {
 		return bad("goal is missing: say what the team is for")
 	case !GoodText(c.Goal):
 		return bad("goal has a character that cannot be stored. Write it again without it")
+	case !GoodText(c.Words) || utf8.RuneCountInString(c.Words) > MaxWords:
+		return bad("what you wrote about the team must be at most %d characters that can be stored", MaxWords)
 	case !(c.Limits.Money > 0 && c.Limits.Money <= 1000):
 		return bad("limits.money, the money for one run, must be above 0 and at most 1000 dollars")
 	case c.Limits.Workers < 1 || c.Limits.Workers > MaxWorkers:
