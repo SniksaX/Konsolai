@@ -465,6 +465,57 @@ export function writePlace(place: TeamPlace, store: Pick<Storage, "setItem"> | n
   }
 }
 
+/** A card that is not saved yet, kept for this tab with its project. */
+export interface KeptCard {
+  readonly place: TeamPlace;
+  readonly general: boolean;
+  readonly card: TeamCard;
+}
+
+type Kept = Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
+const CARD_KEY = "konsolai.web.team.card";
+
+export function readKeptCard(storage: Kept): KeptCard | null {
+  try {
+    const value: unknown = JSON.parse(storage?.getItem(CARD_KEY) ?? "null");
+    return isRecord(value) && isRecord(value["card"]) ? { place: readNumber(value["place"]) ?? NO_PLACE, general: value["general"] === true, card: readCard(value["card"]) } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** keepText keeps a text for this tab, and forgets an empty one. */
+function keepText(storage: Kept, key: string, text: string): void {
+  try {
+    if (text.length === 0) {
+      storage?.removeItem(key);
+    } else {
+      storage?.setItem(key, text);
+    }
+  } catch {
+    // Storage is closed in some private windows.
+  }
+}
+
+export function keepCard(storage: Kept, kept: KeptCard | null): void {
+  keepText(storage, CARD_KEY, kept === null ? "" : JSON.stringify(kept));
+}
+
+const wordsKey = (place: TeamPlace): string => `konsolai.web.team.new.${place}`;
+
+/** readTeamWords is what was typed for a new team in this project. */
+export function readTeamWords(storage: Kept, place: TeamPlace): string {
+  try {
+    return storage?.getItem(wordsKey(place)) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function keepTeamWords(storage: Kept, place: TeamPlace, text: string): void {
+  keepText(storage, wordsKey(place), text);
+}
+
 /** sentence begins with a capital letter and ends with a full stop. */
 export function sentence(text: string): string {
   return text.length === 0 ? text : `${text[0]?.toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
