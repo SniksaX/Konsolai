@@ -35,8 +35,8 @@ func TestModelInTrouble(t *testing.T) {
 	for name, one := range map[string]struct {
 		url, who, says string
 	}{
-		"a worker":    {dead.URL, "api", "The model far-27b cannot be reached. Is your VPN on, or choose another model."},
-		"the lead":    {dead.URL, leadName, "The model far-27b cannot be reached. Is your VPN on, or choose another model."},
+		"a worker":    {dead.URL, "api", "The model far-27b cannot be reached. If it needs a VPN, check that. Or choose another model."},
+		"the lead":    {dead.URL, leadName, "The model far-27b cannot be reached. If it needs a VPN, check that. Or choose another model."},
 		"a wrong key": {refuses.URL, "api", "The key for the model far-27b is not accepted."},
 	} {
 		t.Run(name, func(t *testing.T) {
