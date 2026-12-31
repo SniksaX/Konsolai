@@ -194,6 +194,11 @@ test("board: a title that is cut ends once", () => {
   assert.match(words(work({ job: "Do it at once." })), /at once\. \$1\.13/);
 });
 
+test("board: at the end it shows a worker that did something", () => {
+  const board = readBoard({ ...RAW, members: [member("lead", "Lead", "done"), member("api", "API", "idle"), member("page", "Page", "done", "screen")], tasks: RAW.tasks.filter((task) => task.worker === "page"), line: { ...RAW.line, state: "over" } });
+  assert.match(work({ run: { ...(run({}, false) as object), board }, live: false }), /aria-pressed="true"(?:(?!<\/button>)[\s\S])*>Page</);
+});
+
 test("board: a worker opens its conversation, with a way back and a box", () => {
   const html = work();
   assert.equal((html.match(/title="Double click opens the conversation"/g) ?? []).length, 3);
