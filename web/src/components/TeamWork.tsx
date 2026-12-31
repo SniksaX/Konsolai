@@ -10,7 +10,7 @@ import { effortLabel, readEffort } from "../effort";
 import { cx } from "../format";
 import { Glyph } from "../glyphs";
 import { isRecord } from "../read";
-import { LEAD, ROW, boardTitle, memberLine, memberState, runFoot, timeLine } from "../teamBoard";
+import { LEAD, ROW, boardTitle, busyWorkers, memberLine, memberState, runFoot, timeLine } from "../teamBoard";
 import type { Bar, Board, BoardMember, BoardSpan, Join, TeamRun, TimeLine } from "../teamBoard";
 import { dollars } from "../teams";
 import type { Message } from "../types";
@@ -236,7 +236,7 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
     }
   };
   const time = timeLine(run, now);
-  const member = board.members.find((one) => one.name === picked) ?? board.members.find((one) => one.name !== LEAD && one.state === "working") ?? board.members.find((one) => one.name !== LEAD) ?? (board.members[0] as BoardMember);
+  const member = board.members.find((one) => one.name === picked) ?? board.members.find((one) => one.name !== LEAD && one.state === "working") ?? busyWorkers(board)[0] ?? board.members.find((one) => one.name !== LEAD) ?? (board.members[0] as BoardMember);
   return (
     <div className="team-work">
       <div className="team-work__scroll">
