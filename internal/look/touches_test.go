@@ -49,6 +49,9 @@ func TestWithout(t *testing.T) {
 		"npm":         {map[string]string{"package.json": `{"scripts":{"start":"x","dev":"vite"}}`, "index.html": "<p>"}, "src/App.tsx", Place{Dir: ".", Job: Job{Start: "npm run dev"}}, true},
 		"pnpm":        {map[string]string{"web/package.json": `{"scripts":{"start":"x"}}`, "web/pnpm-lock.yaml": ""}, "web/src/App.tsx", Place{Dir: "web", Job: Job{Start: "pnpm run start"}}, true},
 		"only a test": {map[string]string{"package.json": `{"scripts":{"test":"x"}}`, "index.html": "<p>"}, "a.css", Place{Dir: "."}, true},
+		"served":      {map[string]string{"package.json": `{"scripts":{"start":"node server.js"}}`, "public/index.html": "<p>"}, "public/app.js", Place{Dir: ".", Job: Job{Start: "npm run start"}}, true},
+		"served, one": {map[string]string{"shop/package.json": `{"scripts":{"start":"x"}}`, "shop/public/index.html": "<p>"}, "shop/public/css/a.css", Place{Dir: "shop", Job: Job{Start: "npm run start"}}, true},
+		"not served":  {map[string]string{"package.json": `{"scripts":{"start":"x"}}`, "site/public/index.html": "<p>"}, "site/public/a.css", Place{Dir: "site/public"}, true},
 		"needs build": {map[string]string{"index.html": `<script src="/src/main.tsx"></script>`}, "src/App.tsx", Place{}, false},
 		"nothing":     {map[string]string{}, "templates/a.gohtml", Place{}, false},
 	} {
