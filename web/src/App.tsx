@@ -19,7 +19,7 @@ import type { CardDraft, TeamsClient } from "./components/TeamCard";
 import { MissingLine, TeamNew } from "./components/TeamNew";
 import { WaitingList } from "./components/TeamRun";
 import { TeamWork } from "./components/TeamWork";
-import { withLive, withModelNames } from "./teamBoard";
+import { whoAsks, withLive, withModelNames } from "./teamBoard";
 import type { BoardMember, TeamRun } from "./teamBoard";
 import { toMember } from "./teamMember";
 import { NO_PLACE, cardsSaved, dollars, keepCard, newCard, newWorker, placeName, questionsOf, readKeptCard, readPlace, readTeams, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
@@ -3478,6 +3478,8 @@ export function App(): React.ReactElement {
     }
   };
   // At work the worker reads the message itself; else it begins a normal turn of the team.
+  const workBoard = workRuns.at(-1)?.board;
+  const asksOnWork = turnActive && live.question !== null && workBoard !== undefined ? whoAsks(workBoard, live.question.title) : "";
   const asksForWork = turnActive && live.question?.kind === "keep_files" && live.question.choices.some((choice) => choice.decision === "change");
   const tellWorker = async (id: string, member: BoardMember, text: string): Promise<void> => {
     if (!turnActive || client?.tellWorker === undefined) {
@@ -3821,7 +3823,7 @@ export function App(): React.ReactElement {
                 runs={workRuns}
                 messages={session?.messages ?? NO_MESSAGES}
                 said={[...(saidToLead[selectedId] ?? []), ...(live.optimisticUser === null ? [] : [live.optimisticUser])]}
-                asks={turnActive && live.question !== null}
+                asks={asksOnWork}
                 asksForWork={asksForWork}
                 onTellWorker={(member, text) => tellWorker(selectedId, member, text)}
                 onChat={() => setTab("chat")}
