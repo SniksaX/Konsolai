@@ -10,12 +10,12 @@ import { Sidebar } from "../src/components/Sidebar";
 import { SideSwitch } from "../src/components/SideSwitch";
 import { TeamCardPage } from "../src/components/TeamCard";
 import { TeamNew } from "../src/components/TeamNew";
-import { GeneralChoices, TeamRunCard, TeamTalk, WaitingList } from "../src/components/TeamRun";
+import { GeneralChoices, TeamPlanCard, TeamRunCard, TeamTalk, WaitingList } from "../src/components/TeamRun";
 import { MemberPartView, TeamMember } from "../src/components/TeamMember";
 import { TeamWork } from "../src/components/TeamWork";
 import { readQuestion } from "../src/live";
 import { readBoard, whoAsks } from "../src/teamBoard";
-import { newCard, readTeams } from "../src/teams";
+import { mayStart, newCard, readTeams } from "../src/teams";
 
 const nothing = (): void => undefined;
 const draw = (kind: unknown, props: Record<string, unknown>): string => renderToString(React.createElement(kind as never, props as never)).replace(/<!--.*?-->/g, "");
@@ -314,4 +314,50 @@ test("question: a page of a web worker shows its whole address", () => {
     choices: [{ key: "y", label: "Yes", decision: "approve" }, { key: "n", label: "No", decision: "reject" }],
   });
   assert.match(words(draw(QuestionCard, { question, answering: false, onAnswer: nothing })), /\|Open this page\?\|Look wants to open a page of shop\.example\. A yes counts for this page only\.\|http:\/\/shop\.example\/a\?b=c\|/);
+});
+
+const PLAN = {
+  money: 10, spent: 1.5,
+  rows: [
+    { team: "App", team_id: 1, session_id: "s1", state: "asks", spent: 1.5 },
+    { team: "Texts", team_id: 2, session_id: "", state: "waits", after: ["App"], spent: 0 },
+    { team: "Old", team_id: 3, session_id: "s3", state: "paused", why: "Konsolai was closed.", spent: 0 },
+  ],
+};
+
+test("a plan at work: one line for each team with its state, its cost and the way to it", () => {
+  const board = readBoard({ line: { state: "works", spent: 0.02, money: 1, working: 1, workers: 0 }, general: true, plan: PLAN })!;
+  const html = draw(TeamPlanCard, { board, plan: board.plan, live: true, stopping: false, onStop: nothing, onOpen: nothing });
+  assert.match(words(html), /App\|Waits for your yes\|\$1\.50\|Open/);
+  assert.match(words(html), /Texts\|Waits for the files of App\|\$0\|Old/);
+  assert.match(words(html), /Did not finish\. Konsolai was closed\./);
+  assert.match(words(html), /\$1\.50 of \$10 for the teams, \$0\.02 for the general lead\|Stop all/);
+  assert.equal((html.match(/aria-label="Open the conversation of/g) ?? []).length, 2);
+  assert.doesNotMatch(draw(TeamPlanCard, { board, plan: board.plan, live: false, stopping: false, onOpen: nothing }), /Stop all/);
+  assert.equal(readBoard(RAW)?.plan, null);
+});
+
+const ASKS = { question_id: "q", kind: "start_teams", title: "Start 2 teams?", detail: "the text", default: "reject", choices: ["approve", "change", "reject"].map((decision) => ({ decision, label: decision })) };
+
+test("the question before teams start: every message whole, the order and the most it costs", () => {
+  const teams = { parts: [{ team: "App", message: "Build\u200b it.\nWith tests.", money: 5 }, { team: "Texts", message: "Write it.", after: ["App"], money: 5 }], teams: 8, lead: 1 };
+  const html = draw(QuestionCard, { question: readQuestion({ ...ASKS, teams }), answering: false, onAnswer: nothing });
+  assert.match(words(html), /Start 2 teams\?/);
+  assert.match(words(html), /App\|at most \$5\|Build<U\+200B> it\.|App\|at most \$5\|Build&lt;U\+200B&gt; it\./);
+  assert.match(words(html), /after you kept the files of App, at most \$5\|Write it\./);
+  assert.match(words(html), /at most \$8, and the general lead at most \$1\. Each team still asks you about its files\./);
+  assert.match(words(html), /Don't start\|.*Change something\|.*Start\|/s);
+  const back = draw(QuestionCard, { question: readQuestion({ ...ASKS, choices: ASKS.choices.filter((one) => one.decision !== "change"), teams: { ...teams, parts: teams.parts.slice(0, 1), back: true } }), answering: false, onAnswer: nothing });
+  assert.match(words(back), /Don't send\|.*Send it/s);
+  assert.doesNotMatch(words(back), /Change something/);
+  assert.match(words(draw(QuestionCard, { question: readQuestion({ ...ASKS, teams: null }), answering: false, onAnswer: nothing })), /the text/);
+});
+
+test("the card of a general lead: the switch is off, and brings the money for all teams", () => {
+  const page = (card: unknown): string => words(draw(TeamCardPage, { client: {}, state: STATE, models: [], projects: [SHOP], place: 7, team: null, draft: { general: true, card, why: "" }, onSaved: nothing, onDeleted: nothing, onStart: nothing, onReload: nothing, onOpenServers: nothing, onPickFolder: nothing, onDraft: nothing }));
+  const card = newCard(true, "near", "high", LIMITS);
+  assert.match(page(card), /May start teams/);
+  assert.doesNotMatch(page(card), /Money for all teams/);
+  assert.match(page(mayStart(card, true)), /Money for all teams\|.*\$10/s);
+  assert.deepEqual(mayStart(mayStart(card, true), false), { ...card, limits: { ...card.limits, all_teams: 10 } });
 });
