@@ -21,8 +21,10 @@ team does better than one agent was not measured.
 `/team` lists the cards and the open runs of this project. A run that did not come to
 its end (Stop, a limit, Konsolai closed, in the terminal also nothing kept) stays on disk:
 `/team <name> <job>`, or "Go on" in the page, goes on with it, and `/team drop <name>`
-throws it away. It keeps the members it has, but the limits are those of the card now, so
-the user can raise the money and go on. When a run is over, its files are removed. In the
+throws it away. It takes the card of now (`internal/team/follow.go`): what the user
+changed since the run last took it counts, and what the lead changed and the user did not
+touch stays. What does not fit any more, such as a worker that is gone, is told to the
+lead; files that such a worker made can still be joined. When a run is over, its files are removed. In the
 page "Keep nothing" at the end is the end of the run too, and its report begins with "The
 changes of this run were not kept." "Stop the team" in a question of a worker stops all of
 them, like Stop.
@@ -102,6 +104,15 @@ time.
 
 **The end.** The lead's turn is a try-first turn. The user gets its one question with
 all diffs and the last check, as today. Workers never ask about files.
+
+**A message to one worker.** While it works, the worker reads it before its next step and
+the lead gets it as something to know (`Team.TellWorker`). Otherwise it is a message to the
+lead that begins with "To Name:", so a normal run follows, and the lead gives the task. It
+is the user's word, so it can change the task; rights, tools and limits stay those of the
+card. A web worker gets it too and still never sees the project.
+
+**A model in trouble.** An error that another model or the user can repair (`llm.TroubleOf`:
+not reached, wrong key, no money, unknown model) pauses the run. It is nobody's failed try.
 
 **Stop, restart, "Go on".** After every step that can change a file, a member's files
 go to its line and its messages to a file. A stop or a crash loses at most the step
@@ -301,7 +312,7 @@ together do not, and only a command is stopped, not the team.
 - A question of one worker holds the questions of the others back until it is answered.
 - When the user stops the lead before anything waits in its copy, the turn ends without
   a question. `/team <name> <job>` goes on.
-- A regenerated answer of a team is not possible, and neither is a message to one worker.
+- A regenerated answer of a team is not possible.
 - A run in the terminal is not in `team_runs`.
 
 ## Not here yet
