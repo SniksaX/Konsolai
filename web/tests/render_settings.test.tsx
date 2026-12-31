@@ -413,6 +413,7 @@ test("P4 API keys: set chips, replace form and add provider key", () => {
   assert.match(html, />set</);
   assert.match(html, />not set</);
   assert.match(html, /aria-label="Replace key openai_api"/);
+  assert.match(html, /aria-label="Set key [^"]+"[^>]*>Set key</);
   assert.match(html, /aria-label="Add a provider key"/);
   assert.match(html, /type="password"/);
   assert.equal(html.includes("sk-"), false);
