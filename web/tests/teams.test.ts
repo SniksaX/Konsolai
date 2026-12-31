@@ -129,6 +129,9 @@ test("cards: a new one, a new worker, and what is still missing", () => {
   assert.equal(cardGap({ ...named, workers: [] }, false), "The team needs a worker.");
   assert.equal(cardGap({ ...named, workers: [{ ...named.workers[0]!, title: "" }] }, false), "Every worker needs a name.");
   assert.equal(cardGap({ ...named, workers: [named.workers[0]!, { ...named.workers[0]!, title: " Worker 1" }] }, false), "Two workers have the name Worker 1.");
+  const writes = { ...named, workers: [{ ...named.workers[0]!, may: "changes" as const }] };
+  assert.equal(cardGap(writes, false, true), "These workers write files. Choose a project first.");
+  assert.equal(cardGap(writes, false), "");
   assert.equal(newWorker([{ ...named.workers[0]!, title: "Worker 2" }], "m", "").title, "Worker 3");
   assert.equal(newWorker([], "m", "").may, "reads", "a new worker can do the least");
   const lead = newCard(true, "near", "", LIMITS);
