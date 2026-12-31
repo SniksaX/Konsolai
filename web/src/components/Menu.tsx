@@ -177,7 +177,7 @@ export function MenuButton<T extends string>({
                 type="button"
                 role={dots ? "menuitem" : "menuitemradio"}
                 tabIndex={-1}
-                className={cx("menu__item", dots && "menu__item--plain")}
+                className={cx("menu__item", dots && "menu__item--plain", choice.quiet === true && "menu__item--quiet")}
                 aria-checked={dots ? undefined : choice.value === value}
                 aria-disabled={choice.disabled === true ? true : undefined}
                 onClick={() => {
