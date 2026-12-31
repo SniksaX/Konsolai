@@ -222,6 +222,7 @@ test("board: a worker opens its conversation, with a way back and a box", () => 
   assert.match(talk(), /\|Message to Page\|/);
   assert.doesNotMatch(talk(), /waits for your answer/);
   assert.match(talk({ asks: true }), /The team waits for your answer\. \|Open the question\|/);
+  assert.match(talk({ asks: true, asksForWork: true }), /The team asks to keep its work\. What you write to Page is a change to it\. \|Open the question\|/);
   const parts = [{ by: "lead", key: "a", text: "Make the page.", more: "The agreement" }, { by: "member", key: "b", steps: null, answer: "It is **blue**.", running: false }, { by: "report", key: "c", text: "All done." }];
   const shown = parts.map((part) => draw(MemberPartView, { part, title: "Page", noSandbox: false, now: START })).join("");
   assert.match(shown, /It is <strong>blue<\/strong>\./);
