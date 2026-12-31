@@ -69,7 +69,7 @@ chmod 600 ~/.pgpass
 konsolai /set database "postgres://postgres@127.0.0.1:55434/konsolai?sslmode=disable"
 ```
 
-Now run `konsolai /doctor` until it says `database  reachable`; a new database needs a few seconds. Then start Konsolai: it makes the tables. A Konsolai that starts before the database is ready saves nothing until you start it again, and the page says so. A Postgres of your own works too: it needs the extension `vector`, and the user must be allowed to create it. The password belongs in `~/.pgpass` or `KONSOLAI_DATABASE_URL`, not in the config file.
+Now run `konsolai /doctor` until it says `database  reachable`; a new database needs a few seconds. Then start Konsolai: it makes the tables. `konsolai web` waits about 10 seconds for a database that is still starting; Ctrl+C stops it. When the database takes longer, nothing is saved until you start Konsolai again, and the page says so. A Postgres of your own works too: it needs the extension `vector`, and the user must be allowed to create it. The password belongs in `~/.pgpass` or `KONSOLAI_DATABASE_URL`, not in the config file.
 
 ## Update
 
