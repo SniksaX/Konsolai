@@ -6,6 +6,7 @@ import * as React from "react";
 import { createRoot } from "react-dom/client";
 
 import { ApiError } from "../src/api";
+import { SettingsPage } from "../src/components/SettingsPage";
 import { TeamCardPage } from "../src/components/TeamCard";
 import { TeamNew } from "../src/components/TeamNew";
 import { TeamWork } from "../src/components/TeamWork";
@@ -198,4 +199,35 @@ test("the cost and the time of a run are not read out each second", async () => 
   const quiet = has('[class="team-run__sum"][aria-live="off"]');
   await view.end();
   assert.ok(quiet, "the card stands in a log region with aria-live=polite");
+});
+
+const settings = (props: Record<string, unknown>): React.ReactElement =>
+  React.createElement(SettingsPage as never, { bootstrap: null, config: null, loading: false, configError: null, savingKey: null, modelBusy: null, modelProbe: {}, profiles: null, about: null, models: null, secrets: null, onSection: nothing, onClose: nothing, ...props } as never);
+
+test("a model is deleted with its key only when the user says so", async () => {
+  const sent: unknown[] = [];
+  const models = { models: [{ name: "far", model: "m", endpoint: "https://models.example/v1", remote: true, key_set: true, roles: [] }], roles: { main: "", fast: null } };
+  const view = await mount(settings({ section: "models", models, onDeleteModel: (name: string, withKey: boolean) => { sent.push([name, withKey]); } }));
+  const remove = async (too: boolean): Promise<void> => {
+    await click(find('button[aria-label="Delete model far"]'));
+    if (too) {
+      on(find("label", "Delete its key too").querySelector("input")).onChange({ target: { checked: true } });
+      await tick();
+    }
+    await click(find("button", "Confirm delete"));
+  };
+  await remove(true);
+  await remove(false);
+  await view.end();
+  assert.deepEqual(sent, [["far", true], ["far", false]]);
+});
+
+test("a key without a model is deleted after one question", async () => {
+  const sent: string[] = [];
+  const view = await mount(settings({ section: "secrets", secrets: { secrets: [], unused: ["old"] }, onDeleteSecret: (name: string) => { sent.push(name); } }));
+  await click(find('button[aria-label="Delete key old"]'));
+  assert.deepEqual(sent, []);
+  await click(find("button", "Confirm delete"));
+  await view.end();
+  assert.deepEqual(sent, ["old"]);
 });
