@@ -49,11 +49,10 @@ func (t *startAppTool) setConfig(p configPort) { t.shell.setConfig(p) }
 func (t *startAppTool) Spec() llm.ToolSpec {
 	return llm.ToolSpec{Type: "function", Function: llm.FunctionSpec{
 		Name: StartAppName,
-		Description: "Start the project's app or server on the user's machine and keep it running, so that the user can use it. The user is asked every time. " +
+		Description: "Start the project's app or server on the user's machine and keep it running. The user is asked every time. " +
 			"Only when the user asks to start, run or open the app; for a check use run_shell, and otherwise name start_command in finish. " +
-			"A folder with only an HTML page is an app too: leave command out then, and Konsolai shows the folder. " +
-			"It runs in the real project, with network, and one app runs for each project. Changes that wait in the sandbox come first: the app then starts after the user kept them.",
-		Parameters: WithDescription(`{"type":"object","properties":{"command":{"type":"string","description":"The command that keeps the app running, in the foreground. It installs nothing. Leave it out only for a folder with an HTML page and no server."},"port":{"type":"integer","description":"The port it answers on. Leave it out when you do not know it."},"cwd":{"type":"string","description":"Folder of the project, relative to the current directory. Defaults to the current directory."}}}`),
+			"It runs in the real project, with network, one app for each project. With changes in the sandbox it starts after the user kept them.",
+		Parameters: WithDescription(`{"type":"object","properties":{"command":{"type":"string","description":"The command that keeps the app running, in the foreground. It installs nothing. Leave it out only for a folder with an HTML page and no server."},"port":{"type":"integer","description":"The port it answers on, when you know it."},"cwd":{"type":"string","description":"Folder of the project. Defaults to the current directory."}}}`),
 	}}
 }
 
