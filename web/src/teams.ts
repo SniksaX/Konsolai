@@ -547,7 +547,7 @@ export function waitingRows(teams: readonly Team[], projects: readonly SharedPro
             row: {
               sessionId: session.id,
               team: team.name,
-              text: `${conversationState(session, team.general).text}: ${session.title}${why.length > 0 ? `${/[.!?]$/.test(session.title) ? "" : "."} ${why}` : ""}`,
+              text: `${conversationState(session, team.general).text}: ${session.title}${why.length > 0 ? `${/[.!?\u2026]$/.test(session.title) ? "" : "."} ${why}` : ""}`,
               project: placeName(team.projectId ?? NO_PLACE, projects),
             },
           };
