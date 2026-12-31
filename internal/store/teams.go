@@ -17,6 +17,8 @@ var (
 	ErrGeneralTaken  = errors.New("store: the project has a general lead")
 	// ErrTeamChanged is a team that is not what the caller saw any more.
 	ErrTeamChanged = errors.New("store: the team was changed meanwhile")
+	// ErrTeamStarted is a team that has conversations, so it stays in its project.
+	ErrTeamStarted = errors.New("store: the team has conversations")
 )
 
 // ProjectTeamsError refuses to delete a project that has teams.
@@ -147,14 +149,33 @@ func (s *Store) CreateTeam(ctx context.Context, t Team) (out Team, err error) {
 	return out, err
 }
 
-// UpdateTeam writes the name, the card and ToGeneral of a team. saw is the
+// UpdateTeam writes the name, the card, ToGeneral and the project of a team. Only one
+// without a conversation can go to another project, or it is ErrTeamStarted. saw is the
 // UpdatedAt that the caller saw; ErrTeamChanged is another one.
 func (s *Store) UpdateTeam(ctx context.Context, t Team, saw time.Time) (out Team, err error) {
 	err = s.sharedTx(ctx, "change team", func(ctx context.Context, tx pgx.Tx) error {
+		// The lock keeps a new conversation out.
+		var at int64
+		var started bool
+		err := tx.QueryRow(ctx, `SELECT COALESCE(project_id, 0) FROM teams WHERE profile = $1 AND id = $2 FOR UPDATE`, t.Profile, t.ID).Scan(&at)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNoTeam
+		}
+		if err == nil && at != t.ProjectID {
+			if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE team_id = $1)`, t.ID).Scan(&started); err == nil && started {
+				err = ErrTeamStarted
+			}
+			if err == nil && t.ProjectID != 0 {
+				_, err = sharedByID(ctx, tx, t.Profile, t.ProjectID)
+			}
+		}
+		if err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, `
-			UPDATE teams SET name = $4, card = $5::jsonb, to_general = $6, updated_at = clock_timestamp()
+			UPDATE teams SET name = $4, card = $5::jsonb, to_general = $6, project_id = NULLIF($7::bigint, 0), updated_at = clock_timestamp()
 			WHERE profile = $1 AND id = $2 AND updated_at = $3`,
-			t.Profile, t.ID, saw, redact.String(t.Name), string(redact.JSON(t.Card)), t.ToGeneral)
+			t.Profile, t.ID, saw, redact.String(t.Name), string(redact.JSON(t.Card)), t.ToGeneral, t.ProjectID)
 		if err != nil {
 			return err
 		}
