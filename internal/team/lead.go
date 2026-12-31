@@ -21,7 +21,7 @@ import (
 )
 
 // reportRules is how the lead ends its turn.
-const reportRules = `The report is your last answer. At most 150 words: what works now, what is open, and what the user must decide. Plain words, no list of files. Do not say that something works when nobody checked it.`
+const reportRules = `The report is your last answer. At most 150 words: what works now, what is open, and what the user must decide. Plain words, no list of files. Do not say that something works when nobody checked it. After you finish, Konsolai opens a changed page in a browser and tells you what it saw, so do not write that nobody looked at it in a browser.`
 
 const leadRules = `You lead a team. %s
 The team: %s
@@ -57,7 +57,7 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 		return err
 	}
 	t.mu.Lock()
-	t.st.Halted, t.st.Trouble, t.st.Details = "", false, ""
+	t.st.Halted, t.st.Trouble, t.st.Details, t.st.Look = "", false, "", ""
 	card, closed := t.st.Card, t.st.Closed
 	again, packages, changed := len(t.st.Tasks) > 0, t.st.Packages != "", t.st.NewCard
 	t.mu.Unlock()
@@ -145,6 +145,9 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 	}
 	if err := t.change(func(s *State) { s.NewCard = nil }); err != nil {
 		return err
+	}
+	if cfg.Look != nil {
+		cfg.Look.Tell, cfg.Look.Said = true, func(line string) { _ = t.change(func(s *State) { s.Look = redact.String(line) }) }
 	}
 	t.listen(true)
 	err = agent.Run(ctx, cfg, "The goal of the team: "+card.Goal, text)
