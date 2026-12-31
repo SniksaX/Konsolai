@@ -258,7 +258,7 @@ func (r *Runner) runTeam(ctx context.Context, req Request, tt teamTurn) (int, st
 	}
 	log.works(t)
 	if err = t.Begin(ctx); err == nil {
-		r.askTeamShared(ctx, tt, t.Snapshot().Card)
+		r.waitingFor(t, func() { r.askTeamShared(ctx, tt, t.Snapshot().Card) })
 		err = t.Run(ctx, req.Text, req.AfterStop)
 	}
 	t.Close()
@@ -301,6 +301,18 @@ func (r *Runner) runTeam(ctx context.Context, req Request, tt teamTurn) (int, st
 	}
 	code, answer, _, _ := r.afterRun(ctx, lead, err, tt.mem, tt.sessionID, tt.cwd, req.Trace)
 	return code, answer, 0, false // the lead's talk is not in the window of the main model
+}
+
+// waitingFor books the questions in do as time that the lead waits for the user.
+func (r *Runner) waitingFor(t *team.Team, do func()) {
+	if ask := r.AskRemote; ask != nil {
+		r.AskRemote = func(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
+			defer t.Waits(team.LeadName)()
+			return ask(ctx, q)
+		}
+		defer func() { r.AskRemote = ask }()
+	}
+	do()
 }
 
 // leadShared is what the lead got of the project.
