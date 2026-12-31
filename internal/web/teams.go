@@ -71,7 +71,7 @@ func (s *Server) writeTeamError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, store.ErrNoTeam):
 		writeError(w, http.StatusNotFound, "not_found", text)
-	case errors.Is(err, store.ErrTeamNameTaken), errors.Is(err, store.ErrGeneralTaken):
+	case errors.Is(err, store.ErrTeamNameTaken), errors.Is(err, store.ErrGeneralTaken), errors.Is(err, store.ErrTeamStarted):
 		writeError(w, http.StatusConflict, "conflict", text)
 	case errors.Is(err, store.ErrTeamChanged):
 		writeError(w, http.StatusConflict, "changed", text)
@@ -220,7 +220,7 @@ func (s *Server) teamsMissing() (why, fix string) {
 
 // teamBody is a new team or a change of one. A missing field of a change stays.
 type teamBody struct {
-	Project   int64           `json:"project_id"`
+	Project   *int64          `json:"project_id"`
 	General   bool            `json:"general"`
 	ToGeneral *bool           `json:"to_general"`
 	Card      json.RawMessage `json:"card"`
@@ -268,7 +268,10 @@ func (s *Server) createTeam(svc session.TeamsService, w http.ResponseWriter, r *
 	if decodeProjectPrefsBody(r, &body) != nil || body.UpdatedAt != "" {
 		return badTeam("invalid team request")
 	}
-	paper, err := s.noFolder(r.Context(), body.Project)
+	if body.Project == nil {
+		body.Project = new(int64)
+	}
+	paper, err := s.noFolder(r.Context(), *body.Project)
 	if err != nil {
 		return err
 	}
@@ -276,7 +279,7 @@ func (s *Server) createTeam(svc session.TeamsService, w http.ResponseWriter, r *
 	if err != nil {
 		return err
 	}
-	t, err := svc.CreateTeam(r.Context(), store.Team{Profile: s.opts.Profile, ProjectID: body.Project, General: body.General,
+	t, err := svc.CreateTeam(r.Context(), store.Team{Profile: s.opts.Profile, ProjectID: *body.Project, General: body.General,
 		ToGeneral: body.ToGeneral != nil && *body.ToGeneral && !body.General, Name: name, Card: card})
 	if err != nil {
 		return err
@@ -293,10 +296,10 @@ func (s *Server) showTeam(svc session.TeamsService, w http.ResponseWriter, r *ht
 }
 
 // changeTeam writes a card. While the team works it counts from the next run on, except
-// more money.
+// more money. A team without a conversation can go to another project.
 func (s *Server) changeTeam(svc session.TeamsService, w http.ResponseWriter, r *http.Request) error {
 	var body teamBody
-	if decodeProjectPrefsBody(r, &body) != nil || body.General || body.Project != 0 {
+	if decodeProjectPrefsBody(r, &body) != nil || body.General {
 		return badTeam("invalid team request")
 	}
 	saw, err := time.Parse(time.RFC3339Nano, body.UpdatedAt)
@@ -308,6 +311,15 @@ func (s *Server) changeTeam(svc session.TeamsService, w http.ResponseWriter, r *
 		return err
 	}
 	money := 0.0
+	if body.Project != nil && *body.Project != t.ProjectID {
+		if t.General {
+			return badTeam("a general lead stays in its project")
+		}
+		t.ProjectID = *body.Project
+		if len(body.Card) == 0 {
+			body.Card = t.Card // it is checked against the new folder
+		}
+	}
 	if len(body.Card) > 0 {
 		paper, err := s.noFolder(r.Context(), t.ProjectID)
 		if err != nil {
