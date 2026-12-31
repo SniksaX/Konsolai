@@ -91,3 +91,33 @@ func TestFinishNamesTheStartCommand(t *testing.T) {
 		}
 	}
 }
+
+// A folder with only an HTML page needs no command.
+func TestStartAppShowsAPage(t *testing.T) {
+	if _, _, ok := pageServer(); !ok {
+		t.Skip("no program here shows a page")
+	}
+	reg, root := startRegistry(t, true)
+	tool, _ := reg.Get(StartAppName)
+	const none = "command is required"
+	if _, err := tool.Prepare(`{}`); err == nil || !strings.Contains(err.Error(), none) {
+		t.Errorf("a folder without a page: %v", err)
+	}
+	put := func(name string) {
+		if err := os.WriteFile(filepath.Join(root, "web", name), []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("tip.html")
+	a, err := tool.Prepare(`{"cwd":"web"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if app := a.(*StartAppAction); app.Folder() != "web" || app.Port() < 8000 || !strings.Contains(app.PlanCommand(), "127.0.0.1") {
+		t.Errorf("%+v", app)
+	}
+	put("package.json")
+	if _, err := tool.Prepare(`{"cwd":"web"}`); err == nil || !strings.Contains(err.Error(), none) {
+		t.Errorf("a project with its own start: %v", err)
+	}
+}
