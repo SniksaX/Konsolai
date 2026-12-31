@@ -19,6 +19,8 @@ Open Teams, the third tab next to Chat and Code. A team belongs to one project, 
 1. Say in your own words what the team should do. One call to your main model makes a card from it. A remote model gets these words, the names and prices of your models and the names of your MCP servers. You are asked first, unless you chose "Always for this host". This call belongs to no session, so it is not in Consumption.
 2. Check the card. Nothing is saved and nothing starts before you say so. "Fill in the card myself" skips the call. A card that is not saved, and your words, stay in this browser tab. After "Save the team" the words stand in the message box, so you can send them as the first job. When your words ask for files and there is no project yet, the workers still get "Changes files", and the card asks you to choose a project first.
 
+![The card of a team: the lead, three workers, what each may do, and the limits](assets/screens/team-card.png)
+
 The card has:
 
 | Field | Meaning |
@@ -58,6 +60,8 @@ Each message is one run of the team. The card in the conversation shows who does
 **One worker.** On "Work", a double click on a worker, or "Open conversation" below, shows all that it did in this conversation. In the box there you write to this worker. While it works, it reads the message before its next step, and the lead gets the message too. When it has nothing to do while the team works, only the lead gets the message. While the question at the end is open, the message counts as a change to the work. When the team is done, it starts a new run: the lead gives the task to this worker, joins and checks it, and you get one question at the end. Your message can change the task, but not the rights, the tools or the limits of the worker.
 
 At the end the lead looks at a changed page in a browser, like a normal session. The pictures stand next to the question, and when it could not look, the reason stands in the card. Then you get a report of at most 150 words and one question about the files: keep all, some, or nothing. When somebody changed the same files in the meantime, for example another team, you are told, and "Put both together" lets the team join both versions. Nothing is overwritten without a question. After your yes, the line says where the files are, such as "Kept in ~/shop". With "Keep nothing" the run is over, and its report says so.
+
+![The question at the end: the check, the pictures of the page, and the files of each worker](assets/screens/team-question.png)
 
 **Run the app.** After you kept the files, ask the team to run the app. It starts as in Code: a question, the app on your machine, its link and the stop button. See [safety.md](safety.md#starting-an-app). When the files are not kept, nothing starts, and the lead says so. A lead that read text of strangers cannot start it; "Start it" on the page still can.
 
