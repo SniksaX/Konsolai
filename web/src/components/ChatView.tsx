@@ -97,6 +97,8 @@ export interface TeamChat {
   /** Nothing can start here. */
   readonly blocked: boolean;
   readonly onGoOn: () => void;
+  /** Opens the card of the team. */
+  readonly onEdit: () => void;
   readonly onWatch: () => void;
   readonly onWrite: (teamId: number, message: string) => void;
   readonly onOpenReport: (sessionId: string) => void;
@@ -614,7 +616,7 @@ export function ChatView({
                 asks={turn.live ? whoAsks(pendingQuestion) : ""}
                 {...(turn.live ? { onStop } : {})}
                 {...(!team.general && turn.last ? { onWatch: team.onWatch } : {})}
-                {...(paused ? { onGoOn: team.onGoOn } : {})}
+                {...(paused ? { onGoOn: team.onGoOn, onEdit: team.onEdit } : {})}
               />
             )}
             <TeamTalk words={part.then} />
