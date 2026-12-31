@@ -78,6 +78,8 @@ export interface Board {
   readonly outside: number;
   /** The user changed the card, and the run goes on with it. */
   readonly newCard: boolean;
+  /** Whether somebody looked at the page at the end, or why not; "" without a page. */
+  readonly look: string;
   readonly began: number | null;
   readonly reports: readonly ReadReport[];
   readonly choices: readonly TeamChoice[];
@@ -158,6 +160,7 @@ export function readBoard(value: unknown): Board | null {
     check: readTrimmed(value["check"]),
     outside: readNumber(value["outside"]) ?? 0,
     newCard: value["new_card"] === true,
+    look: readTrimmed(value["look"]),
     began: time(value["began"]),
     reports: readArray(value["reports"]).flatMap((row): readonly ReadReport[] => {
       const team = isRecord(row) ? readTrimmed(row["team"]) : "";
