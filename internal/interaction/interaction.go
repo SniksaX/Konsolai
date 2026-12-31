@@ -552,10 +552,14 @@ func TeamReportsQuestion(host string) Question {
 }
 
 // SearchQuestion asks before the first web search with a provider. host is who
-// gets the words.
-func SearchQuestion(provider, host string) Question {
+// gets the words, and query are those of the first search.
+func SearchQuestion(provider, host, query string) Question {
+	detail := "The words of each search go to " + host + ". Your files do not."
+	if query != "" {
+		detail += "\nThe first search: " + query
+	}
 	return Question{Kind: RemoteConfirm, Title: "Search the web with " + provider + "?",
-		Detail: "The words of each search go to " + host + ". Your files do not.", Choices: yesNoChoices(), Default: ChoiceNo}
+		Detail: detail, Choices: yesNoChoices(), Default: ChoiceNo}
 }
 
 // MCPPrivateQuestion asks to send a private MCP server's results to a remote model.
