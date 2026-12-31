@@ -537,6 +537,22 @@ export function dropTeamWords(storage: Kept, places: readonly TeamPlace[], job: 
   }
 }
 
+/** How much of the work of a team its page shows: that of the last message, or all. */
+export type WorkScope = "last" | "all";
+const SCOPE_KEY = "konsolai.web.team.work";
+
+export function readWorkScope(storage: Kept): WorkScope {
+  try {
+    return storage?.getItem(SCOPE_KEY) === "all" ? "all" : "last";
+  } catch {
+    return "last";
+  }
+}
+
+export function keepWorkScope(storage: Kept, scope: WorkScope): void {
+  keepText(storage, SCOPE_KEY, scope === "all" ? scope : "");
+}
+
 const BOX_KEY = "konsolai.web.box";
 
 /** readBoxText is what was typed in the message box and not sent, also after a reload of this tab. */
