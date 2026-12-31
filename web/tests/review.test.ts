@@ -360,6 +360,7 @@ test("what a session waits for, in a few words", () => {
     ["remote_confirm", {}, "Asks about a remote model"],
     ["remote_confirm", { choices: [{ label: "Start it and retry", decision: "yes" }] }, "Asks about a service"],
     ["remote_confirm", { title: "Search the web with Exa?" }, "Asks to search the web"],
+    ["remote_confirm", { title: "Market researcher asks: Search the web with Exa?" }, "Asks to search the web"],
     ["a_new_kind", { title: "Something?" }, "Waits for your answer"],
   ];
   for (const [kind, more, want] of cases) {
