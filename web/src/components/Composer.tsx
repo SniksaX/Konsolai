@@ -69,6 +69,8 @@ export function applyComposerDraft(
 export interface ComposerFolder {
   readonly current: FolderRef | null;
   readonly recent: readonly FolderRef[];
+  /** The home folder, so that a path is short. */
+  readonly home?: string;
   readonly onPick: (path: string) => void;
   readonly onBrowse: () => void;
 }
@@ -814,7 +816,7 @@ export function Composer({
                     text={folder.current?.name ?? "Choose a folder"}
                     icon={<IconFolder size={16} />}
                     value={folder.current?.path ?? null}
-                    choices={folderChoices(folder.current, folder.recent)}
+                    choices={folderChoices(folder.current, folder.recent, folder.home)}
                     accent={folder.current === null}
                     open={folderOpen}
                     onOpenChange={(open) => {
