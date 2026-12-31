@@ -58,6 +58,19 @@
   text-overflow: ellipsis;
 }
 
+/* The start of a path gives way before its last name does. */
+.menu-button__parts {
+  display: flex;
+  min-width: 0;
+}
+
+.menu-button__lead {
+  flex: 0 1000 auto;
+  min-width: 2ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .menu-button__tail {
   flex: none;
   color: var(--muted);
@@ -162,6 +175,17 @@
 .menu__note {
   color: var(--muted);
   font-size: 13px;
+}
+
+.menu__path {
+  margin: 0;
+  padding: 8px 10px;
+  color: var(--text-soft);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .menu__line {
