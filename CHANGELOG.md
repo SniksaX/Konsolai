@@ -34,6 +34,8 @@
 - `/set mcp` and the page change an MCP server in the profile where it stands.
 - Web page: loading older messages keeps the pictures and the times, and keys of an input method send and stop nothing.
 - Web page: the ring of a message box that has the focus goes around the whole box, not only around the text.
+- Web page: the first screen tells how to use a provider with an API key, and the note about a missing database says where to set one.
+- Web page: "Jump to latest" does not cover the bar of the running app any more, and on a phone the chart of Consumption shows the last date whole.
 - Lines that begin with `> ` at the start of a message are a quote, and a quote does nothing by itself: `@path` in it attaches no file, the name of a shared picture sends no picture, and a path in it opens no folder. The title of a new session comes from the question below it.
 - A release no longer waits for a Mac of GitHub. The files for macOS are still built, and they are still run on every pull request and push to `dev` and `prod`.
 
