@@ -4,6 +4,7 @@ import { modelDisplayName, modelFullName } from "./format.ts";
 import type { MenuChoice } from "./menu.ts";
 import type { AgentFlow } from "./home.ts";
 import type { ModelInfo } from "./types.ts";
+import { homePath } from "./workspace.ts";
 
 /**
  * noSandboxLine is the line above the box. badge is the text of the server for
@@ -194,11 +195,11 @@ export const OTHER_FOLDER = "";
 const FOLDERS_SHOWN = 8;
 
 /** folderChoices are the entries of the folder menu: the chosen one, the recent ones, then another one. */
-export function folderChoices(current: FolderRef | null, recent: readonly FolderRef[]): readonly MenuChoice<string>[] {
+export function folderChoices(current: FolderRef | null, recent: readonly FolderRef[], home = ""): readonly MenuChoice<string>[] {
   const known = recent.slice(0, FOLDERS_SHOWN);
   const folders = current !== null && !known.some((folder) => folder.path === current.path) ? [current, ...known.slice(0, FOLDERS_SHOWN - 1)] : known;
   return [
-    ...folders.map((folder) => ({ value: folder.path, name: folder.name, note: folder.path })),
+    ...folders.map((folder) => ({ value: folder.path, name: folder.name, note: homePath(folder.path, home) })),
     { value: OTHER_FOLDER, name: "Open another folder", note: "Any folder on this machine." },
   ];
 }
