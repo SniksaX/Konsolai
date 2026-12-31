@@ -187,6 +187,9 @@ type State struct {
 	Closed bool `json:"closed,omitempty"`
 	// Halted says which limit paused the whole run, or is "".
 	Halted string `json:"halted,omitempty"`
+	// Trouble says that a model does not answer, and Details is the error of the program.
+	Trouble bool   `json:"trouble,omitempty"`
+	Details string `json:"details,omitempty"`
 	// NewCard is what the lead still has to hear about a card that the user changed.
 	NewCard []string `json:"new_card,omitempty"`
 	// Skip is how many messages at the start of a member's talk its model does not get.
