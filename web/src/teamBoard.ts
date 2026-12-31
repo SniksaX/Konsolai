@@ -76,6 +76,8 @@ export interface Board {
   readonly lead: readonly BoardSpan[];
   readonly check: string;
   readonly outside: number;
+  /** The user changed the card, and the run goes on with it. */
+  readonly newCard: boolean;
   readonly began: number | null;
   readonly reports: readonly ReadReport[];
   readonly choices: readonly TeamChoice[];
@@ -155,6 +157,7 @@ export function readBoard(value: unknown): Board | null {
     lead: readSpans(value["lead"]),
     check: readTrimmed(value["check"]),
     outside: readNumber(value["outside"]) ?? 0,
+    newCard: value["new_card"] === true,
     began: time(value["began"]),
     reports: readArray(value["reports"]).flatMap((row): readonly ReadReport[] => {
       const team = isRecord(row) ? readTrimmed(row["team"]) : "";
