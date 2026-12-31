@@ -126,6 +126,7 @@ test("Q9a Esc ignores modals/fields, and stops a running turn only at body/compo
   assert.equal(escAction({ ...base, shortcutsOpen: true }), "close-shortcuts");
   assert.equal(escAction({ ...base, focusInField: true }), "none");
   assert.equal(escAction({ ...base, focusInField: true, focusIsComposer: true }), "stop-turn");
+  assert.equal(escAction({ ...base, focusInField: true, focusIsComposer: true, writes: true }), "none");
   assert.equal(escAction(base), "stop-turn");
   assert.equal(escAction({ ...base, turnActive: false }), "none");
   // Settings/picker/dialog win over a focused composer.
