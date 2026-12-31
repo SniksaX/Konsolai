@@ -5,19 +5,20 @@ import * as React from "react";
 import "../styles/teams.css";
 import { cx } from "../format";
 import { Glyph } from "../glyphs";
-import { memberLine, memberState, runFoot, workersOf } from "../teamBoard";
-import type { Board, TeamRun } from "../teamBoard";
+import { LEAD, WAITS_FOR_USER, busyWorkers, memberLine, memberState, runFoot } from "../teamBoard";
+import type { Board, BoardMember, TeamRun } from "../teamBoard";
 import { dollars, sentence } from "../teams";
 import type { WaitingRow } from "../teams";
-import type { TeamWords } from "../teamTurns";
+import type { TeamWords as Said } from "../teamTurns";
+import { TeamWords } from "./TeamWords";
 
 /** LeadWords is what the lead says between two steps. */
 export function LeadWords({ text }: { readonly text: string }): React.ReactElement | null {
-  return text.trim().length === 0 ? null : <p className="team-words">{text}</p>;
+  return text.trim().length === 0 ? null : <TeamWords text={text} label="What the lead says" />;
 }
 
 /** TeamTalk is what was said while the team worked. */
-export function TeamTalk({ words }: { readonly words: readonly TeamWords[] }): React.ReactElement | null {
+export function TeamTalk({ words }: { readonly words: readonly Said[] }): React.ReactElement | null {
   return words.length === 0 ? null : (
     <>
       {words.map((word, index) =>
@@ -53,7 +54,7 @@ export interface TeamRunCardProps {
   /** Its turn works in this page. */
   readonly live: boolean;
   readonly stopping: boolean;
-  /** The worker that asks the user something now, by its name. */
+  /** The member that asks the user something now, by its name. */
   readonly asks?: string | undefined;
   readonly onStop?: (() => void) | undefined;
   readonly onWatch?: (() => void) | undefined;
@@ -62,38 +63,42 @@ export interface TeamRunCardProps {
   readonly onEdit?: (() => void) | undefined;
 }
 
-/** TeamRunCard is the card in the conversation. It stays there after the run. */
-export function TeamRunCard({ run, now, live, stopping, asks: asking = "", onStop, onWatch, onGoOn, onEdit }: TeamRunCardProps): React.ReactElement {
+/**
+ * TeamRunCard is the card in the conversation. It stays there after the run. A run in which
+ * only the lead worked leaves no card, only the line with its cost and its time.
+ */
+export function TeamRunCard({ run, now, live, stopping, asks = "", onStop, onWatch, onGoOn, onEdit }: TeamRunCardProps): React.ReactElement {
   const { board } = run;
-  const workers = workersOf(board);
+  const workers = busyWorkers(board);
+  const lead = board.members.find((member) => member.name === LEAD);
   const why = pauseText(run);
   const works = live && run.live;
-  const row = (key: string, mark: React.ReactNode, name: string, text: string, quiet: boolean, spent: number): React.ReactElement => (
-    <li key={key} className="team-run__row">
-      {mark}
-      <span className="team-run__name" title={name}>
-        {name}
-      </span>
-      <span className={cx("team-run__text", quiet && "team-run__text--quiet")} title={text}>
-        {text}
-      </span>
-      <span className="team-run__cost">{dollars(spent)}</span>
-    </li>
-  );
-  const lead = board.members.find((member) => !workers.includes(member));
+  const alone = workers.length === 0 && !works;
+  const row = (member: BoardMember, does: { readonly text: string; readonly quiet: boolean }): React.ReactElement => {
+    const waits = asks === member.name;
+    const state = waits ? WAITS_FOR_USER : memberState(board, member);
+    const line = waits ? { text: state.text, quiet: false } : does;
+    return (
+      <li key={member.name} className="team-run__row">
+        <Glyph name={state.mark} label={state.text} className={`tone--${state.tone}`} />
+        <span className="team-run__name" title={member.title}>
+          {member.title}
+        </span>
+        <span className={cx("team-run__text", line.quiet && "team-run__text--quiet")} title={line.text}>
+          {line.text}
+        </span>
+        <span className="team-run__cost">{dollars(member.spent)}</span>
+      </li>
+    );
+  };
   return (
-    <section className="team-run" aria-label="Who does what">
-      <ul className="team-run__rows">
-        {board.tasks.length === 0 && lead !== undefined
-          ? row("lead", <LeadMark board={board} />, lead.title, memberState(board, lead).text, false, lead.spent)
-          : null}
-        {workers.map((member) => {
-          const state = memberState(board, member);
-          const asks = asking.length > 0 && member.title === asking;
-          const line = asks ? { text: "Waits for your yes", quiet: false } : memberLine(board, member);
-          return row(member.name, <Glyph name={asks ? "warn" : state.mark} label={asks ? "waits for you" : state.text} className={`tone--${asks ? "warn" : state.tone}`} />, member.title, line.text, line.quiet, member.spent);
-        })}
-      </ul>
+    <section className={cx("team-run", alone && "team-run--alone")} aria-label={alone ? "What it cost" : "Who does what"}>
+      {alone ? null : (
+        <ul className="team-run__rows">
+          {lead === undefined ? null : row(lead, { text: memberState(board, lead).text, quiet: false })}
+          {workers.map((member) => row(member, memberLine(board, member)))}
+        </ul>
+      )}
       {board.newCard ? <p className="team-run__note">Goes on with the new card</p> : null}
       {board.look.length > 0 ? <p className="team-run__note">{board.look}</p> : null}
       {why.length > 0 ? (
@@ -114,7 +119,7 @@ export function TeamRunCard({ run, now, live, stopping, asks: asking = "", onSto
             {stopping ? "Stopping…" : "Stop all"}
           </button>
         ) : null}
-        {onWatch !== undefined ? (
+        {onWatch !== undefined && !alone ? (
           <button type="button" className="button button--ghost" onClick={onWatch}>
             {works ? "Watch the work" : "Show the work"}
           </button>
@@ -132,12 +137,6 @@ export function TeamRunCard({ run, now, live, stopping, asks: asking = "", onSto
       </div>
     </section>
   );
-}
-
-function LeadMark({ board }: { readonly board: Board }): React.ReactElement {
-  const lead = board.members.find((member) => !workersOf(board).includes(member));
-  const state = lead === undefined ? null : memberState(board, lead);
-  return <Glyph name={state?.mark ?? "dot"} label={state?.text ?? ""} className={`tone--${state?.tone ?? "muted"}`} />;
 }
 
 /** GeneralChoices are the ways that a general lead offers. A click writes a message, and never sends it. */
