@@ -29,6 +29,9 @@ func (t *Team) Join(ctx context.Context, id string) (string, error) {
 		return "", fmt.Errorf("there is no task %s", id)
 	}
 	k, agreed, checked, green, strange := *p, t.st.Agreement, t.st.Checked, t.st.Green, t.st.Strangers[p.Worker]
+	w, there := t.st.Card.member(k.Worker)
+	// Without its worker nobody can repair it but the lead.
+	left := !t.fits(k, w, there)
 	t.mu.Unlock()
 	if k.Notes {
 		return "", fmt.Errorf("%s made notes. There is nothing to join", id)
@@ -76,7 +79,7 @@ func (t *Team) Join(ctx context.Context, id string) (string, error) {
 		return "", err
 	}
 	parents := slices.DeleteFunc([]string{head, theirHead}, func(c string) bool { return c == "" })
-	if len(m.conflicts) > 0 {
+	if len(m.conflicts) > 0 && !left {
 		why := "somebody else changed the same lines, and that is joined already: " + strings.Join(m.conflicts, ", ")
 		next := "The lead could not join your work: " + why + "\nYour new copy has both versions in these files, between the marks <<<<<<< joined and >>>>>>> " + k.Worker +
 			". The part after ||||||| is how it was before. Make one version that does what both wanted, remove the marks, and finish."
@@ -88,12 +91,17 @@ func (t *Team) Join(ctx context.Context, id string) (string, error) {
 		return "", err
 	}
 	note := ""
-	if agreed.Check != "" {
+	if len(m.conflicts) > 0 {
+		note = "\nThese files have both versions now, between the marks <<<<<<< and >>>>>>>: " + strings.Join(m.conflicts, ", ") + ". " + k.Worker + " cannot do it any more, so solve it in your copy and run the check."
+	} else if agreed.Check != "" {
 		ok, out, err := t.checked(ctx, k.ID, m.files, agreed.Check)
 		if err != nil {
 			return "", err
 		}
 		switch {
+		case !ok && green && left:
+			green = false
+			note = "\nThe check " + agreed.Check + " fails with it, and " + k.Worker + " cannot repair it any more. Repair it in your copy, or give it to somebody else. Its output ends with:\n" + fence("check", out)
 		case !ok && green:
 			why := "it joins without a conflict, but then the check fails: " + agreed.Check
 			return t.back(ctx, k, m, parents, head, why, "The lead could not join your work: "+why+"\nThe check ran on your files together with everything that is joined. Your new copy is exactly that. Its output ends with:\n"+out+"\nFind the cause, fix it in your copy, run the check yourself, and finish.")
@@ -150,6 +158,10 @@ func (t *Team) SendBack(id, why string) (string, error) {
 		k := s.task(id)
 		if k == nil || k.Status != Done {
 			wrong = fmt.Errorf("only a task that is done and not joined can go back; for %s give a new task", id)
+			return
+		}
+		if m, there := s.Card.member(k.Worker); !t.fits(*k, m, there) {
+			wrong = fmt.Errorf("%s cannot do %s any more. Join it and repair it yourself, or give a new task", k.Worker, id)
 			return
 		}
 		k.Next = "The lead gives your work back: " + why
