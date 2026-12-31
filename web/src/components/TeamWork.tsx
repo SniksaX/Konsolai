@@ -245,7 +245,7 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
         <div className="team-work__body">
           <header className="team-work__head">
             <div className="team-work__what">
-              <h2>{boardTitle(board)}</h2>
+              <h2>{live && props.asks ? (busyWorkers(board).some((one) => one.state === "working") ? `${boardTitle(board)}, one question waits for you` : "A question waits for you") : boardTitle(board)}</h2>
               <p title={props.job}>
                 {endOf(props.job)} {runFoot(run, now, false)}
               </p>
@@ -253,6 +253,11 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
             <button type="button" className="button button--ghost" onClick={props.onEdit}>
               Edit team
             </button>
+            {live && props.asks ? (
+              <button type="button" className="button button--primary" onClick={props.onChat}>
+                Show the question
+              </button>
+            ) : null}
             {live && run.live ? (
               <button type="button" className="button" disabled={props.stopping} aria-busy={props.stopping} onClick={props.onStop}>
                 {props.stopping ? "Stopping…" : "Stop all"}
