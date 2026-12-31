@@ -10,7 +10,7 @@ import { effortLabel, readEffort } from "../effort";
 import { cx } from "../format";
 import { Glyph } from "../glyphs";
 import { isRecord } from "../read";
-import { LEAD, ROW, boardTitle, busyWorkers, memberLine, memberState, runFoot, timeLine } from "../teamBoard";
+import { LEAD, ROW, WAITS_FOR_USER, boardTitle, busyWorkers, memberLine, memberState, runFoot, timeLine } from "../teamBoard";
 import type { Bar, Board, BoardMember, BoardSpan, Join, TeamRun, TimeLine } from "../teamBoard";
 import { typedTo } from "../teamMember";
 import { dollars } from "../teams";
@@ -31,8 +31,8 @@ export interface TeamWorkProps {
   readonly messages: readonly Message[];
   /** Messages of this page that the history does not have yet. */
   readonly said: readonly string[];
-  /** A question of the team is open. */
-  readonly asks: boolean;
+  /** The member whose question is open, by its name, or "". */
+  readonly asks: string;
   /** That question is about the work, so words to a worker are a change to it. */
   readonly asksForWork?: boolean;
   readonly now: number;
@@ -222,7 +222,7 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
         now={now}
         live={live}
         noSandbox={props.noSandbox}
-        asks={props.asks}
+        asks={props.asks !== ""}
         asksForWork={props.asksForWork === true}
         onBack={() => setOpened(null)}
         onOpenQuestion={props.onChat}
@@ -248,7 +248,7 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
         <div className="team-work__body">
           <header className="team-work__head">
             <div className="team-work__what">
-              <h2>{live && props.asks ? (busyWorkers(board).some((one) => one.state === "working") ? `${boardTitle(board)}, one question waits for you` : "A question waits for you") : boardTitle(board)}</h2>
+              <h2>{live && props.asks !== "" ? (busyWorkers(board).some((one) => one.state === "working") ? `${boardTitle(board)}, one question waits for you` : "A question waits for you") : boardTitle(board)}</h2>
               <p title={props.job}>
                 {endOf(props.job)} {runFoot(run, now, false)}
               </p>
@@ -256,7 +256,7 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
             <button type="button" className="button button--ghost" onClick={props.onEdit}>
               Edit team
             </button>
-            {live && props.asks ? (
+            {live && props.asks !== "" ? (
               <button type="button" className="button button--primary" onClick={props.onChat}>
                 Show the question
               </button>
@@ -280,8 +280,9 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
               </svg>
               <ul className="team-board__rows">
                 {board.members.map((one) => {
-                  const state = memberState(board, one);
-                  const line = memberLine(board, one);
+                  const waits = live && props.asks === one.name;
+                  const state = waits ? WAITS_FOR_USER : memberState(board, one);
+                  const line = waits ? state : memberLine(board, one);
                   return (
                     <li key={one.name} className="team-board__row">
                       <button type="button" className="team-board__member" autoFocus={one.name === picked} aria-pressed={one === member} title="Double click opens the conversation" onClick={() => setPicked(one.name)} onDoubleClick={() => open(one.name)}>
