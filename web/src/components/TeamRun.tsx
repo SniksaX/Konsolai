@@ -36,13 +36,13 @@ export function TeamTalk({ words }: { readonly words: readonly Said[] }): React.
   );
 }
 
-/** pauseText says why a run waits, and when it can go on. */
-function pauseText(run: TeamRun): string {
+/** pauseText says why a run waits, and when it can go on. While it goes on, the old reason is over. */
+function pauseText(run: TeamRun, works: boolean): string {
   const { state, why } = run.board.line;
   if (state === "queued") {
     return "It waits for another team. It starts by itself.";
   }
-  if (state !== "paused") {
+  if (state !== "paused" || works) {
     return "";
   }
   return sentence(why);
@@ -71,8 +71,8 @@ export function TeamRunCard({ run, now, live, stopping, asks = "", onStop, onWat
   const { board } = run;
   const workers = busyWorkers(board);
   const lead = board.members.find((member) => member.name === LEAD);
-  const why = pauseText(run);
   const works = live && run.live;
+  const why = pauseText(run, works);
   const alone = workers.length === 0 && !works;
   const row = (member: BoardMember, does: { readonly text: string; readonly quiet: boolean }): React.ReactElement => {
     const waits = asks === member.name;
