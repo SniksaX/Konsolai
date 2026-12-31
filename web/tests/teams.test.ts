@@ -197,6 +197,8 @@ test("a card that is not saved comes back in this tab, and goes when it is saved
   assert.equal(readKeptCard(storage), null);
   keepCard(storage, { place: 7, general: false, card });
   assert.deepEqual(readKeptCard(storage), { place: 7, general: false, card });
+  keepCard(storage, { place: 7, general: false, card, job: "Build the shop with a page." });
+  assert.equal(readKeptCard(storage)?.job, "Build the shop with a page.");
   keepCard(storage, null);
   assert.equal(readKeptCard(storage), null);
   stored.set("konsolai.web.team.card", "{");
