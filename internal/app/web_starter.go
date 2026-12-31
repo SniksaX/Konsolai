@@ -229,15 +229,15 @@ func WebStarter(o WebStarterOptions) web.StartTurn {
 
 // TeamSuggester returns the function web.Options.SuggestTeam wants. It uses the settings
 // of the moment, and no turn hears of it.
-func TeamSuggester(o WebStarterOptions) func(ctx context.Context, words string, noFolder bool) (turn.Suggestion, error) {
-	return func(ctx context.Context, words string, noFolder bool) (turn.Suggestion, error) {
+func TeamSuggester(o WebStarterOptions) func(ctx context.Context, words string, noFolder bool, offline []string) (turn.Suggestion, error) {
+	return func(ctx context.Context, words string, noFolder bool, offline []string) (turn.Suggestion, error) {
 		runner := newWebRunner(o)
 		if o.Config != nil {
 			if now := o.Config.Snapshot(); now.Name != "" {
 				runner.Profile, runner.ProfileSet = now, true
 			}
 		}
-		return runner.SuggestTeam(ctx, words, noFolder)
+		return runner.SuggestTeam(ctx, words, noFolder, offline)
 	}
 }
 
