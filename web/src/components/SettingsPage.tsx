@@ -1002,12 +1002,12 @@ function SecretsView({ props }: { readonly props: SettingsPageProps }): React.Re
                 <button
                   type="button"
                   className="button button--small"
-                  aria-label={`Replace key ${secret.name}`}
+                  aria-label={`${secret.set ? "Replace" : "Set"} key ${secret.name}`}
                   onClick={() => {
                     dispatch({ type: "reveal", name: secret.name });
                   }}
                 >
-                  Replace key
+                  {secret.set ? "Replace key" : "Set key"}
                 </button>
               ) : null}
             </div>
