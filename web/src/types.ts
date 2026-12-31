@@ -60,6 +60,8 @@ export interface Bootstrap {
   readonly version: typeof API_VERSION;
   readonly app: string;
   readonly cwd: string;
+  /** The home folder of the user, to write a path as "~/shop". */
+  readonly home?: string;
   readonly history: HistoryMode;
   readonly models: readonly ModelInfo[];
   readonly approval: ApprovalPolicy;
