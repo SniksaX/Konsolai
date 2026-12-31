@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 )
 
@@ -49,6 +50,9 @@ func TestTellWorker(t *testing.T) {
 			return joins("true")(a)
 		}},
 		"a": {func(a asked) llm.Message {
+			if !team.Hears() {
+				t.Error("the lead at work does not hear")
+			}
 			tells(t, team, "a", "Make it blue.", "To a, who reads it now: Make it blue.")
 			return shell("true")(a)
 		}, func(a asked) llm.Message {
@@ -67,7 +71,13 @@ func TestTellWorker(t *testing.T) {
 		}, done("Done."), write("a.txt", "green\nline\n"), done("Done.")},
 	})
 	team = b.start(card("a"))
-	if _, ok := team.TellWorker("a", "Too early."); ok {
+	b.user.answer = func(string, interaction.Question) interaction.Answer {
+		if team.Hears() {
+			t.Error("the lead hears while the question at the end is open")
+		}
+		return interaction.Answer{Choice: interaction.ChoiceApprove}
+	}
+	if _, ok := team.TellWorker("a", "Too early."); ok || team.Hears() {
 		t.Error("nobody hears before the turn")
 	}
 	b.goOn(team)
