@@ -21,7 +21,7 @@ type webCore struct {
 	profile        config.Profile
 	startTurn      web.StartTurn
 	startAgentTurn web.AgentTurnFunc
-	suggestTeam    func(ctx context.Context, words string, noFolder bool) (turn.Suggestion, error)
+	suggestTeam    func(ctx context.Context, words string, noFolder bool, offline []string) (turn.Suggestion, error)
 }
 
 // newWebCore builds the turn starters. The clients are built when a turn needs
