@@ -10,6 +10,8 @@ import type { TeamsState } from "./teams";
 
 const WORKS_MS = 2500;
 const QUIET_MS = 20_000;
+/** So long the next request waits for the answer of the one before. */
+const PATIENCE_MS = 15_000;
 
 export interface TeamsList {
   /** null: not loaded yet, or a server without teams (see asked). */
@@ -24,6 +26,8 @@ export function useTeams(client: Pick<WebClient, "teams"> | null): TeamsList {
   const [state, setState] = React.useState<TeamsState | null>(null);
   const [asked, setAsked] = React.useState(false);
   const newest = React.useRef(0);
+  // When the newest request began, 0 when it has its answer.
+  const open = React.useRef(0);
   const show = React.useCallback((raw: unknown): void => {
     setState(readTeams(raw));
     setAsked(true);
@@ -38,14 +42,19 @@ export function useTeams(client: Pick<WebClient, "teams"> | null): TeamsList {
     }
     newest.current += 1;
     const mine = newest.current;
+    open.current = Date.now();
     client.teams().then(
       (raw) => {
         // An older answer never takes the place of a newer one.
         if (mine === newest.current) {
+          open.current = 0;
           show(raw);
         }
       },
       (error: unknown) => {
+        if (mine === newest.current) {
+          open.current = 0;
+        }
         if (isUnsupportedEndpoint(error)) {
           setState(null);
         }
@@ -64,7 +73,8 @@ export function useTeams(client: Pick<WebClient, "teams"> | null): TeamsList {
     }
     const timer = window.setInterval(
       () => {
-        if (document.visibilityState === "visible") {
+        // A slow server gets no second request, or its answers would never count.
+        if (document.visibilityState === "visible" && Date.now() - open.current > PATIENCE_MS) {
           refresh();
         }
       },
