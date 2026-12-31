@@ -635,6 +635,18 @@ kbd.kbd {
   color: var(--accent);
 }
 
+/* A member of a team that works: its mark turns, a quarter at a time. */
+.glyph--work path {
+  transform-origin: 6px 6px;
+  animation: glyph-work 1.6s steps(4) infinite;
+}
+
+@keyframes glyph-work {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .glyph--sleep {
   color: var(--muted);
 }
@@ -683,7 +695,8 @@ kbd.kbd {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .glyph--run path {
+  .glyph--run path,
+  .glyph--work path {
     animation: none;
   }
 }
