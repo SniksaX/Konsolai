@@ -3369,6 +3369,15 @@ export function App(): React.ReactElement {
   );
   const cardTeam = cardOpen?.kind === "card" ? (teams.find((team) => team.id === cardOpen.id) ?? null) : null;
   const waitsForUser = <WaitingList rows={waitingRows(teams, teamProjects)} onOpen={selectSession} />;
+  const editTeam = (): void => {
+    if (openTeamId !== null) {
+      openTeamPage({ kind: "card", id: openTeamId });
+    }
+  };
+  const goOnWithTeam = (): void => {
+    setTab("chat");
+    sendTurnRef.current("continue", "");
+  };
   const teamChat =
     isTeam && !startsNew
       ? {
@@ -3390,7 +3399,8 @@ export function App(): React.ReactElement {
           below: waitsForUser,
           missing: chosenTeam?.general === true ? null : <MissingLine why={teamWhy} fix={teamFix} />,
           blocked: selectedId === null && chosenTeam?.general !== true && teamWhy.length > 0,
-          onGoOn: () => sendTurnRef.current("continue", ""),
+          onGoOn: goOnWithTeam,
+          onEdit: editTeam,
           onWatch: () => setTab("work"),
           onWrite: writeToTeam,
           onOpenReport: selectSession,
@@ -3652,12 +3662,9 @@ export function App(): React.ReactElement {
                 stopping={selectedStopping || live.stopping}
                 noSandbox={false}
                 hears={teamRuns?.hears === true}
-                onEdit={() => {
-                  if (openTeamId !== null) {
-                    openTeamPage({ kind: "card", id: openTeamId });
-                  }
-                }}
+                onEdit={editTeam}
                 onStop={stopTurn}
+                onGoOn={goOnWithTeam}
                 onStopWorker={(name) => {
                   client?.stopWorker?.(selectedId, name).catch((error: unknown) => setBanner({ message: describeError(error), actions: [] }));
                 }}
