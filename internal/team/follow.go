@@ -74,7 +74,11 @@ func (t *Team) fits(k Task, m Member, there bool) bool {
 // leaves makes a task of a worker that cannot go on ready to join, with the files that it
 // has so far. It is false when there are none.
 func (t *Team) leaves(ctx context.Context, k *Task) (bool, error) {
-	k.Conflicts = nil // the lead solves what is open
+	t.st.Aside = append(t.st.Aside, k.Aside...)
+	k.Conflicts, k.Aside = nil, nil // the lead solves what is open
+	if err := t.takeBack(ctx, *k); err != nil {
+		return false, err
+	}
 	head := t.repo.head(ctx, workerLine(k.Worker))
 	if err := t.report(ctx, k.ID, head, k.Left, "This work is not finished: the user took the worker away from it."); err != nil {
 		return false, err
