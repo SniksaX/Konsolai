@@ -93,6 +93,7 @@ export function TeamRunCard({ run, now, live, stopping, asks: asking = "", onSto
           return row(member.name, <Glyph name={asks ? "warn" : state.mark} label={asks ? "waits for you" : state.text} className={`tone--${asks ? "warn" : state.tone}`} />, member.title, line.text, line.quiet, member.spent);
         })}
       </ul>
+      {board.newCard ? <p className="team-run__note">Goes on with the new card</p> : null}
       {why.length > 0 ? (
         <p className="team-run__why" role="status">
           {why}
