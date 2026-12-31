@@ -26,6 +26,7 @@ The card has:
 | Field | Meaning |
 | --- | --- |
 | Name, goal | what the team is for; the lead reads the goal |
+| Your words | what you wrote when you made the team, up to 8,000 characters. The lead gets them with every message, before what it reads in the project. A worker never gets them, only its own task |
 | Project | one of your projects, "New project" with a folder on this machine, or "No project". The path of the folder stands next to it. It can change until the first conversation; after that, use "Copy to another project" |
 | Lead | its model and effort. It gets all tools below, except those of servers that strangers can write to |
 | Workers | the name, the job, the model, the effort, what each may do, and its MCP servers |
