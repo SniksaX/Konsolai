@@ -190,7 +190,9 @@ export function readBoard(value: unknown): Board | null {
     reports: readArray(value["reports"]).flatMap((row): readonly ReadReport[] => {
       const team = isRecord(row) ? readTrimmed(row["team"]) : "";
       return isRecord(row) && team.length > 0 ? [{ team, sessionId: readTrimmed(row["session_id"]), title: readTrimmed(row["title"]) }] : [];
-    }),
+    })
+      // A team that was sent back has two reports in one conversation. One link is enough.
+      .filter((row, index, all) => row.sessionId.length === 0 || all.findIndex((other) => other.sessionId === row.sessionId) === index),
     choices: readArray(value["choices"]).flatMap((row): readonly TeamChoice[] => {
       const teamId = isRecord(row) ? readNumber(row["team_id"]) : null;
       return isRecord(row) && teamId !== null
