@@ -6,17 +6,17 @@ Teams are new. A team is a lead and up to eight workers that share one job: the 
 
 ## What you need
 
-- The sandbox, so Linux with bubblewrap. Without it nothing starts, and the tab says what is missing.
-- A database, like for projects.
+- The sandbox, so Linux with bubblewrap. Without it no team starts, only a general lead does, and the tab says what is missing.
+- A database for the teams of the page, like for projects. A YAML card in the terminal works without one.
 - A price in the config for every remote model that a team uses, because the money limit counts with it.
 
-`agent.team` is on by default. `/set team off` hides the tab and the command.
+`agent.team` is on by default. `/set team off` hides the tab; `/team` then starts nothing, but still lists the teams and drops open runs.
 
 ## Make a team
 
 Open Teams, the third tab next to Chat and Code. A team belongs to one project, or to "No project".
 
-1. Say in your own words what the team should do. One call to your main model makes a card from it. A remote model gets only these words and the names of your models and tools, and you are asked first. This call belongs to no session, so it is not in Consumption.
+1. Say in your own words what the team should do. One call to your main model makes a card from it. A remote model gets these words, the names and prices of your models and the names of your MCP servers. You are asked first, unless you chose "Always for this host". This call belongs to no session, so it is not in Consumption.
 2. Check the card. Nothing is saved and nothing starts before you say so. "Fill in the card myself" skips the call. When your words ask for files and there is no project yet, the workers still get "Changes files", and the card asks you to choose a project first.
 
 The card has:
@@ -55,7 +55,7 @@ Reading runs without a question when the trust that you gave the server says so.
 
 Each message is one run of the team. The card in the conversation shows who does what and what it costs, "Watch the work" shows the board with who waits for whom, and you can stop one worker or all of them. A message while the team works goes to the lead, which reads it before its next step. Workers start together. One waits for another only when it must read or run the real files of that one, or when you say so. The time of a run does not count the time that it waits for you.
 
-**One worker.** On "Work", a double click on a worker, or "Open conversation" below, shows all that it did in this conversation. In the box there you write to this worker. While it works, it reads the message before its next step, and the lead gets the message too. When it is done, the message starts a run: the lead gives the task to this worker, joins and checks it, and you get one question at the end. Your message can change the task, but not the rights, the tools or the limits of the worker.
+**One worker.** On "Work", a double click on a worker, or "Open conversation" below, shows all that it did in this conversation. In the box there you write to this worker. While it works, it reads the message before its next step, and the lead gets the message too. When it has nothing to do while the team works, only the lead gets the message. When the team is done, the message starts a new run: the lead gives the task to this worker, joins and checks it, and you get one question at the end. Your message can change the task, but not the rights, the tools or the limits of the worker.
 
 At the end the lead looks at a changed page in a browser, like a normal session. The pictures stand next to the question, and when it could not look, the reason stands in the card. Then you get a report of at most 150 words and one question about the files: keep all, some, or nothing. When somebody changed the same files in the meantime, for example another team, you are told, and "bring in the new files" lets the team join both versions. Nothing is overwritten without a question. After your yes, the line says where the files are, such as "Kept in ~/shop". With "Keep nothing" the run is over, and its report says so.
 
