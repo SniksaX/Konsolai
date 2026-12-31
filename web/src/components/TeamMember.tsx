@@ -9,16 +9,20 @@ import { effortLabel, readEffort } from "../effort";
 import { IconChevron } from "../icons";
 import { isRecord, readArray } from "../read";
 import type { BoardMember, TeamRun } from "../teamBoard";
-import { memberParts } from "../teamMember";
+import { keepTyped, memberParts, typedTo } from "../teamMember";
 import type { MemberPart } from "../teamMember";
 import type { Message } from "../types";
 import { ModelName } from "./ModelName";
 import { TeamWords } from "./TeamWords";
 import { WorkCard } from "./TurnView";
 
-/** TellBox writes to a member. It gives the text back when the message did not go. */
-export function TellBox({ to, onTell }: { readonly to: string; readonly onTell: (text: string) => Promise<void> | void }): React.ReactElement {
-  const [text, setText] = React.useState("");
+/** TellBox writes to a member. It gives the text back when the message did not go. id names the box, so its text stays while it is hidden. */
+export function TellBox({ id, to, onTell }: { readonly id: string; readonly to: string; readonly onTell: (text: string) => Promise<void> | void }): React.ReactElement {
+  const [text, setText] = React.useState(() => typedTo(id));
+  const write = (next: string): void => {
+    keepTyped(id, next);
+    setText(next);
+  };
   const [note, setNote] = React.useState("");
   return (
     <>
@@ -35,17 +39,17 @@ export function TellBox({ to, onTell }: { readonly to: string; readonly onTell: 
           if (words.length === 0) {
             return;
           }
-          setText("");
+          write("");
           setNote("");
           Promise.resolve(onTell(words)).catch((error: unknown) => {
-            setText((now) => (now.length === 0 ? words : now));
+            write([words, typedTo(id)].filter((part) => part.length > 0).join(" "));
             setNote(error instanceof Error ? error.message : "The message did not go.");
           });
         }}
       >
         <label>
           <span className="sr-only">Message to {to}</span>
-          <input type="text" autoComplete="off" placeholder={`Write to ${to}`} value={text} onChange={(event: React.ChangeEvent<HTMLInputElement>) => setText(event.target.value)} />
+          <input type="text" autoComplete="off" placeholder={`Write to ${to}`} value={text} onChange={(event: React.ChangeEvent<HTMLInputElement>) => write(event.target.value)} />
         </label>
         <button type="submit" className="composer__send" aria-label="Send" title="Send">
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -181,7 +185,7 @@ export function TeamMember(props: TeamMemberProps): React.ReactElement {
       >
         <div className="team-member-talk">
           <header className="team-member-talk__head">
-            <button type="button" className="button button--ghost button--small team-member-talk__back" onClick={props.onBack}>
+            <button type="button" className="button button--ghost button--small team-member-talk__back" autoFocus onClick={props.onBack}>
               <IconChevron className="topbar__back-icon" />
               Back to the team
             </button>
@@ -214,7 +218,7 @@ export function TeamMember(props: TeamMemberProps): React.ReactElement {
             </button>
           </p>
         ) : null}
-        <TellBox to={member.title} onTell={(text) => props.onTell(member, text)} />
+        <TellBox id={`${props.sessionId} ${member.name}`} to={member.title} onTell={(text) => props.onTell(member, text)} />
       </div>
     </div>
   );
