@@ -357,6 +357,9 @@ type Config struct {
 	Git, CanUndo bool
 	// Look lets a try-first turn look at the page that it changed, or is nil.
 	Look *LookOptions
+	// Unfinished says that others still work on this turn: an app then waits for
+	// their changes too. nil means nobody.
+	Unfinished func() bool
 	// Apps keeps the apps that start_app starts. nil starts none.
 	Apps *apps.Manager
 
