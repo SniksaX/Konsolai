@@ -280,6 +280,23 @@ export function memberState(board: Board, member: BoardMember): MemberState {
   }
 }
 
+/** The member whose question is open. The words of a question of a worker begin with its name. */
+export function whoAsks(board: Board, title: string | null): string {
+  if (title === null) {
+    return "";
+  }
+  const at = title.indexOf(" wants to use ");
+  return workersOf(board).find((worker) => at > 0 && worker.title === title.slice(0, at))?.name ?? LEAD;
+}
+
+/** WAITS_FOR_USER is the state of the member whose question is open. */
+export const WAITS_FOR_USER: MemberState = { mark: "warn", tone: "warn", text: "Waits for your yes" };
+
+/** busyWorkers are the workers that had something to do in this run. */
+export function busyWorkers(board: Board): readonly BoardMember[] {
+  return workersOf(board).filter((worker) => board.tasks.some((task) => task.worker === worker.name));
+}
+
 /** memberLine is the row of a worker in the card of the conversation. */
 export function memberLine(board: Board, member: BoardMember): { readonly text: string; readonly quiet: boolean } {
   const state = memberState(board, member);
