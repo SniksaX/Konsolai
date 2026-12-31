@@ -169,7 +169,7 @@ func (t *Team) round(ctx context.Context, id string, r *round) error {
 		Client: model.Client, Tools: reg, Box: box, Guard: guard, Confirmer: voice{t, ctx, m.Name}, Recorder: keep, Sink: out,
 		Out: io.Discard, Err: io.Discard, Plain: true, HideStats: true, Stats: &agent.Stats{}, Pricing: model.Price,
 		Prompt:  agent.TryFirstPrompt(agent.ActPrompt) + "\n" + fmt.Sprintf(rules, m.Name, m.Role) + shared.System,
-		History: shared.around(readTalk(t.o.Dir, m.Name)), PendingMessages: func() []string { return t.drain(r, m.Name) },
+		History: shared.around(t.history(m.Name)), PendingMessages: func() []string { return t.drain(r, m.Name) },
 		Intent: "build", TryFirst: true, Part: true, MaxSteps: cmp.Or(t.o.MaxSteps, 40), WorkLimit: t.o.WorkLimit,
 	}
 	if t.o.Configure != nil {
