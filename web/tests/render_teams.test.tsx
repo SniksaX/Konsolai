@@ -105,7 +105,7 @@ test("run: only members that had something to do, and no card when only the lead
   const alone = runCard({ run: board([]), live: false });
   assert.doesNotMatch(words(alone), /Lead|API|No job yet|Show the work/);
   assert.match(alone, /team-run--alone/);
-  assert.match(words(alone), /\|\$1\.13 of \$5 with the lead\|/);
+  assert.match(words(alone), /\|\$1\.13 of \$5 with the lead, 1 minute\|/);
   assert.match(words(runCard({ run: board([], { state: "paused", why: "the money is used up" }), live: false, onGoOn: nothing })), /The money is used up\.\|[\s\S]*Go on/);
 });
 
@@ -186,6 +186,12 @@ test("board: every member, the state in words, stop for one and for all", () => 
   const over = words(work({ run: run({ state: "over" }, false), live: false, hears: false }));
   assert.doesNotMatch(over, /Stop all|Stop only|Message to the lead/);
   assert.doesNotThrow(() => work({ run: null, live: false }));
+});
+
+test("board: a title that is cut ends once", () => {
+  assert.match(words(work({ job: "Build it" })), /Build it\. \$1\.13/);
+  assert.match(words(work({ job: "A long title\u2026" })), /A long title\u2026 \$1\.13/);
+  assert.match(words(work({ job: "Do it at once." })), /at once\. \$1\.13/);
 });
 
 test("board: a worker opens its conversation, with a way back and a box", () => {
