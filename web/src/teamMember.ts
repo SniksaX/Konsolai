@@ -98,8 +98,9 @@ function partsOfTalk(row: Record<string, unknown>, id: string, running: boolean)
     if (own.length === 0 && !open) {
       return;
     }
+    const ids = new Set(own.flatMap((message) => readArray(message["tool_calls"]).map((call) => (isRecord(call) ? call["id"] : null))));
     // The reader knows sub-agents by their number; a worker has a name.
-    const steps = readAgentRuns([{ ...row, agent: "a1", status: open ? "running" : "done", duration_ms: null, steps: [], transcript: own }])[0] ?? null;
+    const steps = readAgentRuns([{ ...row, agent: "a1", status: open ? "running" : "done", duration_ms: null, steps: readArray(row["steps"]).filter((step) => isRecord(step) && ids.has(step["call_id"])), transcript: own }])[0] ?? null;
     const does = own.some((message) => readArray(message["tool_calls"]).some((call) => !END.includes(callName(call))));
     parts.push({ by: "member", key: `${id}-${parts.length}`, steps: does || open ? steps : null, answer: open ? "" : answerOf(own), running: open });
     own = [];
