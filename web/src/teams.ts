@@ -57,6 +57,10 @@ export interface TeamLine {
   readonly money: number;
   /** Which limit paused it. */
   readonly why: string;
+  /** A model does not answer, so another one on the card can help. */
+  readonly trouble: boolean;
+  /** The error of the program, with addresses. */
+  readonly details: string;
   readonly asks: string;
   /** The teams in the choices of a general lead. */
   readonly teams: readonly string[];
@@ -156,6 +160,8 @@ export function readLine(value: unknown): TeamLine | null {
     spent: readNumber(value["spent"]) ?? 0,
     money: readNumber(value["money"]) ?? 0,
     why: readTrimmed(value["why"]),
+    trouble: value["trouble"] === true,
+    details: readTrimmed(value["details"]),
     asks: readTrimmed(value["asks"]),
     teams: readStringList(value["teams"]),
   };
