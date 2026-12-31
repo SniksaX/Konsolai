@@ -11,8 +11,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -94,7 +94,7 @@ func (t *Team) after(ctx context.Context, id string, r *round, err error) (again
 		}
 		t.st.News = append(t.st.News, News{id, text})
 	case err == nil:
-		k.Status, k.Why, k.Next, k.Conflicts = Done, "", "", nil
+		k.Status, k.Why, k.Next, k.Conflicts, k.Aside = Done, "", "", nil, nil
 		t.st.News = append(t.st.News, News{id, "done, and ready to join"})
 	case errors.Is(cause, errPaused):
 		k.Status, k.Next = Paused, cmp.Or(k.Next, pausedText)
@@ -137,6 +137,9 @@ func (t *Team) round(ctx context.Context, id string, r *round) error {
 		if err := t.newCopy(ctx, &k); err != nil {
 			return err
 		}
+	}
+	if err := t.takeBack(ctx, k); err != nil {
+		return err
 	}
 	model, err := t.client(m)
 	if err != nil {
@@ -215,6 +218,21 @@ func (t *Team) newCopy(ctx context.Context, k *Task) error {
 	})
 }
 
+// takeBack moves the line of a worker to the files that came back to it.
+func (t *Team) takeBack(ctx context.Context, k Task) error {
+	if k.From == "" {
+		return nil
+	}
+	fs, err := t.repo.files(ctx, k.From)
+	if err != nil {
+		return err
+	}
+	if _, err := t.repo.commit(ctx, workerLine(k.Worker), k.ID+" comes back", []string{k.From}, fs, nil); err != nil {
+		return err
+	}
+	return t.change(func(s *State) { s.task(k.ID).From = "" })
+}
+
 // report stores what a finished round made. Text between the marks of a conflict
 // is no finished work.
 func (t *Team) report(ctx context.Context, id, head string, left []string, text string) error {
@@ -255,6 +273,11 @@ func (t *Team) report(ctx context.Context, id, head string, left []string, text 
 	}
 	if len(open) > 0 {
 		return fmt.Errorf("these files still have both versions between the marks <<<<<<< and >>>>>>>: %s", strings.Join(open, ", "))
+	}
+	for _, rel := range k.Aside {
+		if mine.at(rel, start).Hash != "" {
+			return fmt.Errorf("the other version still lies in %s. Take over what is needed, and remove it or give it a name of its own", rel)
+		}
 	}
 	added, removed, err := t.lines(ctx, changed, base, mine, start)
 	if err != nil {
@@ -358,7 +381,9 @@ func (t *Team) puts(ctx context.Context, fs files, only []string) (map[string]sa
 	start := t.starts()
 	if only == nil {
 		for rel := range fs {
-			only = append(only, rel)
+			if fs[rel] != start[rel] { // else a new copy shows it already
+				only = append(only, rel)
+			}
 		}
 	}
 	var list []file
@@ -716,12 +741,12 @@ func (k *keeper) save(ctx context.Context) (head string, left []string, err erro
 	if k.head != "" && c.Mark == k.mark {
 		return k.head, k.left, nil
 	}
-	fs, data, left, err := k.t.collect(ctx, k.box, c)
+	head = k.t.repo.head(ctx, k.line)
+	old, err := k.t.repo.files(ctx, head)
 	if err != nil {
 		return "", nil, err
 	}
-	head = k.t.repo.head(ctx, k.line)
-	old, err := k.t.repo.files(ctx, head)
+	fs, data, left, err := k.t.collect(ctx, k.box, c, old)
 	if err != nil {
 		return "", nil, err
 	}
@@ -749,10 +774,15 @@ func sameFiles(a, b files) bool {
 
 // collect reads what a copy changed. left names what cannot be shared: links and
 // special files, installed packages, caches, and what the project's .gitignore names.
-func (t *Team) collect(ctx context.Context, box *staging.Box, c sandbox.Changes) (files, map[string][]byte, []string, error) {
-	var paths, left []string
-	leave := map[string]bool{}
+//
+// old are the files of the line so far. Each of them stays in it, with what the copy shows
+// now: a path that is missing in a line has the version of the project, and nobody asked
+// for that one. What cannot be shared any more keeps its old version.
+func (t *Team) collect(ctx context.Context, box *staging.Box, c sandbox.Changes, old files) (files, map[string][]byte, []string, error) {
+	var paths, left, replaced []string
+	leave, noted := map[string]bool{}, map[string]bool{}
 	note := func(rel, why string) {
+		noted[rel] = true
 		if s := rel + " (" + why + ")"; !leave[s] {
 			leave[s] = true
 			left = append(left, s)
@@ -776,6 +806,16 @@ func (t *Team) collect(ctx context.Context, box *staging.Box, c sandbox.Changes)
 			}
 			paths = append(paths, inside...)
 		default:
+			// Another copy that has the folder could not take the file.
+			folder, err := t.folder(w.Path, old)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			if folder {
+				note(w.Path, "a folder before, and a file cannot take its place: give it another name")
+				replaced = append(replaced, w.Path+"/")
+				continue
+			}
 			paths = append(paths, w.Path)
 		}
 	}
@@ -804,6 +844,40 @@ func (t *Team) collect(ctx context.Context, box *staging.Box, c sandbox.Changes)
 			fs[rel], data[h] = file{Hash: h, Exec: f.Mode&0o100 != 0}, f.Data
 		}
 	}
+	var project []string
+	start := t.starts()
+	for rel, was := range old {
+		if _, there := fs[rel]; there {
+			continue
+		}
+		fs[rel] = was
+		if noted[rel] || slices.ContainsFunc(replaced, func(dir string) bool { return strings.HasPrefix(rel, dir) }) {
+			continue
+		}
+		f, err := box.Read(ctx, rel)
+		switch {
+		case ctx.Err() != nil || errors.Is(err, sandbox.ErrLayerGone):
+			return nil, nil, nil, errors.Join(err, ctx.Err())
+		case err != nil:
+			note(rel, err.Error())
+		case !f.Staged:
+			if was != start[rel] {
+				project = append(project, rel) // it is as in the project again
+			}
+		case f.Dir || !f.Exists:
+			fs[rel] = file{}
+		default:
+			h := blobHash(f.Data)
+			fs[rel], data[h] = file{Hash: h, Exec: f.Mode&0o100 != 0}, f.Data
+		}
+	}
+	now, more, err := t.inProject(project)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for rel, f := range now {
+		fs[rel], data[f.Hash] = f, more[f.Hash]
+	}
 	if len(fs) > maxFiles {
 		return nil, nil, nil, fmt.Errorf("%d files were changed, and at most %d can be shared", len(fs), maxFiles)
 	}
@@ -831,6 +905,22 @@ func (t *Team) under(rel string) ([]string, error) {
 	return out, err
 }
 
+// folder reports whether a path is a folder in the project, or was one in this line.
+func (t *Team) folder(rel string, old files) (bool, error) {
+	for one := range old {
+		if strings.HasPrefix(one, rel+"/") {
+			return true, nil
+		}
+	}
+	root, err := os.OpenRoot(t.o.Project)
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	fi, err := root.Lstat(rel)
+	return err == nil && fi.IsDir(), nil
+}
+
 // noteStart remembers the project's version of each path before somebody shares
 // another one. Every line is read with it. moved are those that changed in the project
 // after the copy took them: the version that they were made from is not there any more,
@@ -838,36 +928,36 @@ func (t *Team) under(rel string) ([]string, error) {
 func (t *Team) noteStart(ctx context.Context, fs files, moved map[string]bool) error {
 	t.saving.Lock()
 	defer t.saving.Unlock()
-	root, err := os.OpenRoot(t.o.Project)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	next, data, more := files{}, map[string][]byte{}, false
+	next, data := files{}, map[string][]byte{}
 	for rel, f := range t.start {
 		next[rel] = f
 	}
+	var fresh []string
 	for rel := range fs {
 		if _, ok := next[rel]; ok {
 			continue
 		}
-		more, next[rel] = true, file{}
-		if moved[rel] {
-			b := []byte("the version before is not known\n")
-			h := blobHash(b)
-			next[rel], data[h] = file{Hash: h}, b
+		if !moved[rel] {
+			fresh = append(fresh, rel)
 			continue
 		}
-		if fi, err := root.Lstat(filepath.FromSlash(path.Clean(rel))); err != nil || !fi.Mode().IsRegular() {
-			continue
-		} else if b, err := root.ReadFile(rel); err != nil {
-			return err
-		} else {
-			h := blobHash(b)
-			next[rel], data[h] = file{Hash: h, Exec: fi.Mode()&0o100 != 0}, b
-		}
+		b := []byte("the version before is not known\n")
+		h := blobHash(b)
+		next[rel], data[h] = file{Hash: h}, b
 	}
-	if !more {
+	now, texts, err := t.inProject(fresh)
+	if err != nil {
+		return err
+	}
+	for rel, f := range now {
+		next[rel], data[f.Hash] = f, texts[f.Hash]
+	}
+	return t.setStart(ctx, next, data)
+}
+
+// setStart stores the versions of the project. It runs with saving held.
+func (t *Team) setStart(ctx context.Context, next files, data map[string][]byte) error {
+	if sameFiles(t.start, next) {
 		return nil
 	}
 	parents := slices.DeleteFunc([]string{t.repo.head(ctx, startLine)}, func(c string) bool { return c == "" })
@@ -876,6 +966,31 @@ func (t *Team) noteStart(ctx context.Context, fs files, moved map[string]bool) e
 	}
 	t.start = next
 	return nil
+}
+
+// inProject reads these files in the project as they are now.
+func (t *Team) inProject(paths []string) (files, map[string][]byte, error) {
+	fs, data := files{}, map[string][]byte{}
+	if len(paths) == 0 {
+		return fs, data, nil
+	}
+	root, err := os.OpenRoot(t.o.Project)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer root.Close()
+	for _, rel := range paths {
+		fs[rel] = file{}
+		if fi, err := root.Lstat(filepath.FromSlash(rel)); err != nil || !fi.Mode().IsRegular() {
+			continue
+		} else if b, err := root.ReadFile(rel); err != nil {
+			return nil, nil, err
+		} else {
+			h := blobHash(b)
+			fs[rel], data[h] = file{Hash: h, Exec: fi.Mode()&0o100 != 0}, b
+		}
+	}
+	return fs, data, nil
 }
 
 // bringIn is agent.Config.BringIn for the lead: files that changed in the project since
@@ -902,46 +1017,89 @@ func (t *Team) bringIn(ctx context.Context, paths []string) (note string, rest [
 	if len(paths) == 0 {
 		return "", rest, nil
 	}
-	// First the project's version counts in the copy, so that a change after this line
-	// is a new conflict.
-	if err := t.lead.Sync(paths...); err != nil {
-		return "", nil, err
-	}
-	start := t.starts()
-	if err := t.newStart(ctx, paths); err != nil {
-		return "", nil, err
-	}
-	now, data := t.starts(), map[string][]byte{}
-	var both, open, fill []string
-	for _, rel := range paths {
-		before, theirs, ours := start[rel], now[rel], joined[rel]
-		switch {
-		case ours == theirs:
-			delete(joined, rel) // both teams wrote the same
-			continue
-		case theirs == before:
-		default:
+	moving, drops := false, t.leadKeep.drops
+	defer func() {
+		if err != nil && moving {
+			// The copy of the lead is not what is joined any more, and its question at the
+			// end would leave work out. The run waits, and "Go on" makes a new copy.
+			t.mu.Lock()
+			t.haltFor("The new files of the project could not be brought in: " + redact.String(err.Error()))
+			t.mu.Unlock()
+		}
+	}()
+	var both, open, aside []string
+	for try := 0; ; try++ {
+		start := t.starts()
+		now, data, err := t.inProject(paths)
+		if err != nil {
+			return "", nil, err
+		}
+		// The line first: a stop in between leaves both versions in it, and the user is
+		// asked about these files again.
+		if _, err := t.repo.commit(ctx, "project", "versions of the project now", nil, now, data); err != nil {
+			return "", nil, err
+		}
+		next, texts := maps.Clone(joined), map[string][]byte{}
+		var bothNow, openNow []string
+		for _, rel := range paths {
+			before, theirs, ours := start[rel], now[rel], joined[rel]
+			if ours == theirs || theirs == before {
+				continue // both teams wrote the same, or it is the version from before
+			} else if ours == before {
+				next[rel], bothNow = theirs, append(bothNow, rel)
+				continue
+			}
 			m, text, err := t.repo.mergeText(ctx, before, theirs, ours, "project", "team")
 			if err != nil {
 				return "", nil, err
 			}
-			joined[rel], data[m.file.Hash] = m.file, text
+			next[rel], texts[m.file.Hash] = m.file, text
+			if m.binary && ours.Hash != "" {
+				name := rel + ".from-team"
+				for _, taken := next[name]; taken; _, taken = next[name] {
+					name += "-"
+				}
+				next[name] = ours
+				aside = append(aside, name)
+			}
 			if m.conflict || before.Hash == "" || theirs.Hash == "" || ours.Hash == "" {
-				open = append(open, rel)
+				openNow = append(openNow, rel)
 			} else {
-				both = append(both, rel)
+				bothNow = append(bothNow, rel)
 			}
 		}
-		fill = append(fill, rel)
+		if _, err := t.repo.commit(ctx, joinedLine, "versions of the project brought in", []string{head}, next, texts); err != nil {
+			return "", nil, err
+		}
+		joined, both, open = next, append(both, bothNow...), append(open, openNow...)
+		moving, t.leadKeep.drops, t.leadKeep.head = true, -1, "" // it saves nothing meanwhile
+		if err := t.newStart(ctx, now); err != nil {
+			return "", nil, err
+		}
+		if err := t.lead.Sync(paths...); err != nil {
+			return "", nil, err
+		}
+		if later, _, err := t.inProject(paths); err != nil {
+			return "", nil, err
+		} else if !sameFiles(later, now) && try < 5 {
+			continue // it changed once more in this moment
+		} else if !sameFiles(later, now) {
+			return "", nil, errors.New("the files change all the time")
+		}
+		if err := t.fill(ctx, t.lead, joined, append(slices.Clone(aside), paths...)); err != nil {
+			return "", nil, err
+		}
+		moving, t.leadKeep.drops = false, drops
+		break
 	}
-	if _, err := t.repo.commit(ctx, joinedLine, "versions of the project brought in", []string{head}, joined, data); err != nil {
-		return "", nil, err
-	}
-	if len(fill) > 0 {
-		if err := t.fill(ctx, t.lead, joined, fill); err != nil {
+	if len(aside) > 0 {
+		if err := t.change(func(s *State) { s.Aside = append(s.Aside, aside...) }); err != nil {
 			return "", nil, err
 		}
 	}
+	slices.Sort(both)
+	slices.Sort(open)
+	both, open = slices.Compact(both), slices.Compact(open)
 	note = " Files changed in the project meanwhile. Your copy has the new versions now."
 	if len(both) > 0 {
 		note += " In these the changes of both sides are together: " + strings.Join(both, ", ") + "."
@@ -949,33 +1107,95 @@ func (t *Team) bringIn(ctx context.Context, paths []string) (note string, rest [
 	if len(open) > 0 {
 		note += " In these both sides changed the same place: " + strings.Join(open, ", ") + ". The two versions stand between the marks <<<<<<< project and >>>>>>> team; a file without marks has only the project's version. Make one version that keeps what the project has and what the team did, and remove the marks."
 	}
+	if len(aside) > 0 {
+		note += " The version of the team lies in " + strings.Join(aside, ", ") + ": take over what is needed, and remove it."
+	}
 	return note + " Run the check again before you finish.", rest, nil
 }
 
-// newStart takes the project's versions of these files as those that the team goes on
-// from.
-func (t *Team) newStart(ctx context.Context, paths []string) error {
+// newStart takes these versions of the project as those that the team goes on from. The
+// repository has them already.
+func (t *Team) newStart(ctx context.Context, now files) error {
+	if err := t.pin(ctx, now); err != nil {
+		return err
+	}
 	t.saving.Lock()
-	next := files{}
-	for rel, f := range t.start {
-		if !slices.Contains(paths, rel) {
-			next[rel] = f
+	defer t.saving.Unlock()
+	next := maps.Clone(t.start)
+	maps.Copy(next, now)
+	return t.setStart(ctx, next, nil)
+}
+
+// pin writes the version that the project had into the lines of the tasks that are open,
+// for paths that get another one now. A path that is missing in a line means that version,
+// so without this a worker that began before would seem to take the new one back. Nobody
+// works meanwhile.
+func (t *Team) pin(ctx context.Context, paths files) error {
+	start := t.starts()
+	pinned := func(line, commit string) (string, error) {
+		fs, err := t.repo.files(ctx, commit)
+		if err != nil {
+			return "", err
+		}
+		n := len(fs)
+		for rel := range paths {
+			if _, there := fs[rel]; !there {
+				fs[rel] = start[rel]
+			}
+		}
+		if len(fs) == n {
+			return commit, nil
+		}
+		parents := slices.DeleteFunc([]string{commit}, func(c string) bool { return c == "" })
+		return t.repo.commit(ctx, line, "versions of the project from before", parents, fs, nil)
+	}
+	for _, k := range t.Snapshot().Tasks {
+		if k.Status == Joined || k.Status.ended() || !k.Started || k.Notes {
+			continue
+		}
+		base, err := pinned("base/"+k.ID, k.Base)
+		if err != nil {
+			return err
+		}
+		from := k.From
+		if from != "" {
+			from, err = pinned("back/"+k.ID, from)
+		} else {
+			_, err = pinned(workerLine(k.Worker), t.repo.head(ctx, workerLine(k.Worker)))
+		}
+		if err != nil {
+			return err
+		}
+		if err := t.change(func(s *State) { o := s.task(k.ID); o.Base, o.From = base, from }); err != nil {
+			return err
 		}
 	}
-	old := t.start
-	t.start = next
-	t.saving.Unlock()
-	want := files{}
-	for _, rel := range paths {
-		want[rel] = file{}
-	}
-	err := t.noteStart(ctx, want, nil)
+	return nil
+}
+
+// caughtUp takes over what the user kept before the run was over: these files are the
+// version of the project now, and no change of somebody else.
+func (t *Team) caughtUp(ctx context.Context) error {
+	joined, err := t.repo.files(ctx, t.repo.head(ctx, joinedLine))
 	if err != nil {
-		t.saving.Lock()
-		t.start = old
-		t.saving.Unlock()
+		return err
 	}
-	return err
+	var paths []string
+	start := t.starts()
+	for rel, f := range joined {
+		if f != start[rel] {
+			paths = append(paths, rel)
+		}
+	}
+	now, _, err := t.inProject(paths)
+	if err != nil {
+		return err
+	}
+	maps.DeleteFunc(now, func(rel string, f file) bool { return f != joined[rel] })
+	if len(now) == 0 {
+		return nil
+	}
+	return t.newStart(ctx, now)
 }
 
 // short cuts a text in the middle.
