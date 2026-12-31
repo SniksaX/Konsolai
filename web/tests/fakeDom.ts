@@ -108,7 +108,11 @@ Object.assign(globalThis, {
 });
 
 export const page = doc;
-export const tick = async (ms = 5): Promise<void> => { await new Promise((done) => setTimeout(done, ms)); };
+/** React works in short pieces, one for each round. A busy machine needs many of them. */
+export const tick = async (ms = 5): Promise<void> => {
+  await new Promise((done) => setTimeout(done, ms));
+  for (let round = 0; round < 100; round += 1) await new Promise((done) => setImmediate(done));
+};
 /** The handlers that React gave a node. */
 export function on(node: any): any { return node[Object.keys(node).find((key) => key.startsWith("__reactProps$"))!]; }
 export function find(selector: string, text = ""): any {
