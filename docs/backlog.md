@@ -56,4 +56,4 @@ The workers of a [team](teams.md) change files, each in a copy of its own. The s
 
 ## v0.9.0: persist the effort preset per session
 
-`/set effort` and the web composer's Effort select are kept in memory: a restart, `/new` in another process or a reloaded page starts again at `medium`. Store the preset on the session row (a new nullable column, so a migration), return it in the session detail, and let the page and the REPL restore it when a session is continued. Agent names are already stored, in the `name` column of `agent_runs` (migration 0021).
+`/set effort` is kept in memory, and the Effort select of the page in its tab of the browser: a restart of the terminal, `/new` in another process or a new tab starts again at `medium`, and all sessions of a tab share one choice. Store the preset on the session row (a new nullable column, so a migration), return it in the session detail, and let the page and the REPL restore it when a session is continued. Agent names are already stored, in the `name` column of `agent_runs` (migration 0021).

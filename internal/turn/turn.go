@@ -308,7 +308,8 @@ type Result struct {
 	// UseModel is set when the turn failed because the saved model id is not on
 	// the server and one other is.
 	UseModel *UseModel
-	// GoOn is set when the turn failed because of the connection to the model:
+	// GoOn is set when the turn failed because of the connection to the model, or
+	// because the model only thought:
 	// the work so far stays, and the same work can go on.
 	GoOn         bool
 	Answer       string

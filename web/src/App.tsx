@@ -37,7 +37,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ClearHistoryDialog, DeleteSessionDialog } from "./components/HistoryDialogs";
 import { RegenerateDialog } from "./components/RegenerateDialog";
 import { RightPanel } from "./components/RightPanel";
-import { DEFAULT_EFFORT } from "./effort";
+import { readTabEffort, writeTabEffort } from "./effort";
 import type { EffortPreset } from "./effort";
 import { markAgentRenamed, markAgentStopping, mergeAgents, readAgentRuns } from "./agents";
 import { workspaceFetchFile } from "./components/FileView";
@@ -455,8 +455,9 @@ export function App(): React.ReactElement {
   const [bringErrors, setBringErrors] = React.useState<Readonly<Record<string, { readonly turns: number; readonly text: string }>>>({});
   const [statusFailed, setStatusFailed] = React.useState(false);
   const [approvalMode, setApprovalMode] = React.useState<ApprovalPolicy>("ask");
-  // v0.9.0: the composer's effort preset, sent with every turn (in memory).
-  const [effort, setEffort] = React.useState<EffortPreset>(DEFAULT_EFFORT);
+  // v0.9.0: the composer's effort preset, sent with every turn. The tab keeps it.
+  const [effort, setEffort] = React.useState<EffortPreset>(() => readTabEffort(safeSessionStorage()));
+  React.useEffect(() => writeTabEffort(safeSessionStorage(), effort), [effort]);
   const [answering, setAnswering] = React.useState(false);
   const [banner, setBanner] = React.useState<Banner | null>(null);
   // 0.7.1 A11: a failed send puts its text back in the composer.
@@ -584,7 +585,7 @@ export function App(): React.ReactElement {
     knownProjectsRef.current = ids;
   }, [sharedProjects]);
   // Who wants a folder from the folder picker; null: a new session does.
-  const [folderFor, setFolderFor] = React.useState<{ readonly pick: (path: string) => void } | null>(null);
+  const [folderFor, setFolderFor] = React.useState<{ readonly asks: "team" | "project"; readonly pick: (path: string) => void } | null>(null);
   const [settingsSection, setSettingsSection] = React.useState<SettingsSection>("config");
   const [configData, setConfigData] = React.useState<ConfigResponse | null>(null);
   const [configLoading, setConfigLoading] = React.useState(false);
@@ -3717,7 +3718,7 @@ export function App(): React.ReactElement {
                 onOpenSession={selectSession}
                 onStart={startInProject}
                 onPickFolder={(pick) => {
-                  setFolderFor({ pick });
+                  setFolderFor({ asks: "project", pick });
                   setPickerOpen(true);
                 }}
                 onMove={(moved, to) => moveToProject(moved.id, to)}
@@ -3772,7 +3773,7 @@ export function App(): React.ReactElement {
                   refreshWorkspacesRef.current();
                 }}
                 onPickFolder={(pick) => {
-                  setFolderFor({ pick });
+                  setFolderFor({ asks: "team", pick });
                   setPickerOpen(true);
                 }}
                 onStart={startWithTeam}
@@ -4152,6 +4153,7 @@ export function App(): React.ReactElement {
       ) : null}
       {pickerOpen ? (
         <WorkspacePicker
+          asks={folderFor?.asks ?? "session"}
           initialPath={currentWorkspace}
           fsList={(query) => {
             const list = client?.fsList;

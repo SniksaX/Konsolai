@@ -13,6 +13,26 @@ export function readEffort(value: unknown): EffortPreset {
   return value === "low" || value === "max" || value === "medium" ? value : DEFAULT_EFFORT;
 }
 
+/** The sessionStorage key of the effort that this tab chose. */
+export const EFFORT_KEY = "konsolai.web.effort";
+
+/** readTabEffort is the effort that this tab chose before a reload. */
+export function readTabEffort(storage: Pick<Storage, "getItem"> | null | undefined): EffortPreset {
+  try {
+    return readEffort(storage?.getItem(EFFORT_KEY));
+  } catch {
+    return DEFAULT_EFFORT;
+  }
+}
+
+export function writeTabEffort(storage: Pick<Storage, "setItem"> | null | undefined, preset: EffortPreset): void {
+  try {
+    storage?.setItem(EFFORT_KEY, preset);
+  } catch {
+    // A private window: a reload starts at medium again.
+  }
+}
+
 /** effortLabel is the name of a preset. */
 export function effortLabel(preset: EffortPreset): string {
   return preset === "low" ? "Low" : preset === "max" ? "Max" : "Medium";

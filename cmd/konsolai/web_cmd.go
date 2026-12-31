@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/SniksaX/Konsolai/internal/app"
 	"github.com/SniksaX/Konsolai/internal/commands"
@@ -32,6 +33,10 @@ import (
 	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/web"
 )
+
+// databaseWait is how long the start waits for a database that is still starting.
+// Without it nothing of this run would be saved.
+const databaseWait = 10 * time.Second
 
 // runWebCommand serves the local web UI. It is the "web" subcommand and is
 // handled before the normal request parser because "web" is not a request.
@@ -90,7 +95,15 @@ func runWebCommand(args []string) int {
 	var svc session.Service
 	var st *store.Store
 	if strings.TrimSpace(profile.Database.URL) != "" {
-		st, err = store.Open(ctx, profile.Database.URL)
+		st, err = store.OpenWhenReady(ctx, profile.Database.URL, databaseWait, func() {
+			fmt.Fprintf(os.Stderr, "konsolai web: the database is not ready yet; waiting up to %d seconds, Ctrl+C stops\n", int(databaseWait.Seconds()))
+		})
+		if ctx.Err() != nil {
+			if err == nil {
+				st.Close()
+			}
+			return 130
+		}
 		if err != nil {
 			var schemaErr *store.SchemaError
 			if errors.As(err, &schemaErr) {

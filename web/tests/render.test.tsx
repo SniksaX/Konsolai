@@ -1604,7 +1604,7 @@ test("R5 WorkspacePicker renders breadcrumb, Miller columns, hidden toggle and n
       onOpen: () => undefined,
     } as never),
   );
-  assert.match(html, /Select workspace directory/);
+  assert.match(html, /Choose a folder/);
   assert.match(html, /ws-breadcrumb/);
   assert.match(html, />Home</);
   assert.match(html, />shop</);
