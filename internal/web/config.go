@@ -886,6 +886,9 @@ func (s *Server) postConfigModel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "an endpoint is required")
 		return
 	}
+	if body.PriceIn == nil && body.PriceOut == nil && !body.PriceCached.sent {
+		config.FillPrices(&m)
+	}
 	if body.Setup {
 		s.saveSetupModel(w, svc, name, m)
 		return
@@ -982,7 +985,8 @@ func (s *Server) patchConfigModel(w http.ResponseWriter, r *http.Request) {
 
 // deleteConfigModel removes one model unless it is the last one or the main
 // role. A fast role model is unassigned in the same request. With key=delete its
-// stored key goes too, unless a model of this name stays in another profile.
+// stored key goes too. When another profile or config file still has a model of this name,
+// the key stays and the answer says so.
 func (s *Server) deleteConfigModel(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	cfg, svc, err := s.loadConfig()
@@ -1002,20 +1006,16 @@ func (s *Server) deleteConfigModel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "the main role model cannot be removed")
 		return
 	}
-	withKey := false
+	withKey, keyStays := false, false
 	switch r.URL.Query().Get("key") {
 	case "":
 	case "delete":
-		withKey = true
-		stays, err := config.ModelStays(svc.Path(), name)
+		stays, err := config.ModelStays(svc.Path(), cfg.Name, name)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "internal", "could not load the configuration")
 			return
 		}
-		if stays {
-			writeError(w, http.StatusConflict, "conflict", "a profile has its own model of this name and needs the key; remove the model without its key")
-			return
-		}
+		withKey, keyStays = !stays, stays
 	default:
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid key")
 		return
@@ -1040,6 +1040,10 @@ func (s *Server) deleteConfigModel(w http.ResponseWriter, r *http.Request) {
 		if deleted {
 			s.logConfigChange("secrets." + name)
 		}
+	}
+	if keyStays {
+		writeJSON(w, http.StatusOK, map[string]string{"note": "The model " + name + " is deleted. Its key stays: another profile or config file has a model of this name and needs it."})
+		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
