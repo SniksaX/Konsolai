@@ -51,6 +51,7 @@ import { AnsweredQuestionCard, PlanApprovedCard, PlanCard, QuestionCard, questio
 import type { AnsweredQuestionView } from "./QuestionCards";
 import { TurnView } from "./TurnView";
 import type { OpenAgent, TurnViewProps } from "./TurnView";
+import { homePath } from "../workspace";
 import { contextOf } from "../status";
 import { useFollow } from "../useFollow";
 import { DEFAULT_EFFORT } from "../effort";
@@ -121,6 +122,8 @@ export interface ChatViewProps {
   readonly streamText: string;
   /** WEB-32: workspace root so answer file references become clickable. */
   readonly workspaceRoot?: string;
+  /** The home folder, to write where the files were kept. */
+  readonly home?: string;
   /** WEB-32: App opens the resolved file position in the editor. */
   readonly onOpenFile?: (path: string, lineStart: number | null, lineEnd: number | null) => void;
   /** WEB-32: optional server-backed resolver for file references. */
@@ -305,6 +308,7 @@ export function ChatView({
   streamText,
   busyLabel,
   workspaceRoot = "",
+  home = "",
   onOpenFile,
   resolveFileLinks,
   plan,
@@ -708,6 +712,7 @@ export function ChatView({
                 ? null
                 : turnEnd({
                     flow: turn.flow,
+                    folder: homePath(workspaceRoot, home),
                     kept: turn.last ? (live?.kept ?? null) : null,
                     decision: turn.last ? (live?.review?.decision ?? null) : null,
                     pageUndo: turn.last ? pageUndo : null,
