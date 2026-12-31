@@ -444,7 +444,7 @@ func TestQuestionCarriesTheSharedFiles(t *testing.T) {
 	if want := `"shared":{"project":"Calendar","host":"api.example.com","files":["notes.md","schema.sql"]}`; !strings.Contains(string(raw), want) {
 		t.Errorf("the question is %s, want %s in it", raw, want)
 	}
-	raw, err = json.Marshal(questionFields(&pendingQuestion{id: "q2", q: interaction.SearchQuestion("brave", "search.example.com")}))
+	raw, err = json.Marshal(questionFields(&pendingQuestion{id: "q2", q: interaction.SearchQuestion("brave", "search.example.com", "tea")}))
 	if err != nil {
 		t.Fatal(err)
 	}
