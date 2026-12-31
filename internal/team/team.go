@@ -153,6 +153,8 @@ type Team struct {
 	hosts    map[string]bool
 	// warned says that the lead was told once what is still open.
 	warned bool
+	// newCard says that this turn goes on with a card that the user changed.
+	newCard bool
 	// halt ends the turn of the lead when the run is paused, and is nil without one.
 	halt context.CancelCauseFunc
 	// words are messages of the user that the lead has not read yet. hears says that it
@@ -187,37 +189,13 @@ func New(ctx context.Context, o Options, card Card) (*Team, error) {
 	if _, err := os.Stat(filepath.Join(o.Dir, "state.json")); err == nil {
 		return nil, errors.New("team: this run exists already")
 	}
-	return open(ctx, o, &State{Project: o.Project, Card: card, File: card})
-}
-
-// Follow takes over the limits that the user changed in the card since this run began
-// or was last opened. The rest of the card stays as the run has it: the lead can have
-// changed it.
-func (t *Team) Follow(now Card) error {
-	t.mu.Lock()
-	next, file := t.st.Card, t.st.File
-	t.mu.Unlock()
-	next.Workers = slices.Clone(next.Workers)
-	if now.Limits != file.Limits {
-		next.Limits = now.Limits
-	}
-	if now.Lead.Money != file.Lead.Money {
-		next.Lead.Money = now.Lead.Money
-	}
-	for i, w := range next.Workers {
-		is, there := now.member(w.Name)
-		if was, _ := file.member(w.Name); there && is.Money != was.Money {
-			next.Workers[i].Money = is.Money
-		}
-	}
-	if err := next.Check(t.o.known()); err != nil {
-		return err
-	}
-	return t.change(func(s *State) { s.Card, s.File = next, now })
+	return open(ctx, o, &State{Project: o.Project, Card: card, File: card}, nil)
 }
 
 // Reopen goes on with a run after Konsolai was closed in the middle.
-func Reopen(ctx context.Context, o Options) (*Team, error) {
+func Reopen(ctx context.Context, o Options) (*Team, error) { return reopen(ctx, o, nil) }
+
+func reopen(ctx context.Context, o Options, now *Card) (*Team, error) {
 	s, err := readState(o.Dir)
 	if err != nil {
 		return nil, err
@@ -231,10 +209,11 @@ func Reopen(ctx context.Context, o Options) (*Team, error) {
 			t.Next = closedText
 		}
 	}
-	return open(ctx, o, s)
+	return open(ctx, o, s, now)
 }
 
-func open(ctx context.Context, o Options, s *State) (*Team, error) {
+// open takes the lock and the files of a run. now is the card of now, or nil.
+func open(ctx context.Context, o Options, s *State, now *Card) (*Team, error) {
 	if st := o.Engine.Status(ctx); st.State != sandbox.Active {
 		return nil, fmt.Errorf("team: a team needs the sandbox: %s", st.Reason)
 	}
@@ -258,9 +237,17 @@ func open(ctx context.Context, o Options, s *State) (*Team, error) {
 	if t.start, err = t.repo.files(ctx, t.repo.head(ctx, startLine)); err != nil {
 		return fail(err)
 	}
-	if err := t.checkMembers(s.Card); err != nil {
+	switch {
+	case s.Closed: // it is only read
+	case now != nil:
+		err = t.follow(ctx, *now)
+	default:
+		err = t.checkMembers(s.Card)
+	}
+	if err != nil {
 		return fail(err)
 	}
+	t.newCard = len(s.NewCard) > 0
 	t.openPackages()
 	if s.Began.IsZero() {
 		s.Began = time.Now()
