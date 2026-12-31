@@ -105,8 +105,10 @@ type Options struct {
 	Say func(starts bool, k Task)
 	// Recorder also gets the messages, actions and kept files of the lead, or is nil.
 	Recorder agent.Recorder
-	// History is what the user and the lead said before this run.
-	History []llm.Message
+	// History is what the user and the lead said before this run. Strangers says that it
+	// can hold text of a stranger, from a run before.
+	History   []llm.Message
+	Strangers bool
 	// Board hears that something changed that Board shows, or is nil. It runs with the
 	// state locked and must not call the team.
 	Board func()
@@ -263,6 +265,9 @@ func open(ctx context.Context, o Options, s *State, now *Card) (*Team, error) {
 	}
 	if s.Strangers == nil {
 		s.Strangers = map[string]bool{}
+	}
+	if o.Strangers {
+		s.Strangers[leadName] = true
 	}
 	if err := writeState(o.Dir, s); err != nil {
 		return fail(err)
