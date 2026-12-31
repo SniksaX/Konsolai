@@ -7,7 +7,7 @@ import { ApiError, describeApiError } from "../api";
 import type { WebClient } from "../api";
 import { ENTRY_PREFIX, modelChoices } from "../composer";
 import { EFFORT_PRESETS, effortLabel, effortNote, readEffort } from "../effort";
-import { cx } from "../format";
+import { cx, shortModel } from "../format";
 import { IconClose } from "../icons";
 import { ACCESS, NAME_MAX, NEEDS_FOLDER, NO_PLACE, cardGap, cardHosts, cardSaves, dollars, newWorker, placeName, readTeam, sentence, serverNote, teamsAt } from "../teams";
 import type { Access, CardLead, CardWorker, Team, TeamCard, TeamPlace, TeamsState } from "../teams";
@@ -155,7 +155,8 @@ function Member({
         <span className="team-member__model">
           <MenuButton
             label={`Model of ${title}`}
-            text={chosen?.name ?? (member.model.length > 0 ? member.model : "Choose a model")}
+            text={chosen?.name ?? (member.model.length > 0 ? shortModel(member.model) : "Choose a model")}
+            full={chosen?.full ?? chosen?.name ?? (member.model.length > 0 ? member.model : undefined)}
             warn={chosen === undefined}
             detail={chosen === undefined && member.model.length > 0 ? "not in the settings" : ""}
             value={chosen === undefined ? null : member.model}
