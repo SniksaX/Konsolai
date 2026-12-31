@@ -15,6 +15,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/redact"
+	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/team"
@@ -331,6 +332,8 @@ func (g *general) offer(list []GeneralChoice) (string, error) {
 			return "", errors.New("line is one line of at most 200 characters")
 		case c.Message == "" || utf8.RuneCountInString(c.Message) > 4000:
 			return "", errors.New("message is missing or longer than 4000 characters")
+		case sandbox.Visible(c.Title+c.Line+c.Message) != c.Title+c.Line+c.Message:
+			return "", errors.New("a choice has characters that nobody can see; write it in plain text")
 		}
 		c.Team, c.TeamID = t.Name, t.ID
 		if !slices.Contains(names, t.Name) {
