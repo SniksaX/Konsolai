@@ -23,9 +23,9 @@ On Linux the model edits and tests in a copy of your project, without network an
 On Linux, install the sandbox and git first:
 
 ```sh
-sudo apt update && sudo apt install bubblewrap git    # Ubuntu, Debian
-sudo dnf install bubblewrap git                       # Fedora
-sudo pacman -S bubblewrap git                         # Arch
+sudo apt update && sudo apt install bubblewrap git curl    # Ubuntu, Debian
+sudo dnf install bubblewrap git                            # Fedora
+sudo pacman -S bubblewrap git                              # Arch
 ```
 
 Then Konsolai. On ARM, write `arm64` in place of `amd64`.
@@ -73,7 +73,7 @@ The page opens in your browser. If it does not, open the link from the terminal;
 - Counts tokens and cost for each project, and stops at a daily limit that you set. [Picture](docs/web.md#consumption)
 - Searches the web, reads pictures if the model can, and talks to [MCP servers](docs/mcp.md).
 - Groups sessions into projects that share files and rules, also PDF files. [More](docs/projects.md)
-- Lets a team work on one job: a lead splits it, up to eight workers do the parts, and you are asked once at the end. This is new, and a team costs more than one agent. Linux with the sandbox only. [More](docs/teams.md)
+- Lets a team work on one job: a lead splits it, up to eight workers do the parts, and you are asked once at the end. This is new, and a team costs more than one agent. Needs Linux with the sandbox, and in the page a database. [More](docs/teams.md)
 - Looks at the page that it changed, as wide as a phone and as a desktop, before it asks you. [More](docs/safety.md#looking-at-the-page)
 - Keeps your sessions in Postgres. Without it they are gone when Konsolai ends. [Set it up](docs/install.md#keep-your-sessions)
 

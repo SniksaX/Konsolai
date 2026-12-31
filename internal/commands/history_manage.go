@@ -88,7 +88,7 @@ func historyClearData(ctx context.Context, env *Env, args []string) result.Resul
 	}
 	var title string
 	if all {
-		title = "clear all of this profile's session history?"
+		title = "clear all of this profile's session history, also the conversations of teams and their open runs?"
 	} else {
 		title = "clear this project's session history?"
 	}

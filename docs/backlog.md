@@ -28,7 +28,7 @@ The browser checks of v0.7.1 ran from a local npx cache, with scripts and screen
 
 ## local_service question kind
 
-The page recognises the "start the local service?" question by matching 127.0.0.1, localhost or [::1] in its title and detail (`ChatView.tsx`). Give the core a real question kind for it, so the card does not depend on the wording of the prompt.
+The page recognises the "start the local service?" question by the labels of its choices (`isLocalServiceQuestion` in `web/src/review.ts`), because it shares its kind with the question about a remote model. Give the core a real question kind for it, so the card does not depend on the wording of the choices.
 
 ## Command display cap: 160 on the page, 120 on the server
 
@@ -40,11 +40,11 @@ A key typed before the child sets raw mode goes through the terminal's line disc
 
 ## v0.8.1: start a scout from the chat
 
-In v0.8.0 only the main agent starts scouts, through its `scout` tool. Add a chat button (and a terminal form) that starts one scout with a task the user types, shown in the same Details rows and Trajectory lanes and stored in `agent_runs` like the others.
+Only the main agent starts sub-agents, with the tool `agent_spawn`. Add a chat button (and a terminal form) that starts one with a task the user types, shown in the same Details rows and Trajectory lanes and stored in `agent_runs` like the others.
 
 ## v0.8.1: the model does not choose scouts on its own
 
-In the v0.8.0 measurement (`docs/performance.md`, 18 lookup runs on the local llama.cpp server, 9 with agents on) the `scout` tool was offered in every agents-on run and the model called it in none. Tune the `scout` tool description and the system prompt guidance on when to start scouts (broad, independent searches), then measure again on the local llama.cpp server with the same method: same questions plus at least one broad question, three runs each, medians and raw values.
+In the v0.8.0 measurement (`docs/performance.md`, 18 lookup runs on the local llama.cpp server, 9 with agents on) the `scout` tool was offered in every agents-on run and the model called it in none. The tools are `agent_spawn` and `agent_wait` now, and by default they are offered only in a big project; that was not measured again. Tune their descriptions and the system prompt guidance on when to start scouts (broad, independent searches), then measure again on the local llama.cpp server with the same method: same questions plus at least one broad question, three runs each, medians and raw values.
 
 ## Scouts on another remote host
 
@@ -52,7 +52,7 @@ The remote-model consent is one decision per host (`corestate.RemoteDecision`). 
 
 ## v0.9: writer agents
 
-Scouts are read-only. Agents that edit files or run mutating commands need conflict handling between agents, per-agent undo, and routing of each agent's approval questions to the user; none of that is in v0.8.0 (see `docs/design/agents-v0.8.md`).
+The workers of a [team](teams.md) change files, each in a copy of its own. The sub-agents of a normal session still only read. For them to write, a session needs the same: a copy for each, joining, and one question at the end (see `docs/design/agents-v0.8.md` and `docs/design/teams.md`).
 
 ## v0.9.0: persist the effort preset per session
 

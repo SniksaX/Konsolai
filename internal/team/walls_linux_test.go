@@ -236,12 +236,17 @@ func TestStrangers(t *testing.T) {
 func TestProvider(t *testing.T) {
 	b := newBench(t, sample, map[string][]step{leadName: {done("Nothing to do.")}})
 	priced(&b.opts, "models.example", 1)
-	b.user.answer = func(string, interaction.Question) interaction.Answer {
+	var title string
+	b.user.answer = func(_ string, q interaction.Question) interaction.Answer {
+		title = q.Title
 		return interaction.Answer{Choice: interaction.ChoiceReject}
 	}
 	team := b.start(card("api"))
 	if err := team.Run(t.Context(), "Make it.", nil); err == nil || !strings.Contains(err.Error(), "did not agree") {
 		t.Errorf("the run must end without the yes, and got %v", err)
+	}
+	if !strings.HasSuffix(title, "This yes counts for this run of the team.") {
+		t.Errorf("nothing keeps the yes for the next run, and the question says %q", title)
 	}
 	if n := len(b.model.calls("")); n != 0 {
 		t.Errorf("%d calls reached the provider", n)

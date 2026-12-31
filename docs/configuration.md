@@ -335,7 +335,7 @@ Sub-agents read the project as it is on disk. In a turn that works in the sandbo
 
 ## Teams
 
-`agent.team` (`/set team on|off`, default on) offers teams: a lead and workers share one job, in the third tab of the page and with `/team` in the terminal. Off hides both. Without the sandbox no team starts, and the tab says what is missing. `agent.team_runs` (`/set team_runs <n>`, default 2, 1 to 4) is how many teams work at the same time, over all Konsolai programs of your user on this computer; one more waits. A team keeps its place while it asks you whether to keep its work. The cards of the page lie in the database, those of the terminal are YAML files in `~/.config/konsolai/teams/`, or below `XDG_CONFIG_HOME`. See [Teams](teams.md).
+`agent.team` (`/set team on|off`, default on) offers teams: a lead and workers share one job, in the third tab of the page and with `/team` in the terminal. Off hides the tab, and `/team` then only lists the teams and drops open runs. Without the sandbox no team starts, and the tab says what is missing. `agent.team_runs` (`/set team_runs <n>`, default 2, 1 to 4) is how many teams work at the same time, over all Konsolai programs of your user on this computer; one more waits. A team keeps its place while it asks you whether to keep its work. The cards of the page lie in the database, those of the terminal are YAML files in `~/.config/konsolai/teams/`, or below `XDG_CONFIG_HOME`. See [Teams](teams.md).
 
 ## Web search
 
@@ -382,6 +382,7 @@ mcp:
 | `url`, `headers` | http only; `https`, or plain `http` on a loopback or private host; `headers` values may be a `${ENV_VAR}` reference |
 | `enabled` | default `true` |
 | `trust` | `ask` (default), `read_only` or `auto` |
+| `strangers` | default `true`; can people you don't know write what this server shows? Only for [teams](mcp.md#teams) |
 | `timeout_ms` | default `30000`; must be positive |
 | `private` | a remote main model must not see this server unless it is confirmed |
 | `tools.allow`, `tools.deny` | shell-style globs over `tool` or `server:tool`; deny wins |

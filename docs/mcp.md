@@ -60,7 +60,7 @@ konsolai /set mcp remove files
 konsolai /mcp
 ```
 
-Adding a stdio server asks once and prints the exact command line before it writes the file; `n` leaves the file unchanged. MCP entries are not config keys, so `/set mcp` is the only writer, and `/config show` / `/config diff` mask every env and header value.
+Adding a stdio server asks once and prints the exact command line before it writes the file; `n` leaves the file unchanged. MCP entries are not config keys, so `/set mcp` writes them; the page can change only `strangers`. `/config show` / `/config diff` mask every env and header value.
 
 ## Fields
 
@@ -102,7 +102,7 @@ A worker of a [team](teams.md) gets the servers that its card names. `strangers`
 | `true` (also when it is not set) | mail, public issues | only a worker that does not see the project |
 | `false` | your own test database | only a worker that sees the project, and the lead |
 
-In the page it is the question "Can people you don't know write what this shows you?" under Settings. Say no only when you, or people you trust, write everything that the server can show. In a normal turn the key changes nothing.
+In the page it is the question "Can people you don't know write what this shows you?" under Settings, MCP servers. In the terminal it is `/set mcp strangers <name> yes|no`. Say no only when you, or people you trust, write everything that the server can show. In a normal turn the key changes nothing.
 
 Tools that count as read-only (see above) run without a question in a team. Every other call asks, shows the whole call, and no "yes for all" answers it. `allow`, `deny` and `private` hold too. A server that does not answer ends the task that needs it, not the team.
 
