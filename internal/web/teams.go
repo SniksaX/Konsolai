@@ -449,7 +449,7 @@ func (s *Server) suggestTeam(_ session.TeamsService, w http.ResponseWriter, r *h
 		host := strings.ToLower(config.URLHost(m.Endpoint))
 		if cfg.Privacy.AllowRemote && !strings.EqualFold(body.RemoteOK, host) && !slices.Contains(config.AlwaysHosts(s.opts.Profile), host) {
 			writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]string{"code": "ask_remote", "host": host,
-				"message": "What you wrote goes to " + host + ", with the names of your models and tools. Nothing of the project does."}})
+				"message": "What you wrote goes to " + host + ", with the names and prices of your models and the names of your MCP servers. Nothing of the project does."}})
 			return nil
 		}
 	}
