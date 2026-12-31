@@ -22,7 +22,7 @@ import { TeamWork } from "./components/TeamWork";
 import { whoAsks, withLive, withModelNames } from "./teamBoard";
 import type { BoardMember, TeamRun } from "./teamBoard";
 import { toMember } from "./teamMember";
-import { NO_PLACE, cardsSaved, dollars, keepCard, newCard, newWorker, placeName, questionsOf, readKeptCard, readPlace, readTeams, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
+import { NO_PLACE, cardsSaved, dollars, dropTeamWords, keepCard, newCard, newWorker, placeName, questionsOf, readKeptCard, readPlace, readTeams, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
 import type { KeptCard, Team, TeamPlace } from "./teams";
 import { useTeamRuns, useTeams } from "./useTeams";
 import { apiFetch } from "./key";
@@ -55,6 +55,7 @@ import type { ViewTab } from "./components/TopBar";
 import type { UsageAnswer } from "./usage";
 import { UsagePage } from "./components/UsagePage";
 import { ProjectPage } from "./components/ProjectPage";
+import { QuestionCard } from "./components/QuestionCards";
 import type { ProjectsClient } from "./components/ProjectPage";
 import { readRemoteHosts } from "./settings";
 import { hearTabs, readOpenProject, readSharedProjects, writeOpenProject } from "./shared";
@@ -1315,6 +1316,18 @@ export function App(): React.ReactElement {
     [client],
   );
 
+  /** The message box and the cards take a change of the models at once, not with the next poll. */
+  const refreshModels = React.useCallback(async (): Promise<void> => {
+    try {
+      const status = await client?.status?.();
+      if (status !== undefined) {
+        setStatusModels(status.models);
+      }
+    } catch {
+      // The next poll says what is wrong.
+    }
+  }, [client]);
+
   const deleteModelHandler = React.useCallback(
     (name: string, withKey: boolean): void => {
       if (client === null || client.deleteModel === undefined) {
@@ -1325,6 +1338,11 @@ export function App(): React.ReactElement {
       setConfigError(null);
       void client
         .deleteModel(name, withKey)
+        .then((kept) => {
+          if (kept.length > 0) {
+            setBanner({ message: kept, actions: [] });
+          }
+        })
         .catch((error: unknown) => {
           setConfigError(settingsError(error));
         })
@@ -1332,6 +1350,7 @@ export function App(): React.ReactElement {
         .then(() => Promise.all([reloadModels(client), reloadSecrets()]))
         .then(([fresh]) => {
           setModelsData(fresh);
+          return refreshModels();
         })
         .catch((error: unknown) => {
           setConfigError((before) => before ?? describeError(error));
@@ -1340,7 +1359,7 @@ export function App(): React.ReactElement {
           setModelBusy(null);
         });
     },
-    [client, reloadSecrets],
+    [client, reloadSecrets, refreshModels],
   );
 
   const saveModelHandler = React.useCallback(
@@ -1353,8 +1372,7 @@ export function App(): React.ReactElement {
       void saveModelAndReload(client, model)
         .then((fresh) => {
           setModelsData(fresh);
-          // The message box takes the change at once, not with the next poll.
-          return client.status?.().then((status) => setStatusModels(status.models)).catch(() => undefined);
+          return refreshModels();
         })
         .catch((error: unknown) => {
           setConfigError(describeError(error));
@@ -1376,12 +1394,13 @@ export function App(): React.ReactElement {
         .addModel(input)
         .then(() => {
           loadSettings();
+          return refreshModels();
         })
         .catch((error: unknown) => {
           setConfigError(describeError(error));
         });
     },
-    [client, loadSettings],
+    [client, loadSettings, refreshModels],
   );
 
   // Bootstrap: the production client is ApiClient; the dev-only mock module is
@@ -1541,6 +1560,8 @@ export function App(): React.ReactElement {
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
+    // Two windows side by side are both visible: the one the user comes back to reads again.
+    window.addEventListener("focus", onVisibility);
     timer = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         void poll();
@@ -1551,6 +1572,7 @@ export function App(): React.ReactElement {
       if (timer !== undefined) {
         window.clearInterval(timer);
       }
+      window.removeEventListener("focus", onVisibility);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [client, retryKey]);
@@ -3715,18 +3737,32 @@ export function App(): React.ReactElement {
                 sidebarOpen={sidebarOpen}
                 onOpenSidebar={openSidebar}
                 onCreated={(id) => {
+                  if (sideRef.current === "team") {
+                    showPlace(id);
+                  }
                   setProjectPage((previous) => (previous === null ? null : { ...previous, id }));
                 }}
                 onOpenProject={openProject}
                 onChanged={() => refreshWorkspacesRef.current()}
-                onDeleted={(project) => {
+                onDeleted={(project, empty) => {
                   setProjectPage(null);
+                  if (shownPlace === project.id) {
+                    showPlace(NO_PLACE);
+                  }
                   setDraftProject((previous) => (previous === project.id ? null : previous));
                   refreshWorkspacesRef.current();
-                  setBanner({ message: `Deleted the project \u201c${project.name}\u201d. Its sessions${project.folder.length > 0 ? " and its folder" : ""} are still there.`, actions: [] });
+                  setBanner({ message: `Deleted the project \u201c${project.name}\u201d.${empty ? "" : ` Its sessions${project.folder.length > 0 ? " and its folder" : ""} are still there.`}`, actions: [] });
                 }}
                 onOpenSession={selectSession}
                 onStart={startInProject}
+                {...(side === "team"
+                  ? {
+                      onNewTeam: (project: SharedProject) => {
+                        showPlace(project.id);
+                        openTeamPage({ kind: "new" });
+                      },
+                    }
+                  : {})}
                 onPickFolder={(pick) => {
                   setFolderFor({ asks: "project", pick });
                   setPickerOpen(true);
@@ -3751,6 +3787,7 @@ export function App(): React.ReactElement {
                 sidebarOpen={sidebarOpen}
                 onSaved={(team, note) => {
                   const job = keptCardRef.current?.job ?? "";
+                  dropTeamWords(safeSessionStorage(), [NO_PLACE, ...teamProjects.map((project) => project.id)], job.length > 0 ? job : team.card.words);
                   keepTeamCard(null);
                   teamsList.refresh();
                   startWithTeam(team);
@@ -3824,6 +3861,11 @@ export function App(): React.ReactElement {
                 messages={session?.messages ?? NO_MESSAGES}
                 said={[...(saidToLead[selectedId] ?? []), ...(live.optimisticUser === null ? [] : [live.optimisticUser])]}
                 asks={asksOnWork}
+                question={
+                  asksOnWork.length > 0 && live.question !== null ? (
+                    <QuestionCard key={live.question.question_id} question={live.question} plan={live.plan} answering={answering} onAnswer={answerQuestion} onCancel={stopTurn} board={workBoard ?? null} />
+                  ) : null
+                }
                 asksForWork={asksForWork}
                 onTellWorker={(member, text) => tellWorker(selectedId, member, text)}
                 onChat={() => setTab("chat")}
@@ -3985,6 +4027,7 @@ export function App(): React.ReactElement {
                       })}
                   onStop={stopTurn}
                   onAnswer={agentScope ? () => undefined : answerQuestion}
+                  storage={safeSessionStorage()}
                   onRegenerate={agentScope ? () => undefined : regenerate}
                   regenerating={agentScope ? false : regenBusy}
                   workspaceRoot={linkWorkspaceRoot}
