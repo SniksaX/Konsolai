@@ -23,6 +23,8 @@ var (
 	pictureEnds = []string{".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".woff", ".woff2"}
 	// starts are the scripts of a package.json that run the app, the best first.
 	starts = []string{"dev", "start:dev", "develop", "start"}
+	// served are folders whose pages a server beside them gives out.
+	served = []string{"public", "static", "www"}
 
 	reScript = regexp.MustCompile(`(?is)<script\b[^>]*\bsrc\s*=\s*["']?([^"'\s>]+)`)
 )
@@ -126,6 +128,11 @@ func Without(touched []string, read Read) (p Place, ok bool) {
 		for _, dir := range up(file) {
 			if start := script(dir, read); start != "" {
 				return Place{Dir: dir, Job: Job{Start: start}}, true
+			}
+			// A server above gives out the pages of such a folder, and the data that they ask
+			// for. Without it they show only errors.
+			if start := script(path.Dir(dir), read); start != "" && slices.Contains(served, path.Base(dir)) {
+				return Place{Dir: path.Dir(dir), Job: Job{Start: start}}, true
 			}
 			if page, text := startPage(dir, read); page != "" && !needsBuild(text) {
 				p := Place{Dir: path.Dir(page)}
