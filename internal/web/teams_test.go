@@ -514,3 +514,56 @@ func TestTeamRoutesNeedTheKey(t *testing.T) {
 	}
 	s.call("PUT", "/api/teams", "{}", 405, nil)
 }
+
+// A NUL cannot be stored. The page hears it as a fault of the card.
+func TestCardWithNul(t *testing.T) {
+	s, _ := newTeamsSite(t, Options{})
+	shop := s.project("Shop", true)
+	for what, card := range map[string]string{
+		"goal":                 `"card":` + cardJSON("A", func(c *team.Card) { c.Goal = "a\x00b" }),
+		"job":                  `"card":` + cardJSON("B", func(c *team.Card) { c.Workers[0].Role = "a\x00b" }),
+		"tool":                 `"card":` + cardJSON("B", func(c *team.Card) { c.Workers[0].May, c.Workers[0].Tools = "", []string{"a\x00b"} }),
+		"name of the general":  `"general":true,"card":` + cardJSON("C\x00", func(c *team.Card) { c.Workers = nil }),
+		"escape in its name":   `"general":true,"card":` + cardJSON("D\x1b", func(c *team.Card) { c.Workers = nil }),
+		"goal of the general":  `"general":true,"card":` + cardJSON("E", func(c *team.Card) { c.Workers, c.Goal = nil, "a\x00b" }),
+		"money of the general": `"general":true,"card":` + cardJSON("F", func(c *team.Card) { c.Workers, c.Limits.Money = nil, 0 }),
+	} {
+		resp, raw := s.r5Do("POST", "/api/teams", []byte(fmt.Sprintf(`{"project_id":%d,%s}`, shop, card)), true)
+		if resp.StatusCode != http.StatusUnprocessableEntity {
+			t.Errorf("%s: %d %s", what, resp.StatusCode, raw)
+		}
+	}
+}
+
+// A team that another Konsolai works with keeps its conversation, its team and the
+// history of all sessions.
+func TestDeletingWhileATeamWorksElsewhere(t *testing.T) {
+	s, k := newTeamsSite(t, Options{})
+	app := s.team(s.project("Shop", true), cardJSON("App", nil), "")
+	var made struct {
+		Session string `json:"session_id"`
+	}
+	s.call("POST", "/api/turns", fmt.Sprintf(`{"text":"a","team":%d}`, app.ID), 201, &made)
+	<-k.asked
+	k.ends <- struct{}{}
+	s.idle()
+	dir := turn.TeamSessionDir(made.Session)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := team.LockFile(filepath.Join(dir, "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clearAll := `{"scope":"all","confirm":"clear all history"}`
+	s.call("POST", "/api/sessions/clear", clearAll, http.StatusConflict, nil)
+	s.call("DELETE", fmt.Sprintf("/api/teams/%d", app.ID), "", http.StatusConflict, nil)
+	if _, err := s.svc.SessionByID(t.Context(), made.Session); err != nil {
+		t.Fatal(err)
+	}
+	lock.Close()
+	s.call("POST", "/api/sessions/clear", clearAll, http.StatusOK, nil)
+	if _, err := os.Stat(dir); err == nil {
+		t.Error("the run of a deleted conversation is still there")
+	}
+}
