@@ -84,7 +84,7 @@ The notes and shared files of the project go to the lead and to every worker tha
 
 ## Going back
 
-v1.1.1 opens a database with teams. It does not know them, so their conversations stand between the normal sessions there. A message in one starts one agent, not the team. Going forward again, the teams are still there.
+v1.1.1 opens a database with teams. It does not know them, so their conversations stand between the normal sessions there. A message in one starts one agent, not the team. A project with teams cannot be deleted there. Going forward again, the teams are still there. When you let v1.1.1 write the last answer of such a conversation again, the card and the report of the team stay as they were.
 
 To take only the teams out, stop every Konsolai, make a copy of the database as in [projects.md](projects.md#update-from-v10), and run this. It deletes the teams and what their runs show. Their conversations stay as normal sessions:
 
