@@ -14,6 +14,8 @@ export interface MenuButtonProps<T extends string> {
   readonly label: string;
   /** The choice, as the button shows it. */
   readonly text: string;
+  /** Shown before the text, and cut before the text is. */
+  readonly lead?: string;
   /** The whole name when text is only a part of it: on hover and read out. */
   readonly full?: string | undefined;
   /** Shown after the text, quieter; a long text is cut before it. */
@@ -50,6 +52,7 @@ function entriesOf(menu: HTMLElement): HTMLElement[] {
 export function MenuButton<T extends string>({
   label,
   text,
+  lead = "",
   full = text,
   tail = "",
   detail = "",
@@ -162,7 +165,14 @@ export function MenuButton<T extends string>({
         ) : (
           <>
             {icon}
-            <span className="menu-button__text">{text}</span>
+            {lead.length > 0 ? (
+              <span className="menu-button__parts">
+                <span className="menu-button__lead">{lead}</span>
+                <span className="menu-button__text">{text}</span>
+              </span>
+            ) : (
+              <span className="menu-button__text">{text}</span>
+            )}
             {tail.length > 0 ? <span className="menu-button__tail">{tail}</span> : null}
             <svg className="menu-button__arrow" aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M2 3.5 5 6.5 8 3.5" />
