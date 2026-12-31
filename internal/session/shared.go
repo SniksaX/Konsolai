@@ -41,7 +41,7 @@ var (
 	ErrSharedNoPDF   = errors.New("This file has the name of a PDF, but it is not a PDF.")
 	ErrSharedSecret  = errors.New("Files such as .env or a private key are not shared: every session would send them to its model.")
 	ErrSharedSize    = errors.New("A shared text file can have at most 1 MB.")
-	ErrNoProjects    = errors.New("Projects need a database. Set one with /set database.")
+	ErrNoProjects    = errors.New("Projects need a database. Set one in a terminal with konsolai /set database, then start Konsolai again. docs/install.md shows how, under Keep your sessions.")
 )
 
 // ProjectsService is the optional extension for projects: sessions that share
