@@ -14,6 +14,7 @@ import { memberParts } from "../teamMember";
 import type { MemberPart } from "../teamMember";
 import type { Message } from "../types";
 import { MarkdownBlock } from "./CodeBlock";
+import { ModelName } from "./ModelName";
 import { WorkCard } from "./TurnView";
 
 /** TellBox writes to a member. It gives the text back when the message did not go. */
@@ -201,7 +202,7 @@ export function TeamMember(props: TeamMemberProps): React.ReactElement {
             <div className="team-member-talk__title">
               <h2>{member.title}</h2>
               <span className="team-talk__model">
-                {member.model}, {effortLabel(readEffort(member.effort)).toLowerCase()} effort
+                <ModelName name={member.model} />, {effortLabel(readEffort(member.effort)).toLowerCase()} effort
               </span>
             </div>
             {works ? (
