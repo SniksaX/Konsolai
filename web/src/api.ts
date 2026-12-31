@@ -285,9 +285,11 @@ export interface WebClient {
   suggestTeam?(project: number, text: string, remoteOk: string): Promise<unknown>;
   /** The runs of a conversation of a team. */
   teamRuns?(sessionId: string): Promise<unknown>;
-  /** What one member said and did. */
+  /** What one member said and did in a turn, or with 0 in the whole conversation. */
   teamTalk?(sessionId: string, worker: string, turn: number): Promise<unknown>;
   tellLead?(sessionId: string, text: string): Promise<void>;
+  /** The answer is the message as it stands in the conversation of the team. */
+  tellWorker?(sessionId: string, worker: string, text: string): Promise<string>;
   stopWorker?(sessionId: string, worker: string): Promise<void>;
   mcpServers?(): Promise<unknown>;
   changeServer?(name: string, strangers: boolean): Promise<unknown>;
@@ -995,6 +997,11 @@ export class ApiClient implements WebClient {
 
   async tellLead(sessionId: string, text: string): Promise<void> {
     await this.requestEmpty(`/api/sessions/${encodeURIComponent(sessionId)}/team/message`, { method: "POST", body: JSON.stringify({ text }) });
+  }
+
+  async tellWorker(sessionId: string, worker: string, text: string): Promise<string> {
+    const answer = await this.request<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/team/message`, { method: "POST", body: JSON.stringify({ text, worker }) });
+    return isRecord(answer) ? String(answer["said"] ?? "") : "";
   }
 
   async stopWorker(sessionId: string, worker: string): Promise<void> {
