@@ -178,7 +178,7 @@ test("waiting: one row for each question, with its project", () => {
 });
 
 const work = (props: Record<string, unknown> = {}): string =>
-  draw(TeamWork, { client: {}, sessionId: "s1", job: "Build it", run: run(), now: START + 300_000, live: true, stopping: false, noSandbox: false, hears: true, onEdit: nothing, onStop: nothing, onGoOn: nothing, onStopWorker: nothing, onTell: nothing, runs: [run()], messages: [], said: [], asks: false, onTellWorker: nothing, onChat: nothing, ...props });
+  draw(TeamWork, { client: {}, sessionId: "s1", job: "Build it", run: run(), now: START + 300_000, live: true, stopping: false, noSandbox: false, hears: true, onEdit: nothing, onStop: nothing, onGoOn: nothing, onStopWorker: nothing, onTell: nothing, runs: [run()], messages: [], said: [], asks: "", onTellWorker: nothing, onChat: nothing, ...props });
 
 test("board: every member, the state in words, stop for one and for all", () => {
   const text = words(work());
@@ -194,11 +194,14 @@ test("board: every member, the state in words, stop for one and for all", () => 
 });
 
 test("board: an open question stands in the title, with the way to it", () => {
-  const asks = words(work({ asks: true, hears: false }));
+  const asks = words(work({ asks: "lead", hears: false }));
   assert.match(asks, /\|1 works, 1 sleeps, one question waits for you\|/);
   assert.match(asks, /\|Show the question\|/);
   const idle = readBoard({ ...RAW, members: [member("lead", "Lead", "working"), member("api", "API", "done")] });
-  assert.match(words(work({ asks: true, hears: false, run: { ...(run() as object), board: idle } })), /\|A question waits for you\|/);
+  assert.match(words(work({ asks: "lead", hears: false, run: { ...(run() as object), board: idle } })), /\|A question waits for you\|/);
+  // Who waits for the user does not look busy.
+  assert.match(asks, /\|Lead\|Waits for your yes\|/);
+  assert.match(words(work({ asks: "api", hears: false })), /\|API\|Waits for your yes\|/);
   assert.doesNotMatch(words(work()), /question/);
 });
 
