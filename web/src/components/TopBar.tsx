@@ -4,6 +4,7 @@ import { cx } from "../format";
 import { IconChevron, IconSidebar } from "../icons";
 import { knowsText } from "../shared";
 import type { SharedProject } from "../shared";
+import { FolderMenu } from "./FolderMenu";
 import { MenuButton } from "./Menu";
 import { TitleText } from "./TitleText";
 
@@ -13,9 +14,10 @@ export interface TopBarProps {
   readonly session: SessionDetail | null;
   /** The first message of a session that the server does not have yet. */
   readonly titleOverride?: string;
-  /** The folder of the session and its full path. */
-  readonly folder?: string;
+  /** The full path of the folder of the session. */
   readonly folderPath?: string;
+  /** The home folder: the path is shown from there. */
+  readonly home?: string;
   /** The git branch of the folder; null without git, undefined while it is not known. */
   readonly branch?: string | null | undefined;
   readonly tab: ViewTab;
@@ -84,8 +86,8 @@ function barTitle(session: SessionDetail | null, titleOverride: string): string 
 export function TopBar({
   session,
   titleOverride = "",
-  folder = "",
   folderPath = "",
+  home = "",
   branch,
   tab,
   onTab,
@@ -105,7 +107,6 @@ export function TopBar({
     return null;
   }
   const openLabel = waiting.length > 0 ? `Open the sidebar. ${waiting}` : "Open the sidebar";
-  const place = folder.length === 0 || branch === undefined ? folder : `${folder} / ${branch ?? "no git"}`;
   const tabs = team !== undefined ? TEAM_TABS.filter((item) => !team.noFolder || item.id !== "changes") : chat ? TABS.filter((item) => item.id !== "changes") : TABS;
   const cycleTab = (direction: 1 | -1): void => {
     const index = tabs.findIndex((item) => item.id === tab);
@@ -143,13 +144,9 @@ export function TopBar({
               </>
             ) : null}
             <h1>
-              <TitleText key={place} text={agentName ?? title} room=".topbar__heading" />
+              <TitleText key={`${folderPath} ${branch ?? ""}`} text={agentName ?? title} room=".topbar__heading" />
             </h1>
-            {place.length > 0 ? (
-              <span className="topbar__folder" title={folderPath}>
-                {place}
-              </span>
-            ) : null}
+            {folderPath.length > 0 ? <FolderMenu path={folderPath} home={home} branch={branch} /> : null}
           </div>
         ) : null}
         {project !== undefined && agentName === null ? (
