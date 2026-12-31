@@ -210,6 +210,7 @@ func reopen(ctx context.Context, o Options, now *Card) (*Team, error) {
 			t.Next = closedText
 		}
 	}
+	s.stoodSince(o.Dir)
 	return open(ctx, o, s, now)
 }
 
@@ -336,7 +337,13 @@ func (t *Team) ask(ctx context.Context, who string, q interaction.Question) (int
 	if ctx.Err() != nil {
 		return interaction.Answer{}, ctx.Err()
 	}
+	at := 0
+	_ = t.change(func(s *State) {
+		at = len(s.Waits)
+		s.Waits = append(s.Waits, Span{What: who, From: time.Now()})
+	})
 	a, err := t.o.Ask(ctx, who, q)
+	_ = t.change(func(s *State) { s.Waits[at].To = time.Now() })
 	if err == nil && a.Choice == interaction.ChoiceQuit {
 		// It stops all of them, and is nobody's failed try.
 		t.mu.Lock()
