@@ -88,6 +88,7 @@ test("readSecrets and readProfiles normalize their contracts", () => {
       { name: "bad", set: false },
     ],
   });
+  assert.deepEqual(readSecrets({ secrets: [], unused: ["old", "", 3] }), { secrets: [], unused: ["old"] });
   assert.equal(readSecrets(null), null);
   assert.deepEqual(readProfiles({ current: "default", profiles: ["default", "work"] }), {
     current: "default",
