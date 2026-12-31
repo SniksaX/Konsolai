@@ -442,6 +442,15 @@
   font-size: 13.5px;
 }
 
+.team-card__words {
+  display: block;
+  margin-top: 8px;
+}
+
+.team-card__words .team-card__label {
+  display: block;
+}
+
 .team-card__label {
   font-size: 14.5px;
   font-weight: 500;
