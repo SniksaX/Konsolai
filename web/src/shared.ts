@@ -87,6 +87,18 @@ export function readProjectDetail(value: unknown, readSessions: (rows: unknown) 
   return { project, files, sessions: readSessions(value["sessions"]), tokens: readNumber(value["message_tokens"]) ?? 0 };
 }
 
+/**
+ * holdsNothing says that a project is only a name. It counts what the server sent, not
+ * what this page could read of it, because the answer decides about deleting.
+ */
+export function holdsNothing(value: unknown): boolean {
+  const project = isRecord(value) ? readSharedProject(value["project"]) : null;
+  if (project === null || !isRecord(value) || !Array.isArray(value["files"]) || !Array.isArray(value["sessions"])) {
+    return false;
+  }
+  return value["files"].length + value["sessions"].length + project.files + project.sessions + project.notes.length + project.hosts.length === 0 && project.folder.length === 0 && project.rules.trim().length === 0;
+}
+
 /** readSharedCard reads what a question about shared files is about. */
 export function readSharedCard(value: unknown): SharedCard | null {
   if (!isRecord(value)) {
