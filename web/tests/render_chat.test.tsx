@@ -359,9 +359,9 @@ test("keep: what is never kept stays on the card with the reason, and what is on
 
 test("keep: a conflict, a stop and nothing left change the title and the answers", () => {
   const conflict = review({ conflicts: ["slug.js: it changed"], problem: "slug.js changed", stopped: "the time limit was reached" }, {}, ["change", "reject"]);
-  hasAll(conflict, ["Your project changed too, so nothing can be copied.", "These also changed in your project:", "slug.js: it changed", "Nothing was copied: slug.js changed", "Stopped: the time limit was reached."]);
+  hasAll(conflict, ["Your project changed too, so nothing is copied yet.", "These also changed in your project:", "slug.js: it changed", "Nothing was copied: slug.js changed", "Stopped: the time limit was reached."]);
   assert.match(conflict, /card--bad/);
-  assert.deepEqual(answers(conflict), ["Keep nothing", "Change something*"]);
+  assert.deepEqual(answers(conflict), ["Keep nothing", "Change something", "Put both together*"]);
   const stopped = review({ check: PASSED, stopped: "the time limit was reached" }, {}, ["approve", "change", "continue", "reject"]);
   hasAll(stopped, ["Stopped: the time limit was reached. Keep the changes so far?"]);
   assert.match(stopped, /card--bad/);
