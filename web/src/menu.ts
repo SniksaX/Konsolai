@@ -6,6 +6,8 @@ export interface MenuChoice<T extends string> {
   readonly note?: string;
   /** Shown with its reason in note, but it cannot be picked. */
   readonly disabled?: boolean;
+  /** Looks like one that cannot be picked, but a click leads to what is missing. */
+  readonly quiet?: boolean;
 }
 
 export interface MenuPlace {
