@@ -138,6 +138,18 @@ func TestShareOfTheMembers(t *testing.T) {
 	}
 }
 
+// The yes to web search counts for the conversation of the team, so a search knows it.
+// Without that each search of each worker asked again.
+func TestSearchOfATeamKnowsItsConversation(t *testing.T) {
+	r, _, _ := chatRunner(t, newSharedService(nil))
+	r.Profile.Tools.Web.Search, r.Profile.Privacy.AllowRemote = config.SearchExa, true
+	r.beginRemoteSession(context.Background(), "conversation")
+	o := r.teamOptions(context.Background(), Request{}, teamTurn{mem: r.mem(), lead: &leadShared{}}, t.TempDir(), &agent.Config{})
+	if s := o.Tools.Search; s == nil || s.Chat == nil || s.Chat() != "conversation" {
+		t.Fatalf("the search of a team does not know its conversation: %+v", s)
+	}
+}
+
 // A quote does nothing in the job of a team either: it brings no file along. The
 // question below it still does.
 func TestQuoteInATeamJob(t *testing.T) {
