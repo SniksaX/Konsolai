@@ -1447,6 +1447,13 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 			skipWait = true
 			continue
 		}
+		if most, ok := acceptedOutput(err, c.outputTokens(msgs, tools, opts)); ok && c.llmPolicy().LowerMaxOutput(c.policyKey(), most) {
+			// The provider gives less output than asked for. Remember it, and make
+			// the same call with what it takes.
+			attempt--
+			skipWait = true
+			continue
+		}
 		if opts.moreRoom && !opts.lastTry && refusesRoom(err) {
 			if next, again, ok := c.nextAfterCut(msgs, tools, opts, err); ok {
 				next.moreRoom = false
