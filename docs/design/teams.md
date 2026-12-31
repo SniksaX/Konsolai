@@ -225,7 +225,7 @@ learned either.
 ## Two teams, one project
 
 Both work on copies. When the second one is kept and a file changed since it began, the
-question says so and keeps nothing by itself. "Bring in the new files" merges file by file
+question says so and keeps nothing by itself. "Put both together" merges file by file
 and line by line into the copy of the lead. Where both changed the same lines, or the old
 version is not known, the file gets marks that the lead has to solve, then the question
 comes again.
@@ -254,7 +254,7 @@ The talks of the members are rows of `agent_runs` when the run is over. While it
 are read from its folder. A row that says "works" while nobody holds the lock of the run is
 shown as paused.
 
-Pruning old sessions removes the rows but leaves the folder of a run that was not over.
+Pruning old sessions removes the rows and the folders of their runs.
 
 ## What was tested
 
