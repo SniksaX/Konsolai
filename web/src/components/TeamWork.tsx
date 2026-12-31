@@ -12,6 +12,7 @@ import { Glyph } from "../glyphs";
 import { isRecord } from "../read";
 import { LEAD, ROW, boardTitle, busyWorkers, memberLine, memberState, runFoot, timeLine } from "../teamBoard";
 import type { Bar, Board, BoardMember, BoardSpan, Join, TeamRun, TimeLine } from "../teamBoard";
+import { typedTo } from "../teamMember";
 import { dollars } from "../teams";
 import type { Message } from "../types";
 import { ModelName } from "./ModelName";
@@ -237,6 +238,7 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
   };
   const time = timeLine(run, now);
   const member = board.members.find((one) => one.name === picked) ?? board.members.find((one) => one.name !== LEAD && one.state === "working") ?? busyWorkers(board)[0] ?? board.members.find((one) => one.name !== LEAD) ?? (board.members[0] as BoardMember);
+  const box = `${props.sessionId} ${LEAD}`;
   return (
     <div className="team-work">
       <div className="team-work__scroll">
@@ -274,7 +276,7 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
                   const line = memberLine(board, one);
                   return (
                     <li key={one.name} className="team-board__row">
-                      <button type="button" className="team-board__member" aria-pressed={one === member} title="Double click opens the conversation" onClick={() => setPicked(one.name)} onDoubleClick={() => open(one.name)}>
+                      <button type="button" className="team-board__member" autoFocus={one.name === picked} aria-pressed={one === member} title="Double click opens the conversation" onClick={() => setPicked(one.name)} onDoubleClick={() => open(one.name)}>
                         <Glyph name={state.mark} className={`tone--${state.tone}`} />
                         <span className="team-board__who">
                           <span className="team-board__name">{one.title}</span>
@@ -303,9 +305,10 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
           <MemberPanel key={member.name} props={props} run={run} member={member} onOpen={() => open(member.name)} />
         </div>
       </div>
-      {live && props.hears ? (
+      {/* Words that are not sent stay in sight, also when nobody reads them now. */}
+      {(live && props.hears) || typedTo(box).length > 0 ? (
         <div className="team-work__dock">
-          <TellBox to="the lead" onTell={props.onTell} />
+          <TellBox id={box} to="the lead" onTell={props.onTell} />
         </div>
       ) : null}
     </div>
