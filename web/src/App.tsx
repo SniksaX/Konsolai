@@ -20,7 +20,8 @@ import { MissingLine, TeamNew } from "./components/TeamNew";
 import { WaitingList } from "./components/TeamRun";
 import { TeamWork } from "./components/TeamWork";
 import { withLive } from "./teamBoard";
-import type { TeamRun } from "./teamBoard";
+import type { BoardMember, TeamRun } from "./teamBoard";
+import { toMember } from "./teamMember";
 import { NO_PLACE, cardsSaved, dollars, newCard, newWorker, placeName, questionsOf, readPlace, readTeams, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
 import type { Team, TeamPlace } from "./teams";
 import { useTeamRuns, useTeams } from "./useTeams";
@@ -354,6 +355,7 @@ function safeLocalStorage(): Storage | null {
 
 const NO_TEAMS: readonly Team[] = [];
 const NO_RUNS: readonly TeamRun[] = [];
+const NO_MESSAGES: readonly Message[] = [];
 
 /** The card of a team, a new team, or a card that is not saved yet. */
 type TeamPage = { readonly kind: "card"; readonly id: number } | { readonly kind: "new" } | { readonly kind: "draft"; readonly draft: CardDraft; readonly nonce: number };
@@ -3374,6 +3376,19 @@ export function App(): React.ReactElement {
       openTeamPage({ kind: "card", id: openTeamId });
     }
   };
+  // At work the worker reads the message itself; else it begins a normal turn of the team.
+  const tellWorker = async (id: string, member: BoardMember, text: string): Promise<void> => {
+    if (!turnActive || client?.tellWorker === undefined) {
+      sendTurnRef.current(toMember(member.title, text), "");
+      return;
+    }
+    try {
+      const said = await client.tellWorker(id, member.name, text);
+      setSaidToLead((previous) => ({ ...previous, [id]: [...(previous[id] ?? []), said] }));
+    } catch (error: unknown) {
+      throw new Error(error instanceof ApiError && error.code === "idle" ? sentence(error.message) : describeError(error));
+    }
+  };
   const goOnWithTeam = (): void => {
     setTab("chat");
     sendTurnRef.current("continue", "");
@@ -3680,6 +3695,12 @@ export function App(): React.ReactElement {
                   setTab("chat");
                   sendTurnRef.current(text, "");
                 }}
+                runs={runsNow}
+                messages={session?.messages ?? NO_MESSAGES}
+                said={[...(saidToLead[selectedId] ?? []), ...(live.optimisticUser === null ? [] : [live.optimisticUser])]}
+                asks={turnActive && live.question !== null}
+                onTellWorker={(member, text) => tellWorker(selectedId, member, text)}
+                onChat={() => setTab("chat")}
               />
             ) : shownTab === "chat" ? (
               sessionError !== null ? (
