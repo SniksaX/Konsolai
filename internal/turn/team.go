@@ -181,7 +181,7 @@ func (r *Runner) runTeam(ctx context.Context, req Request, tt teamTurn) (int, st
 		o.Agreed = func(provider string) bool { asked, yes := state.Session(key, provider); return asked && yes }
 		o.Agree = func(provider string) { state.RememberSession(key, provider, true) }
 	}
-	t, err := team.Reopen(ctx, o)
+	t, err := team.GoOn(ctx, o, card)
 	if errors.Is(err, os.ErrNotExist) {
 		t, err = team.New(ctx, o, card)
 	} else if err == nil && t.Snapshot().Closed {
@@ -191,10 +191,11 @@ func (r *Runner) runTeam(ctx context.Context, req Request, tt teamTurn) (int, st
 			t, err = team.New(ctx, o, card)
 		}
 	} else if err == nil {
-		r.say(event.LevelInfo, "the team "+card.Shown()+" goes on with the run that it did not finish; its members are those of then, the limits are those of the card now")
-		if err = t.Follow(card); err != nil {
-			t.Close()
+		text := "the team " + card.Shown() + " goes on with the run that it did not finish"
+		if t.Board().NewCard {
+			text += ", with the new card"
 		}
+		r.say(event.LevelInfo, text)
 	}
 	if err != nil {
 		return fail(err)
