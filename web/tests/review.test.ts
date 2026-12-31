@@ -290,7 +290,7 @@ test("the title and the buttons: keeping is the main answer only when nothing sp
     [{ check: check(), stopped: "time is up" }, ALL, "bad", "Stopped: time is up. Keep the changes so far?", "Keep nothing, Change something, Keep anyway, Go on*"],
     [{ check: failed, stopped: "time is up" }, NO_GO, "bad", "Stopped: time is up. Keep the changes so far?", "Keep nothing, Keep anyway, Change something*"],
     [{ check: check(), stopped: "a circle", same_again: true }, ALL, "bad", "Stopped: a circle. Keep the changes so far?", "Keep nothing, Keep anyway, Go on, Change something*"],
-    [{ conflicts: ["a.js"] }, NO_KEEP, "bad", "Your project changed too, so nothing can be copied. Change something, or drop the changes?", "Keep nothing, Change something*"],
+    [{ conflicts: ["a.js"] }, NO_KEEP, "bad", "Your project changed too, so nothing is copied yet. Put both together?", "Keep nothing, Change something, Put both together*"],
     [{}, NO_KEEP, "warn", "No file is left to keep. Change something, or drop the changes?", "Keep nothing, Change something*"],
     [null, NO_GO, "ask", "The title of the server", "Keep nothing, Change something, Keep all*"],
     // An older server that offers no no: dropping always works.
@@ -315,7 +315,10 @@ test("after a stop by the user: the title asks about the work, and the check did
   assert.deepEqual(head({ check: check({ again: false, result: "failed" }), stopped: "you stopped it" }), STOPPED);
   // What stops a yes counts more than the stop, which then stands on the card.
   const conflict = { conflicts: ["a.js"] };
-  assert.deepEqual(head(conflict, ["change", "continue", "reject"]).slice(0, 2), ["bad", "Your project changed too, so nothing can be copied. Change something, or drop the changes?"]);
+  assert.deepEqual(head(conflict, ["change", "continue", "reject"]).slice(0, 2), ["bad", "Your project changed too, so nothing is copied yet. Go on?"]);
+  const said = { ...EMPTY, problem: "a.js (it changed in the project meanwhile)" };
+  assert.deepEqual(reviewFacts({ ...said, ...conflict }, false).lists, [], "the same file is named once");
+  assert.equal(reviewFacts({ ...said, conflicts: ["a.js", "b.js"] }, false).lists.length, 1);
   assert.deepEqual(reviewFacts({ ...EMPTY, ...conflict, by_user: true }, false).alerts, ["You stopped it."]);
   assert.deepEqual(reviewFacts({ ...EMPTY, by_user: true }, true).alerts, []);
 
