@@ -1,6 +1,7 @@
 // The conversation of a team. A message to the lead is stored as a message of
 // the user, so one run can be several turns of the history; here it is one again.
 
+import type { WorkRow } from "./answerView.ts";
 import type { TurnView } from "./conversation.ts";
 import type { TeamRun } from "./teamBoard.ts";
 import type { Message as StoredMessage } from "./types.ts";
@@ -17,7 +18,19 @@ export interface TeamTurn {
   readonly first: string;
   /** After the card and before the report: what the lead said on the way, and the messages to it. */
   readonly then: readonly TeamWords[];
+  /** What the lead did itself, step by step. */
+  readonly steps: readonly WorkRow[];
 }
+
+const NO_STEPS: readonly WorkRow[] = [];
+
+/** stepsOf are the steps of the lead in this run. */
+export function stepsOf(parts: readonly TeamTurn[], run: TeamRun): readonly WorkRow[] {
+  return parts.find((part) => part.run === run)?.steps ?? NO_STEPS;
+}
+
+/** The board says what the tools of a team did. */
+const ownStep = (row: WorkRow): boolean => !/^team_/.test(row.verb) && !/^team_/.test(row.target);
 
 type Message = Pick<StoredMessage, "seq" | "role" | "content" | "tool_calls">;
 
@@ -115,6 +128,6 @@ export function teamTurns(turns: readonly TurnView[], runs: readonly TeamRun[], 
     }
     // A pause is no failure, and the card of the run says why.
     const paused = run?.board.line.state === "paused" && run.board.line.why.length > 0;
-    return { turn: paused ? { ...turn, failureReason: null } : turn, run, first, then };
+    return { turn: paused ? { ...turn, failureReason: null } : turn, run, first, then, steps: parts.flatMap((part) => part.work.rows).filter(ownStep) };
   });
 }
