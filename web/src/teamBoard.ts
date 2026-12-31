@@ -74,6 +74,8 @@ export interface Board {
   readonly tasks: readonly BoardTask[];
   /** The steps of the lead: the agreement and the checks. */
   readonly lead: readonly BoardSpan[];
+  /** When it waited for the user: what is who asked, or "" for a run that stood still. */
+  readonly waits: readonly BoardSpan[];
   readonly check: string;
   readonly outside: number;
   /** The user changed the card, and the run goes on with it. */
@@ -157,6 +159,7 @@ export function readBoard(value: unknown): Board | null {
         spans: readSpans(row["spans"]),
       })),
     lead: readSpans(value["lead"]),
+    waits: readSpans(value["waits"]),
     check: readTrimmed(value["check"]),
     outside: readNumber(value["outside"]) ?? 0,
     newCard: value["new_card"] === true,
@@ -320,10 +323,46 @@ export function workersOf(board: Board): readonly BoardMember[] {
   return board.members.filter((member) => member.name !== LEAD);
 }
 
-/** runLength is how long a run took, or takes until now. */
+/** A pause without any work that is longer than this is cut to CUT. */
+const PAUSE = 10 * 60_000;
+const CUT = 30_000;
+
+interface WorkTime {
+  readonly end: number;
+  /** The time of work up to a moment, without the times that waited for the user. */
+  readonly worked: (at: number) => number;
+}
+
+/** workTime is the one clock of a run, for its words and for its time line. */
+function workTime(run: TeamRun, clock: number): WorkTime {
+  const { board } = run;
+  const tasks = board.tasks.flatMap((task) => task.spans.map((span) => ({ who: task.worker, from: span.from, to: span.to })));
+  const lead = board.lead.map((span) => ({ who: LEAD, from: span.from, to: span.to }));
+  const work = [...lead, ...tasks];
+  const start = Math.min(board.began ?? Number.POSITIVE_INFINITY, ...work.map((span) => span.from));
+  const from = Number.isFinite(start) ? start : (run.startedAt ?? clock);
+  const last = Math.max(from, run.live ? clock : (run.endedAt ?? from), ...work.map((span) => span.to ?? (run.live ? clock : span.from)));
+  const over = (span: { readonly from: number; readonly to: number | null }, a: number, b: number): boolean => span.from <= a && (span.to ?? last) >= b;
+  const marks = [...new Set([from, last, ...[...work, ...board.waits].flatMap((span) => [span.from, span.to ?? last])])].filter((mark) => mark >= from && mark <= last).sort((a, b) => a - b);
+  const cuts: { readonly from: number; readonly to: number }[] = [];
+  marks.slice(1).forEach((b, index) => {
+    const a = marks[index] as number;
+    const waits = board.waits.filter((span) => over(span, a, b));
+    const works = work.some((span) => over(span, a, b) && !waits.some((wait) => wait.what === span.who));
+    if (waits.some((wait) => wait.what === "") || (waits.length > 0 && !works)) {
+      cuts.push({ from: a, to: b });
+    } else if (b - a > PAUSE && !work.some((span) => over(span, a, b))) {
+      // An older run does not say that it stood still.
+      cuts.push({ from: a + CUT, to: b });
+    }
+  });
+  return { end: last, worked: (at) => at - from - cuts.reduce((sum, cut) => sum + Math.max(0, Math.min(at, cut.to) - cut.from), 0) };
+}
+
+/** runLength is how long a run worked, or works until now. The time that waits for the user does not count. */
 export function runLength(run: TeamRun, now: number): number {
-  const from = run.startedAt ?? run.board.began ?? now;
-  return Math.max(0, (run.endedAt ?? (run.live ? now : from)) - from);
+  const { end, worked } = workTime(run, now);
+  return Math.max(0, worked(end));
 }
 
 /** runFoot is "$1.13 of $5 with the lead, 11 minutes". */
@@ -406,9 +445,6 @@ export interface TimeLine {
 export const ROW = 72;
 /** The part of the width up to now while something still waits. */
 const NOW_AT = 78.5;
-/** A pause without any work that is longer than this is cut to CUT. */
-const PAUSE = 10 * 60_000;
-const CUT = 30_000;
 const STEPS = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14_400, 28_800, 86_400];
 
 /** stepsOf are the round times below the board: at most four, without the last tenth. */
@@ -425,22 +461,7 @@ function stepsOf(length: number): readonly { readonly ms: number; readonly text:
 /** timeLine places the work of a run on a line from its start to now, and what waits after it. */
 export function timeLine(run: TeamRun, clock: number): TimeLine {
   const { board } = run;
-  const spans = [...board.lead, ...board.tasks.flatMap((task) => task.spans)];
-  const start = Math.min(board.began ?? Number.POSITIVE_INFINITY, ...spans.map((span) => span.from));
-  const from = Number.isFinite(start) ? start : (run.startedAt ?? clock);
-  const last = Math.max(from, ...spans.map((span) => span.to ?? (run.live ? clock : span.from)));
-  const end = run.live ? Math.max(clock, last) : last;
-  // The nights between two parts of a run are cut out.
-  const marks = [from, ...spans.flatMap((span) => [span.from, span.to ?? end]), end].sort((a, b) => a - b);
-  const cuts: { readonly at: number; readonly gone: number }[] = [];
-  marks.forEach((mark, index) => {
-    const before = marks[index - 1];
-    const idle = before !== undefined && mark - before > PAUSE && !spans.some((span) => span.from <= before && (span.to ?? end) >= mark);
-    if (before !== undefined && idle) {
-      cuts.push({ at: mark, gone: mark - before - CUT });
-    }
-  });
-  const worked = (at: number): number => at - from - cuts.filter((cut) => at >= cut.at).reduce((sum, cut) => sum + cut.gone, 0);
+  const { end, worked } = workTime(run, clock);
   const length = Math.max(1, worked(end));
   const waiting = run.live ? board.tasks.filter((task) => task.status === "waiting") : [];
   // A little room at the end, so the last mark is whole.
@@ -529,7 +550,7 @@ export function timeLine(run: TeamRun, clock: number): TimeLine {
   }
   const ticks = [
     { at: 0, text: "start", now: false },
-    ...(cuts.length > 0 ? [] : stepsOf(length).map(({ ms, text }) => ({ at: (ms / length) * nowAt, text, now: false }))),
+    ...stepsOf(length).map(({ ms, text }) => ({ at: (ms / length) * nowAt, text, now: false })),
     { at: nowAt, text: run.live ? "now" : "end", now: true },
   ];
   return { bars, joins, now: nowAt, ticks, links: links.join("") };
