@@ -235,8 +235,9 @@ func TestPlanNamesWhatStillAsks(t *testing.T) {
 			return a.kind == k
 		})
 		// The card of the running check is no question, and a turn with a plan to
-		// approve never shows the plan of an Auto turn.
-		if want := (interaction.Question{Kind: k}).NeverAutoAnswered() && k != interaction.CheckRunning && k != interaction.ShowPlan; named != want {
+		// approve never shows the plan of an Auto turn. A general lead has no plan to
+		// approve here, and it works only on the page.
+		if want := (interaction.Question{Kind: k}).NeverAutoAnswered() && k != interaction.CheckRunning && k != interaction.ShowPlan && k != interaction.StartTeams; named != want {
 			t.Errorf("%s: named %v, want %v", k, named, want)
 		}
 	}
