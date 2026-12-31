@@ -39,6 +39,9 @@ func (t *Team) Join(ctx context.Context, id string) (string, error) {
 	if k.Status != Done {
 		return "", fmt.Errorf("%s is %s. Only a task that is done can be joined", id, k.Status)
 	}
+	if strange {
+		t.sawStranger(leadName) // also names of files and the output of the check are its words
+	}
 	if t.leadKeep != nil {
 		// The lead's own changes come first, so they are part of what is merged.
 		if _, _, err := t.leadKeep.save(ctx); err != nil {
@@ -430,8 +433,12 @@ func (t *Team) give(s *State, orders []Order) error {
 	}
 	for _, k := range tasks {
 		for _, n := range k.Needs {
-			if find(n) == nil {
+			o := find(n)
+			if o == nil {
 				return fmt.Errorf("%s needs %s, which does not exist", k.ID, n)
+			}
+			if o.Notes && !t.mayTell(s, k, o) {
+				return fmt.Errorf("%s reads the web, so %s cannot get the notes of %s: an address could carry them away. Write what it may know into its goal", k.Worker, k.ID, n)
 			}
 		}
 	}
@@ -487,7 +494,8 @@ func (t *Team) Wait(ctx context.Context) (string, error) {
 	}
 }
 
-// table is the state of all tasks in a few lines.
+// table is the state of all tasks in a few lines, for the lead. A reason can be in the
+// words of the worker, so with that of a web worker the lead has read text of a stranger.
 func (t *Team) table() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -504,6 +512,10 @@ func (t *Team) table() string {
 		}
 		if k.Why != "" {
 			b.WriteString(", " + strings.ReplaceAll(short(k.Why, 300), "\n", " "))
+			if t.strange(k) && !t.st.Strangers[leadName] {
+				t.st.Strangers[leadName] = true
+				_ = writeState(t.o.Dir, t.st)
+			}
 		}
 		b.WriteByte('\n')
 	}
