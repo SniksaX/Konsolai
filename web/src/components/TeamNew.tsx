@@ -69,8 +69,8 @@ export function TeamNew({ client, place, why, fix, canLead, storage = null, kept
     client.suggestTeam(place, words, allowed).then(
       (answer) => {
         if (isRecord(answer)) {
-          keepTeamWords(storage, place, "");
-          onCard(readCard(answer["card"]), readTrimmed(answer["why"]), here.current, words);
+          // The words stay until the team is saved, so a card that is lost costs no typing.
+          onCard(readCard(answer["card"]), [readTrimmed(answer["why"]), readTrimmed(answer["note"])].filter((line) => line.length > 0).join(" "), here.current, words);
         }
       },
       (error: unknown) => {
@@ -121,11 +121,7 @@ export function TeamNew({ client, place, why, fix, canLead, storage = null, kept
             </div>
           ) : (
             <div className="team-new__buttons">
-              <button type="button" className="button button--ghost" disabled={busy} onClick={() => {
-                  keepTeamWords(storage, place, "");
-                  onEmpty(text.trim());
-                }}
-              >
+              <button type="button" className="button button--ghost" disabled={busy} onClick={() => onEmpty(text.trim())}>
                 Fill in the card myself
               </button>
               <button type="button" className="button button--primary" disabled={busy} aria-busy={busy} onClick={() => make("")}>
@@ -142,7 +138,7 @@ export function TeamNew({ client, place, why, fix, canLead, storage = null, kept
         <p className="team-new__line">You get a card to check and change. Nothing starts yet.</p>
         {kept && onOpenKept !== undefined ? (
           <p className="team-new__line">
-            You have a card that is not saved.{" "}
+            You have a card that is not saved. A new card takes its place.{" "}
             <button type="button" className="team-link" onClick={onOpenKept}>
               Open it
             </button>
