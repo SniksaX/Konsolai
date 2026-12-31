@@ -4,6 +4,12 @@
 .menu-button {
   display: inline-flex;
   min-width: 0;
+  /* A long name is cut before what stands next to the button. */
+  max-width: 100%;
+}
+
+.model-name {
+  overflow-wrap: anywhere;
 }
 
 .menu-button__button {
