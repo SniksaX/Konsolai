@@ -471,12 +471,12 @@ export function ReviewAnswers({ head, change, answering, onAnswer }: { readonly 
     <AnswerButtons
       answering={answering}
       buttons={head.buttons.map((button) => ({
-        key: button.decision,
+        key: button.decision === "change" && button.text !== undefined ? "both" : button.decision,
         label: button.label,
         main: button.main,
-        change: button.decision === "change",
+        change: button.decision === "change" && button.text === undefined,
         onClick: () => {
-          if (button.decision === "change") {
+          if (button.decision === "change" && button.text === undefined) {
             change.show(true);
           } else {
             onAnswer(button.decision, button.text);
