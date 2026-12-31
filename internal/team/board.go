@@ -25,6 +25,8 @@ type Board struct {
 	Limits Limits `json:"limits"`
 	// Outside counts the calls that acted outside.
 	Outside int `json:"outside,omitempty"`
+	// Look says whether somebody looked at the page at the end, or why not.
+	Look string `json:"look,omitempty"`
 	// NewCard says that the run goes on with a card that the user changed.
 	NewCard bool      `json:"new_card,omitempty"`
 	Began   time.Time `json:"began"`
@@ -120,7 +122,7 @@ func EmptyBoard(c Card, noFolder bool) Board {
 
 func (s *State) board(paper bool, tight map[string]bool, reach map[string]Reach) Board {
 	b := Board{Team: s.Card.Shown(), Goal: clip(s.Card.Goal, boardText), Paper: paper, Tasks: []BoardTask{}, Lead: append([]Span{}, s.Lead...),
-		Check: s.Agreement.Check, Limits: s.Card.Limits, Outside: len(s.Outside), Began: s.Began,
+		Check: s.Agreement.Check, Limits: s.Card.Limits, Outside: len(s.Outside), Look: s.Look, Began: s.Began,
 		Line: Line{State: RunWorks, Workers: len(s.Card.Workers), Money: s.Card.Limits.Money, Why: s.Halted, Trouble: s.Trouble, Details: s.Details}}
 	switch {
 	case s.Closed:
