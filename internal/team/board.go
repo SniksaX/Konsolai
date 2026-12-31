@@ -24,7 +24,9 @@ type Board struct {
 	Check  string `json:"check,omitempty"`
 	Limits Limits `json:"limits"`
 	// Outside counts the calls that acted outside.
-	Outside int       `json:"outside,omitempty"`
+	Outside int `json:"outside,omitempty"`
+	// NewCard says that the run goes on with a card that the user changed.
+	NewCard bool      `json:"new_card,omitempty"`
 	Began   time.Time `json:"began"`
 }
 
@@ -100,7 +102,9 @@ const (
 func (t *Team) Board() Board {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.st.board(t.o.Project == "", t.tight, t.o.Reach)
+	b := t.st.board(t.o.Project == "", t.tight, t.o.Reach)
+	b.NewCard = t.newCard
+	return b
 }
 
 // EmptyBoard is a run that did not begin yet.
