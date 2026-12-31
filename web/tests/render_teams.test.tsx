@@ -99,6 +99,16 @@ test("run: a worker that asks, a pause with its reason, and the end", () => {
   assert.doesNotMatch(words(runCard({ run: run({ state: "over" }, false), live: false })), /Stop all|Go on/);
 });
 
+test("run: a model that cannot be reached is a plain sentence with two buttons", () => {
+  const line = { state: "paused", why: "The model far cannot be reached. Is your VPN on, or choose another model.", trouble: true, details: "llm: chat: dial tcp 192.0.2.1:80" };
+  const props = { live: false, onGoOn: nothing, onEdit: nothing };
+  const html = runCard({ run: run(line, false), ...props });
+  assert.match(words(html), /\|The model far cannot be reached\. Is your VPN on, or choose another model\.\|Details\|llm: chat: dial tcp 192\.0\.2\.1:80\|/);
+  assert.match(words(html), /\|Edit team\|Go on\|/);
+  assert.match(html, /<details class="team-run__details"><summary>/, "the address is closed at first");
+  assert.doesNotMatch(words(runCard({ run: run({ state: "paused", why: "The money is used up" }, false), ...props })), /Edit team|Details/);
+});
+
 test("run: one that goes on with a changed card says so", () => {
   const changed = { ...(run() as Record<string, unknown>), board: readBoard({ ...RAW, new_card: true }) };
   assert.match(words(runCard({ run: changed })), /\|Goes on with the new card\|/);
@@ -128,7 +138,7 @@ test("waiting: one row for each question, with its project", () => {
 });
 
 const work = (props: Record<string, unknown> = {}): string =>
-  draw(TeamWork, { client: {}, sessionId: "s1", job: "Build it", run: run(), now: START + 300_000, live: true, stopping: false, noSandbox: false, hears: true, onEdit: nothing, onStop: nothing, onStopWorker: nothing, onTell: nothing, ...props });
+  draw(TeamWork, { client: {}, sessionId: "s1", job: "Build it", run: run(), now: START + 300_000, live: true, stopping: false, noSandbox: false, hears: true, onEdit: nothing, onStop: nothing, onGoOn: nothing, onStopWorker: nothing, onTell: nothing, ...props });
 
 test("board: every member, the state in words, stop for one and for all", () => {
   const text = words(work());
