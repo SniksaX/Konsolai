@@ -9,7 +9,7 @@ import { ENTRY_PREFIX, modelChoices } from "../composer";
 import { EFFORT_PRESETS, effortLabel, effortNote, readEffort } from "../effort";
 import { cx, shortModel } from "../format";
 import { IconClose } from "../icons";
-import { ACCESS, NAME_MAX, NEEDS_FOLDER, NO_PLACE, cardGap, cardHosts, cardSaves, dollars, newWorker, placeName, readTeam, sentence, serverNote, teamsAt } from "../teams";
+import { ACCESS, NAME_MAX, NEEDS_FOLDER, NO_PLACE, cardGap, cardHosts, cardSaves, dollars, placeName, readTeam, sentence, serverNote, teamsAt, withWorker } from "../teams";
 import type { Access, CardLead, CardWorker, Team, TeamCard, TeamPlace, TeamsState } from "../teams";
 import { newName, readSharedProject } from "../shared";
 import type { SharedProject } from "../shared";
@@ -471,7 +471,7 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
   };
   const shownTeams = others.filter((one) => (team === null ? under.has(one.id) : one.toGeneral));
   const outside = others.filter((one) => !shownTeams.includes(one));
-  const full = card.workers.length >= Math.min(card.limits.workers, state.maxWorkers);
+  const full = card.workers.length >= state.maxWorkers;
   const firstModel = card.lead.model;
   const gapOfFolder = !general && paper && card.workers.some((one) => one.may === "changes");
   return (
@@ -676,10 +676,9 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
                 type="button"
                 className="button button--ghost"
                 disabled={full}
-                title={full ? "Raise the number of workers first" : undefined}
-                onClick={() => pick({ ...typed.current, workers: [...typed.current.workers, newWorker(typed.current.workers, typed.current.workers.at(-1)?.model ?? firstModel, typed.current.workers.at(-1)?.effort ?? "medium")] })}
+                onClick={() => pick(withWorker(typed.current, state.maxWorkers, firstModel))}
               >
-                Add a worker
+                {full ? `A team has up to ${state.maxWorkers} workers` : "Add a worker"}
               </button>
             )}
             <p className="team-card__status" role="status">
