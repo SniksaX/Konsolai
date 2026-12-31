@@ -21,7 +21,7 @@ import { WaitingList } from "./components/TeamRun";
 import { TeamWork } from "./components/TeamWork";
 import { withLive } from "./teamBoard";
 import type { TeamRun } from "./teamBoard";
-import { NO_PLACE, dollars, newCard, newWorker, placeName, questionsOf, readPlace, readTeams, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
+import { NO_PLACE, cardsSaved, dollars, newCard, newWorker, placeName, questionsOf, readPlace, readTeams, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
 import type { Team, TeamPlace } from "./teams";
 import { useTeamRuns, useTeams } from "./useTeams";
 import { apiFetch } from "./key";
@@ -1809,8 +1809,8 @@ export function App(): React.ReactElement {
         ),
       );
       setWritten(null);
-      void client
-        .createTurn(teaming ? { text, ...(continueSession !== null ? { session_id: continueSession } : team !== null ? { team: team.id } : {}) } : {
+      const create = (): ReturnType<WebClient["createTurn"]> =>
+        client.createTurn(teaming ? { text, ...(continueSession !== null ? { session_id: continueSession } : team !== null ? { team: team.id } : {}) } : {
           text,
           model,
           approval: approvalForTurn(session?.approval_mode, approvalMode),
@@ -1819,7 +1819,9 @@ export function App(): React.ReactElement {
           ...(continueSession !== null ? { session_id: continueSession } : chatting ? { kind: "chat" as const } : workspace.length > 0 ? { workspace } : {}),
           ...(sentPick !== null ? { pick: sentPick } : {}),
           ...(continueSession === null && chatting && draftProject !== null ? { project: draftProject } : {}),
-        }, pictures)
+        }, pictures);
+      // A card that was changed a moment ago counts for this turn.
+      void (teaming ? cardsSaved().then(create) : create())
         .then((created) => {
           setComposerDraft((previous) => (previous?.session === currentKey ? undefined : previous));
           const createdKey = sessionKey(created.session_id.length > 0 ? created.session_id : continueSession);
@@ -3615,6 +3617,7 @@ export function App(): React.ReactElement {
                   startWithTeam(team);
                 }}
                 onChanged={teamsList.refresh}
+                onLost={(team, why) => setBanner({ message: `The last change in the card of ${team.name} was not saved. ${why}`, actions: [] })}
                 onDeleted={(team, conversations) => {
                   openPlace(team.projectId ?? NO_PLACE);
                   refreshWorkspacesRef.current();
