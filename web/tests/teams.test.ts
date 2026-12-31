@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { nextSide, onSide, readSide, waitingWords } from "../src/side.ts";
 import {
   anyTeamWorks, cardGap, cardHosts, cardSaves, cardsSaved, conversationState, dollars, findTeams, keepCard, minutes, newCard, newWorker, withWorker, NO_PLACE, placeRows, projectLine, questionsOf, readCard, readKeptCard, readLine, readPlace, readTeams, serverNote,
-  teamOf, teamsAt, waitingRows, writePlace,
+  dropTeamWords, keepBoxText, keepTeamWords, readBoxText, readTeamWords, teamOf, teamsAt, waitingRows, writePlace,
 } from "../src/teams.ts";
 import type { TeamsState } from "../src/teams.ts";
 import type { SharedProject } from "../src/shared.ts";
@@ -204,4 +204,20 @@ test("a card that is not saved comes back in this tab, and goes when it is saved
   stored.set("konsolai.web.team.card", "{");
   assert.equal(readKeptCard(storage), null);
   assert.equal(readKeptCard(null), null);
+});
+
+test("team: the typed words stay until the team is saved, and the box keeps its text", () => {
+  const kept = new Map<string, string>();
+  const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) };
+  keepTeamWords(storage, 3, "Find a gap in the market. ");
+  keepTeamWords(storage, 4, "Another team.");
+  dropTeamWords(storage, [0, 3, 4], "Find a gap in the market.");
+  assert.equal(readTeamWords(storage, 3), "");
+  assert.equal(readTeamWords(storage, 4), "Another team.");
+  keepBoxText(storage, "half a thought");
+  assert.equal(readBoxText(storage), "half a thought");
+  keepBoxText(storage, "");
+  assert.equal(readBoxText(storage), "");
+  assert.equal(readCard({ words: "As I wrote it." }).words, "As I wrote it.");
+  assert.equal(newCard(false, "m", "medium", { money: 5, workers: 4, tries: 3 }, "My goal").words, "My goal");
 });
