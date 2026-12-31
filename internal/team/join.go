@@ -79,11 +79,19 @@ func (t *Team) Join(ctx context.Context, id string) (string, error) {
 		return "", err
 	}
 	parents := slices.DeleteFunc([]string{head, theirHead}, func(c string) bool { return c == "" })
-	if len(m.conflicts) > 0 && !left {
-		why := "somebody else changed the same lines, and that is joined already: " + strings.Join(m.conflicts, ", ")
-		next := "The lead could not join your work: " + why + "\nYour new copy has both versions in these files, between the marks <<<<<<< joined and >>>>>>> " + k.Worker +
-			". The part after ||||||| is how it was before. Make one version that does what both wanted, remove the marks, and finish."
-		return t.back(ctx, k, m, parents, head, why, next)
+	if m.both() && !left {
+		var why, what []string
+		if len(m.conflicts) > 0 {
+			why = append(why, "somebody else changed the same lines, and that is joined already: "+strings.Join(m.conflicts, ", "))
+			what = append(what, "Your new copy has both versions in "+strings.Join(m.conflicts, ", ")+", between the marks <<<<<<< joined and >>>>>>> "+k.Worker+
+				". The part after ||||||| is how it was before. Make one version that does what both wanted, and remove the marks.")
+		}
+		if len(m.stays) > 0 {
+			why = append(why, "somebody else has another version, and that is joined already: "+strings.Join(m.stays, ", "))
+			what = append(what, "These cannot hold both versions, so your new copy has the joined one: "+m.names()+". Take over what is needed, and remove each file with the other version, or give it a name of its own.")
+		}
+		said := strings.Join(why, "; ")
+		return t.back(ctx, k, m, parents, head, said, "The lead could not join your work: "+said+"\n"+strings.Join(what, "\n")+"\nThen finish.")
 	}
 	// Merged text is new: commit it with the check still open.
 	line := "try/" + k.ID
@@ -91,8 +99,14 @@ func (t *Team) Join(ctx context.Context, id string) (string, error) {
 		return "", err
 	}
 	note := ""
-	if len(m.conflicts) > 0 {
-		note = "\nThese files have both versions now, between the marks <<<<<<< and >>>>>>>: " + strings.Join(m.conflicts, ", ") + ". " + k.Worker + " cannot do it any more, so solve it in your copy and run the check."
+	if m.both() {
+		if len(m.conflicts) > 0 {
+			note = "\nThese files have both versions now, between the marks <<<<<<< and >>>>>>>: " + strings.Join(m.conflicts, ", ") + "."
+		}
+		if len(m.stays) > 0 {
+			note += "\nThese cannot hold both versions, so the one that was joined before stays: " + m.names() + ". Take over what is needed, and remove each file with the other version, or give it a name of its own."
+		}
+		note += " " + k.Worker + " cannot do it any more, so solve it in your copy and run the check."
 	} else if agreed.Check != "" {
 		ok, out, err := t.checked(ctx, k.ID, m.files, agreed.Check)
 		if err != nil {
@@ -112,13 +126,23 @@ func (t *Team) Join(ctx context.Context, id string) (string, error) {
 			green = true
 		}
 	}
-	if _, err := t.repo.commit(ctx, joinedLine, "join "+k.ID+" of "+k.Worker, parents, m.files, nil); err != nil {
-		return "", err
-	}
+	// The copy of the lead comes first. When that fails, nothing is joined, and the task can
+	// be joined again. The other way round its files would count as joined and be nowhere.
 	if t.lead != nil {
+		if strange { // from the first of them on, also when the rest fails
+			if err := t.change(func(s *State) { s.StrangeFiles, s.Strangers[leadName] = true, true }); err != nil {
+				return "", err
+			}
+		}
 		if err := t.fill(ctx, t.lead, m.files, append([]string{}, m.changed...)); err != nil {
 			return "", err
 		}
+	}
+	if _, err := t.repo.commit(ctx, joinedLine, "join "+k.ID+" of "+k.Worker, parents, m.files, nil); err != nil {
+		return "", err
+	}
+	if t.leadKeep != nil {
+		t.leadKeep.head = "" // the line moved
 	}
 	for _, rel := range m.changed {
 		if who := agreed.owner(rel); who != "" && who != k.Worker {
@@ -129,6 +153,9 @@ func (t *Team) Join(ctx context.Context, id string) (string, error) {
 		o := s.task(id)
 		o.Status, o.Why = Joined, ""
 		s.Green = green
+		if left {
+			s.Aside = append(s.Aside, slices.Collect(maps.Values(m.aside))...)
+		}
 		if strange {
 			s.StrangeFiles, s.Strangers[leadName] = true, true
 		}
@@ -138,13 +165,14 @@ func (t *Team) Join(ctx context.Context, id string) (string, error) {
 
 // back gives a task to its worker again, on a new copy that has what is joined now.
 func (t *Team) back(ctx context.Context, k Task, m merged, parents []string, base, why, next string) (string, error) {
-	if _, err := t.repo.commit(ctx, workerLine(k.Worker), k.ID+" comes back", parents, m.files, m.data); err != nil {
+	from, err := t.repo.commit(ctx, "back/"+k.ID, k.ID+" comes back", parents, m.files, m.data)
+	if err != nil {
 		return "", err
 	}
 	out := ""
-	err := t.change(func(s *State) {
+	err = t.change(func(s *State) {
 		o := s.task(k.ID)
-		o.Base, o.Conflicts, o.Next = base, m.conflicts, next
+		o.Base, o.From, o.Conflicts, o.Aside, o.Next = base, from, m.conflicts, slices.Sorted(maps.Values(m.aside)), next
 		o.Caught++
 		out = t.again(o, why)
 	})
