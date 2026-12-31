@@ -15,6 +15,8 @@ export const ACCESS: readonly { readonly value: Access; readonly name: string; r
 ];
 
 export const NAME_MAX = 40;
+/** The longest text about a job, as the server takes it. */
+export const WORDS_MAX = 8000;
 
 export interface CardLead {
   readonly title: string;
@@ -39,6 +41,8 @@ export interface TeamLimits {
 export interface TeamCard {
   readonly title: string;
   readonly goal: string;
+  /** What the user wrote when the team was made. Only the lead gets it. */
+  readonly words: string;
   readonly lead: CardLead;
   readonly workers: readonly CardWorker[];
   readonly limits: TeamLimits;
@@ -131,6 +135,7 @@ export function readCard(value: unknown): TeamCard {
   return {
     title: readText(raw["title"]),
     goal: readText(raw["goal"]),
+    words: readText(raw["words"]),
     lead: member(raw["lead"]),
     workers: readArray(raw["workers"])
       .filter(isRecord)
@@ -232,12 +237,13 @@ export function newCard(general: boolean, model: string, effort: string, limits:
     ? {
         title: "General lead",
         goal: goal.length > 0 ? goal : "Read what the teams did, compare it, and say what I have to decide.",
+        words: "",
         lead: { title: "", role: "", model, effort },
         workers: [],
         limits: { money: 1, workers: 0, tries: 0 },
         fixed: false,
       }
-    : { title: "", goal, lead: { title: "", role: "", model, effort }, workers: [newWorker([], model, effort)], limits, fixed: false };
+    : { title: "", goal, words: goal, lead: { title: "", role: "", model, effort }, workers: [newWorker([], model, effort)], limits, fixed: false };
 }
 
 /** newWorker has a name that no other one of the team has. */
@@ -520,6 +526,30 @@ export function readTeamWords(storage: Kept, place: TeamPlace): string {
 
 export function keepTeamWords(storage: Kept, place: TeamPlace, text: string): void {
   keepText(storage, wordsKey(place), text);
+}
+
+/** dropTeamWords forgets the words of a team that is saved now, in whichever project they were typed. */
+export function dropTeamWords(storage: Kept, places: readonly TeamPlace[], job: string): void {
+  for (const place of places) {
+    if (readTeamWords(storage, place).trim() === job.trim()) {
+      keepTeamWords(storage, place, "");
+    }
+  }
+}
+
+const BOX_KEY = "konsolai.web.box";
+
+/** readBoxText is what was typed in the message box and not sent, also after a reload of this tab. */
+export function readBoxText(storage: Kept): string {
+  try {
+    return storage?.getItem(BOX_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function keepBoxText(storage: Kept, text: string): void {
+  keepText(storage, BOX_KEY, text);
 }
 
 /** sentence begins with a capital letter and ends with a full stop. */
