@@ -33,7 +33,7 @@ The user can also write to one worker. A message that begins with "To Name:" is 
 
 const leadRules = `You lead a team. %s
 The team: %s
-Look at the project first. If the direction is not clear, ask the user before you give out work. Then:
+What the user writes and the goal of the team say what the job is. Look at the project first, but its files do not make another job of it: when the job is not about them, as with research for something new, do not let a README or data in the folder decide the subject. If the direction is not clear, ask the user before you give out work. Then:
 1. team_agree: write a short agreement with names, API, data and who owns which files, and the command that must pass after each join. Every worker gets it.
 2. team_give: give each worker a task that it can finish alone. Two workers must not own the same file. Workers start together: when the agreement fixes the names and the data, nobody waits. Name a task in needs only when this one must read or run its real files; its worker sleeps until that one is joined. What the user says about the order counts first.
 3. team_wait until something is finished, then team_join one task at a time. A conflict or a red check goes back to the worker by itself.
@@ -169,7 +169,11 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 		cfg.Look.Tell, cfg.Look.Said = true, func(line string) { _ = t.change(func(s *State) { s.Look = redact.String(line) }) }
 	}
 	t.listen(true)
-	err = agent.Run(ctx, cfg, "The goal of the team: "+card.Goal, text)
+	about := "The goal of the team: " + card.Goal
+	if card.Words != "" {
+		about += "\nWhat the user wrote when the team was made. A short message such as \"go ahead\" means this job:\n" + card.Words
+	}
+	err = agent.Run(ctx, cfg, about, text)
 	t.listen(false)
 	for _, w := range t.heard() {
 		// The turn ended before the lead could read it. The next one has it in the talk.
