@@ -362,6 +362,14 @@ func (t *Team) ask(ctx context.Context, who string, q interaction.Question) (int
 		return interaction.Answer{}, ctx.Err()
 	}
 	over := t.Waits(who)
+	if who != leadName {
+		t.mu.Lock()
+		name := t.shown(who)
+		t.mu.Unlock()
+		if !strings.HasPrefix(q.Title, name+" ") {
+			q.Title = name + " asks: " + q.Title
+		}
+	}
 	a, err := t.o.Ask(ctx, who, q)
 	over()
 	if err == nil && a.Choice == interaction.ChoiceQuit {
