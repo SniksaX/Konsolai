@@ -221,7 +221,7 @@ func (r *Runner) runTeam(ctx context.Context, req Request, tt teamTurn) (int, st
 	if !req.Team.Stored {
 		r.say(event.LevelMuted, teamMoney(st))
 	}
-	if st.Closed || len(st.Tasks) == 0 && len(st.Spent) == 0 {
+	if st.Closed || len(st.Tasks) == 0 && len(st.Spent) == 0 && st.Halted == "" {
 		if derr := team.Drop(dir); derr != nil {
 			r.warnLine("the files of this team run could not be removed: " + derr.Error())
 		}
