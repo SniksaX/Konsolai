@@ -170,6 +170,15 @@ EXTRA_SETUP_ADDED = {
 }
 
 
+# v1.2.0: /doctor says what helps when the main endpoint does not answer and when
+# there is no browser. The old and the new recorded line are pinned by exact text.
+DOCTOR_RECORDED_OLD = [
+    "\t\"doctor.offline\":       {Out: \"✓  config file       <tmp>/config.yaml\\n✓  config mode       0600\\n✗  main endpoint     unreachable\\n   fix: roles.main\\n✓  thinking kwargs   off\\n!  database          not configured\\n   fix: database.url\\n!  embed dims        not configured\\n✓  pgpass            absent\\n✓  chromium          chromium\\n✓  clipboard         osc52\\n✓  git               git\\n✓  terminal          color=none width=80 height=24 NO_COLOR=on\\n\", Err: \"\", Code: 1},",
+]
+DOCTOR_RECORDED_NEW = [
+    "\t\"doctor.offline\":       {Out: \"✓  config file       <tmp>/config.yaml\\n✓  config mode       0600\\n✗  main endpoint     unreachable\\n   fix: start the server of the model, or choose another one with /set model main <name>\\n✓  thinking kwargs   off\\n!  database          not configured, so sessions are gone when Konsolai ends\\n   fix: /set database <url>\\n!  embed dims        not configured\\n✓  pgpass            absent\\n✓  chromium          chromium\\n✓  clipboard         osc52\\n✓  git               git\\n✓  terminal          color=none width=80 height=24 NO_COLOR=on\\n\", Err: \"\", Code: 1},",
+]
+
 # The /mcp tools table, its read-only hint and the add/test output changed on
 # purpose (MCP usability). Both the old and the new recorded lines are pinned by
 # exact text; any other change to this file's recorded lines still fails.
@@ -272,12 +281,12 @@ def main() -> int:
             errors.append(f"{path}: unexpected setup additions {extras}")
             continue
         if path == "internal/commands/step0_recordings_test.go":
-            for line in MCP_RECORDED_NEW + MODELS_RECORDED_NEW:
+            for line in MCP_RECORDED_NEW + MODELS_RECORDED_NEW + DOCTOR_RECORDED_NEW:
                 if line in got:
                     got.remove(line)
                 else:
                     errors.append(f"{path}: pinned recorded line is missing: {line[:60]}")
-            for line in MCP_RECORDED_OLD + MODELS_RECORDED_OLD:
+            for line in MCP_RECORDED_OLD + MODELS_RECORDED_OLD + DOCTOR_RECORDED_OLD:
                 if line in removed:
                     removed.remove(line)
                 else:
