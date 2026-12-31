@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { boardTitle, caughtLine, filesLine, memberLine, memberState, needsOf, readBoard, readRuns, runFoot, timeLine, withLive, workersOf } from "../src/teamBoard.ts";
 import type { Board, TeamRun } from "../src/teamBoard.ts";
 
-const at = (minute: number): string => new Date(Date.UTC(2026, 11, 1, 10, minute)).toISOString();
+const at = (minute: number): string => new Date(Date.UTC(2026, 11, 1, 10) + minute * 60_000).toISOString();
 const ms = (minute: number): number => Date.parse(at(minute));
 
 const member = (name: string, state: string, task = "", more: Record<string, unknown> = {}): Record<string, unknown> => ({ name, title: name.toUpperCase(), model: "m", spent: 0.1, state, task, ...more });
@@ -104,7 +104,22 @@ test("time line: a run that is over fills the width, and a night in it is cut ou
   assert.ok(first!.width > 30, `the first part is ${first!.width} wide`);
   assert.ok(second!.left > first!.left + first!.width);
   assert.ok(second!.left + second!.width <= 98.01);
-  assert.deepEqual(line.ticks.map((tick) => tick.text), ["start", "end"]);
+  assert.deepEqual(line.ticks.map((tick) => tick.text), ["start", "2 min", "4 min", "end"]);
+});
+
+test("time: what waits for the user does not count, in the words and on the line", () => {
+  const tasks = [{ ...RAW.tasks[0]!, spans: [{ from: at(1), to: at(4) }] }, { ...RAW.tasks[1]!, status: "joined", spans: [{ from: at(1), to: at(2) }] }];
+  const waits = [
+    { what: "data", from: at(1.5), to: at(3) }, // until 2 the other one works
+    { what: "", from: at(4), to: at(7) }, // it stood still
+    { what: "lead", from: at(8), to: at(11) }, // the question at the end
+  ];
+  const over = board({ line: { ...RAW.line, state: "over" }, tasks, lead: [{ what: "agreement", from: at(0), to: at(1) }], waits });
+  assert.match(runFoot(run(over, false), ms(60), true), /, 4 minutes$/);
+  const line = timeLine(run(over, false), ms(60));
+  assert.deepEqual(line.ticks.map((tick) => tick.text), ["start", "1 min", "2 min", "3 min", "end"]);
+  const open = board({ tasks: [], lead: [{ what: "agreement", from: at(0), to: at(1) }], waits: [{ what: "lead", from: at(1) }] });
+  assert.match(runFoot(run(open, true), ms(9), true), /, 1 minute$/, "it stands while the question is open");
 });
 
 test("time line: a run without any work yet has no broken numbers", () => {
