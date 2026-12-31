@@ -48,6 +48,8 @@ func TeamErrorText(err error) string {
 		return "Another team of this project has this name."
 	case errors.Is(err, store.ErrGeneralTaken):
 		return "This project has a general lead already."
+	case errors.Is(err, store.ErrTeamStarted):
+		return "This team has conversations, so it stays in its project. Copy it to another project."
 	case errors.Is(err, store.ErrTeamChanged):
 		return "This team was changed somewhere else meanwhile."
 	}
