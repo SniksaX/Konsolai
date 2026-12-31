@@ -467,7 +467,7 @@ func TestTeamsNeedTheSandbox(t *testing.T) {
 
 func TestSuggestRoute(t *testing.T) {
 	said := ""
-	s, _ := newTeamsSite(t, Options{SuggestTeam: func(_ context.Context, words string, noFolder bool) (turn.Suggestion, error) {
+	s, _ := newTeamsSite(t, Options{SuggestTeam: func(_ context.Context, words string, noFolder bool, _ []string) (turn.Suggestion, error) {
 		said = fmt.Sprint(words, noFolder)
 		return turn.Suggestion{Card: team.Card{Goal: words}, Why: "No model."}, nil
 	}})
