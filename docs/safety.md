@@ -280,10 +280,12 @@ are, and [the design](design/teams.md) how they work. What holds for them:
   say no. Such a worker gets no notes and no shared files of the project either. It knows
   only its task and the agreement. Both are written by the lead, so what the lead puts there
   can reach the web: you are asked about each new host with
-  the whole address, and `web_search` has its usual question. A worker with both the web and
-  such a server is asked about every page.
+  the whole address, and `web_search` has its usual question. A page cannot send the call on
+  to another host. A worker with both the web and such a server is asked about every page.
 - Notes of such a worker are text from strangers for everyone who gets them, also through
   a report, a joined file or a task. Who has them has no network and cannot act outside.
+  The next run of the same conversation remembers that the lead read such text. A web worker
+  gets no notes of a worker that sees the project, or of another worker that has a server.
 - A call of an MCP tool that does not only read always asks and shows the whole call. No
   "yes for all" and no approval setting answers it.
 - You say yes to each provider of the card before the first call. In the page the yes counts
@@ -302,9 +304,8 @@ are, and [the design](design/teams.md) how they work. What holds for them:
   server.
 - YAML cards count only from your own folder, not from the project.
 - The files of a run, with the talks of its members, lie in Konsolai's state folder with
-  access for you alone. They are removed when the run is over, when you delete its
-  conversation, or with `/team drop`. When old sessions are pruned, the folder of a run
-  that was not over stays. The database has what the page shows (names, states, reasons, file
+  access for you alone. They are removed when the run is over, when its conversation is
+  deleted, by you or because it is old, or with `/team drop`. The database has what the page shows (names, states, reasons, file
   names, costs and the report), after the secret mask, and no file content.
 
 ## Shell process groups
