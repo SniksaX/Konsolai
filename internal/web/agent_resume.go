@@ -95,7 +95,7 @@ func (s *Server) agentSessionMessageHTTP(w http.ResponseWriter, r *http.Request,
 	if sess.TeamID != nil {
 		// A sub-agent has other tools than the worker had, and what it read of strangers
 		// would come with it.
-		writeError(w, http.StatusConflict, "team", "Write to the lead of the team. A worker takes no messages.")
+		writeError(w, http.StatusConflict, "team", "This worker belongs to a team. Open it under Work and write to it there.")
 		return
 	}
 	runs, err := s.opts.Sessions.ListAgentRuns(r.Context(), sessionID)
@@ -133,7 +133,7 @@ func (s *Server) agentSessionMessageHTTP(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusConflict, "busy", "a turn is running in this session; stop it first")
 		return
 	}
-	if len(s.turns) >= s.maxTurns {
+	if s.fullLocked() {
 		s.turnMu.Unlock()
 		writeError(w, http.StatusTooManyRequests, "busy", "too many turns are running in this process")
 		return
