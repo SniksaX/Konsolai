@@ -307,3 +307,48 @@ func TestMissingReasoningOfEarlierCalls(t *testing.T) {
 		t.Fatalf("%q %v after %d calls", text, err, len(*got))
 	}
 }
+
+// A provider that takes less output than asked for gets what it takes, once: the
+// next calls know it.
+func TestRefusedOutputCapIsLowered(t *testing.T) {
+	for name, tc := range map[string]struct {
+		message string
+		most    int
+	}{
+		"a range":    {`Invalid max_tokens value, the valid range of max_tokens is [1, 393216] (request_id: c938d889-f3eb-46d4-b9f1-ec177d089558)`, 393216},
+		"a sentence": {`max_tokens is too large: 900000. This model supports at most 16000 completion tokens, whereas you provided 900000.`, 16000},
+		"no number":  {`max_completion_tokens is too large`, saferMaxOutput},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, got := thinkServer(t, func(w http.ResponseWriter, r thinkRequest) {
+				if r.MaxTokens > tc.most {
+					w.WriteHeader(http.StatusBadRequest)
+					_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"message": tc.message}})
+					return
+				}
+				sseReply(w, "", "done", "stop", 0, 3)
+			})
+			c.PinContext(1000000)
+			for range 2 {
+				if text, err := ask(c, ChatOptions{MaxTokens: 900000}); err != nil || text != "done" {
+					t.Fatalf("%q %v", text, err)
+				}
+			}
+			if len(*got) != 3 || (*got)[1].MaxTokens != tc.most || (*got)[2].MaxTokens != tc.most {
+				t.Fatalf("%+v", *got)
+			}
+		})
+	}
+}
+
+func TestOtherRefusalsDoNotLowerTheOutputCap(t *testing.T) {
+	for _, message := range []string{
+		"max_tokens: this model's maximum context length is 32768 tokens and your messages have 31000",
+		"unknown model, see page 4000",
+	} {
+		c, got := thinkServer(t, func(w http.ResponseWriter, _ thinkRequest) { http.Error(w, message, http.StatusBadRequest) })
+		if _, err := ask(c, ChatOptions{MaxTokens: 40000}); err == nil || len(*got) != 1 {
+			t.Fatalf("%q: %v after %d calls", message, err, len(*got))
+		}
+	}
+}
