@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/result"
+	"github.com/SniksaX/Konsolai/internal/turn"
 )
 
 // rememberData/forgetData/pruneData are the neutral data path for the memory
@@ -77,7 +78,7 @@ func pruneData(ctx context.Context, env *Env, _ []string) (result.Result, error)
 	if days < 1 {
 		days = 30
 	}
-	if err := s.PruneIfDue(ctx, days); err != nil {
+	if err := turn.Prune(ctx, s, days); err != nil {
 		return result.Result{Items: []result.Item{result.Error{Text: "konsolai: " + err.Error()}}, ExitCode: 1}, nil
 	}
 	return result.Result{Items: []result.Item{result.Notice{Level: result.LevelInfo, Text: "pruned"}}}, nil
