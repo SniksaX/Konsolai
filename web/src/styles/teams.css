@@ -816,6 +816,28 @@ button.team-from__report:hover {
   overflow-wrap: anywhere;
 }
 
+.team-work__before {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border);
+}
+
+.team-work__before .team-work__what {
+  flex: none;
+}
+
+.team-work__before .team-work__what h3 {
+  margin: 0;
+  overflow: hidden;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 24px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .team-board {
   margin: 0 -8px;
   padding: 0 8px;
