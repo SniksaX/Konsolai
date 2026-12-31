@@ -262,7 +262,7 @@ func (s *Service) ApplyModel(name string, m config.Model, remove bool) (config.C
 	if err != nil {
 		return before, err
 	}
-	if err := config.UpsertModel(s.path, name, m, remove); err != nil {
+	if err := config.UpsertProfileModel(s.path, s.profile, name, m, remove); err != nil {
 		return before, err
 	}
 	restore := func() {
