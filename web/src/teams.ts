@@ -470,6 +470,8 @@ export interface KeptCard {
   readonly place: TeamPlace;
   readonly general: boolean;
   readonly card: TeamCard;
+  /** The words that the card was made of. They are the first message to the team. */
+  readonly job?: string;
 }
 
 type Kept = Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
@@ -478,7 +480,11 @@ const CARD_KEY = "konsolai.web.team.card";
 export function readKeptCard(storage: Kept): KeptCard | null {
   try {
     const value: unknown = JSON.parse(storage?.getItem(CARD_KEY) ?? "null");
-    return isRecord(value) && isRecord(value["card"]) ? { place: readNumber(value["place"]) ?? NO_PLACE, general: value["general"] === true, card: readCard(value["card"]) } : null;
+    if (!isRecord(value) || !isRecord(value["card"])) {
+      return null;
+    }
+    const job = readTrimmed(value["job"]);
+    return { place: readNumber(value["place"]) ?? NO_PLACE, general: value["general"] === true, card: readCard(value["card"]), ...(job.length > 0 ? { job } : {}) };
   } catch {
     return null;
   }
