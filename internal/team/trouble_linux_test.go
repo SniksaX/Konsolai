@@ -19,7 +19,7 @@ func deadModel(o *Options, name, url string) {
 		if n != name {
 			return model("test", effort)
 		}
-		c := llm.New(url, "test")
+		c := llm.New(url, "/data/models/far-27b")
 		c.SetRetry(0, 0)
 		return Model{Client: c}, nil
 	}
@@ -35,9 +35,9 @@ func TestModelInTrouble(t *testing.T) {
 	for name, one := range map[string]struct {
 		url, who, says string
 	}{
-		"a worker":    {dead.URL, "api", "The model far cannot be reached. Is your VPN on, or choose another model."},
-		"the lead":    {dead.URL, leadName, "The model far cannot be reached. Is your VPN on, or choose another model."},
-		"a wrong key": {refuses.URL, "api", "The key for the model far is not accepted."},
+		"a worker":    {dead.URL, "api", "The model far-27b cannot be reached. Is your VPN on, or choose another model."},
+		"the lead":    {dead.URL, leadName, "The model far-27b cannot be reached. Is your VPN on, or choose another model."},
+		"a wrong key": {refuses.URL, "api", "The key for the model far-27b is not accepted."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newBench(t, sample, map[string][]step{
