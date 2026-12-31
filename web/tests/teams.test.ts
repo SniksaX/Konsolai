@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 import { nextSide, onSide, readSide, waitingWords } from "../src/side.ts";
 import {
-  anyTeamWorks, cardGap, cardHosts, cardSaves, cardsSaved, conversationState, dollars, findTeams, minutes, newCard, newWorker, NO_PLACE, placeRows, projectLine, questionsOf, readCard, readLine, readPlace, readTeams, serverNote,
+  anyTeamWorks, cardGap, cardHosts, cardSaves, cardsSaved, conversationState, dollars, findTeams, minutes, newCard, newWorker, withWorker, NO_PLACE, placeRows, projectLine, questionsOf, readCard, readLine, readPlace, readTeams, serverNote,
   teamOf, teamsAt, waitingRows, writePlace,
 } from "../src/teams.ts";
 import type { TeamsState } from "../src/teams.ts";
@@ -137,6 +137,16 @@ test("cards: a new one, a new worker, and what is still missing", () => {
   const lead = newCard(true, "near", "", LIMITS);
   assert.equal(cardGap(lead, true), "");
   assert.deepEqual(lead.workers, []);
+});
+
+test("cards: a new worker raises the number of workers, up to the most that a team can have", () => {
+  let card = newCard(false, "near", "high", { money: 5, workers: 2, tries: 3 });
+  for (let n = 0; n < 9; n += 1) {
+    card = withWorker(card, 8, "near");
+  }
+  assert.equal(card.workers.length, 8);
+  assert.equal(card.limits.workers, 8);
+  assert.equal(withWorker(newCard(false, "near", "high", { money: 5, workers: 4, tries: 3 }), 8, "near").limits.workers, 4, "room is left");
 });
 
 test("cards: which worker can have which server", () => {
