@@ -96,6 +96,7 @@ func (t *Team) leaves(ctx context.Context, k *Task) (bool, error) {
 func (t *Team) forget(old, next Card) {
 	for _, m := range next.Workers {
 		if was, there := old.member(m.Name); m.web(t.o.Reach) && !(there && was.web(t.o.Reach)) {
+			delete(t.st.Seen, m.Name) // it gets the agreement again
 			if n := len(talkLines(t.o.Dir, m.Name)); n > 0 {
 				if t.st.Skip == nil {
 					t.st.Skip = map[string]int{}
