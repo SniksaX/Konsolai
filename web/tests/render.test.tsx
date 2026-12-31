@@ -1039,6 +1039,7 @@ test("history dialogs render their confirmation content", () => {
   assert.match(wrongPhrase, /disabled=""/);
   assert.match(wrongPhrase, /checked=""/);
   assert.match(wrongPhrase, /kept unless include_facts is true/);
+  assert.match(wrongPhrase, /also the conversations of teams and their open runs/);
 
   const matched = renderToString(
     React.createElement(ClearHistoryDialog, {
