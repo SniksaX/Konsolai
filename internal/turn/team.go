@@ -302,6 +302,7 @@ func (r *Runner) teamOptions(ctx context.Context, req Request, tt teamTurn, dir 
 			DisplayLines: prof.DisplayLines(), ShellDefaultTimeout: prof.ShellDefaultTimeout(), ShellMaxTimeout: prof.ShellMaxTimeout(),
 			ShellWaitDelay: prof.ShellWaitDelay(), DisableWeb: !prof.WebOn(), Search: search,
 			ExtraSensitive: prof.Safety.ExtraSensitivePaths, Config: r.Config, Look: prof.Looks(),
+			StartApps: project != "" && r.Apps != nil && (!req.Yes || req.Attended) && agent.CanAsk(tt.asker),
 		},
 		Files: tt.files, WebCache: memory.NewWebCache(tt.mem),
 		Guard: func() (*safety.Guard, error) {
@@ -333,7 +334,7 @@ func (r *Runner) teamOptions(ctx context.Context, req Request, tt teamTurn, dir 
 			cfg.Pictures, cfg.Pick = req.Pictures, req.pick
 			if project != "" {
 				cfg.Git, cfg.CanUndo = isGit(project), tt.mem.Store() != nil
-				cfg.Look = r.teamLook(cfg.Client, m.Model)
+				cfg.Look, cfg.Apps = r.teamLook(cfg.Client, m.Model), r.Apps
 			}
 			r.Serving = cfg.Serving
 			*lead = *cfg
