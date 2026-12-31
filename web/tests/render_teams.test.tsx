@@ -113,8 +113,8 @@ test("question: it belongs to the worker that it names, else to the lead", () =>
   const board = readBoard(RAW)!;
   assert.equal(whoAsks(board, null), "");
   assert.equal(whoAsks(board, "API wants to use mail.send"), "api");
-  assert.equal(whoAsks(board, "api asks: API wants to use mail__send. It acts outside the sandbox and cannot be taken back."), "api");
-  assert.equal(whoAsks(board, "api asks: API wants to open a page of example.org. The address can hold what it knows."), "api");
+  assert.equal(whoAsks(board, "API asks: Search the web with Exa?"), "api");
+  assert.equal(whoAsks(board, "API wants to open a page of example.org. The address can hold what it knows."), "api");
   assert.equal(whoAsks(board, "The team App wants to use models.example. The files go there."), "lead");
   assert.equal(whoAsks(board, "Keep the work of the team?"), "lead");
 });
@@ -182,7 +182,7 @@ const work = (props: Record<string, unknown> = {}): string =>
 
 test("board: every member, the state in words, stop for one and for all", () => {
   const text = words(work());
-  assert.match(text, /\|1 works, 1 sleeps\|/);
+  assert.match(text, /\|1 worker at work, 1 sleeps\|/);
   assert.match(text, /\|The product page\|/);
   assert.match(text, /Sleeps, needs API/);
   assert.match(text, /\|Stop all\|/);
@@ -195,7 +195,7 @@ test("board: every member, the state in words, stop for one and for all", () => 
 
 test("board: an open question stands in the title, with the way to it", () => {
   const asks = words(work({ asks: "lead", hears: false }));
-  assert.match(asks, /\|1 works, 1 sleeps, one question waits for you\|/);
+  assert.match(asks, /\|1 worker at work, 1 sleeps, one question waits for you\|/);
   assert.match(asks, /\|Show the question\|/);
   const idle = readBoard({ ...RAW, members: [member("lead", "Lead", "working"), member("api", "API", "done")] });
   assert.match(words(work({ asks: "lead", hears: false, run: { ...(run() as object), board: idle } })), /\|A question waits for you\|/);
