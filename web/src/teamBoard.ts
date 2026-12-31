@@ -2,6 +2,8 @@
 // what it costs. The readers of the API, the words and the places on the time
 // line, without markup.
 
+import { actionVerb } from "./answerView.ts";
+import type { WorkRow } from "./answerView.ts";
 import type { GlyphName } from "./glyphs.tsx";
 import { isRecord, readArray, readNumber, readStringList, readText, readTrimmed } from "./read.ts";
 import { dollars, minutes, readLine } from "./teams.ts";
@@ -305,6 +307,20 @@ export const WAITS_FOR_USER: MemberState = { mark: "warn", tone: "warn", text: "
 /** busyWorkers are the workers that had something to do in this run. */
 export function busyWorkers(board: Board): readonly BoardMember[] {
   return workersOf(board).filter((worker) => board.tasks.some((task) => task.worker === worker.name));
+}
+
+/** leadLine is what the lead does now: it waits for its workers, or its own newest step. */
+export function leadLine(board: Board, steps: readonly WorkRow[]): string {
+  const lead = board.members.find((member) => member.name === LEAD);
+  if (lead === undefined) {
+    return "";
+  }
+  const state = memberState(board, lead).text;
+  const step = steps.filter((row) => row.narration !== true).at(-1);
+  if (lead.state !== "working" || board.line.state === "paused" || step === undefined || board.tasks.some((task) => task.status === "working")) {
+    return state;
+  }
+  return step.description ?? `${step.running ? actionVerb(step.kind, true) : step.verb} ${step.target}`.trim();
 }
 
 /** memberLine is the row of a worker in the card of the conversation. */
