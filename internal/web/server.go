@@ -158,7 +158,7 @@ type Options struct {
 	StartAgentTurn AgentTurnFunc
 	// SuggestTeam makes a team card from the words of the user. Nil keeps its route
 	// at 501.
-	SuggestTeam func(ctx context.Context, words string, noFolder bool) (turn.Suggestion, error)
+	SuggestTeam func(ctx context.Context, words string, noFolder bool, offline []string) (turn.Suggestion, error)
 
 	// StatusProbe is the per-model probe behind GET /api/status. The entry
 	// wires it to the same endpoint probe the terminal welcome uses; a nil
