@@ -533,12 +533,6 @@
 
 /* ---- the run in the conversation ------------------------------------------ */
 
-.team-words {
-  margin: 0;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
 .turn > .message--user,
 .team-member-talk__part > .message--user {
   align-self: flex-end;
@@ -549,6 +543,12 @@
   background: var(--panel-2);
   border-radius: 14px;
   font-size: 14.5px;
+}
+
+/* Only the lead worked: the line with the cost and the time stands alone. */
+.team-run--alone {
+  padding: 0;
+  background: transparent;
 }
 
 .team-run__row {
