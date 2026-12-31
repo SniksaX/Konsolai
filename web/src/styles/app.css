@@ -469,14 +469,17 @@ kbd.kbd {
 }
 
 .topbar__folder {
+  display: flex;
   flex: none;
   max-width: 45%;
-  overflow: hidden;
+}
+
+.topbar__folder .menu-button__button {
+  margin: 0 -10px;
   color: var(--muted);
   font-family: var(--mono);
   font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-weight: 400;
 }
 
 .topbar__trailing {
