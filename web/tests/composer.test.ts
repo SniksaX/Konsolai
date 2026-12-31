@@ -134,6 +134,7 @@ test("the folder menu: the recent ones, the chosen one always, then another fold
   assert.deepEqual(none.map((choice) => choice.name), ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "Open another folder"]);
   assert.equal(none.at(-1)?.value, OTHER_FOLDER);
   assert.equal(none[0]?.note, "/work/p0");
+  assert.equal(folderChoices(null, recent, "/work")[0]?.note, "~/p0");
   const far = folderChoices({ name: "p11", path: "/work/p11" }, recent);
   assert.equal(far.length, 9);
   assert.equal(far[0]?.name, "p11");
