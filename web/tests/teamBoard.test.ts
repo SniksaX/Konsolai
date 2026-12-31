@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { boardTitle, caughtLine, filesLine, memberLine, memberState, needsOf, readBoard, readRuns, runFoot, timeLine, withLive, workersOf } from "../src/teamBoard.ts";
+import { boardTitle, caughtLine, filesLine, memberLine, memberState, needsOf, readBoard, readRuns, runFoot, timeLine, withLive, withModelNames, workersOf } from "../src/teamBoard.ts";
 import type { Board, TeamRun } from "../src/teamBoard.ts";
 
 const at = (minute: number): string => new Date(Date.UTC(2026, 11, 1, 10) + minute * 60_000).toISOString();
@@ -79,6 +79,13 @@ test("board: the newest board of the stream stands in the run that works", () =>
   assert.equal(withLive([old], null)[0], old);
   assert.equal(withLive([old], fresh)[0]!.board, fresh);
   assert.equal(withLive([run(board(), false)], fresh).length, 2, "a run that the list does not have yet");
+});
+
+test("board: a model is called as on the card, not by its name in the settings", () => {
+  const models = [{ name: "main", entry: "m", model: "/data/models/small-27b", remote: false, status: "online" as const }];
+  const [named] = withModelNames([run(board(), true)], models);
+  assert.equal(named!.board.members[0]!.model, "/data/models/small-27b");
+  assert.equal(withModelNames([run(board(), true)], [])[0]!.board.members[0]!.model, "m", "a model that is gone keeps its name");
 });
 
 test("time line: work up to now, what waits after it, joins with their result", () => {
