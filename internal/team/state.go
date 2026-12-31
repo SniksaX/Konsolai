@@ -194,6 +194,8 @@ type State struct {
 	NewCard []string `json:"new_card,omitempty"`
 	// Skip is how many messages at the start of a member's talk its model does not get.
 	Skip map[string]int `json:"skip,omitempty"`
+	// Look is what became of the look at the page at the end, or "".
+	Look string `json:"look,omitempty"`
 	// Report is the last answer of the lead.
 	Report string `json:"report,omitempty"`
 	// Began is the start of the run, and Lead are the steps of the lead: the
