@@ -12,4 +12,7 @@
 | After a step without thinking, DeepSeek refuses the next step with thinking (HTTP 400). Konsolai sends that step again without thinking. It costs a moment and no tokens, and the turn goes on. | Nothing to do. |
 | Konsolai knows only in English and French, from the words, that a message asks to wait for your yes before any code. For other words and languages the model has to follow it by itself. | Say it as "wait for my confirmation before writing code", or use `/set flow plan_first`. |
 | The ring in the message box is not there after you load the page again, until the next answer of the model. | Nothing to do. |
+| The lists and the search in Teams show the newest 500 conversations. | Older ones are still in the database. Delete what you do not need. |
+| "Not tested since the last edit" also comes when only a text file, such as a README, was changed after the check. | Read the diff. When only text changed, the check before it still counts. |
+| Two programs of Konsolai on one database do not know of each other that a team waits for your answer. | Work on one team in one program at a time. |
 | For developers: `TestPendingClarifyAfterReload` sometimes fails on a busy computer. | Run the test again alone. |
