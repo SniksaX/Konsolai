@@ -113,7 +113,7 @@ export function TeamRunCard({ run, now, live, stopping, asks = "", onStop, onWat
         </details>
       ) : null}
       <div className="team-run__foot">
-        <span className="team-run__sum">{runFoot(run, now, true)}</span>
+        <span className="team-run__sum" aria-live="off">{runFoot(run, now, true)}</span>
         {works && onStop !== undefined ? (
           <button type="button" className="button button--ghost" disabled={stopping} aria-busy={stopping} onClick={onStop}>
             {stopping ? "Stopping…" : "Stop all"}
