@@ -327,8 +327,8 @@ func TestTeamConversation(t *testing.T) {
 		{"POST", at + "/regenerate", `{}`}} {
 		s.call(one[0], one[1], one[2], 409, nil)
 	}
-	if raw := s.call("POST", at+"/agents/a1/messages", `{"text":"Do it."}`, 409, nil); !strings.Contains(raw, "Write to the lead") {
-		t.Errorf("a worker takes a message: %s", raw)
+	if raw := s.call("POST", at+"/agents/a1/messages", `{"text":"Do it."}`, 409, nil); !strings.Contains(raw, "to this worker under Work") {
+		t.Errorf("a worker as a sub-agent: %s", raw)
 	}
 	s.call("PUT", at+"/project", `{"project":null}`, 400, nil)
 	s.call("POST", "/api/turns", fmt.Sprintf(`{"text":"a","session_id":%q,"team":%d}`, made.Session, other.ID), 400, nil)
@@ -475,7 +475,7 @@ func TestSuggestRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	said = ""
-	if raw := s.call("POST", "/api/teams/suggest", `{"text":"A shop."}`, 409, nil); said != "" || !strings.Contains(raw, `"host":"203.0.113.9"`) {
+	if raw := s.call("POST", "/api/teams/suggest", `{"text":"A shop."}`, 409, nil); said != "" || !strings.Contains(raw, `"host":"203.0.113.9"`) || !strings.Contains(raw, "prices of your models and the names of your MCP servers") {
 		t.Errorf("%s: %s", said, raw)
 	}
 	s.call("POST", "/api/teams/suggest", `{"text":"A shop.","remote_ok":"203.0.113.9"}`, 200, nil)
