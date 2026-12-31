@@ -162,6 +162,16 @@ func TestAnswerWhenTheConnectionStaysAway(t *testing.T) {
 	}
 }
 
+// A model that only thinks, at every try, leaves the same question to go on with.
+func TestAnswerWhenTheModelOnlyThinks(t *testing.T) {
+	m := &flakyModel{answers: []string{sseDelta(map[string]any{"reasoning_content": "hmm"}, "") + sseDelta(map[string]any{}, "length") + "data: [DONE]\n\n"}}
+	r, _, _, errs := answerRunner(t, m)
+	res := r.RunTurn(context.Background(), Request{Text: "capital of France?", Intent: "answer", Cwd: t.TempDir(), New: true})
+	if res.ExitCode != 1 || !res.GoOn || !strings.Contains(errs.String(), "spent all its output on reasoning") {
+		t.Fatalf("%+v\n%s", res, errs)
+	}
+}
+
 // The server has a problem at every try. The message is one short sentence
 // first, and the same question can go on.
 func TestAnswerWhenTheServerHasAProblem(t *testing.T) {
