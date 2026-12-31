@@ -401,6 +401,7 @@ const (
 	reasonSilent         = "the model server stopped responding"
 	reasonUnreachable    = "the model server is unreachable"
 	reasonUnavailable    = "the model server is not available right now"
+	reasonOnlyThought    = "the model spent all its output on reasoning"
 	reasonStayedHere     = "nothing was sent to the remote model, as you chose"
 )
 
@@ -432,13 +433,14 @@ func turnReason(exitCode int, cancelled bool, captured string) string {
 }
 
 // canGoOn tells from the stored reason of the last turn that only the connection
-// to the model or its server failed, for a page that was loaded after it. A turn that ends in
+// to the model or its server failed, or that the model only thought, for a page that was
+// loaded after it. A turn that ends in
 // another way replaces or clears the reason.
 func canGoOn(reason string) bool {
 	if kept, ok := strings.CutPrefix(reason, keptAfterStop); ok { // the user kept the work of the turn
-		return strings.HasPrefix(kept, "the connection to the provider dropped") || strings.HasPrefix(kept, reasonSilent) || strings.HasPrefix(kept, reasonUnreachable) || strings.HasPrefix(kept, reasonUnavailable)
+		return strings.HasPrefix(kept, "the connection to the provider dropped") || strings.HasPrefix(kept, reasonSilent) || strings.HasPrefix(kept, reasonUnreachable) || strings.HasPrefix(kept, reasonUnavailable) || strings.HasPrefix(kept, reasonOnlyThought)
 	}
-	return reason == reasonDropped || reason == reasonSilent || reason == reasonUnreachable || reason == reasonUnavailable
+	return reason == reasonDropped || reason == reasonSilent || reason == reasonUnreachable || reason == reasonUnavailable || reason == reasonOnlyThought
 }
 
 // keptAfterStop begins the reason of a turn that stopped early and whose changes
@@ -466,7 +468,7 @@ func classifyTurnError(captured string) string {
 	case strings.HasPrefix(lower, "konsolai: the daily limit of"):
 		return dayLimitReason(line)
 	case strings.Contains(lower, "all its output on reasoning"):
-		return "the model spent all its output on reasoning"
+		return reasonOnlyThought
 	case strings.Contains(lower, "nothing was sent to"):
 		return reasonStayedHere
 	case strings.Contains(lower, "remote use declined"), strings.Contains(lower, "remote confirmation"),
