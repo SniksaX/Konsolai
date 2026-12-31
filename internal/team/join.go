@@ -54,14 +54,10 @@ func (t *Team) Join(ctx context.Context, id string) (string, error) {
 		}
 	}
 	start := t.starts()
-	for rel, f := range side[1] {
-		data, err := t.repo.read(ctx, f)
-		if err != nil {
-			return "", err
-		}
-		if hasMarks(data[f.Hash]) {
-			return "", fmt.Errorf("%s in your copy has an open conflict. Solve it first", rel)
-		}
+	if open, err := t.repo.open(ctx, side[1], start, slices.Collect(maps.Keys(side[1]))); err != nil {
+		return "", err
+	} else if len(open) > 0 {
+		return "", fmt.Errorf("%s in your copy has an open conflict. Solve it first", open[0])
 	}
 	if agreed.Check != "" && !checked {
 		// What was red before the team began is nobody's fault.
@@ -475,6 +471,9 @@ func (t *Team) give(s *State, orders []Order) error {
 // the lead can join.
 func (t *Team) Wait(ctx context.Context) (string, error) {
 	for {
+		if ctx.Err() != nil {
+			return "", ctx.Err() // the news stay for the next turn
+		}
 		t.mu.Lock()
 		news, live, changed, wrote := t.st.News, len(t.live), t.news, len(t.words) > 0
 		if len(news) > 0 || live == 0 || wrote {
