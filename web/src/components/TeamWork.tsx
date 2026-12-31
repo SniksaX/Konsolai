@@ -33,6 +33,8 @@ export interface TeamWorkProps {
   readonly said: readonly string[];
   /** A question of the team is open. */
   readonly asks: boolean;
+  /** That question is about the work, so words to a worker are a change to it. */
+  readonly asksForWork?: boolean;
   readonly now: number;
   /** Its turn works in this page. */
   readonly live: boolean;
@@ -221,6 +223,7 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
         live={live}
         noSandbox={props.noSandbox}
         asks={props.asks}
+        asksForWork={props.asksForWork === true}
         onBack={() => setOpened(null)}
         onOpenQuestion={props.onChat}
         onStopWorker={props.onStopWorker}
