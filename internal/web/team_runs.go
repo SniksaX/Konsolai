@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
@@ -332,57 +334,81 @@ func settleBoard(board map[string]any) {
 }
 
 // teamTalk answers GET /api/sessions/{id}/team/talk?worker=api&turn=2: what one member said
-// and did. While the run lies on disk it is read there, and later with the session.
+// and did. While the run lies on disk it is read there, and later with the session. Without
+// turn the answer has the runs of the whole conversation.
 func (s *Server) teamTalk(svc session.TeamsService, w http.ResponseWriter, r *http.Request) error {
 	sess, _, err := s.teamSession(svc, r)
 	if err != nil {
 		return err
 	}
-	worker := r.URL.Query().Get("worker")
-	no, err := strconv.Atoi(r.URL.Query().Get("turn"))
-	if err != nil || worker == "" {
-		return badTeam("worker and turn are missing")
+	worker, turnText := r.URL.Query().Get("worker"), r.URL.Query().Get("turn")
+	no, err := strconv.Atoi(turnText)
+	if worker == "" || turnText != "" && err != nil {
+		return badTeam("worker is missing, or turn is no number")
 	}
 	runs, err := svc.TeamRuns(r.Context(), sess.ID)
 	if err != nil {
 		return err
 	}
-	var row *store.AgentRun
-	if len(runs) > 0 && runs[len(runs)-1].Turn == no {
+	talks, err := s.opts.Sessions.ListAgentRuns(r.Context(), sess.ID)
+	if err != nil {
+		return err
+	}
+	talks = slices.DeleteFunc(talks, func(one store.AgentRun) bool { return one.Agent != worker })
+	if len(runs) > 0 {
+		last := runs[len(runs)-1]
 		if talk := team.Talk(turn.TeamSessionDir(sess.ID), worker); len(talk) > 0 {
 			raw, err := json.Marshal(talk)
 			if err != nil {
 				return err
 			}
-			last := runs[len(runs)-1]
-			row = &store.AgentRun{Turn: no, Agent: worker, StartedAt: last.StartedAt, EndedAt: last.EndedAt, Transcript: raw}
+			talks = slices.DeleteFunc(talks, func(one store.AgentRun) bool { return one.Turn == last.Turn })
+			talks = append(talks, store.AgentRun{Turn: last.Turn, Agent: worker, StartedAt: last.StartedAt, EndedAt: last.EndedAt, Transcript: raw})
 		}
 	}
-	if row == nil {
-		stored, err := s.opts.Sessions.ListAgentRuns(r.Context(), sess.ID)
-		if err != nil {
-			return err
-		}
-		for _, one := range stored {
-			if one.Turn == no && one.Agent == worker {
-				row = &one
-			}
-		}
+	if turnText == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"talks": agentRunRows(wholeTalks(talks), nil, sess.CWD)})
+		return nil
 	}
-	if row == nil {
+	if talks = slices.DeleteFunc(talks, func(one store.AgentRun) bool { return one.Turn != no }); len(talks) == 0 {
 		writeJSON(w, http.StatusOK, map[string]any{"talk": nil})
 		return nil
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"talk": agentRunRows([]store.AgentRun{*row}, nil, sess.CWD)[0]})
+	writeJSON(w, http.StatusOK, map[string]any{"talk": agentRunRows(talks[len(talks)-1:], nil, sess.CWD)[0]})
 	return nil
+}
+
+// wholeTalks leaves out the talk of a run that was paused and went on: the later one has
+// all of it.
+func wholeTalks(talks []store.AgentRun) []store.AgentRun {
+	var out []store.AgentRun
+	var before []llm.Message
+	for _, one := range talks {
+		var now []llm.Message
+		if json.Unmarshal(one.Transcript, &now) != nil || len(now) == 0 {
+			continue
+		}
+		// A call that the pause cut off got an answer that the file does not have.
+		had := len(before)
+		for had > 0 && before[had-1].Role == llm.RoleTool {
+			had--
+		}
+		if had > 0 && len(now) >= had && slices.EqualFunc(before[:had], now[:had], func(a, b llm.Message) bool { return reflect.DeepEqual(a, b) }) {
+			out = out[:len(out)-1]
+		}
+		out, before = append(out, one), now
+	}
+	return out
 }
 
 var errNoTeamWorks = teamRefused{http.StatusConflict, "idle", "The team does not work now."}
 
-// tellTeam gives a message to the lead at work. It reads it before its next step.
+// tellTeam gives a message to the lead at work, which reads it before its next step. With
+// worker it is for this member, and the answer says how it stands in the conversation.
 func (s *Server) tellTeam(svc session.TeamsService, w http.ResponseWriter, r *http.Request) error {
 	var body struct {
-		Text string `json:"text"`
+		Text   string `json:"text"`
+		Worker string `json:"worker"`
 	}
 	if decodeProjectPrefsBody(r, &body) != nil || strings.TrimSpace(body.Text) == "" {
 		return badTeam("text is missing")
@@ -391,8 +417,17 @@ func (s *Server) tellTeam(svc session.TeamsService, w http.ResponseWriter, r *ht
 	if err != nil {
 		return err
 	}
+	idle := teamRefused{http.StatusConflict, "idle", "The lead does not read messages now. Answer the open question, or write when the turn is over."}
+	if body.Worker != "" {
+		said, ok := t.TellWorker(body.Worker, strings.TrimSpace(body.Text))
+		if !ok {
+			return idle
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"said": said})
+		return nil
+	}
 	if !t.Tell(strings.TrimSpace(body.Text)) {
-		return teamRefused{http.StatusConflict, "idle", "The lead does not read messages now. Answer the open question, or write when the turn is over."}
+		return idle
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
