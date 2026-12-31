@@ -898,9 +898,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 		}
 		if errors.Is(err, llm.ErrTruncated) {
 			msgs, userIdx = cfg.compact(msgs, userIdx, task, state)
-			est := cfg.Client.EstimatePromptTokens(msgs, stepSpecs)
-			window := cfg.Client.ContextWindow()
-			room := window - est - contextSafety
+			room := MaxTokensFor(cfg.Client.ContextWindow(), cfg.Client.EstimatePromptTokens(msgs, stepSpecs), max(cfg.tokenCap(), retryOutputTokens))
 			if room < minOutputTokens {
 				return ErrContextOverflow
 			}
@@ -993,9 +991,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			busy.Stop()
 			if errors.Is(err, llm.ErrTruncated) {
 				msgs, userIdx = cfg.compact(msgs, userIdx, task, state)
-				est := cfg.Client.EstimatePromptTokens(msgs, stepSpecs)
-				window := cfg.Client.ContextWindow()
-				room := window - est - contextSafety
+				room := MaxTokensFor(cfg.Client.ContextWindow(), cfg.Client.EstimatePromptTokens(msgs, stepSpecs), max(cfg.tokenCap(), retryOutputTokens))
 				if room < minOutputTokens {
 					return ErrContextOverflow
 				}
