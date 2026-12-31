@@ -9,7 +9,7 @@ import { ENTRY_PREFIX, modelChoices } from "../composer";
 import { EFFORT_PRESETS, effortLabel, effortNote, readEffort } from "../effort";
 import { cx } from "../format";
 import { IconClose } from "../icons";
-import { ACCESS, NAME_MAX, NO_PLACE, cardGap, cardHosts, dollars, newWorker, placeName, readTeam, sentence, serverNote, teamsAt } from "../teams";
+import { ACCESS, NAME_MAX, NO_PLACE, cardGap, cardHosts, cardSaves, dollars, newWorker, placeName, readTeam, sentence, serverNote, teamsAt } from "../teams";
 import type { Access, CardLead, CardWorker, Team, TeamCard, TeamsState } from "../teams";
 import type { SharedProject } from "../shared";
 import type { ModelInfo } from "../types";
@@ -41,6 +41,8 @@ export interface TeamCardPageProps {
   readonly sidebarOpen: boolean;
   readonly onSaved: (team: Team) => void;
   readonly onChanged: () => void;
+  /** The last change was not saved, and the card is closed already. */
+  readonly onLost: (team: Team, why: string) => void;
   readonly onDeleted: (team: Team, conversations: number) => void;
   readonly onCopied: (team: Team) => void;
   readonly onStart: (team: Team) => void;
@@ -166,16 +168,25 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
   const queue = React.useRef<Promise<void>>(Promise.resolve());
   const waits = React.useRef(0);
   const gone = React.useRef(false);
+  const closed = React.useRef(false);
+  const say = (text: string): void => {
+    if (closed.current && latest.current.team !== null) {
+      latest.current.onLost(latest.current.team, text);
+    } else {
+      setNote(text);
+    }
+  };
   const hostsBefore = React.useRef(cardHosts(card, state.hosts));
 
   const inTurn = (work: () => Promise<void>): Promise<void> => {
     waits.current += 1;
     queue.current = queue.current
       .then(work)
-      .catch((error: unknown) => setNote(reason(error)))
+      .catch((error: unknown) => say(reason(error)))
       .finally(() => {
         waits.current -= 1;
       });
+    cardSaves(queue.current);
     return queue.current;
   };
   const show = (next: TeamCard): void => {
@@ -218,7 +229,7 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
       }
       const gap = cardGap(now, general);
       if (gap.length > 0) {
-        setNote(`${gap} It is not saved yet.`);
+        say(closed.current ? gap : `${gap} It is not saved yet.`);
         return;
       }
       const next = await change({ card: now }, last);
@@ -247,9 +258,11 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
   saveRef.current = save;
   React.useEffect(() => {
     const now = (): void => saveRef.current(true);
+    closed.current = false;
     window.addEventListener("pagehide", now);
     return () => {
       window.removeEventListener("pagehide", now);
+      closed.current = true;
       now();
     };
   }, []);
