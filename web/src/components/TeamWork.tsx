@@ -31,6 +31,7 @@ export interface TeamWorkProps {
   readonly hears: boolean;
   readonly onEdit: () => void;
   readonly onStop: () => void;
+  readonly onGoOn: () => void;
   readonly onStopWorker: (name: string) => void;
   readonly onTell: (text: string) => void;
 }
@@ -226,6 +227,11 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
             {live && run.live ? (
               <button type="button" className="button" disabled={props.stopping} aria-busy={props.stopping} onClick={props.onStop}>
                 {props.stopping ? "Stopping…" : "Stop all"}
+              </button>
+            ) : null}
+            {!live && board.line.state === "paused" ? (
+              <button type="button" className="button button--primary" onClick={props.onGoOn}>
+                Go on
               </button>
             ) : null}
           </header>
