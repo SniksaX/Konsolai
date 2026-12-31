@@ -207,8 +207,10 @@ func CheckTeamCard(prof config.Config, c team.Card, known team.Known) (team.Card
 // CheckGeneralCard is the check of the card of a general lead, which has no workers.
 func CheckGeneralCard(prof config.Config, c team.Card) (team.Card, error) {
 	switch {
-	case strings.TrimSpace(c.Title) == "" || utf8.RuneCountInString(c.Title) > 40 || strings.ContainsAny(c.Title, "\n\r"):
+	case !team.GoodName(c.Title):
 		return c, errors.New("the name must be one line of 1 to 40 characters")
+	case !team.GoodText(c.Goal) || !team.GoodText(c.Lead.Role):
+		return c, errors.New("the goal has a character that cannot be stored. Write it again without it")
 	case len(c.Workers) > 0 || c.Lead.May != "" || len(c.Lead.MCP)+len(c.Lead.Tools) > 0:
 		return c, errors.New("a general lead has no workers and no tools")
 	case !(c.Limits.Money > 0 && c.Limits.Money <= 1000):
