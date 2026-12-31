@@ -19,6 +19,7 @@ import type { ShownPicture } from "../pictures";
 import { caughtLine, filesLine, workersOf } from "../teamBoard";
 import type { Board } from "../teamBoard";
 import { askReason } from "../shownPlan";
+import { dollars } from "../teams";
 import { IconChevron, IconInfo, IconWarning } from "../icons";
 
 type OnAnswer = (decision: Decision, text?: string) => void;
@@ -56,6 +57,7 @@ export const QUESTION_TAG: Record<string, string> = {
   check_running: "Last check",
   show_plan: "Plan",
   start_app: "Start the app",
+  start_teams: "Start teams",
 };
 
 // ---- parts of a card -------------------------------------------------------
@@ -884,6 +886,52 @@ function StartAppCard({ question, answering, onAnswer }: { readonly question: Qu
   );
 }
 
+/** StartTeamsCard is the one question before a general lead starts anything. It shows every message whole. */
+function StartTeamsCard({ question, answering, onAnswer }: { readonly question: Question; readonly answering: boolean; readonly onAnswer: OnAnswer }): React.ReactElement {
+  const { teams } = question;
+  const change = useChangeText(question.question_id);
+  if (teams === undefined) {
+    return <GenericCard question={question} answering={answering} onAnswer={onAnswer} />;
+  }
+  const label: Partial<Record<Decision, string>> = teams.back ? { reject: "Don't send", approve: "Send it" } : { reject: "Don't start", change: "Change something", approve: "Start" };
+  const offered = safeArray(question.choices).map((choice) => choice?.decision);
+  const buttons = (["reject", "change", "approve"] as const)
+    .filter((decision) => offered.includes(decision))
+    .map((decision) => ({ decision, label: label[decision] ?? decision, main: decision === "approve" }));
+  const title = reveal(question.title);
+  return (
+    <AskCard
+      label="Start teams"
+      title={title}
+      busy={answering}
+      actions={
+        <ChangeForm className="card__answers" change={change} answering={answering} onAnswer={onAnswer}>
+          {change.typing ? <ChangeField change={change} answering={answering} placeholder="What should change? You get a new plan." /> : null}
+          <ReviewAnswers head={{ title, tone: "ask", buttons }} change={change} answering={answering} onAnswer={onAnswer} />
+        </ChangeForm>
+      }
+    >
+      <ul className="start-teams" aria-label="Who gets what">
+        {teams.parts.map((part) => (
+          <li key={part.team}>
+            <div className="start-teams__head">
+              <span className="start-teams__team">{part.team}</span>
+              <span className="start-teams__side">
+                {part.after.length > 0 ? `after you kept the files of ${part.after.join(" and ")}, ` : ""}at most {dollars(part.money)}
+              </span>
+            </div>
+            <p className="start-teams__message">{part.message}</p>
+          </li>
+        ))}
+      </ul>
+      <p>
+        {teams.parts.length === 1 ? "This can cost" : "Together they can cost"} at most {dollars(teams.teams)}, and the general lead at most {dollars(teams.lead)}.{" "}
+        {teams.back ? "It read text that people you don't know can write, so you see its message first." : "Each team still asks you about its files."}
+      </p>
+    </AskCard>
+  );
+}
+
 // ---- the plan --------------------------------------------------------------
 
 // A plan_approval question shows the plan only when it approves THIS plan: the
@@ -1414,6 +1462,9 @@ export function QuestionCard({
   }
   if (question.kind === "show_plan") {
     return <BuildCard question={readQuestionLoose(question)} answering={answering} onAnswer={onAnswer} />;
+  }
+  if (question.kind === "start_teams") {
+    return <StartTeamsCard question={readQuestionLoose(question)} answering={answering} onAnswer={onAnswer} />;
   }
   if (question.kind === "start_app") {
     return <StartAppCard question={readQuestionLoose(question)} answering={answering} onAnswer={onAnswer} />;
