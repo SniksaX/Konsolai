@@ -15,6 +15,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/team"
 	"github.com/SniksaX/Konsolai/internal/turn"
@@ -322,7 +323,7 @@ func TestTeamConversation(t *testing.T) {
 	}
 
 	// What is not for a team, and what waits until it is still.
-	for _, one := range [][3]string{{"DELETE", fmt.Sprintf("/api/teams/%d", app.ID), ""}, {"DELETE", at, ""}, {"POST", at + "/team/message", `{"text":"More."}`}, {"POST", at + "/team/stop", `{"worker":"x"}`},
+	for _, one := range [][3]string{{"DELETE", fmt.Sprintf("/api/teams/%d", app.ID), ""}, {"DELETE", at, ""}, {"POST", at + "/team/message", `{"text":"More."}`}, {"POST", at + "/team/message", `{"text":"More.","worker":"weekly-numbers"}`}, {"POST", at + "/team/stop", `{"worker":"x"}`},
 		{"POST", at + "/regenerate", `{}`}} {
 		s.call(one[0], one[1], one[2], 409, nil)
 	}
@@ -375,6 +376,35 @@ func TestTeamConversation(t *testing.T) {
 	if one := line(); one.Needs != "go_on" || one.Line.State != team.RunPaused || one.Line.Why != turn.WhyClosed || one.Line.Working != 0 {
 		t.Errorf("%+v", one)
 	}
+
+	// The conversation with one worker has all its runs, and a run that went on only once.
+	talk := func(texts ...string) (out []llm.Message) {
+		for i, text := range texts {
+			out = append(out, llm.Message{Role: []llm.Role{llm.RoleUser, llm.RoleAssistant}[i%2], Content: text})
+		}
+		return out
+	}
+	cut := append(talk("Your task", ""), llm.Message{Role: llm.RoleTool, ToolCallID: "c1", Content: "cut off"})
+	cut[1].ToolCalls = []llm.ToolCall{{ID: "c1", Type: "function"}}
+	wentOn := append(slices.Clone(cut[:2]), llm.Message{Role: llm.RoleTool, ToolCallID: "c1", Content: "ok"}, talk("", "Done.")[1])
+	for i, one := range [][]llm.Message{cut, wentOn, talk("Your task", "Again.")} {
+		raw, _ := json.Marshal(one)
+		if _, err := s.svc.RecordAgentRun(t.Context(), made.Session, store.AgentRun{Turn: i + 1, Agent: "weekly-numbers", Status: "done", StartedAt: time.Now(), Transcript: raw}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var all struct{ Talks []agentRunJSON }
+	s.call("GET", at+"/team/talk?worker=weekly-numbers", "", 200, &all)
+	if len(all.Talks) != 2 || all.Talks[0].Turn != 2 || all.Talks[1].Turn != 3 || !strings.Contains(string(all.Talks[0].Transcript), "Done.") {
+		t.Errorf("%+v", all.Talks)
+	}
+	if raw := s.call("GET", at+"/team/talk?worker=weekly-numbers&turn=1", "", 200, nil); !strings.Contains(raw, "cut off") {
+		t.Errorf("%s", raw)
+	}
+	if raw := s.call("GET", at+"/team/talk?worker=nobody", "", 200, nil); raw != `{"talks":[]}`+"\n" {
+		t.Errorf("%s", raw)
+	}
+	s.call("GET", at+"/team/talk?turn=1", "", 400, nil)
 
 	var gone struct{ Conversations int }
 	s.call("DELETE", fmt.Sprintf("/api/teams/%d", app.ID), "", 200, &gone)
