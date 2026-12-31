@@ -5,7 +5,7 @@ import * as React from "react";
 import "../styles/teams.css";
 import { ApiError, describeApiError } from "../api";
 import type { WebClient } from "../api";
-import { readCard } from "../teams";
+import { keepTeamWords, readCard, readTeamWords } from "../teams";
 import type { TeamCard } from "../teams";
 import { isRecord, readTrimmed } from "../read";
 
@@ -18,7 +18,13 @@ export interface TeamNewProps {
   readonly fix: string;
   /** The project has teams and no general lead. */
   readonly canLead: boolean;
-  readonly onCard: (card: TeamCard, why: string) => void;
+  /** Keeps the words for this tab. */
+  readonly storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
+  /** There is a card that is not saved. */
+  readonly kept?: boolean;
+  readonly onOpenKept?: (() => void) | undefined;
+  /** here: the user still looks at this page. */
+  readonly onCard: (card: TeamCard, why: string, here: boolean) => void;
   /** An empty card with these words as the goal. */
   readonly onEmpty: (goal: string) => void;
   readonly onGeneral: () => void;
@@ -33,8 +39,8 @@ export function MissingLine({ why, fix }: { readonly why: string; readonly fix: 
   );
 }
 
-export function TeamNew({ client, place, why, fix, canLead, onCard, onEmpty, onGeneral }: TeamNewProps): React.ReactElement {
-  const [text, setText] = React.useState("");
+export function TeamNew({ client, place, why, fix, canLead, storage = null, kept = false, onOpenKept, onCard, onEmpty, onGeneral }: TeamNewProps): React.ReactElement {
+  const [text, setText] = React.useState(() => readTeamWords(storage, place));
   const [busy, setBusy] = React.useState(false);
   const [note, setNote] = React.useState("");
   // The provider that would get the words. It needs a yes.
@@ -62,8 +68,9 @@ export function TeamNew({ client, place, why, fix, canLead, onCard, onEmpty, onG
     setHost("");
     client.suggestTeam(place, words, allowed).then(
       (answer) => {
-        if (here.current && isRecord(answer)) {
-          onCard(readCard(answer["card"]), readTrimmed(answer["why"]));
+        if (isRecord(answer)) {
+          keepTeamWords(storage, place, "");
+          onCard(readCard(answer["card"]), readTrimmed(answer["why"]), here.current);
         }
       },
       (error: unknown) => {
@@ -96,6 +103,7 @@ export function TeamNew({ client, place, why, fix, canLead, onCard, onEmpty, onG
               readOnly={busy}
               onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => {
                 setText(event.target.value);
+                keepTeamWords(storage, place, event.target.value);
                 setHost("");
                 setNote("");
               }}
@@ -113,7 +121,11 @@ export function TeamNew({ client, place, why, fix, canLead, onCard, onEmpty, onG
             </div>
           ) : (
             <div className="team-new__buttons">
-              <button type="button" className="button button--ghost" disabled={busy} onClick={() => onEmpty(text.trim())}>
+              <button type="button" className="button button--ghost" disabled={busy} onClick={() => {
+                  keepTeamWords(storage, place, "");
+                  onEmpty(text.trim());
+                }}
+              >
                 Fill in the card myself
               </button>
               <button type="button" className="button button--primary" disabled={busy} aria-busy={busy} onClick={() => make("")}>
@@ -128,6 +140,14 @@ export function TeamNew({ client, place, why, fix, canLead, onCard, onEmpty, onG
           </p>
         ) : null}
         <p className="team-new__line">You get a card to check and change. Nothing starts yet.</p>
+        {kept && onOpenKept !== undefined ? (
+          <p className="team-new__line">
+            You have a card that is not saved.{" "}
+            <button type="button" className="team-link" onClick={onOpenKept}>
+              Open it
+            </button>
+          </p>
+        ) : null}
         {canLead ? (
           <p className="team-new__line">
             Already have teams?{" "}

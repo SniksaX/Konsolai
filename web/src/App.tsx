@@ -22,8 +22,8 @@ import { TeamWork } from "./components/TeamWork";
 import { withLive, withModelNames } from "./teamBoard";
 import type { BoardMember, TeamRun } from "./teamBoard";
 import { toMember } from "./teamMember";
-import { NO_PLACE, cardsSaved, dollars, newCard, newWorker, placeName, questionsOf, readPlace, readTeams, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
-import type { Team, TeamPlace } from "./teams";
+import { NO_PLACE, cardsSaved, dollars, keepCard, newCard, newWorker, placeName, questionsOf, readKeptCard, readPlace, readTeams, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
+import type { KeptCard, Team, TeamPlace } from "./teams";
 import { useTeamRuns, useTeams } from "./useTeams";
 import { apiFetch } from "./key";
 import { changedFileCount } from "./changeCount";
@@ -125,7 +125,7 @@ import {
   validateTitle,
   writeLastSession,
 } from "./history";
-import { canLoadOlder, prependOlderPage, truncateAfterLastUserPrompt } from "./session";
+import { canLoadOlder, keepOlderPages, prependOlderPage, truncateAfterLastUserPrompt } from "./session";
 import { DEFAULT_THEME_NAME, effectiveThemeName, readAppearance, readThemePreference, readThemes, resolveTheme, isLightAppearance, themeVariables } from "./theme";
 import {
   basename,
@@ -277,6 +277,11 @@ function isTypingTarget(target: EventTarget | null): boolean {
   }
   const tag = target.tagName.toLowerCase();
   return tag === "input" || tag === "textarea" || tag === "select" || target.isContentEditable;
+}
+
+/** settingsError leaves the reason of a refused delete as the server says it. */
+function settingsError(error: unknown): string {
+  return error instanceof ApiError && error.status === 409 && error.message.length > 0 ? error.message : describeError(error);
 }
 
 function describeError(error: unknown): string {
@@ -518,10 +523,21 @@ export function App(): React.ReactElement {
   const [startTeam, setStartTeam] = React.useState<number | null>(null);
   // A page of a team in the place of a conversation.
   const [teamPage, setTeamPage] = React.useState<TeamPage | null>(null);
+  const teamPageRef = React.useRef(teamPage);
+  teamPageRef.current = teamPage;
+  // The card that is not saved yet. It stays for this tab when its page closes.
+  const [firstKept] = React.useState(() => readKeptCard(safeSessionStorage()));
+  const keptCardRef = React.useRef<KeptCard | null>(firstKept);
+  const [, setKeptChanges] = React.useState(0);
+  const keepTeamCard = (kept: KeptCard | null): void => {
+    keptCardRef.current = kept;
+    keepCard(safeSessionStorage(), kept);
+  };
   // Messages to a lead at work that the history does not have yet.
   const [saidToLead, setSaidToLead] = React.useState<Readonly<Record<string, readonly string[]>>>({});
   // A message that a general lead wrote. It waits in the box of that team.
   const [written, setWritten] = React.useState<(ComposerDraft & { readonly session: string }) | null>(null);
+  const writtenCount = React.useRef(0);
   // The choice of the user for each session; without one the setting counts.
   // It is saved with the session; here it is until the page reads it again.
   const [subAgentChoices, setSubAgentChoices] = React.useState<Readonly<Record<string, SubAgentsMode>>>({});
@@ -1192,6 +1208,36 @@ export function App(): React.ReactElement {
     [saveConfigKey],
   );
 
+  // Which key is without a model is known by the server alone.
+  const reloadSecrets = React.useCallback((): Promise<void> => {
+    return (client?.getSecrets?.() ?? Promise.resolve(null)).then(
+      (raw) => {
+        const secrets = readSecrets(raw);
+        if (secrets !== null) {
+          setSecretsData(secrets);
+        }
+      },
+      () => undefined,
+    );
+  }, [client]);
+
+  const deleteSecretHandler = React.useCallback(
+    (name: string): void => {
+      if (client === null || client.deleteSecret === undefined) {
+        setConfigError("This server does not expose key deletes.");
+        return;
+      }
+      setConfigError(null);
+      void client
+        .deleteSecret(name)
+        .catch((error: unknown) => {
+          setConfigError(settingsError(error));
+        })
+        .then(reloadSecrets);
+    },
+    [client, reloadSecrets],
+  );
+
   const saveSecretHandler = React.useCallback(
     (name: string, value: string): void => {
       if (client === null) {
@@ -1208,17 +1254,19 @@ export function App(): React.ReactElement {
             const secrets = previous?.secrets ?? [];
             const found = secrets.some((secret) => secret.name === name);
             return {
+              ...previous,
               secrets: found
                 ? secrets.map((secret) => (secret.name === name ? { ...secret, set: true } : secret))
                 : [...secrets, { name, set: true }],
             };
           });
+          return reloadSecrets();
         })
         .catch((error: unknown) => {
           setConfigError(describeError(error));
         });
     },
-    [client],
+    [client, reloadSecrets],
   );
 
   const switchProfileHandler = React.useCallback(
@@ -1267,26 +1315,31 @@ export function App(): React.ReactElement {
   );
 
   const deleteModelHandler = React.useCallback(
-    (name: string): void => {
+    (name: string, withKey: boolean): void => {
       if (client === null || client.deleteModel === undefined) {
         setConfigError("This server does not expose model deletes.");
         return;
       }
       setModelBusy(name);
+      setConfigError(null);
       void client
-        .deleteModel(name)
-        .then(() => reloadModels(client))
-        .then((fresh) => {
+        .deleteModel(name, withKey)
+        .catch((error: unknown) => {
+          setConfigError(settingsError(error));
+        })
+        // The model can be gone also when its key could not be deleted.
+        .then(() => Promise.all([reloadModels(client), reloadSecrets()]))
+        .then(([fresh]) => {
           setModelsData(fresh);
         })
         .catch((error: unknown) => {
-          setConfigError(describeError(error));
+          setConfigError((before) => before ?? describeError(error));
         })
         .finally(() => {
           setModelBusy(null);
         });
     },
-    [client],
+    [client, reloadSecrets],
   );
 
   const saveModelHandler = React.useCallback(
@@ -1616,7 +1669,11 @@ export function App(): React.ReactElement {
           }
           if (selectedIdRef.current === turnSessionKey) {
             const detail = await client.session(turnSessionKey);
-            setSession(detail);
+            // The user can have opened another session meanwhile.
+            if (selectedIdRef.current !== turnSessionKey) {
+              return;
+            }
+            setSession((previous) => keepOlderPages(previous, detail));
             setSessionError(null);
             setSessionLoading(false);
             // F10: the stored detail now owns the conversation; drop the live
@@ -1626,9 +1683,15 @@ export function App(): React.ReactElement {
             setAnswering(false);
             try {
               const trail = await client.trajectory(turnSessionKey);
+              if (selectedIdRef.current !== turnSessionKey) {
+                return;
+              }
               setTrajectory(trail);
               setTrajectoryError(null);
             } catch (error) {
+              if (selectedIdRef.current !== turnSessionKey) {
+                return;
+              }
               if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
                 setTrajectory({ events: [] });
                 setTrajectoryError(null);
@@ -1753,7 +1816,14 @@ export function App(): React.ReactElement {
         const id = selectedIdRef.current;
         if (teaming && id !== null && client.tellLead !== undefined) {
           setSaidToLead((previous) => ({ ...previous, [id]: [...(previous[id] ?? []), text] }));
-          client.tellLead(id, text).catch((error: unknown) => {
+          setWritten(null);
+          // Only the words go to a lead at work. The picked element stays for the next turn.
+          if (sentPick !== null) {
+            setPick((previous) => previous ?? { session: currentKey, picked: sentPick });
+          }
+          client.tellLead(id, text).then(() => {
+            setComposerDraft((previous) => (previous?.session === currentKey ? undefined : previous));
+          }, (error: unknown) => {
             setSaidToLead((previous) => ({ ...previous, [id]: (previous[id] ?? []).filter((_one, at, all) => at !== all.lastIndexOf(text)) }));
             putBack();
             setBanner({ message: error instanceof ApiError && error.code === "idle" ? `${sentence(error.message)}` : describeError(error), actions: [] });
@@ -1813,7 +1883,7 @@ export function App(): React.ReactElement {
       );
       setWritten(null);
       const create = (): ReturnType<WebClient["createTurn"]> =>
-        client.createTurn(teaming ? { text, ...(continueSession !== null ? { session_id: continueSession } : team !== null ? { team: team.id } : {}) } : {
+        client.createTurn(teaming ? { text, ...(continueSession !== null ? { session_id: continueSession } : team !== null ? { team: team.id } : {}), ...(sentPick !== null ? { pick: sentPick } : {}) } : {
           text,
           model,
           approval: approvalForTurn(session?.approval_mode, approvalMode),
@@ -2155,6 +2225,7 @@ export function App(): React.ReactElement {
     setUsageOpen(false);
     setProjectPage(null);
     setTeamPage(null);
+    setWritten(null);
     setStartTeam(null);
     setDraftProject(null);
     setDraftWorkspace(null);
@@ -2287,7 +2358,8 @@ export function App(): React.ReactElement {
       } else {
         selectSession(last.id);
       }
-      setWritten((previous) => ({ text: message, session: sessionKey(last?.id ?? null), nonce: (previous?.nonce ?? 0) + 1 }));
+      writtenCount.current += 1;
+      setWritten({ text: message, session: sessionKey(last?.id ?? null), nonce: writtenCount.current });
     },
     [selectSession, startWithTeam],
   );
@@ -2727,6 +2799,10 @@ export function App(): React.ReactElement {
         return;
       }
       if (event.key === "Escape") {
+        // This Esc closes the list of an input method.
+        if (event.isComposing) {
+          return;
+        }
         const target = event.target instanceof HTMLElement ? event.target : null;
         const tag = target !== null ? target.tagName.toLowerCase() : "";
         const focusInField =
@@ -2745,6 +2821,7 @@ export function App(): React.ReactElement {
           dialogOpen: dialogOpenRef.current,
           focusInField,
           focusIsComposer,
+          writes: target instanceof HTMLTextAreaElement && focusIsComposer && target.value.trim().length > 0,
           turnActive: turnActiveRef.current,
         });
         if (action === "close-shortcuts") {
@@ -3078,7 +3155,7 @@ export function App(): React.ReactElement {
       client.session(readsAlong).then(
         (detail) => {
           if (selectedIdRef.current === readsAlong && turnActiveRef.current) {
-            setSession(detail);
+            setSession((previous) => keepOlderPages(previous, detail));
           }
         },
         () => undefined,
@@ -3357,8 +3434,9 @@ export function App(): React.ReactElement {
   const emptyDraft = (general: boolean, goal: string): CardDraft => ({
     general,
     why: "",
-    card: newCard(general, entryKey(chosenModel) ?? chosenModel ?? "", "medium", teamsList.state?.defaults ?? { money: 5, workers: 4, tries: 3 }, goal),
+    card: newCard(general, inBox?.entry ?? "", "medium", teamsList.state?.defaults ?? { money: 5, workers: 4, tries: 3 }, goal),
   });
+  const openDraft = (draft: CardDraft): void => openTeamPage({ kind: "draft", draft, nonce: Date.now() });
   const newTeamPage = (
     <TeamNew
       key={shownPlace}
@@ -3367,9 +3445,28 @@ export function App(): React.ReactElement {
       why={teamWhy}
       fix={teamFix}
       canLead={here.some((team) => !team.general) && !here.some((team) => team.general)}
-      onCard={(card, why) => openTeamPage({ kind: "draft", draft: { card: card.workers.length > 0 ? card : { ...card, workers: [newWorker([], card.lead.model, card.lead.effort)] }, general: false, why }, nonce: Date.now() })}
-      onEmpty={(goal) => openTeamPage({ kind: "draft", draft: emptyDraft(false, goal), nonce: Date.now() })}
-      onGeneral={() => openTeamPage({ kind: "draft", draft: emptyDraft(true, ""), nonce: Date.now() })}
+      storage={safeSessionStorage()}
+      kept={keptCardRef.current !== null}
+      onOpenKept={() => {
+        const kept = keptCardRef.current;
+        if (kept !== null) {
+          showPlace(kept.place);
+          openDraft({ card: kept.card, general: kept.general, why: "" });
+        }
+      }}
+      onCard={(card, why, isHere) => {
+        const full = card.workers.length > 0 ? card : { ...card, workers: [newWorker([], card.lead.model, card.lead.effort)] };
+        // The user went away meanwhile: the card waits, and never takes the place of another one.
+        if (isHere || (teamPageRef.current?.kind !== "draft" && keptCardRef.current === null)) {
+          keepTeamCard({ place: shownPlace, general: false, card: full });
+          setKeptChanges((count) => count + 1);
+        }
+        if (isHere) {
+          openDraft({ card: full, general: false, why });
+        }
+      }}
+      onEmpty={(goal) => openDraft(emptyDraft(false, goal))}
+      onGeneral={() => openDraft(emptyDraft(true, ""))}
     />
   );
   const cardTeam = cardOpen?.kind === "card" ? (teams.find((team) => team.id === cardOpen.id) ?? null) : null;
@@ -3640,10 +3737,15 @@ export function App(): React.ReactElement {
                 team={cardTeam}
                 draft={cardOpen.kind === "draft" ? cardOpen.draft : null}
                 sidebarOpen={sidebarOpen}
-                onSaved={(team) => {
+                onSaved={(team, note) => {
+                  keepTeamCard(null);
                   teamsList.refresh();
                   startWithTeam(team);
+                  if (note.length > 0) {
+                    setBanner({ message: note, actions: [] });
+                  }
                 }}
+                onDraft={(card) => keepTeamCard({ place: shownPlace, general: cardOpen.kind === "draft" && cardOpen.draft.general, card })}
                 onChanged={teamsList.refresh}
                 onLost={(team, why) => setBanner({ message: `The last change in the card of ${team.name} was not saved. ${why}`, actions: [] })}
                 onDeleted={(team, conversations) => {
@@ -3658,6 +3760,9 @@ export function App(): React.ReactElement {
                   openTeamPage({ kind: "card", id: team.id });
                 }}
                 onPlace={(place) => {
+                  if (cardOpen.kind === "draft" && keptCardRef.current !== null) {
+                    keepTeamCard({ ...keptCardRef.current, place });
+                  }
                   showPlace(place);
                   refreshWorkspacesRef.current();
                 }}
@@ -4031,6 +4136,7 @@ export function App(): React.ReactElement {
           onApplyTheme={applyTheme}
           onApplyAppearance={applyAppearance}
           onSaveSecret={saveSecretHandler}
+          onDeleteSecret={deleteSecretHandler}
           onSwitchProfile={switchProfileHandler}
           onProbeModel={probeModelHandler}
           onDeleteModel={deleteModelHandler}

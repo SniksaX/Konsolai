@@ -707,6 +707,10 @@ export function Composer({
           }}
           aria-autocomplete="list"
           onKeyDown={(event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+            // This Enter or Esc belongs to a word that is still being put together.
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+              return;
+            }
             if (mentionEntries.length > 0) {
               if (event.key === "ArrowDown") {
                 event.preventDefault();

@@ -112,9 +112,10 @@ export interface SettingsPageProps {
   readonly onToggleDing?: (enabled: boolean) => void;
   readonly onApplyAppearance: (mode: string) => void;
   readonly onSaveSecret: (name: string, value: string) => void;
+  readonly onDeleteSecret?: (name: string) => void;
   readonly onSwitchProfile: (name: string) => void;
   readonly onProbeModel: (name: string) => void;
-  readonly onDeleteModel: (name: string) => void;
+  readonly onDeleteModel: (name: string, withKey: boolean) => void;
   readonly onSaveModel: (model: ConfigModelsResponse["models"][number]) => void;
   readonly onAddModel: (input: { readonly name: string; readonly model: string; readonly endpoint: string }) => void;
   /** Opens the dialog that asks before it deletes; absent when the server cannot. */
@@ -587,11 +588,12 @@ function ModelCard({
   readonly onProbe: () => void;
   readonly onDelete: () => void;
   readonly onDeleteCancel: () => void;
-  readonly onDeleteConfirmed: () => void;
+  readonly onDeleteConfirmed: (withKey: boolean) => void;
   readonly onSave: (model: ConfigModelsResponse["models"][number]) => void;
 }): React.ReactElement {
   const name = configuredModelName(model.name);
   const [draft, setDraft] = React.useState(() => modelFieldDraft(model));
+  const [withKey, setWithKey] = React.useState(false);
   const role = roleSelection(model.roles);
   const chip = probeChip(probe);
   const next = modelFromDraft(model, draft);
@@ -784,7 +786,13 @@ function ModelCard({
             <span className="sx-note sx-note--muted" role="alert">
               Delete {name}?
             </span>
-            <button type="button" className="button button--danger" disabled={busy} onClick={onDeleteConfirmed}>
+            {model.key_set ? (
+              <label className="sx-note">
+                <input type="checkbox" checked={withKey} onChange={(event: React.ChangeEvent<HTMLInputElement>) => setWithKey(event.target.checked)} />
+                {" "}Delete its key too
+              </label>
+            ) : null}
+            <button type="button" className="button button--danger" disabled={busy} onClick={() => onDeleteConfirmed(model.key_set && withKey)}>
               Confirm delete
             </button>
             <button type="button" className="button button--ghost" onClick={onDeleteCancel}>
@@ -792,7 +800,10 @@ function ModelCard({
             </button>
           </>
         ) : (
-          <button type="button" className="button button--ghost" aria-label={`Delete model ${name}`} disabled={busy} onClick={onDelete}>
+          <button type="button" className="button button--ghost" aria-label={`Delete model ${name}`} disabled={busy} onClick={() => {
+              setWithKey(false);
+              onDelete();
+            }}>
             <IconTrash size={14} /> Delete
           </button>
         )}
@@ -821,7 +832,8 @@ function ModelsView({
       <p className="sx-note sx-note--muted">
         Main role: <code>{roles.main.length > 0 ? roles.main : "not set"}</code> · Fast role: <code>{roles.fast ?? "not set"}</code>
       </p>
-      {props.configError !== null && lastModelAttempt === null ? (
+      {/* The row can be gone, and its error still counts. */}
+      {props.configError !== null && !models.some((entry) => entry.name === lastModelAttempt) ? (
         <p className="sx-view-error" role="alert">
           {readErrorMessage(props.configError)}
         </p>
@@ -846,9 +858,9 @@ function ModelsView({
             onDeleteCancel={() => {
               setDeleting(null);
             }}
-            onDeleteConfirmed={() => {
+            onDeleteConfirmed={(withKey) => {
               setDeleting(null);
-              props.onDeleteModel(entry.name);
+              props.onDeleteModel(entry.name, withKey);
             }}
             onSave={(next) => {
               props.onSaveModel(next);
@@ -958,7 +970,8 @@ function IconPlusish(): React.ReactElement {
 }
 
 function SecretsView({ props }: { readonly props: SettingsPageProps }): React.ReactElement {
-  const rows = props.secrets?.secrets ?? [];
+  const unused = props.secrets?.unused ?? [];
+  const rows = (props.secrets?.secrets ?? []).filter((secret) => !unused.includes(secret.name));
   // Q10: one reducer keeps the Replace form and the Add-key form independent.
   // The local React shim has no useReducer, so the pure reducer is applied over
   // one state object through setState (the reducer itself is unit-tested).
@@ -1019,6 +1032,7 @@ function SecretsView({ props }: { readonly props: SettingsPageProps }): React.Re
           </li>
         ))}
       </ul>
+      {unused.length > 0 ? <UnusedKeys names={unused} onDelete={props.onDeleteSecret} /> : null}
       <form
         className="sx-add-card sx-add-card--secret"
         aria-label="Add a provider key"
@@ -1059,6 +1073,51 @@ function SecretsView({ props }: { readonly props: SettingsPageProps }): React.Re
         </button>
       </form>
     </div>
+  );
+}
+
+/** UnusedKeys lists the stored keys that no model uses. Delete asks once. */
+function UnusedKeys({ names, onDelete }: { readonly names: readonly string[]; readonly onDelete: SettingsPageProps["onDeleteSecret"] }): React.ReactElement {
+  const [asks, setAsks] = React.useState<string | null>(null);
+  return (
+    <section className="sx-hosts" aria-labelledby="sx-unused-title">
+      <h2 className="sx-add-card__title" id="sx-unused-title">
+        Keys without a model
+      </h2>
+      <ul className="sx-secret-rows">
+        {names.map((name) => (
+          <li key={name} className="sx-secret-row">
+            <div className="sx-secret-row__head">
+              <code className="sx-secret-name">{name}</code>
+              {asks === name ? (
+                <>
+                  <span className="sx-note" role="alert">
+                    Delete this key?
+                  </span>
+                  <button
+                    type="button"
+                    className="button button--small button--danger"
+                    onClick={() => {
+                      setAsks(null);
+                      onDelete?.(name);
+                    }}
+                  >
+                    Confirm delete
+                  </button>
+                  <button type="button" className="button button--small" onClick={() => setAsks(null)}>
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <button type="button" className="button button--small" aria-label={`Delete key ${name}`} onClick={() => setAsks(name)}>
+                  Delete
+                </button>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

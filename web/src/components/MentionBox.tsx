@@ -99,6 +99,8 @@ export function MentionBox({ log, blocked, onSend }: MentionBoxProps): React.Rea
   openRef.current = open;
   const markRef = React.useRef(mark);
   markRef.current = mark;
+  const questionRef = React.useRef(question);
+  questionRef.current = question;
   // After Esc the mark is there again, and the button with the focus.
   const back = React.useRef(false);
   useHighlight(open ? (mark?.range ?? null) : null);
@@ -114,7 +116,8 @@ export function MentionBox({ log, blocked, onSend }: MentionBoxProps): React.Rea
     const down = (event: PointerEvent): void => {
       const inside = event.target instanceof Node && element.current?.contains(event.target) === true;
       held = !inside;
-      if (openRef.current && !inside) {
+      // A click or a finger that scrolls takes no question away. Esc does.
+      if (openRef.current && !inside && questionRef.current.trim().length === 0) {
         setOpen(false);
         setMark(null);
       }

@@ -291,13 +291,13 @@ export function memberState(board: Board, member: BoardMember): MemberState {
   }
 }
 
-/** The member whose question is open. The words of a question of a worker begin with its name. */
+/** The member whose question is open. The server puts "mail asks: " before the words of a worker, or they begin with its title. */
 export function whoAsks(board: Board, title: string | null): string {
   if (title === null) {
     return "";
   }
-  const at = title.indexOf(" wants to use ");
-  return workersOf(board).find((worker) => at > 0 && worker.title === title.slice(0, at))?.name ?? LEAD;
+  const name = /^(\S+) asks: /.exec(title)?.[1];
+  return workersOf(board).find((worker) => worker.name === name || title.startsWith(`${worker.title} wants to `))?.name ?? LEAD;
 }
 
 /** WAITS_FOR_USER is the state of the member whose question is open. */
@@ -331,10 +331,6 @@ export function workersOf(board: Board): readonly BoardMember[] {
   return board.members.filter((member) => member.name !== LEAD);
 }
 
-/** A pause without any work that is longer than this is cut to CUT. */
-const PAUSE = 10 * 60_000;
-const CUT = 30_000;
-
 interface WorkTime {
   readonly end: number;
   /** The time of work up to a moment, without the times that waited for the user. */
@@ -359,9 +355,6 @@ function workTime(run: TeamRun, clock: number): WorkTime {
     const works = work.some((span) => over(span, a, b) && !waits.some((wait) => wait.what === span.who));
     if (waits.some((wait) => wait.what === "") || (waits.length > 0 && !works)) {
       cuts.push({ from: a, to: b });
-    } else if (b - a > PAUSE && !work.some((span) => over(span, a, b))) {
-      // An older run does not say that it stood still.
-      cuts.push({ from: a + CUT, to: b });
     }
   });
   return { end: last, worked: (at) => at - from - cuts.reduce((sum, cut) => sum + Math.max(0, Math.min(at, cut.to) - cut.from), 0) };

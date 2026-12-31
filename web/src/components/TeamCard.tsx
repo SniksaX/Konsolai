@@ -40,7 +40,10 @@ export interface TeamCardPageProps {
   readonly team: Team | null;
   readonly draft: CardDraft | null;
   readonly sidebarOpen: boolean;
-  readonly onSaved: (team: Team) => void;
+  /** note: what did not work after the team was made, or "". */
+  readonly onSaved: (team: Team, note: string) => void;
+  /** Each change of a card that is not saved yet. */
+  readonly onDraft?: ((card: TeamCard) => void) | undefined;
   readonly onChanged: () => void;
   /** The last change was not saved, and the card is closed already. */
   readonly onLost: (team: Team, why: string) => void;
@@ -228,11 +231,22 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
   const show = (next: TeamCard): void => {
     typed.current = next;
     setCard(next);
+    if (latest.current.team === null) {
+      latest.current.onDraft?.(next);
+    }
   };
   const take = (next: Team): void => {
     saved.current = { card: next.card, at: next.updatedAt };
     setReports(next.toGeneral);
     show(next.card);
+  };
+  /** caughtUp takes over what the server made of a card that was sent. What was typed since stays. */
+  const caughtUp = (sent: TeamCard, next: Team): void => {
+    // The server gives the short names.
+    const named = typed.current.workers.length === next.card.workers.length ? { ...typed.current, workers: typed.current.workers.map((worker, index) => ({ ...worker, name: next.card.workers[index]?.name ?? "" })) } : typed.current;
+    const same = typed.current === sent;
+    show(named);
+    saved.current = { card: same ? named : next.card, at: next.updatedAt };
   };
   /** change sends one change; the card of somebody else wins over it. */
   const change = async (what: { readonly card?: TeamCard; readonly to_general?: boolean; readonly project_id?: number }, last = false): Promise<Team | null> => {
@@ -274,11 +288,7 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
       }
       setNote(told.current);
       told.current = "";
-      // The server gives the short names; what was typed since stays.
-      const named = typed.current.workers.length === next.card.workers.length ? { ...typed.current, workers: typed.current.workers.map((worker, index) => ({ ...worker, name: next.card.workers[index]?.name ?? "" })) } : typed.current;
-      const same = typed.current === now;
-      show(named);
-      saved.current = { card: same ? named : next.card, at: next.updatedAt };
+      caughtUp(now, next);
     });
   };
   const type = (next: TeamCard): void => {
@@ -342,12 +352,22 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
       show(next);
       setNote("");
     } else {
-      const moved = await change({ project_id: to, ...(cardGap(next, false).length === 0 ? { card: next } : {}) });
+      const before = typed.current;
+      const gap = cardGap(next, false);
+      const moved = await change({ project_id: to, ...(gap.length === 0 ? { card: next } : {}) });
       if (moved === null) {
         return;
       }
-      setNote("");
-      take(moved);
+      setNote(gap.length === 0 ? "" : `${gap} It is not saved yet.`);
+      setReports(moved.toGeneral);
+      if (gap.length === 0 && typed.current === before) {
+        show(next);
+        caughtUp(next, moved);
+      } else {
+        // What was typed meanwhile, or cannot be saved yet, stays and is saved later.
+        show(at !== null && hasFolder ? worker(at, { may: "changes" }) : typed.current);
+        saved.current = { card: moved.card, at: moved.updatedAt };
+      }
     }
     latest.current.onPlace(to);
   };
@@ -378,14 +398,16 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
         if (made === null) {
           throw new Error("The answer of the server could not be read.");
         }
-        if (general) {
-          for (const one of others) {
-            if (one.toGeneral !== under.has(one.id)) {
-              await client.changeTeam?.(one.id, { updated_at: one.updatedAt, to_general: under.has(one.id) });
-            }
+        // The general lead is there now, also when one of the teams could not be changed.
+        const missed: string[] = [];
+        for (const one of general ? others.filter((other) => other.toGeneral !== under.has(other.id)) : []) {
+          try {
+            await client.changeTeam?.(one.id, { updated_at: one.updatedAt, to_general: under.has(one.id) });
+          } catch {
+            missed.push(one.name);
           }
         }
-        latest.current.onSaved(made);
+        latest.current.onSaved(made, missed.length === 0 ? "" : `The general lead is saved, but ${missed.join(" and ")} could not be changed. Look at its card who reports to it.`);
       } finally {
         setBusy(false);
       }

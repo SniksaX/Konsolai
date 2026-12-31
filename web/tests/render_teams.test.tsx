@@ -113,6 +113,9 @@ test("question: it belongs to the worker that it names, else to the lead", () =>
   const board = readBoard(RAW)!;
   assert.equal(whoAsks(board, null), "");
   assert.equal(whoAsks(board, "API wants to use mail.send"), "api");
+  assert.equal(whoAsks(board, "api asks: API wants to use mail__send. It acts outside the sandbox and cannot be taken back."), "api");
+  assert.equal(whoAsks(board, "api asks: API wants to open a page of example.org. The address can hold what it knows."), "api");
+  assert.equal(whoAsks(board, "The team App wants to use models.example. The files go there."), "lead");
   assert.equal(whoAsks(board, "Keep the work of the team?"), "lead");
 });
 

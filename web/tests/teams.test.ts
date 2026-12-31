@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 import { nextSide, onSide, readSide, waitingWords } from "../src/side.ts";
 import {
-  anyTeamWorks, cardGap, cardHosts, cardSaves, cardsSaved, conversationState, dollars, findTeams, minutes, newCard, newWorker, withWorker, NO_PLACE, placeRows, projectLine, questionsOf, readCard, readLine, readPlace, readTeams, serverNote,
+  anyTeamWorks, cardGap, cardHosts, cardSaves, cardsSaved, conversationState, dollars, findTeams, keepCard, minutes, newCard, newWorker, withWorker, NO_PLACE, placeRows, projectLine, questionsOf, readCard, readKeptCard, readLine, readPlace, readTeams, serverNote,
   teamOf, teamsAt, waitingRows, writePlace,
 } from "../src/teams.ts";
 import type { TeamsState } from "../src/teams.ts";
@@ -184,4 +184,22 @@ test("a turn waits for the card that is on its way", async () => {
   arrives();
   await turn;
   assert.deepEqual(order, ["card", "turn"]);
+});
+
+test("a card that is not saved comes back in this tab, and goes when it is saved", () => {
+  const stored = new Map<string, string>();
+  const storage = {
+    getItem: (name: string): string | null => stored.get(name) ?? null,
+    setItem: (name: string, text: string): void => void stored.set(name, text),
+    removeItem: (name: string): void => void stored.delete(name),
+  };
+  const card = newCard(false, "near", "medium", { money: 5, workers: 4, tries: 3 }, "Build the shop.");
+  assert.equal(readKeptCard(storage), null);
+  keepCard(storage, { place: 7, general: false, card });
+  assert.deepEqual(readKeptCard(storage), { place: 7, general: false, card });
+  keepCard(storage, null);
+  assert.equal(readKeptCard(storage), null);
+  stored.set("konsolai.web.team.card", "{");
+  assert.equal(readKeptCard(storage), null);
+  assert.equal(readKeptCard(null), null);
 });

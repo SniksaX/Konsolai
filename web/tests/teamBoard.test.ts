@@ -105,13 +105,13 @@ test("time line: work up to now, what waits after it, joins with their result", 
 });
 
 test("time line: a run that is over fills the width, and a night in it is cut out", () => {
-  const over = board({ line: { ...RAW.line, state: "over" }, tasks: [{ ...RAW.tasks[0]!, spans: [{ from: at(1), to: at(3) }, { from: at(603), to: at(605) }] }], lead: [] });
+  const over = board({ line: { ...RAW.line, state: "over" }, tasks: [{ ...RAW.tasks[0]!, spans: [{ from: at(1), to: at(3) }, { from: at(603), to: at(605) }] }], lead: [], waits: [{ what: "", from: at(3), to: at(603) }] });
   const line = timeLine(run(over, false), ms(2000));
   const [first, second] = line.bars["data"]!;
   assert.ok(first!.width > 30, `the first part is ${first!.width} wide`);
-  assert.ok(second!.left > first!.left + first!.width);
+  assert.ok(second!.left >= first!.left + first!.width - 0.01);
   assert.ok(second!.left + second!.width <= 98.01);
-  assert.deepEqual(line.ticks.map((tick) => tick.text), ["start", "2 min", "4 min", "end"]);
+  assert.deepEqual(line.ticks.map((tick) => tick.text), ["start", "1 min", "2 min", "3 min", "4 min", "end"]);
 });
 
 test("time: what waits for the user does not count, in the words and on the line", () => {
@@ -127,6 +127,16 @@ test("time: what waits for the user does not count, in the words and on the line
   assert.deepEqual(line.ticks.map((tick) => tick.text), ["start", "1 min", "2 min", "3 min", "end"]);
   const open = board({ tasks: [], lead: [{ what: "agreement", from: at(0), to: at(1) }], waits: [{ what: "lead", from: at(1) }] });
   assert.match(runFoot(run(open, true), ms(9), true), /, 1 minute$/, "it stands while the question is open");
+});
+
+test("time: what the lead does alone counts, however long it takes", () => {
+  const alone = board({ line: { ...RAW.line, state: "over" }, tasks: [], lead: [] });
+  assert.match(runFoot({ ...run(alone, false), endedAt: ms(12) }, ms(60), true), /, 12 minutes$/);
+  const plans = run(board({ tasks: [], lead: [] }), true);
+  assert.match(runFoot(plans, ms(9), true), /, 9 minutes$/);
+  assert.match(runFoot(plans, ms(11), true), /, 11 minutes$/, "it never goes back");
+  const last = board({ tasks: [{ ...RAW.tasks[0]!, spans: [{ from: at(1), to: at(5) }] }], lead: [{ what: "check", task: "tables", from: at(5), to: at(6) }] });
+  assert.match(runFoot(run(last, true), ms(18), true), /, 18 minutes$/, "after the last join");
 });
 
 test("time line: a run without any work yet has no broken numbers", () => {
