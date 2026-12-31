@@ -238,8 +238,8 @@ export interface WebClient {
   /** First-run setup: ask one detected model for a short reply. */
   testSetupModel?(input: { readonly server: string; readonly model: string }): Promise<unknown>;
   updateModel?(name: string, patch: Readonly<Record<string, unknown>>): Promise<unknown>;
-  /** withKey: its stored key goes too. */
-  deleteModel?(name: string, withKey?: boolean): Promise<void>;
+  /** withKey: its stored key goes too. The answer says why a key stays, or is "". */
+  deleteModel?(name: string, withKey?: boolean): Promise<string>;
   probeModel?(name: string): Promise<unknown>;
   getAbout?(): Promise<unknown>;
   /** The hosts that need no question, see "Always for this host". */
@@ -808,8 +808,13 @@ export class ApiClient implements WebClient {
     });
   }
 
-  async deleteModel(name: string, withKey = false): Promise<void> {
-    await this.requestEmpty(`/api/config/models/${encodeURIComponent(name)}${withKey ? "?key=delete" : ""}`, { method: "DELETE" });
+  async deleteModel(name: string, withKey = false): Promise<string> {
+    const response = await this.send(`/api/config/models/${encodeURIComponent(name)}${withKey ? "?key=delete" : ""}`, { method: "DELETE" });
+    if (response.status === 204) {
+      return "";
+    }
+    const body: unknown = await response.json();
+    return isRecord(body) && typeof body["note"] === "string" ? body["note"] : "";
   }
 
   async getAbout(): Promise<unknown> {
