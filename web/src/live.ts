@@ -42,6 +42,7 @@ import type {
 } from "./types";
 import { readUseModel } from "./useModel.ts";
 import { readSharedCard } from "./shared.ts";
+import { readTeamsPlan } from "./teams.ts";
 
 /** One live tool line. */
 export interface LiveActivity {
@@ -501,6 +502,7 @@ export function readQuestion(value: unknown): Question | null {
   const access = kind === "host_command" ? readAccess(value["access"]) : null;
   const plan = kind === "show_plan" ? readShowPlan(value["plan"]) : null;
   const app = kind === "start_app" ? readStartApp(value["app"]) : null;
+  const teams = kind === "start_teams" ? readTeamsPlan(value["teams"]) : null;
   const shared = kind === "remote_confirm" ? readSharedCard(value["shared"]) : null;
   return {
     ...withOptions,
@@ -510,6 +512,7 @@ export function readQuestion(value: unknown): Question | null {
     ...(access !== null ? { access } : {}),
     ...(plan !== null ? { plan } : {}),
     ...(app !== null ? { app } : {}),
+    ...(teams !== null ? { teams } : {}),
     ...(shared !== null ? { shared } : {}),
   };
 }
