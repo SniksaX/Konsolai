@@ -95,6 +95,7 @@ export function TeamRunCard({ run, now, live, stopping, asks: asking = "", onSto
         })}
       </ul>
       {board.newCard ? <p className="team-run__note">Goes on with the new card</p> : null}
+      {board.look.length > 0 ? <p className="team-run__note">{board.look}</p> : null}
       {why.length > 0 ? (
         <p className="team-run__why" role="status">
           {why}
