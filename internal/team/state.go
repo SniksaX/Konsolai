@@ -129,8 +129,14 @@ type Task struct {
 	Next string `json:"next,omitempty"`
 	// Said are messages of the user that the worker has not read yet.
 	Said []string `json:"said,omitempty"`
-	// Conflicts are files that came back with two versions in them.
+	// Conflicts are files that came back with two versions in them, and Aside those that
+	// hold the other version of a file that cannot hold both.
 	Conflicts []string `json:"conflicts,omitempty"`
+	Aside     []string `json:"aside,omitempty"`
+	// From is the commit that the next copy of the worker begins with, or "" for the end
+	// of its line. It moves there when the round begins, so a crash in between loses
+	// nothing.
+	From string `json:"from,omitempty"`
 	// Added and Removed count the changed lines of Files.
 	Added   int `json:"added,omitempty"`
 	Removed int `json:"removed,omitempty"`
@@ -180,6 +186,9 @@ type State struct {
 	// Outside are the calls that the user allowed to act outside. Each is written
 	// before it runs.
 	Outside []string `json:"outside,omitempty"`
+	// Aside are files in the copy of the lead that hold the other version of a file that
+	// cannot hold both. It must decide before the end.
+	Aside []string `json:"aside,omitempty"`
 	// Checked says that the check ran once on what was there before the first join.
 	Checked bool `json:"checked,omitempty"`
 	// Green says that the check passed once on the joined files. From then on it
@@ -331,9 +340,16 @@ func addTalk(dir, member string, m llm.Message) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(talkFile(dir, member), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(talkFile(dir, member), os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
+	}
+	last := []byte{'\n'}
+	if fi, err := f.Stat(); err == nil && fi.Size() > 0 {
+		_, _ = f.ReadAt(last, fi.Size()-1)
+	}
+	if last[0] != '\n' {
+		b = append([]byte{'\n'}, b...) // a crash cut the line before
 	}
 	_, err = f.Write(append(b, '\n'))
 	return errors.Join(err, f.Close())

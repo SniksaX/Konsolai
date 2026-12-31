@@ -204,6 +204,9 @@ func TestNewWebWorkerForgets(t *testing.T) {
 		if strings.Contains(a.said(), "TITLE = ") || slices.ContainsFunc(a.Messages, func(m llm.Message) bool { return m.Role == llm.RoleTool && strings.Contains(m.Content, "TITLE") }) {
 			t.Fatal("a worker that reads the web still knows the project")
 		}
+		if !strings.Contains(a.said(), "which returns a list of texts") {
+			t.Fatal("the worker forgot the agreement and did not get it again")
+		}
 	}
 	if len(readTalk(b.opts.Dir, "api")) < 4 {
 		t.Error("the talk from before is gone for the user too")

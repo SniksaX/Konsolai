@@ -358,7 +358,8 @@ type Config struct {
 	// Look lets a try-first turn look at the page that it changed, or is nil.
 	Look *LookOptions
 	// Unfinished says that others still work on this turn: an app then waits for
-	// their changes too. nil means nobody.
+	// their changes too, and an answer without finish is asked about once. nil means
+	// nobody.
 	Unfinished func() bool
 	// Apps keeps the apps that start_app starts. nil starts none.
 	Apps *apps.Manager
@@ -593,6 +594,8 @@ type runState struct {
 	runs  []commandRun
 	check string
 	acted bool
+	// openNudged says that the model heard once that others still work.
+	openNudged bool
 	// failedRuns are the commands that failed at least once in this turn, by
 	// proofKey.
 	failedRuns map[string]bool
@@ -1071,6 +1074,14 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				// The model described the work instead of doing it.
 				state.changeNudged = true
 				nudge := llm.Message{Role: llm.RoleSystem, Content: startNote}
+				msgs = append(msgs, nudge)
+				_ = rec.Message(ctx, nudge)
+				continue
+			}
+			if cfg.Unfinished != nil && !state.openNudged && cfg.Unfinished() {
+				// Words alone end the turn, and the work of the others with it.
+				state.openNudged = true
+				nudge := llm.Message{Role: llm.RoleSystem, Content: unfinishedNote}
 				msgs = append(msgs, nudge)
 				_ = rec.Message(ctx, nudge)
 				continue

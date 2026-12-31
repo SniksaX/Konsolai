@@ -256,10 +256,10 @@ func (a simpleAction) Kind() tools.ActionKind {
 
 func (a simpleAction) Run(ctx context.Context) (tools.Result, error) {
 	out, err := a.run(ctx, a.raw)
-	if ctx.Err() != nil {
-		return tools.Result{}, ctx.Err()
-	}
 	if err != nil {
+		if ctx.Err() != nil {
+			return tools.Result{}, ctx.Err()
+		}
 		return tools.Result{IsError: true, Output: a.name + ": " + err.Error()}, nil
 	}
 	return tools.Result{Output: out, Final: a.final}, nil
