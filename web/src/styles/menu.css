@@ -64,9 +64,14 @@
   min-width: 0;
 }
 
+.menu-button__parts .menu-button__text {
+  flex: none;
+  max-width: 100%;
+}
+
 .menu-button__lead {
-  flex: 0 1000 auto;
-  min-width: 2ch;
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
