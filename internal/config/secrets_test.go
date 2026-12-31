@@ -154,7 +154,7 @@ func TestUnusedSecretsLooksAtEveryProfile(t *testing.T) {
 func TestModelStaysInAProfile(t *testing.T) {
 	path := useTempConfig(t, twoProfiles)
 	for name, want := range map[string]bool{"alpha": false, "both": true, "desk": true} {
-		if got, err := ModelStays(path, name); err != nil || got != want {
+		if got, err := ModelStays(path, "", name); err != nil || got != want {
 			t.Errorf("%s stays: %v, %v", name, got, err)
 		}
 	}
@@ -206,5 +206,45 @@ func TestSecretsThatCannotBeReadStay(t *testing.T) {
 	}
 	if _, ok := ReadSecret("alpha"); !ok {
 		t.Fatal("the old key is gone")
+	}
+}
+
+// A model of the chosen profile is changed and removed there. Before, only the defaults
+// changed, and the model came back after each delete.
+func TestModelOfTheProfileIsRemoved(t *testing.T) {
+	path := useTempConfig(t, twoProfiles)
+	models := func(profile string) map[string]Model {
+		t.Helper()
+		f, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := f.Resolve(profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Models
+	}
+	m := models("work")["desk"]
+	m.PriceIn = 3
+	if err := UpsertProfileModel(path, "work", "desk", m, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := models("work")["desk"].PriceIn; got != 3 {
+		t.Errorf("the price is %v", got)
+	}
+	if _, there := models("")["desk"]; there {
+		t.Error("the model is in the defaults now")
+	}
+	for _, name := range []string{"desk", "both"} {
+		if stays, err := ModelStays(path, "work", name); err != nil || stays {
+			t.Errorf("%s stays: %v, %v", name, stays, err)
+		}
+		if err := UpsertProfileModel(path, "work", name, Model{}, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, there := models("work")[name]; there {
+			t.Errorf("%s is still there", name)
+		}
 	}
 }
