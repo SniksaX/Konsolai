@@ -3741,6 +3741,7 @@ export function App(): React.ReactElement {
                 state={teamsList.state}
                 projects={teamProjects}
                 models={displayModels}
+                home={home}
                 place={cardTeam !== null ? (cardTeam.projectId ?? NO_PLACE) : shownPlace}
                 team={cardTeam}
                 draft={cardOpen.kind === "draft" ? cardOpen.draft : null}
