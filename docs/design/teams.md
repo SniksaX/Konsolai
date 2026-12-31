@@ -96,7 +96,13 @@ place of a failed one (`instead`), and what was blocked then waits for the new o
    A worker that finishes with marks in the file has not finished.
 4. The check runs in a third, fresh copy, without network.
 5. If it is red, the task goes back with the end of the output. If it is green,
-   `joined` moves and the lead's copy gets the files.
+   the lead's copy gets the files first, then `joined` moves.
+
+A file that cannot hold both versions keeps the joined one. The other lies beside it as
+`<name>.from-<worker>` until somebody decides (`.from-team` for new project files). A path
+that was once in a line stays in it: if its new version cannot be shared, the old one
+stays. A file cannot take the place of a folder. More lines: `back/<task>`, `base/<task>`
+and `project`.
 
 The check also runs once before the first join. If it was red before the team began, a
 red check does not hold a join back until it was green once; the lead is told each
