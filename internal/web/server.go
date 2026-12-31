@@ -72,6 +72,11 @@ type TurnRequest struct {
 	TeamRun    *turn.TeamRun    `json:"-"`
 	GeneralRun *turn.GeneralRun `json:"-"`
 	live       *liveTeam
+	// money, began and over belong to a turn that a general lead starts: the most it may
+	// use, who hears that it runs, and who gets its end.
+	money float64
+	began func(*liveTurn)
+	over  chan<- turn.Result
 	// UpdateRouting marks a turn whose session row the server pre-created with
 	// a placeholder; the core writes the routed intent and serving model back.
 	UpdateRouting bool `json:"-"`
