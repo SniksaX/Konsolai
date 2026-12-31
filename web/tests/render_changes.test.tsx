@@ -184,11 +184,11 @@ test("what weakens the check stands beside it, also when the command needs a lin
 
 test("a conflict names the files and offers no keep", () => {
   const html = page({ question: ask({ ...REVIEW, conflicts: ["parse.go: it changed"], problem: "the disk is full" }, {}, ["approve"]) });
-  assert.match(html, /Your project changed too, so nothing can be copied/);
+  assert.match(html, /Your project changed too, so nothing is copied yet/);
   assert.match(html, /These also changed in your project:/);
   assert.match(html, /parse\.go: it changed/);
   assert.match(dock(html), /Nothing was copied: the disk is full/);
-  assert.deepEqual(answers(html), ["Keep nothing", "Change something*"]);
+  assert.deepEqual(answers(html), ["Keep nothing", "Change something", "Put both together*"]);
 });
 
 test("a question with only text shows all of it and can be answered", () => {
