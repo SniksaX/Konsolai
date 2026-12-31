@@ -14,6 +14,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/team"
+	"github.com/SniksaX/Konsolai/internal/trace"
 )
 
 const (
@@ -102,16 +103,23 @@ func (r *Runner) beginTeamLog(ctx context.Context, req Request, tt teamTurn) *te
 }
 
 // nextTurn is the number of the message that this turn answers. Turns are counted by the
-// messages of the user, and this one is not stored yet.
+// messages of the user, and this one is not stored yet. It is 0 when nobody can count
+// them, such as after an error of the database: then the run is not stored, because a
+// wrong number would write over an earlier run.
 func (r *Runner) nextTurn(ctx context.Context, sessionID string, stored bool) int {
+	svc := r.mem().Service()
+	if svc == nil {
+		return 0
+	}
+	msgs, err := svc.LoadMessages(ctx, sessionID)
+	if err != nil {
+		trace.Error("team", "a run is not stored", "session", sessionID, "error", err)
+		return 0
+	}
 	n := 0
-	if svc := r.mem().Service(); svc != nil {
-		if msgs, err := svc.LoadMessages(ctx, sessionID); err == nil {
-			for _, m := range msgs {
-				if m.Role == "user" {
-					n++
-				}
-			}
+	for _, m := range msgs {
+		if m.Role == "user" {
+			n++
 		}
 	}
 	if !stored {
@@ -229,7 +237,7 @@ func (l *teamLog) send(b team.Board, report string, now bool) {
 }
 
 func (l *teamLog) store(b team.Board, report string, ended *time.Time) {
-	if !l.req.Team.Stored || l.tt.sessionID == "" {
+	if !l.req.Team.Stored || l.tt.sessionID == "" || l.turn == 0 {
 		return
 	}
 	teams, err := session.Teams(l.r.mem().Service())
@@ -251,7 +259,7 @@ func (l *teamLog) store(b team.Board, report string, ended *time.Time) {
 // The files of the run go when it is over.
 func (l *teamLog) storeTalks(b team.Board, dir string) {
 	svc := l.r.mem().Service()
-	if !l.req.Team.Stored || svc == nil {
+	if !l.req.Team.Stored || svc == nil || l.turn == 0 {
 		return
 	}
 	for _, m := range b.Members[min(1, len(b.Members)):] {
@@ -262,8 +270,11 @@ func (l *teamLog) storeTalks(b team.Board, dir string) {
 		}
 		now := time.Now()
 		ctx, cancel := l.r.mem().Isolated(l.ctx)
-		_, _ = svc.RecordAgentRun(ctx, l.tt.sessionID, store.AgentRun{Turn: l.turn, Agent: m.Name, Name: m.Title, Effort: m.Effort, Task: m.Role, Status: "done",
+		_, err = svc.RecordAgentRun(ctx, l.tt.sessionID, store.AgentRun{Turn: l.turn, Agent: m.Name, Name: m.Title, Effort: m.Effort, Task: m.Role, Status: "done",
 			Model: m.Model, StartedAt: l.began, EndedAt: &now, Transcript: raw})
 		cancel()
+		if err != nil {
+			l.r.mem().Fail(err)
+		}
 	}
 }
