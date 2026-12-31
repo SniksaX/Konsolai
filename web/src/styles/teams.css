@@ -539,7 +539,8 @@
   white-space: pre-wrap;
 }
 
-.turn > .message--user {
+.turn > .message--user,
+.team-member-talk__part > .message--user {
   align-self: flex-end;
 }
 
@@ -867,6 +868,8 @@ button.team-from__report:hover {
   border-radius: 10px;
   font: inherit;
   text-align: left;
+  /* A double click opens the conversation; it must not mark the name. */
+  user-select: none;
   cursor: pointer;
 }
 
@@ -1070,6 +1073,76 @@ button.team-from__report:hover {
   gap: 12px;
   min-height: 32px;
   font-size: 14.5px;
+}
+
+/* ---- the conversation with one worker ------------------------------------- */
+
+.team-member-talk {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  max-width: 752px;
+  margin: 0 auto;
+  padding: 16px 0 28px;
+}
+
+.team-member-talk__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+}
+
+.team-member-talk__back {
+  flex: 0 0 auto;
+  margin-left: -10px;
+}
+
+.team-member-talk__title {
+  display: flex;
+  flex: 1 1 260px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  min-width: 0;
+}
+
+.team-member-talk__title h2 {
+  margin: 0;
+  min-width: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 28px;
+  overflow-wrap: anywhere;
+}
+
+.team-member-talk__part {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.team-member-talk__lead {
+  padding: 12px 18px;
+  background: var(--panel-2);
+  border-radius: 14px;
+}
+
+.team-member-talk__who {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.team-tell__note {
+  margin: 0;
+  padding: 0 18px 8px;
+  color: var(--text-soft);
+  font-size: 13.5px;
+  line-height: 20px;
 }
 
 .team-work__dock {
