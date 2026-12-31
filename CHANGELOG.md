@@ -15,6 +15,8 @@
 - Migration 0026 adds one column, `shared_projects.notes`. It changes no row.
 - Web page: a question of a team can be answered on its Work page and on the page of a worker, not only in the conversation.
 - Web page: the Teams side has New project, and the page of a project opened there has New team.
+- Web page: Work of a team shows the work of the last message, or with "All" that of every message in the conversation.
+- `scripts/session-trace.py` prints what happened in one session. It only reads the database.
 - The card of a team keeps your own words, and the lead gets them with every message. What stands in the files of the project does not replace them.
 - A model that is added without a price gets the known one of its provider. Today that is only `deepseek-flash`.
 - When you delete a model, you can delete its stored key too, on the page and with `/set model remove`. Settings, API keys lists the keys that no model uses, by name. `/set key` lists them in the terminal, and `/set key remove <name>` deletes one.
@@ -42,6 +44,8 @@
 - Web page: models that you add, change or delete show at once in the message box and on the cards, also when you did it in another window.
 - Web page: your words for a new team stay until the team is saved, and what you typed in the message box survives a reload.
 - The look at a changed page starts the app when the page lies in a folder such as `public` next to a `package.json` with a start script. Before, it opened the bare folder and reported requests that failed only because of that.
+- Web page: a lead that works alone shows its newest step and all its steps. Before, the page said "Makes the plan" until the end.
+- The model is told to keep the databases of its tries out of the project. Before, the question at the end could list them one by one.
 - A NUL byte in what a model or a tool wrote no longer costs you the answer, the report or the card of a run.
 - Storing a key stops with an error when the file with the keys cannot be read. Before, the other keys were lost.
 - `/set mcp` and the page change an MCP server in the profile where it stands.
