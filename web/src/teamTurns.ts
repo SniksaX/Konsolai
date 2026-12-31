@@ -15,11 +15,14 @@ export interface TeamTurn {
   readonly run: TeamRun | null;
   /** What the lead said first, before the card. */
   readonly first: string;
-  /** After the card: the messages to the lead, each with what it said to it. */
+  /** After the card and before the report: what the lead said on the way, and the messages to it. */
   readonly then: readonly TeamWords[];
 }
 
 type Message = Pick<StoredMessage, "seq" | "role" | "content" | "tool_calls">;
+
+/** The words that go with this call are the report, which stands only at the end. */
+const REPORT = "finish";
 
 /** wordsIn are the words of a run in their order: what the lead says goes along with a call of a tool. */
 function wordsIn(messages: readonly Message[], from: number, to: number): readonly TeamWords[] {
@@ -31,8 +34,17 @@ function wordsIn(messages: readonly Message[], from: number, to: number): readon
     if (message.role === "user") {
       return [{ by: "you", text }];
     }
-    return message.role === "assistant" && Array.isArray(message.tool_calls) && message.tool_calls.length > 0 ? [{ by: "lead", text }] : [];
+    const calls = message.role === "assistant" && Array.isArray(message.tool_calls) ? message.tool_calls : [];
+    return calls.length > 0 && !calls.some((call) => call.function.name === REPORT) ? [{ by: "lead", text }] : [];
   });
+}
+
+const plain = (text: string): string => text.replace(/[\s*_#`>-]+/g, " ").trim();
+
+/** begins says that a text is the report or its beginning, also when one of the two is formatted. */
+function begins(text: string, report: string): boolean {
+  const [part, whole] = [plain(text), plain(report)];
+  return part.length > 0 && whole.startsWith(part);
 }
 
 /** partOfRun: the turn before did not end, so this one is a message to its lead. */
@@ -80,14 +92,11 @@ export function teamTurns(turns: readonly TurnView[], runs: readonly TeamRun[], 
     const newest = index === groups.length - 1 ? runs.filter((one) => one.live).at(-1) : undefined;
     const run = runs.find((one) => one.userSeq !== null && one.userSeq === turn.userSeq) ?? newest ?? null;
     const from = turn.userSeq ?? run?.userSeq ?? null;
+    // The stream has the words of the lead only cut, so they come from the history.
     const known = from === null ? [] : wordsIn(messages, from, groups[index + 1]?.[0]?.userSeq ?? Number.POSITIVE_INFINITY);
-    // The stream can be ahead of the history.
-    const heard = turn.live ? turn.work.rows.filter((row) => row.narration === true && row.target.trim().length > 0).map((row) => row.target.trim()) : [];
-    const words = [...known, ...heard.filter((text) => !known.some((word) => word.by === "lead" && word.text.startsWith(text))).map((text): TeamWords => ({ by: "lead", text }))];
+    const words = known.filter((word) => word.by === "you" || !(begins(word.text, turn.answerText) || begins(word.text, run?.report ?? "")));
     const first = words[0]?.by === "lead" ? words[0].text : "";
-    const rest = first.length > 0 ? words.slice(1) : words;
-    // The lead talks to itself between its steps. Only its answer to the user counts, and the newest line.
-    const then = rest.filter((word, at) => word.by === "you" || rest[at - 1]?.by === "you" || (turn.running && at === rest.length - 1));
+    const then = first.length > 0 ? words.slice(1) : [...words];
     if (turn.live) {
       const open = known.filter((word) => word.by === "you").map((word) => word.text);
       for (const text of said) {
@@ -101,6 +110,6 @@ export function teamTurns(turns: readonly TurnView[], runs: readonly TeamRun[], 
     }
     // A pause is no failure, and the card of the run says why.
     const paused = run?.board.line.state === "paused" && run.board.line.why.length > 0;
-    return { turn: paused ? { ...turn, failureReason: null } : turn, run, first, then: then.filter((word) => word.by === "you" || (word.text !== first && word.text !== turn.answerText.trim())) };
+    return { turn: paused ? { ...turn, failureReason: null } : turn, run, first, then };
   });
 }
