@@ -328,6 +328,9 @@ func (t *Team) drain(r *round, id, member string) []string {
 	}
 	if len(r.inbox) > 0 {
 		t.st.Seen[member] = t.st.Agreement.Version
+		if t.st.Strangers[leadName] {
+			t.st.Strangers[member] = true // the lead wrote it, and it read text of a stranger
+		}
 	}
 	r.inbox, k.Said = nil, nil
 	_ = writeState(t.o.Dir, t.st)
@@ -445,6 +448,7 @@ func (t *Team) registry(guard *safety.Guard, box *staging.Box, m Member, more se
 	opts.Box, opts.Busy, opts.Quiet, opts.OnWebFetch, opts.Recall = box, nil, nil, nil, nil
 	opts.StartApps = opts.StartApps && m.Name == leadName && guard != nil
 	opts.Look = opts.Look && m.Name == leadName
+	opts.AskHosts = true              // an address can carry away what its member knows, also to a known host
 	opts.Scratch = tools.NewScratch() // it lies in the copy, and nothing is made outside
 	files := t.o.Files
 	if guard == nil {
