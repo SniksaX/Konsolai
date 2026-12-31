@@ -47,6 +47,9 @@ const (
 	// StartApp asks before an app starts on the user's machine, where it runs
 	// until he stops it.
 	StartApp
+	// StartTeams asks before a general lead starts teams, or sends one back with a message
+	// that the user did not see yet.
+	StartTeams
 )
 
 // String returns the stable lowercase name of a Kind.
@@ -86,6 +89,8 @@ func (k Kind) String() string {
 		return "show_plan"
 	case StartApp:
 		return "start_app"
+	case StartTeams:
+		return "start_teams"
 	default:
 		return fmt.Sprintf("kind(%d)", int(k))
 	}
@@ -197,6 +202,8 @@ type Question struct {
 	Plan *PlanCard `json:",omitempty"`
 	// App is what a StartApp question is about, and nil for every other question.
 	App *AppCard `json:",omitempty"`
+	// Teams is what a StartTeams question is about, and nil for every other question.
+	Teams *TeamsPlan `json:",omitempty"`
 	// Shared is what a SharedFilesQuestion is about, and nil for every other
 	// question.
 	Shared *SharedCard `json:",omitempty"`
@@ -430,7 +437,7 @@ func (q Question) groupNumbers(text string) ([]int, error) {
 // must hold group numbers. ChoiceChange needs a text too. It returns the text
 // to deliver.
 func (q Question) ValidateText(c Choice, text string) (string, error) {
-	if (q.Kind == KeepFiles || q.Kind == ShowPlan) && c == ChoiceChange {
+	if (q.Kind == KeepFiles || q.Kind == ShowPlan || q.Kind == StartTeams) && c == ChoiceChange {
 		return typed(text, ChangeTextMax)
 	}
 	if q.Kind == KeepFiles && c == ChoiceKeepSome {
@@ -587,6 +594,7 @@ func (q Question) Subject() string {
 // explicit user decision: the code-running writes (sensitive_write,
 // run_written_file), what leaves the sandbox (host_command, keep_files), the
 // plan of an Auto turn (show_plan), an app that keeps running (start_app), the
+// teams that a general lead starts (start_teams), the
 // remote-model confirmation and the private-MCP-server consent. Both consents send data off the machine (G2), so approve-all memory,
 // a configured all_safe approval mode and the --yes flag never approve them;
 // only an explicit yes (or, for the remote model, the configured privacy
@@ -595,7 +603,7 @@ func (q Question) NeverAutoAnswered() bool {
 	return q.Kind == SensitiveWrite || q.Kind == RunWrittenFile ||
 		q.Kind == RemoteConfirm || q.Kind == MCPPrivate ||
 		q.Kind == HostCommand || q.Kind == KeepFiles || q.Kind == CheckRunning ||
-		q.Kind == ShowPlan || q.Kind == StartApp
+		q.Kind == ShowPlan || q.Kind == StartApp || q.Kind == StartTeams
 }
 
 // ChoiceAllowed reports whether a choice is offered by the question.
