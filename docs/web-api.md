@@ -29,14 +29,14 @@
 `GET /api/bootstrap` → `200`
 ```json
 {
-  "version": "v1", "app": "0.7.0", "cwd": "/abs/path", "history": "saved",
+  "version": "v1", "app": "0.7.0", "cwd": "/abs/path", "home": "/abs", "history": "saved",
   "models": [{"name": "main", "entry": "…", "model": "…", "remote": false, "status": "up|checking|offline", "vision": false}],
   "approval": "ask|all_safe",
   "capabilities": {"web": true, "trajectory": true, "commands": true, "files": true},
   "active_turns": []
 }
 ```
-`history` is `"saved"` with Postgres and `"not-saved"` with the in-memory backend. `sandbox` is present only when the model's shell commands run without the sandbox; it is the text of the page's badge, `"no sandbox"` or `"container, no inner sandbox"`. `sandbox_why` and `sandbox_fix` come with it when they are known: the reason, and what the user can do. `sandbox_on` is present, and `true`, only when they run in the sandbox. While both are absent the check is still running. With `"not-saved"` every session route answers with the same fields, from memory: nothing survives a restart, and the oldest data goes first at the limits listed in [web.md](web.md#sessions-and-history).
+`home` is the home folder of the user; the page writes a path below it as `~/shop`. It is absent when it is not known. `history` is `"saved"` with Postgres and `"not-saved"` with the in-memory backend. `sandbox` is present only when the model's shell commands run without the sandbox; it is the text of the page's badge, `"no sandbox"` or `"container, no inner sandbox"`. `sandbox_why` and `sandbox_fix` come with it when they are known: the reason, and what the user can do. `sandbox_on` is present, and `true`, only when they run in the sandbox. While both are absent the check is still running. With `"not-saved"` every session route answers with the same fields, from memory: nothing survives a restart, and the oldest data goes first at the limits listed in [web.md](web.md#sessions-and-history).
 `models` lists the main and the fast role, and after them, by name, every other configured model. `name` is a label (`main`, `fast` or the name in the config), and `entry` is the name in the config. A config model that is itself named `main` or `fast` has the label `entry:main` or `entry:fast`. `vision` says that a model can read pictures. `GET /api/status` has the same list, as the config is now: a change of the models or the roles counts for the next turn, without a restart.
 Since v0.7.0 the bootstrap carries `active_turns`, the list of every running turn in the process (empty when idle); the historical single-turn `active_turn` field is gone. Its entries have exactly the `GET /api/turns/active` item shape below, so a page that reloads can rebuild live state (attach to each turn stream, show the pending question, show Stop) before the first SSE frame arrives.
 
@@ -207,13 +207,15 @@ What they are is in [teams.md](teams.md). They need a database: without one ever
 | `GET /api/teams` | the teams of all projects with their conversations, see below |
 | `POST /api/teams` `{"project_id","general","to_general","card"}` | `201` team. `project_id` is `0` or missing for "No project" |
 | `GET /api/teams/{id}` | `200` team |
-| `PATCH /api/teams/{id}` `{"updated_at","card","to_general"}` | `200` team. `updated_at` is needed, a missing other field stays |
+| `PATCH /api/teams/{id}` `{"updated_at","card","to_general","project_id"}` | `200` team. `updated_at` is needed, a missing other field stays. `project_id` (`0` for "No project") can change until the team has a conversation, then it answers `409 conflict` |
 | `DELETE /api/teams/{id}` | `200 {"deleted":true,"conversations":2}`; its conversations go with it |
 | `POST /api/teams/{id}/copy` `{"project_id"}` | `201` team in that project, with the card only. `null` or nothing is "No project" |
 | `POST /api/teams/suggest` `{"project_id","text","remote_ok"}` | `200 {"card":card,"why":""}`. Saves and starts nothing. `why` says why the card is empty |
 | `GET /api/sessions/{id}/team` | the runs of a conversation, see below |
 | `GET /api/sessions/{id}/team/talk?worker=api&turn=2` | `200 {"talk":row}`: what one member said and did, as a row of `/api/sessions/{id}/agents`, or `null` |
+| `GET /api/sessions/{id}/team/talk?worker=api` | `200 {"talks":[row]}`: the same for all runs of the conversation, the oldest first |
 | `POST /api/sessions/{id}/team/message` `{"text"}` | `204`; the lead reads it before its next step |
+| `POST /api/sessions/{id}/team/message` `{"text","worker"}` | `200 {"said":"To API, who reads it now: …"}`: the worker reads it before its next step, and `said` stands in the conversation. `409 idle` while the question at the end is open or nobody works; then send `To API: …` as a normal message |
 | `POST /api/sessions/{id}/team/stop` `{"worker"}` | `204`; the others go on |
 | `GET /api/mcp` | `200 {"servers":[{"name","on","strangers"}]}` |
 | `PATCH /api/mcp/{name}` `{"strangers":false}` | `200` the same list; the question "Can people you don't know write what this shows you?" |
@@ -245,6 +247,8 @@ A new conversation is `POST /api/turns` with `"team": 4`, and without `workspace
    "members": [{"name": "api", "title": "API", "role": "…", "model": "…", "effort": "low", "spent": 0.4, "state": "working", "task": "routes", "files": ["api.js"], "added": 41, "removed": 0}],
    "tasks": [{"id": "routes", "title": "…", "worker": "api", "status": "working", "needs": [], "why": "", "tries": 0, "caught": 0, "spans": [{"from": "RFC3339"}]}]}}
 ```
+
+A board can also have `new_card` (the run goes on with a changed card), `look` (whether somebody looked at the page, or why not) and `waits`, the times in which a member waited for an answer of the user, or the whole run stood still; they do not count as work. In `line`, `trouble` says that a model does not answer, `why` says it in one sentence, and `details` is the error of the program.
 
 The board never has the content of a file. One of a general lead has `"general":true` with `reports` (`team`, `session_id`, `turn`, `title`, `ended_at`: those that it read) and `choices` (`title`, `line`, `team`, `team_id`, `message`).
 
