@@ -1190,7 +1190,7 @@ func (r *Runner) afterRun(ctx context.Context, cfg agent.Config, err error, mem 
 	}
 	if errors.Is(err, agent.ErrStoppedKept) {
 		// The user saw the reason and kept the work, so this is no failure.
-		r.goOn = llm.ConnectionFailed(err)
+		r.goOn = mayGoOn(err)
 		var checks []store.ActionRow
 		if cfg.Stats != nil {
 			checks = checkRows(cfg.Stats.LastCheck, nil)
