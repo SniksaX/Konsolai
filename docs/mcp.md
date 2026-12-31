@@ -102,9 +102,9 @@ A worker of a [team](teams.md) gets the servers that its card names. `strangers`
 | `true` (also when it is not set) | mail, public issues | only a worker that does not see the project |
 | `false` | your own test database | only a worker that sees the project, and the lead |
 
-In the page it is the question "Can people you don't know write what this shows you?" under Settings, MCP servers. In the terminal it is `/set mcp strangers <name> yes|no`. Say no only when you, or people you trust, write everything that the server can show. In a normal turn the key changes nothing.
+In the page it is the question "Can people you don't know write what this shows you?" under Settings, MCP servers. In the terminal it is `/set mcp strangers <name> yes|no`. Say no only when you, or people you trust, write everything that the server can show. In a normal turn the key changes nothing. Both change a server in the profile where it stands, otherwise under `defaults`.
 
-Tools that count as read-only (see above) run without a question in a team. Every other call asks, shows the whole call, and no "yes for all" answers it. `allow`, `deny` and `private` hold too. A server that does not answer ends the task that needs it, not the team.
+Tools that count as read-only (see above) run without a question in a team. Every other call asks, shows the whole call, and no "yes for all" answers it. `allow`, `deny` and `private` hold too, and a private server is asked about once for each provider. A server that does not answer ends the task that needs it, not the team.
 
 ## Tools in a turn
 
