@@ -162,7 +162,7 @@ test("talk: a message to the lead stands as one of the user", () => {
 });
 
 test("general lead: a choice writes and never sends, and the reports it read are links", () => {
-  const board = readBoard({ ...RAW, general: true, reports: [{ team: "App", session_id: "s1", title: "Search" }, { team: "Gone", session_id: "" }], choices: [{ title: "Write about the search", line: "Costs one run", team: "Texts", team_id: 2, message: "Write" }] });
+  const board = readBoard({ ...RAW, general: true, reports: [{ team: "App", session_id: "s1", title: "Search" }, { team: "Gone", session_id: "" }, { team: "App", session_id: "s1", title: "Search" }], choices: [{ title: "Write about the search", line: "Costs one run", team: "Texts", team_id: 2, message: "Write" }] });
   const html = draw(GeneralChoices, { board, onWrite: nothing, onOpenReport: nothing });
   const text = words(html);
   assert.match(text, /\|Write about the search\|Costs one run\|Write to Texts\|/);
