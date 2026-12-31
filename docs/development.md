@@ -8,6 +8,10 @@ A fine-tuned version of the Konsolai intent router, measured against keyword rul
 
 The contributor workflow is: branch from `dev`; make one commit per file with a `[TYPE|SIZE] Title` line, where TYPE is one of ADD, UPDATE, FIX, REMOVE, DELETE, MOVE, REFACTOR or DOC and SIZE is MINOR, MEDIUM or MAJOR; then open a pull request into `dev`. The required checks are `go`, `web`, `hygiene`, `eval` and `docker`; the `race` check is informational. `release-files` builds the files of a release with `scripts/release-files.sh` and runs them with `scripts/smoke.py` on macOS and on ARM Linux: the version, `/doctor`, the page, and one job with a scripted model. It is no full test run. A tag leaves macOS out, because the same commit had it on the push to `dev`. Validate before pushing with `scripts/check-commit-msg.sh --range dev..HEAD` and `scripts/check-v051-freeze.py`. Release by pull request from `dev` to `prod`, then a `v*` tag. Dependabot is enabled for Go modules, the web npm package and GitHub Actions.
 
+## See what happened in a session
+
+`scripts/session-trace.py` prints one session from the database: each message with its steps, the errors, the questions, the workers and the model calls. It only reads. It takes the database from `KONSOLAI_DATABASE_URL`, or from a container with `--container` and `--database`. `--list` shows the last sessions, `--session` takes the start of an id, `--turn 2` shows one message, and `--full` prints whole arguments and outputs. The output holds your messages and the content of files, so read it before you share it.
+
 ## Evaluation of the search
 
 Konsolai measures the retrieval quality of its RAG path on a pinned public Go corpus (`eval/corpus.lock`) with 50 labelled queries and a frozen 80/20 train/test split. The queries were drafted by an LLM from the pinned source and reviewed by the maintainer; labels were assigned by reading the source, never by running the retriever.
