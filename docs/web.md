@@ -153,7 +153,9 @@ Stop is in the message box, on the card of a question that lets something leave 
 
 ## Questions and approvals
 
-Before the first web search of a chat the page asks "Search the web with Exa?". Only the words of each search leave your machine, not your files.
+Before the first web search of a chat the page asks "Search the web with Exa?" and shows the words of the first one. Only the words of each search leave your machine, not your files. One yes counts for the conversation, also for all workers of a team in it.
+
+What you typed in the message box and did not send is still there after a reload of the tab.
 
 Questions arrive on the stream in the versioned envelope with kind, title, detail, choices and default; the card has one button for each answer the server offers, and the answer sends the question id and the stable decision id. A plan shows its numbered steps, then its files, commands and MCP tools; "Run it and ask less" runs it and lists what is still asked. Characters that a page would not draw are named in the text of a question, as `<U+202E>`. A malformed body or a choice the question did not offer is refused and leaves the question pending. The plan, outside-plan, ordinary per-action, code-running write, run-after-write, remote-model and MCP private-server questions are the same core questions the terminal asks. The code-running write question offers no approve-all, and it and the run-after-write (plus the remote confirmation) are never auto-answered whatever the approval mode says. A remote model asks once in each chat, unless you answered Always for this host; `privacy.allow_remote: false` refuses before any question.
 
