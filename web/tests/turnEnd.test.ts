@@ -57,6 +57,13 @@ test("kept after a reload: the same words, and never Commit", () => {
   assert.equal(end({ flow: flow("kept"), changes: 0 })?.undo, false);
 });
 
+test("kept: the line says where, now and after a reload", () => {
+  const folder = "~/shop";
+  assert.equal(end({ kept: KEPT, folder, changes: 3 })?.text, "Kept in ~/shop");
+  assert.equal(end({ flow: flow("kept", { kept: 1 }), folder, changes: 1 })?.text, "Kept in ~/shop");
+  assert.equal(end({ kept: KEPT, folder: "", changes: 3 })?.text, "Kept in your project");
+});
+
 test("dropped and stopped: nothing was kept", () => {
   assert.deepEqual(end({ flow: flow("dropped") }), { kind: "dropped", text: "Nothing was kept. The project is unchanged.", commit: false, undo: false });
   assert.deepEqual(end({ flow: flow("stopped") }), { kind: "dropped", text: "The turn stopped. Nothing was kept. The project is unchanged.", commit: false, undo: false });
