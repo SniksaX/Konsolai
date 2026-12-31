@@ -306,7 +306,11 @@ func (t *Team) askProvider(ctx context.Context, card Card, provider string) erro
 			who = append(who, m.Shown()+" ("+m.Model+")")
 		}
 	}
-	title := fmt.Sprintf("The team %s wants to use %s. The files, commands and messages of these members go there. This yes counts for this conversation of the team.", card.Shown(), provider)
+	counts := "run"
+	if t.o.Agree != nil {
+		counts = "conversation"
+	}
+	title := fmt.Sprintf("The team %s wants to use %s. The files, commands and messages of these members go there. This yes counts for this %s of the team.", card.Shown(), provider, counts)
 	yes, err := t.askUser(ctx, leadName, interaction.HostCommandQuestion(title, strings.Join(who, "\n")))
 	if err != nil {
 		return err
