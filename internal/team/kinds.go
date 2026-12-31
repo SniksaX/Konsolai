@@ -110,6 +110,19 @@ func (s strangerTool) Prepare(raw string) (tools.Action, error) {
 	return a, err
 }
 
+// startTool starts the app of the project. mayNot is that of actTool.
+type startTool struct {
+	tools.Tool
+	mayNot func() string
+}
+
+func (s startTool) Prepare(raw string) (tools.Action, error) {
+	if why := s.mayNot(); why != "" {
+		return nil, fmt.Errorf("%s: %s. Name start_command in finish: then the user has a button for it", tools.StartAppName, why)
+	}
+	return s.Tool.Prepare(raw)
+}
+
 // actTool asks the user before each call of a tool that acts outside. mayNot says
 // why this member may not even ask, or is "".
 type actTool struct {
