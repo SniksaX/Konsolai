@@ -45,6 +45,7 @@ const entries = [
   ["render_plain_chat.test.tsx", "tests/render_plain_chat.test.tsx", "render_plain_chat.test.mjs"],
   ["render_projects.test.tsx", "tests/render_projects.test.tsx", "render_projects.test.mjs"],
   ["render_teams.test.tsx", "tests/render_teams.test.tsx", "render_teams.test.mjs"],
+  ["mounted.test.tsx", "tests/mounted.test.tsx", "mounted.test.mjs"],
 ];
 
 let exitCode = 0;
