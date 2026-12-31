@@ -1475,6 +1475,8 @@ export interface SecretStatus {
 
 export interface SecretsResponse {
   readonly secrets: readonly SecretStatus[];
+  /** Stored keys that no model uses. An older server does not say it. */
+  readonly unused?: readonly string[];
 }
 
 export interface ProfileInfo {
