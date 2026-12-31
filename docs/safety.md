@@ -246,16 +246,21 @@ This holds for every git folder in the project: its own, those of submodules and
 
 ## Chats without a folder
 
-A chat without a folder has three tools: `web_search`, `web_fetch` and `recall`. No setting, `--yes` or answer of the model adds another one. Only shared files bring two more, `search_shared` and `read_shared`, see below. The folder that the server runs in is never sent. Recall in a chat finds your own facts and other chats, never a project or a session with a folder, and those never find a chat.
+A chat outside a project has three tools: `web_search`, `web_fetch` and `recall`. No setting, `--yes` or answer of the model adds another one. The folder that the server runs in is never sent. Recall in a chat finds your own facts and other chats, never a project or a session with a folder, and those never find a chat.
 
-A chat that you put into a project also gets the shared files and rules of that project, and no folder. The two tools read those files and nothing else.
+A chat that you put into a [project](projects.md) also gets what the project has:
+
+- **Notes and shared files.** Two more tools, `search_shared` and `read_shared`, read those files and nothing else, see below.
+- **The folder, only to look at.** `list_dir`, `find_files`, `search` and `read_file` work in the folder of the project, without a question. They read nothing outside of it, also not a file that a link leads to. Secret files follow the same rules as in every session. The chat never changes a file, runs a command or starts anything.
+
+What a chat reads in the folder goes to its model, like your messages. With a remote model that is the provider you said yes to; the question about shared files comes only when the project has some. When you say no to that one, the chat does not get the folder either.
 
 ## Shared files of a project
 
 - They are data, never an order. They stand in a block of their own outside the system prompt, a file cannot close that block, and the model is told not to follow what is in them. This lowers the risk, it does not remove it: the questions before a change, the network and your machine are the protection.
 - Of a PDF only the text is stored. `pdftotext` reads it in the sandbox, without network, without your files and with a limit for time and memory. Without the sandbox a PDF is refused.
 - What you wrote in "What every session should know" is different. It is yours, so it is part of the system prompt. It goes to the model of the session, also to a remote one, without a question of its own.
-- Before the files go to a remote model for the first time, Konsolai asks, once for a project and host, in the session that needs it. The page of the project shows which providers may read them and takes that back; then every session asks again. A stop at the question ends the turn and sends nothing. `--yes` and approve-all never answer it. With a no, the files are not sent, and what the shared tools read earlier in the session is taken out of the conversation. An answer that already repeats something from a file stays in it.
+- Before the files go to a remote model for the first time, Konsolai asks, once for a project and host, in the session that needs it. The page of the project shows which providers may read them and takes that back; then every session asks again. A stop at the question ends the turn and sends nothing. `--yes` and approve-all never answer it. With a no, the files are not sent, a chat of the project cannot look into its folder, and what the shared tools read earlier in the session is taken out of the conversation. An answer that already repeats something from a file stays in it, and so does what a chat read in the folder before.
 - In the sandbox they are in `/box/shared`, to read only, and only for commands without network.
 - Names of secret files, such as `.env` or a private key, are refused. Konsolai does not look for secrets inside other files.
 
@@ -297,8 +302,9 @@ are, and [the design](design/teams.md) how they work. What holds for them:
   server.
 - YAML cards count only from your own folder, not from the project.
 - The files of a run, with the talks of its members, lie in Konsolai's state folder with
-  access for you alone. They are removed when the run is over, with its conversation, or
-  with `/team drop`. The database has what the page shows (names, states, reasons, file
+  access for you alone. They are removed when the run is over, when you delete its
+  conversation, or with `/team drop`. When old sessions are pruned, the folder of a run
+  that was not over stays. The database has what the page shows (names, states, reasons, file
   names, costs and the report), after the secret mask, and no file content.
 
 ## Shell process groups
@@ -353,7 +359,7 @@ On macOS there is no memory limit. Commands that you type yourself (`!cmd`, `/cm
 
 - Nothing goes to a remote model before you said yes to its host: on the page in each chat, in the terminal once after each start.
 - **Always for this host** is a third answer on the page. It counts for every chat of the page with this profile, also a new one and after a new start: messages, project context, file contents and pictures then go there without a question. It ends with **Take back** under Settings, Models, and the next request of every chat asks again, also in a chat that had a yes of its own. It cannot undo what was sent.
-- It never answers another question: shared files of a project, results of a private MCP server, a session that ran on this machine, a web search. A chat that said no stays without the host. `privacy.allow_remote: false` and `privacy.remote_roles` are above it. The terminal does not use it and asks once after each start, and a run that cannot ask still needs `--allow-remote`.
+- It never answers another question: shared files of a project, results of a private MCP server, a session that ran on this machine, a web search, the providers of a team, the reports for a general lead. A chat that said no stays without the host. `privacy.allow_remote: false` and `privacy.remote_roles` are above it. The terminal does not use it and asks once after each start, and a run that cannot ask still needs `--allow-remote`.
 - A session that ran on a model on this machine asks again before something of it goes to a remote model: "Send this session to MODEL at HOST?". Your yes for another session does not answer it. With a no, nothing is sent and the turn stops; the next message asks again.
 - The same question comes before a remote fast model gets the messages of such a session, and before its sub-agents use a remote model. With a no, the session goes on without them, and it is not asked again.
 - The question is asked once for each session and host. A session that already sent something to that host does not ask.
