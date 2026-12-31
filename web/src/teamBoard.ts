@@ -6,6 +6,8 @@ import type { GlyphName } from "./glyphs.tsx";
 import { isRecord, readArray, readNumber, readStringList, readText, readTrimmed } from "./read.ts";
 import { dollars, minutes, readLine } from "./teams.ts";
 import type { TeamLine, Tone } from "./teams.ts";
+import { modelFullName } from "./format.ts";
+import type { ModelInfo } from "./types.ts";
 
 export const LEAD = "lead";
 
@@ -207,6 +209,12 @@ export function readRuns(value: unknown): TeamRuns | null {
         : [];
     }),
   };
+}
+
+/** withModelNames calls the model of each member as the card does; a board has its name in the settings. */
+export function withModelNames(runs: readonly TeamRun[], models: readonly ModelInfo[]): readonly TeamRun[] {
+  const named = (name: string): string => modelFullName(models.find((model) => model.entry === name)) || name;
+  return runs.map((run) => ({ ...run, board: { ...run.board, members: run.board.members.map((member) => ({ ...member, model: named(member.model) })) } }));
 }
 
 /** withLive puts the newest board of the stream into the run that works. */
