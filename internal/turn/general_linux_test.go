@@ -217,8 +217,10 @@ func TestSuggestTeam(t *testing.T) {
 	if err != nil || got.Card.Goal != "I want a shop." || len(got.Card.Workers) != 0 || got.Why == "" || strings.Contains(got.Why, "\n") || len(model.bodies) != 2 {
 		t.Errorf("%+v, %v, %d calls", got, err, len(model.bodies))
 	}
-	r, _ = set(answer(good), answer(good))
-	if got, err = r.SuggestTeam(context.Background(), "I want a shop.", true); err != nil || got.Why == "" {
-		t.Errorf("without a folder a worker changes files: %+v, %v", got, err)
+	// Without a folder a worker that writes files keeps "changes", and the user chooses one.
+	r, model = set(answer(good))
+	if got, err = r.SuggestTeam(context.Background(), "I want a shop.", true); err != nil || got.Why != "" || got.Card.Workers[0].May != team.MayChange {
+		t.Errorf("without a folder: %+v, %v", got, err)
 	}
+	has(t, "the request without a folder", model.bodies[0], "the user then chooses a folder")
 }
