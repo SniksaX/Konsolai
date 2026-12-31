@@ -156,6 +156,8 @@ export interface ChatViewProps {
   readonly onStop: () => void;
   /** text is the typed answer of a clarifying question's option_4 (v0.8.2). */
   readonly onAnswer: (decision: Decision, text?: string) => void;
+  /** Keeps the text of the message box that is not sent, for this tab. */
+  readonly storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
   readonly onRegenerate: () => void;
   /** R2: a regenerate request/dialog is in flight. */
   readonly regenerating?: boolean;
@@ -337,6 +339,7 @@ export function ChatView({
   onChooseModel,
   onStop,
   onAnswer,
+  storage = null,
   onRegenerate,
   regenerating = false,
   commands,
@@ -577,6 +580,7 @@ export function ChatView({
       chosen={chosenModel}
       {...(onChooseModel !== undefined ? { onChoose: onChooseModel } : {})}
       starter={team?.write ?? starter}
+      storage={turnViews === undefined ? storage : null}
       {...(onFlowChange !== undefined && turnViews === undefined ? { flow, flowSaving, onFlowChange } : {})}
       {...(onSubAgentsChange !== undefined && turnViews === undefined ? { subAgents, onSubAgentsChange } : {})}
       {...(draft !== undefined ? { draft } : {})}
