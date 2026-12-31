@@ -35,6 +35,21 @@ export function wordsFor(title: string, text: string): { readonly text: string; 
   return null;
 }
 
+/** What was typed to a member and not sent, while another view hides its box. */
+const typed = new Map<string, string>();
+
+export function typedTo(id: string): string {
+  return typed.get(id) ?? "";
+}
+
+export function keepTyped(id: string, text: string): void {
+  if (text.length > 0) {
+    typed.set(id, text);
+  } else {
+    typed.delete(id);
+  }
+}
+
 interface Task {
   readonly id: string;
   readonly text: string;
