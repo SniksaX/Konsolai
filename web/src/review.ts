@@ -992,7 +992,7 @@ export function waitingText(question: Question): string {
   if (question.kind === "host_command") {
     const access = question.access;
     if (access === undefined) {
-      return "Asks about a command";
+      return "Waits for your yes";
     }
     return access.network === true && access.host !== true && access.no_sandbox !== true ? "Asks for the network" : "Asks for your machine";
   }
