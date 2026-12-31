@@ -179,6 +179,26 @@
   field-sizing: content;
 }
 
+.team-card__project {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  font-size: 13.5px;
+}
+
+.team-card__path {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-card__needs {
+  color: var(--warn);
+}
+
 .team-card__note {
   margin: 0;
   color: var(--warn);
