@@ -351,7 +351,7 @@ func (r *Runner) teamOptions(ctx context.Context, req Request, tt teamTurn, dir 
 	if tt.guard != nil {
 		project = tt.guard.Root()
 	}
-	search := tools.NewSearch(prof)
+	search := r.webSearch() // one yes counts for the whole conversation, as the question says
 	return team.Options{
 		Dir: dir, Project: project, Engine: r.Sandbox, Hide: hide, History: SanitizeAnswerHistory(tt.history), Strangers: tt.strangers, Room: limits.Shared().Room,
 		Servers: teamServers(prof), Connect: r.teamServer, Share: r.teamShare(tt),
@@ -362,10 +362,7 @@ func (r *Runner) teamOptions(ctx context.Context, req Request, tt teamTurn, dir 
 			}
 			return ""
 		},
-		Ask: func(ctx context.Context, who string, q interaction.Question) (interaction.Answer, error) {
-			if who != team.LeadName && !strings.HasPrefix(q.Title, who+" ") {
-				q.Title = who + " asks: " + q.Title
-			}
+		Ask: func(ctx context.Context, _ string, q interaction.Question) (interaction.Answer, error) {
 			return asker.AskQuestion(ctx, q)
 		},
 		Tools: tools.Options{
