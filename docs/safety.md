@@ -300,6 +300,12 @@ are, and [the design](design/teams.md) how they work. What holds for them:
   choices. It has no files, no shell, no network and no MCP server, and nothing it writes is
   sent. A choice puts a message into the box, and you send it. A report can repeat text of a
   stranger, so read the message before you send it.
+- With "May start teams" on its card, off by default, the general lead has two more tools: one
+  proposes a plan, one sends a team of the plan back. The plan starts only after your yes to
+  the whole of it, and no approval mode answers this question. Each team keeps its own card,
+  limits and questions. A team goes back at most twice, inside the money that you agreed to.
+  When a report comes from a run that had text of a stranger, or when nobody knows, you see
+  the new message and are asked before it is sent.
 - A card from words is only shown. It cannot have more money than the default and no MCP
   server.
 - YAML cards count only from your own folder, not from the project.
