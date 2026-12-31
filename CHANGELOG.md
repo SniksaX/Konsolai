@@ -1,3 +1,9 @@
+## v1.2.1
+
+### Added
+- The general lead can start teams. The switch "May start teams" on its card is off by default. You write a goal and get one plan with one question: which team gets which message, what waits for what, and the most it can cost. Each team then works as after your own message and asks you about its files itself. "Money for all teams" is the limit for the whole plan, and "Stop all" stops everything.
+- New question kind `start_teams`, the card fields `starts` and `limits.all_teams`, and `plan` in the board of a general lead. Details in docs/web-api.md. There is no migration.
+
 ## v1.2.0
 
 ### Added
