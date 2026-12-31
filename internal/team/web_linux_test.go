@@ -119,3 +119,44 @@ func TestCardWithMissingTool(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+// Long research reaches the next worker whole, and the lead gets the words of the user.
+// A question names the worker as the user does.
+func TestLongNotesAndTheWordsOfTheUser(t *testing.T) {
+	const far = "https://203.0.113.7/docs"
+	notes := "Begin. " + strings.Repeat("A price and its source. ", 1200) + "THE MIDDLE. " + strings.Repeat("One more price. ", 600) + "End."
+	b := newBench(t, map[string]string{"README.md": "A tea shop.\n"}, map[string][]step{
+		leadName: {agree("", nil), give(order{"id": "docs", "worker": "web", "goal": "Look."}, order{"id": "make", "worker": "maker", "goal": "Write.", "needs": []string{"docs"}}), do("team_wait", obj{}), joins("true")},
+		"web":    {do("web_fetch", obj{"url": far}), done(notes)},
+		"maker":  {write("a.txt", "a\n"), done("Done.")},
+	})
+	b.opts.WebCache = pages{far: "A page."}
+	var titles []string
+	b.user.answer = func(who string, q interaction.Question) interaction.Answer {
+		if who == "web" {
+			titles = append(titles, q.Title)
+		}
+		return interaction.Answer{Choice: interaction.ChoiceApprove}
+	}
+	c := card("web", "maker")
+	c.Workers[0].Tools, c.Workers[0].Title, c.Words = []string{"web_fetch"}, "Market researcher", "Find a gap in the market."
+	b.run(c)
+	if task := b.model.calls("maker")[0].last().Content; !strings.Contains(task, "THE MIDDLE.") || strings.Contains(task, "[...]") {
+		t.Errorf("the notes were cut: %d bytes", len(task))
+	}
+	var lead strings.Builder
+	for _, m := range b.model.calls(leadName)[0].Messages {
+		lead.WriteString(m.Content)
+	}
+	if !strings.Contains(lead.String(), c.Words) {
+		t.Error("the lead does not have the words of the user")
+	}
+	for _, m := range b.model.calls("web")[0].Messages {
+		if strings.Contains(m.Content, c.Words) {
+			t.Error("the web worker has the words of the user")
+		}
+	}
+	if len(titles) != 1 || !strings.HasPrefix(titles[0], "Market researcher wants to open a page") {
+		t.Errorf("the questions: %q", titles)
+	}
+}
