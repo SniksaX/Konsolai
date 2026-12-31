@@ -807,10 +807,6 @@ button.team-from__report:hover {
   overflow-wrap: anywhere;
 }
 
-.team-work__job:not(:empty)::after {
-  content: ".";
-}
-
 .team-board {
   margin: 0 -8px;
   padding: 0 8px;
