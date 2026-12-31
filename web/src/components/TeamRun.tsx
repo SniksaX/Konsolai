@@ -5,10 +5,11 @@ import * as React from "react";
 import "../styles/teams.css";
 import { cx } from "../format";
 import { Glyph } from "../glyphs";
-import { LEAD, WAITS_FOR_USER, busyWorkers, memberLine, memberState, runFoot } from "../teamBoard";
+import { LEAD, WAITS_FOR_USER, busyWorkers, leadLine, memberLine, memberState, runFoot } from "../teamBoard";
 import type { Board, BoardMember, TeamRun } from "../teamBoard";
 import { dollars, sentence } from "../teams";
 import type { WaitingRow } from "../teams";
+import type { WorkRow } from "../answerView";
 import type { TeamWords as Said } from "../teamTurns";
 import { TeamWords } from "./TeamWords";
 
@@ -50,6 +51,8 @@ function pauseText(run: TeamRun, works: boolean): string {
 
 export interface TeamRunCardProps {
   readonly run: TeamRun;
+  /** What the lead did itself in it. */
+  readonly steps?: readonly WorkRow[];
   readonly now: number;
   /** Its turn works in this page. */
   readonly live: boolean;
@@ -67,7 +70,7 @@ export interface TeamRunCardProps {
  * TeamRunCard is the card in the conversation. It stays there after the run. A run in which
  * only the lead worked leaves no card, only the line with its cost and its time.
  */
-export function TeamRunCard({ run, now, live, stopping, asks = "", onStop, onWatch, onGoOn, onEdit }: TeamRunCardProps): React.ReactElement {
+export function TeamRunCard({ run, steps = [], now, live, stopping, asks = "", onStop, onWatch, onGoOn, onEdit }: TeamRunCardProps): React.ReactElement {
   const { board } = run;
   const workers = busyWorkers(board);
   const lead = board.members.find((member) => member.name === LEAD);
@@ -95,7 +98,7 @@ export function TeamRunCard({ run, now, live, stopping, asks = "", onStop, onWat
     <section className={cx("team-run", alone && "team-run--alone")} aria-label={alone ? "What it cost" : "Who does what"}>
       {alone ? null : (
         <ul className="team-run__rows">
-          {lead === undefined ? null : row(lead, { text: memberState(board, lead).text, quiet: false })}
+          {lead === undefined ? null : row(lead, { text: leadLine(board, works ? steps : []), quiet: false })}
           {workers.map((member) => row(member, memberLine(board, member)))}
         </ul>
       )}
@@ -119,7 +122,7 @@ export function TeamRunCard({ run, now, live, stopping, asks = "", onStop, onWat
             {stopping ? "Stopping…" : "Stop all"}
           </button>
         ) : null}
-        {onWatch !== undefined && !alone ? (
+        {onWatch !== undefined && (!alone || steps.length > 0) ? (
           <button type="button" className="button button--ghost" onClick={onWatch}>
             {works ? "Watch the work" : "Show the work"}
           </button>
