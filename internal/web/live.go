@@ -29,6 +29,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/team"
 	"github.com/SniksaX/Konsolai/internal/tools"
 	"github.com/SniksaX/Konsolai/internal/trace"
 	"github.com/SniksaX/Konsolai/internal/turn"
@@ -69,6 +70,9 @@ type liveTurn struct {
 	userSeq int
 	// team is who does the turn, nil for a normal one.
 	team *liveTeam
+	// teamID is the team of the conversation, or 0. It is also there when no team does
+	// the turn, such as one that only starts the app.
+	teamID int64
 
 	mu     sync.Mutex
 	frames []frame
@@ -141,7 +145,7 @@ func (s *Server) newTurn(ctx context.Context, sessionID, workspace string, req T
 	lt := &liveTurn{
 		id: randomID(), session: sessionID, workspace: workspace, cancel: cancel,
 		startedAt: time.Now().UTC(),
-		intent:    req.Intent, model: model, team: req.live,
+		intent:    req.Intent, model: model, team: req.live, teamID: req.Team,
 		subs: map[chan struct{}]struct{}{}, cancelC: make(chan struct{}),
 	}
 	if lt.team != nil {
@@ -301,6 +305,19 @@ func (s *Server) registerTurnLocked(lt *liveTurn) {
 		s.turns = map[string]*liveTurn{}
 	}
 	s.turns[lt.session] = lt
+}
+
+// fullLocked reports that no more turn can start. A team that waits for another one
+// does nothing yet, so it takes no place of a chat. The line is not endless either:
+// it has as many places as there are for turns. The caller holds turnMu.
+func (s *Server) fullLocked() bool {
+	waits := 0
+	for _, lt := range s.turns {
+		if lt.team != nil && lt.team.lineNow().State == team.RunQueued {
+			waits++
+		}
+	}
+	return waits >= s.maxTurns || len(s.turns)-waits >= s.maxTurns
 }
 
 // freeTurn removes the turn from its session's active slot and keeps it in the
@@ -860,7 +877,7 @@ func (s *Server) activeTurnViews() []activeTurnJSON {
 	turns := s.activeTurnsLocked()
 	out := make([]activeTurnJSON, 0, len(turns))
 	for _, lt := range turns {
-		if lt.team == nil {
+		if lt.teamID == 0 {
 			out = append(out, lt.view())
 		}
 	}
@@ -1430,7 +1447,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 		return
 	}
 	// The process cap bounds how many turns one server runs at once.
-	if len(s.turns) >= s.maxTurns {
+	if s.fullLocked() {
 		s.turnMu.Unlock()
 		w.Header().Set("Retry-After", "1")
 		writeError(w, http.StatusTooManyRequests, "busy",
@@ -1537,6 +1554,9 @@ func (s *Server) turnSessionID(w http.ResponseWriter, r *http.Request, req *Turn
 			return "", "", http.StatusBadRequest, "bad_request", "workspace does not match the session"
 		}
 		req.Kind = sess.Kind
+		if sess.TeamID != nil {
+			req.Team = *sess.TeamID
+		}
 		return req.SessionID, sess.CWD, 0, "", ""
 	}
 	title := session.AutoTitle(said(req.Text))
