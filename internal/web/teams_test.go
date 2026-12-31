@@ -327,7 +327,7 @@ func TestTeamConversation(t *testing.T) {
 		{"POST", at + "/regenerate", `{}`}} {
 		s.call(one[0], one[1], one[2], 409, nil)
 	}
-	if raw := s.call("POST", at+"/agents/a1/messages", `{"text":"Do it."}`, 409, nil); !strings.Contains(raw, "Write to the lead") {
+	if raw := s.call("POST", at+"/agents/a1/messages", `{"text":"Do it."}`, 409, nil); !strings.Contains(raw, "write to it there") {
 		t.Errorf("a worker takes a message: %s", raw)
 	}
 	s.call("PUT", at+"/project", `{"project":null}`, 400, nil)
