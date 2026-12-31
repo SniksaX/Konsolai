@@ -13,9 +13,16 @@
 - Web page: mark a part of an answer and press Mention to ask about it. The quote and the question go out as one message.
 - `/project note <text>` adds a note. New API routes add, change and remove one note, and a project has `notes`.
 - Migration 0026 adds one column, `shared_projects.notes`. It changes no row.
+- Web page: a question of a team can be answered on its Work page and on the page of a worker, not only in the conversation.
+- Web page: the Teams side has New project, and the page of a project opened there has New team.
+- The card of a team keeps your own words, and the lead gets them with every message. What stands in the files of the project does not replace them.
+- A model that is added without a price gets the known one of its provider. Today that is only `deepseek-flash`.
 - When you delete a model, you can delete its stored key too, on the page and with `/set model remove`. Settings, API keys lists the keys that no model uses, by name. `/set key` lists them in the terminal, and `/set key remove <name>` deletes one.
 
 ### Changed
+- The question before a web search shows the words of the first search. A question of a worker has the name from its card.
+- The card that a model makes gives nobody a model that is offline, takes the most capable one for the lead, and sets the effort by how hard each part is.
+- Web page: a project with nothing in it goes when you make its name empty. With a session, note, file, host, folder or team it gets its name back.
 - Web page, Code and Teams: the header shows the path of the folder from your home folder. A click shows the whole path and "Copy path". After the files are kept, the line says where, such as "Kept in ~/shop". The project page, the folder menu and the team card write paths the same way. `GET /api/bootstrap` has `home`.
 - "Run the app" also works for a folder with only an HTML page: Konsolai shows the folder on this machine, after the usual question.
 - When a file changed in your project while Konsolai worked on it, the question has the button "Put both together". Before, you had to find the words for it.
@@ -28,6 +35,12 @@
 - `/project` says in one line when something in a note was stored as `[REDACTED]`.
 
 ### Fixed
+- A model that stands in the chosen profile is changed and deleted there. Before, only the defaults changed, so it came back after each delete.
+- Deleting a model together with its key works also when another profile or config file needs the key: the model goes, the key stays, and a line says so. Before, nothing was deleted.
+- One yes to web search counts for the whole conversation of a team. Before, every search of every worker asked again.
+- The notes of a web worker reach the others up to 48,000 bytes. Before, they were cut at 12,000, in the middle.
+- Web page: models that you add, change or delete show at once in the message box and on the cards, also when you did it in another window.
+- Web page: your words for a new team stay until the team is saved, and what you typed in the message box survives a reload.
 - The look at a changed page starts the app when the page lies in a folder such as `public` next to a `package.json` with a start script. Before, it opened the bare folder and reported requests that failed only because of that.
 - A NUL byte in what a model or a tool wrote no longer costs you the answer, the report or the card of a run.
 - Storing a key stops with an error when the file with the keys cannot be read. Before, the other keys were lost.
