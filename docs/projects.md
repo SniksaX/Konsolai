@@ -98,7 +98,7 @@ createdb -T <database> <copy>
 
 v1.0 opens an updated database, finds every session and can go on with it. It does not know projects, so it sends no shared files and no notes, and its `/doctor` says that this Konsolai is too old for the database. Going forward again, everything is still there.
 
-v1.1 also opens a database with migration 0026. Its sessions get the same text as before, and its page shows all notes in one box. When the text is changed there, it is one note afterwards.
+v1.1 also opens a database with migration 0026. Its sessions get the same text as before, and its page shows all notes in one box. When the text is changed there, it is one note afterwards. An answer in a project shows one more step there, `known_project`: a row that v1.2 writes for itself. A project that has teams cannot be deleted there.
 
 Teams are migration 0027. [teams.md](teams.md#going-back) says how to take them out alone.
 
@@ -120,7 +120,7 @@ DROP TABLE team_runs, teams;
 ALTER TABLE sessions DROP COLUMN shared_project_id;
 ALTER TABLE llm_calls DROP COLUMN shared_tokens;
 DROP TABLE shared_files, shared_projects;
-DELETE FROM actions WHERE tool = 'shared_files';
+DELETE FROM actions WHERE tool IN ('shared_files', 'known_project');
 DELETE FROM schema_migrations WHERE version IN (25, 26, 27);
 COMMIT;
 ```

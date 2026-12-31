@@ -349,14 +349,12 @@ func (s *Server) deleteTeam(svc session.TeamsService, w http.ResponseWriter, r *
 		return err
 	}
 	works := teamRefused{http.StatusConflict, "busy", "This team works. Stop it before you delete it."}
-	rows, err := svc.TeamSessions(r.Context(), s.opts.Profile, teamSessionCap)
+	busy, err := turn.TeamsAtWork(r.Context(), s.opts.Sessions)
 	if err != nil {
 		return err
 	}
-	for _, row := range rows {
-		if row.TeamID != nil && *row.TeamID == t.ID && team.InUse(turn.TeamSessionDir(row.ID)) {
-			return works
-		}
+	if slices.ContainsFunc(busy, func(one store.Session) bool { return one.TeamID != nil && *one.TeamID == t.ID }) {
+		return works
 	}
 	// No turn starts while the lock is held, and its session is made under it too.
 	s.turnMu.Lock()

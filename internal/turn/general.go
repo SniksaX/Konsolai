@@ -232,7 +232,7 @@ func (g *general) changed(ended *time.Time) {
 	if g.run.Board != nil {
 		g.run.Board(g.board)
 	}
-	if g.session == "" {
+	if g.session == "" || g.turn == 0 {
 		return
 	}
 	state, err := json.Marshal(g.board)

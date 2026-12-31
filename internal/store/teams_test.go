@@ -355,3 +355,47 @@ func TestTeamRunsAndReports(t *testing.T) {
 		t.Errorf("%+v %v", runs, err)
 	}
 }
+
+// A project that is deleted while somebody makes a team in it: one of them is told why.
+func TestDeletingAProjectWhileATeamIsMade(t *testing.T) {
+	s, _ := teamStore(t)
+	ctx := context.Background()
+	for i := range 20 {
+		p, err := s.CreateSharedProject(ctx, "p", fmt.Sprintf("Project %d", i), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		made := make(chan error)
+		go func() {
+			_, err := s.CreateTeam(ctx, Team{Profile: "p", ProjectID: p.ID, Name: "App", Card: []byte(`{}`)})
+			made <- err
+		}()
+		gone := s.DeleteSharedProject(ctx, "p", p.ID)
+		add := <-made
+		var teams *ProjectTeamsError
+		switch {
+		case gone == nil && errors.Is(add, ErrNoSharedProject):
+		case add == nil && errors.As(gone, &teams):
+		default:
+			t.Fatalf("delete: %v, team: %v", gone, add)
+		}
+	}
+}
+
+// The notes can be taken out alone. The next start puts them back and does not say that
+// the schema went down.
+func TestUpdatedAfterTheNotesWereTakenOut(t *testing.T) {
+	s, _ := teamStore(t)
+	ctx := context.Background()
+	for _, q := range []string{`ALTER TABLE shared_projects DROP COLUMN notes`, `DELETE FROM schema_migrations WHERE version = 26`} {
+		if _, err := s.pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Updated(); got != "The database was updated for this version of Konsolai." {
+		t.Error(got)
+	}
+}

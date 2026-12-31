@@ -9,6 +9,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/result"
 	"github.com/SniksaX/Konsolai/internal/session"
+	"github.com/SniksaX/Konsolai/internal/trace"
 	"github.com/SniksaX/Konsolai/internal/turn"
 )
 
@@ -108,13 +109,24 @@ func historyClearData(ctx context.Context, env *Env, args []string) result.Resul
 	if decision != interaction.Approve && decision != interaction.ApproveAll {
 		return result.Result{Items: []result.Item{result.Notice{Level: result.LevelWarn, Text: "canceled"}}, ExitCode: 3}
 	}
-	dropRuns := turn.ClearTeamRuns(ctx, hm, env.Profile.Name)
+	if all {
+		busy, err := turn.TeamsKeepHistory(ctx, hm, env.Profile.Name)
+		if err != nil {
+			return result.Result{Items: []result.Item{result.Error{Text: "konsolai: clear history: " + err.Error()}}, ExitCode: 1}
+		}
+		if busy {
+			return result.Result{Items: []result.Item{result.Error{Text: "a team works in another Konsolai; stop it before clearing history"}}, ExitCode: 1}
+		}
+	}
+	dropRuns := turn.ClearTeamRuns(ctx, hm)
 	counts, err := hm.ClearSessions(ctx, env.Profile.Name, env.Cwd, all, includeFacts)
 	if err != nil {
 		return result.Result{Items: []result.Item{result.Error{Text: "konsolai: clear history: " + err.Error()}}, ExitCode: 1}
 	}
 	_ = memory.ClearLast()
-	_ = dropRuns(ctx)
+	if err := dropRuns(ctx); err != nil {
+		trace.Error("team", "the files of a cleared history", "error", err)
+	}
 	items := []result.Item{result.Notice{Level: result.LevelInfo, Text: fmt.Sprintf(
 		"cleared %d sessions (%d messages, %d actions, %d file changes, %d turn stats)",
 		counts.Sessions, counts.Messages, counts.Actions, counts.FileChanges, counts.TurnStats)}}

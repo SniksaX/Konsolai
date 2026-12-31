@@ -194,6 +194,12 @@ func goodTitle(s string) bool {
 	return utf8.ValidString(s) && utf8.RuneCountInString(s) <= maxTitle && !strings.ContainsFunc(s, unicode.IsControl)
 }
 
+// GoodName reports a name that people can read: one line that is not empty.
+func GoodName(s string) bool { return strings.TrimSpace(s) != "" && goodTitle(s) }
+
+// GoodText reports free text that can be stored. It can have more than one line.
+func GoodText(s string) bool { return utf8.ValidString(s) && !strings.ContainsRune(s, 0) }
+
 // Check says what is wrong with a card. It is the same for a file and for a card of
 // the page.
 func (c Card) Check(k Known) error {
@@ -205,6 +211,8 @@ func (c Card) Check(k Known) error {
 		return bad("name must be small letters, digits and -, such as shop-team")
 	case strings.TrimSpace(c.Goal) == "":
 		return bad("goal is missing: say what the team is for")
+	case !GoodText(c.Goal):
+		return bad("goal has a character that cannot be stored. Write it again without it")
 	case !(c.Limits.Money > 0 && c.Limits.Money <= 1000):
 		return bad("limits.money, the money for one run, must be above 0 and at most 1000 dollars")
 	case c.Limits.Workers < 1 || c.Limits.Workers > MaxWorkers:
@@ -227,6 +235,10 @@ func (c Card) Check(k Known) error {
 			return bad("the name %q must be small letters, digits and -", m.Name)
 		case seen[m.Name]:
 			return bad("the name %q is taken", m.Name)
+		case !GoodText(m.Role):
+			return bad("the job of %s has a character that cannot be stored. Write it again without it", m.Shown())
+		case !GoodText(strings.Join(m.Tools, "")):
+			return bad("a tool of %s has a character that cannot be stored", m.Shown())
 		case strings.TrimSpace(m.Model) == "":
 			return bad("%s has no model", m.Shown())
 		case !(m.Money >= 0):
