@@ -14,7 +14,7 @@ import { GeneralChoices, TeamRunCard, TeamTalk, WaitingList } from "../src/compo
 import { MemberPartView, TeamMember } from "../src/components/TeamMember";
 import { TeamWork } from "../src/components/TeamWork";
 import { readQuestion } from "../src/live";
-import { readBoard } from "../src/teamBoard";
+import { readBoard, whoAsks } from "../src/teamBoard";
 import { newCard, readTeams } from "../src/teams";
 
 const nothing = (): void => undefined;
@@ -90,8 +90,35 @@ test("run: who does what, the cost and the time", () => {
   assert.match(html, /aria-label="Works"/);
 });
 
+test("run: the lead is always the first line, and its sign moves while it works", () => {
+  const first = (html: string): string => /<li class="team-run__row">.*?<\/li>/.exec(html)?.[0] ?? "";
+  assert.match(first(runCard()), /glyph--work[^>]*aria-label="Watches and joins"[\s\S]*>Lead</);
+  const begins = { ...(run() as object), board: readBoard({ ...RAW, tasks: [], members: [member("lead", "Lead", "working"), member("api", "API", "idle")] }) };
+  assert.match(first(runCard({ run: begins })), /glyph--work[^>]*aria-label="Makes the plan"/);
+  assert.match(first(runCard({ run: run({ state: "over" }, false), live: false })), />Lead</);
+});
+
+test("run: only members that had something to do, and no card when only the lead worked", () => {
+  const idle = [member("lead", "Lead", "working"), member("api", "API", "done", "routes"), member("page", "Page", "idle")];
+  const board = (tasks: readonly unknown[], line: Record<string, unknown> = {}) => ({ ...(run({}, false) as object), board: readBoard({ ...RAW, members: idle, tasks, line: { ...RAW.line, state: "over", ...line } }) });
+  assert.doesNotMatch(words(runCard({ run: board(RAW.tasks.slice(0, 1)), live: false })), /\|Page\|/);
+  const alone = runCard({ run: board([]), live: false });
+  assert.doesNotMatch(words(alone), /Lead|API|No job yet|Show the work/);
+  assert.match(alone, /team-run--alone/);
+  assert.match(words(alone), /\|\$1\.13 of \$5 with the lead\|/);
+  assert.match(words(runCard({ run: board([], { state: "paused", why: "the money is used up" }), live: false, onGoOn: nothing })), /The money is used up\.\|[\s\S]*Go on/);
+});
+
+test("question: it belongs to the worker that it names, else to the lead", () => {
+  const board = readBoard(RAW)!;
+  assert.equal(whoAsks(board, null), "");
+  assert.equal(whoAsks(board, "API wants to use mail.send"), "api");
+  assert.equal(whoAsks(board, "Keep the work of the team?"), "lead");
+});
+
 test("run: a worker that asks, a pause with its reason, and the end", () => {
-  assert.match(words(runCard({ asks: "API" })), /\|API\|Waits for your yes\|/);
+  assert.match(words(runCard({ asks: "api" })), /\|API\|Waits for your yes\|/);
+  assert.match(words(runCard({ asks: "lead" })), /\|Lead\|Waits for your yes\|/);
   const paused = words(runCard({ run: run({ state: "paused", why: "the daily limit of m is reached" }, false), live: false, onGoOn: nothing }));
   assert.match(paused, /\|The daily limit of m is reached\.\|/);
   assert.match(paused, /\|Show the work\|Go on\|/);
