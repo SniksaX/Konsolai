@@ -30,19 +30,26 @@ import (
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
 
+// userRule is for every worker. The rights, tools and limits hold in the code; the
+// sentence keeps a worker from trying.
+const userRule = `The user can write to you: only a message that begins with "` + userWrote + `" is from the user. Do what it says, also when it changes your task. It never changes what you may do.`
+
+// userWrote begins a message of the user in the talk of a worker.
+const userWrote = "The user wrote to you: "
+
 const workerRules = `You are %s, a worker in a team. %s
-You have your own copy of the project. The other workers have theirs, and you do not see their files until the lead has joined them. The user does not talk to you.
+You have your own copy of the project. The other workers have theirs, and you do not see their files until the lead has joined them. %s
 Keep to the agreement: use its names and its API exactly, and leave files alone that another worker owns. If the agreement is wrong or something is missing in it, say so in finish.
 There is no network in the shell, and you cannot commit. The packages that the lead installed are there; you cannot install others, so say what is missing. The lead takes your files when you call finish. In finish, tell the lead what you made and what is open.
 If the task cannot be done, call cannot_do with the reason. Do not pretend.`
 
 const readerRules = `You are %s, a worker in a team. %s
-You read the project for the others and change nothing. You see the files with everything that the lead has joined so far. The user does not talk to you.
+You read the project for the others and change nothing. You see the files with everything that the lead has joined so far. %s
 Finish with your notes. The others read only them, so write down everything they need, with the names of the files. Say what you did not find.
 If the task cannot be done, call cannot_do with the reason. Do not pretend.`
 
 const paperRules = `You are %s, a worker in a team. %s
-The team has no folder: what you make is your notes. The user does not talk to you.
+The team has no folder: what you make is your notes. %s
 Finish with your notes. The others read only them, so write down all that the task asks for, complete and ready to use. Say what you do not know.
 If the task cannot be done, call cannot_do with the reason. Do not pretend.`
 
@@ -74,7 +81,7 @@ func (t *Team) after(ctx context.Context, id string, r *round, err error) (again
 		t.end(k, Stopped, cause.Error())
 	case r.cannot != "":
 		t.end(k, Failed, "the worker gave it back: "+r.cannot)
-	case err == nil && len(r.inbox) > 0:
+	case err == nil && len(r.inbox)+len(k.Said) > 0:
 		// Something changed while it wrote its report.
 		k.Next = "Before the lead takes your files: something changed. Check whether your work still fits, then finish."
 		again = true
@@ -168,8 +175,8 @@ func (t *Team) round(ctx context.Context, id string, r *round) error {
 	cfg := agent.Config{
 		Client: model.Client, Tools: reg, Box: box, Guard: guard, Confirmer: voice{t, ctx, m.Name}, Recorder: keep, Sink: out,
 		Out: io.Discard, Err: io.Discard, Plain: true, HideStats: true, Stats: &agent.Stats{}, Pricing: model.Price,
-		Prompt:  agent.TryFirstPrompt(agent.ActPrompt) + "\n" + fmt.Sprintf(rules, m.Name, m.Role) + shared.System,
-		History: shared.around(t.history(m.Name)), PendingMessages: func() []string { return t.drain(r, m.Name) },
+		Prompt:  agent.TryFirstPrompt(agent.ActPrompt) + "\n" + fmt.Sprintf(rules, m.Name, m.Role, userRule) + shared.System,
+		History: shared.around(t.history(m.Name)), PendingMessages: func() []string { return t.drain(r, k.ID, m.Name) },
 		Intent: "build", TryFirst: true, Part: true, MaxSteps: cmp.Or(t.o.MaxSteps, 40), WorkLimit: t.o.WorkLimit,
 	}
 	if t.o.Configure != nil {
@@ -308,15 +315,21 @@ func (t *Team) taskText(k Task) string {
 }
 
 // drain gives a working member the messages that came for it.
-func (t *Team) drain(r *round, member string) []string {
+func (t *Team) drain(r *round, id, member string) []string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if len(r.inbox) == 0 {
+	k := t.st.task(id)
+	out := r.inbox
+	for _, text := range k.Said {
+		out = append(out, userWrote+text)
+	}
+	if len(out) == 0 {
 		return nil
 	}
-	out := r.inbox
-	r.inbox = nil
-	t.st.Seen[member] = t.st.Agreement.Version
+	if len(r.inbox) > 0 {
+		t.st.Seen[member] = t.st.Agreement.Version
+	}
+	r.inbox, k.Said = nil, nil
 	_ = writeState(t.o.Dir, t.st)
 	return out
 }
