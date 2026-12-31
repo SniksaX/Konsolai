@@ -648,6 +648,12 @@ export function ChatView({
     );
   }
 
+  // Over the box and all that stands above it, or at the top while a question is open.
+  const jump = behind ? (
+    <button type="button" className="chat__jump" onClick={jumpToLatest}>
+      <IconChevron className="chevron chevron--open" /> Jump to latest
+    </button>
+  ) : null;
   return (
     <div className={cx("chat-column", pendingQuestion !== null && "chat-column--asking")}>
       <div
@@ -748,11 +754,7 @@ export function ChatView({
         ) : null}
         {extras}
       </div>
-      {behind ? (
-        <button type="button" className="chat__jump" onClick={jumpToLatest}>
-          <IconChevron className="chevron chevron--open" /> Jump to latest
-        </button>
-      ) : null}
+      {pendingQuestion !== null ? jump : null}
       {pendingQuestion !== null ? (
         <div className="ask-dock" ref={askDock} tabIndex={-1}>
           <QuestionCard key={pendingQuestion.question_id} question={pendingQuestion} plan={plan} answering={answering} onAnswer={onAnswer} onCancel={onStop} {...(team !== null ? { board: teamParts?.at(-1)?.run?.board ?? null } : {})} {...(onOpenChange !== undefined ? { onOpenFile: onOpenChange } : {})} />
@@ -760,6 +762,7 @@ export function ChatView({
       ) : null}
       {/* The box stays mounted, so a draft in it is not lost. */}
       <div className="composer-dock" ref={composerDock} hidden={asking && turnActive}>
+        {pendingQuestion === null ? jump : null}
         {historyLine}
         {chat ? null : appBar}
         {composer}
