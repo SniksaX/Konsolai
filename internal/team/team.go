@@ -527,13 +527,23 @@ func (t *Team) haltFor(why string) {
 func (t *Team) Tell(text string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if !t.hears || t.st.Halted != "" {
+	if !t.hearsNow() {
 		return false
 	}
 	t.words = append(t.words, text)
 	t.wake()
 	return true
 }
+
+// Hears reports that the lead reads messages now: Tell would take one.
+func (t *Team) Hears() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.hearsNow()
+}
+
+// hearsNow is Hears with mu held.
+func (t *Team) hearsNow() bool { return t.hears && t.st.Halted == "" }
 
 // ToWorker is a message of the user to one worker, as the conversation of the team has it.
 // reads says that the worker reads it itself.
@@ -551,7 +561,7 @@ func (t *Team) TellWorker(worker, text string) (said string, ok bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	m, there := t.st.Card.member(worker)
-	if !there || worker == leadName || !t.hears || t.st.Halted != "" {
+	if !there || worker == leadName || !t.hearsNow() {
 		return "", false
 	}
 	reads := false

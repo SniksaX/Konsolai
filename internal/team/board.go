@@ -54,6 +54,8 @@ type Line struct {
 	Asks string `json:"asks,omitempty"`
 	// Teams are the names in the choices of a general lead.
 	Teams []string `json:"teams,omitempty"`
+	// TeamIDs are the same teams. A team can get another name later.
+	TeamIDs []int64 `json:"team_ids,omitempty"`
 }
 
 // RunState is where a run stands.

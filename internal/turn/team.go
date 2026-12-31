@@ -176,17 +176,27 @@ func (r *Runner) teamCannot(req Request, tt teamTurn) string {
 	return ""
 }
 
+// teamFailed says why a team or a general lead could not start, and returns the exit
+// code. The page shows the reason, so it has no words of the database and no home folder.
+func (r *Runner) teamFailed(err error) int {
+	if r.storeFailed(err) {
+		return 1
+	}
+	r.lastReason = strings.TrimPrefix(err.Error(), "team: ")
+	if home, herr := os.UserHomeDir(); herr == nil && len(home) > 1 {
+		r.lastReason = strings.ReplaceAll(r.lastReason, home+"/", "~/")
+	}
+	fmt.Fprintln(r.errw(), "konsolai:", r.lastReason)
+	if config.IsRemoteRefusal(err) {
+		return 6
+	}
+	return 1
+}
+
 // runTeam lets a team do the turn. The lead is the agent of this turn: its messages,
 // its actions and the files that the user keeps are stored like those of any other.
 func (r *Runner) runTeam(ctx context.Context, req Request, tt teamTurn) (int, string, int, bool) {
-	fail := func(err error) (int, string, int, bool) {
-		r.lastReason = strings.TrimPrefix(err.Error(), "team: ")
-		fmt.Fprintln(r.errw(), "konsolai:", r.lastReason)
-		if config.IsRemoteRefusal(err) {
-			return 6, "", 0, false
-		}
-		return 1, "", 0, false
-	}
+	fail := func(err error) (int, string, int, bool) { return r.teamFailed(err), "", 0, false }
 	if why := r.teamCannot(req, tt); why != "" {
 		return fail(errors.New(why))
 	}

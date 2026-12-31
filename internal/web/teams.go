@@ -359,7 +359,7 @@ func (s *Server) deleteTeam(svc session.TeamsService, w http.ResponseWriter, r *
 	// No turn starts while the lock is held, and its session is made under it too.
 	s.turnMu.Lock()
 	for _, lt := range s.turns {
-		if lt.team != nil && lt.team.id == t.ID {
+		if lt.teamID == t.ID {
 			s.turnMu.Unlock()
 			return works
 		}
@@ -540,7 +540,7 @@ func (s *Server) startTeam(w http.ResponseWriter, r *http.Request, req *TurnRequ
 	if id == 0 {
 		return true
 	}
-	if req.Pick != nil || req.Workspace != "" || req.Project != 0 {
+	if req.Workspace != "" || req.Project != 0 {
 		return fail(badTeam("a team works in the folder of its project"))
 	}
 	svc, err := session.Teams(s.opts.Sessions)

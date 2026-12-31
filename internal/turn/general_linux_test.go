@@ -131,7 +131,7 @@ func TestGeneralLead(t *testing.T) {
 	if len(b.Reports) != 3 || b.Reports[0].Team != "App" || b.Reports[2].Turn != 1 || b.Line.State != team.RunOver {
 		t.Errorf("what it read: %+v", b)
 	}
-	if len(b.Choices) != 1 || b.Choices[0].Team != "Marketing" || b.Choices[0].TeamID != 2 || !slices.Equal(b.Line.Teams, []string{"Marketing"}) {
+	if len(b.Choices) != 1 || b.Choices[0].Team != "Marketing" || b.Choices[0].TeamID != 2 || !slices.Equal(b.Line.Teams, []string{"Marketing"}) || !slices.Equal(b.Line.TeamIDs, []int64{2}) {
 		t.Errorf("its choices: %+v", b.Choices)
 	}
 	last := svc.runs[len(svc.runs)-1]

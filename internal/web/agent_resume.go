@@ -133,7 +133,7 @@ func (s *Server) agentSessionMessageHTTP(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusConflict, "busy", "a turn is running in this session; stop it first")
 		return
 	}
-	if len(s.turns) >= s.maxTurns {
+	if s.fullLocked() {
 		s.turnMu.Unlock()
 		writeError(w, http.StatusTooManyRequests, "busy", "too many turns are running in this process")
 		return
