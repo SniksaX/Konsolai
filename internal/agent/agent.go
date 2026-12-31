@@ -1099,7 +1099,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				text = markupLine
 				leaked = true
 			}
-			if before, ok := cfg.answerStands(ctx, state); ok {
+			if before, ok := cfg.answerStands(ctx, state, text); ok {
 				storeFinishSummary(ctx, rec, &msgs, before)
 				return nil
 			}
@@ -1927,7 +1927,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				state.finished(result)
 				st.named(cfg.namedCheck(result.Check).cmd)
 				text := trimLeadingBlanks(result.Output)
-				if before, ok := cfg.answerStands(ctx, state); ok {
+				if before, ok := cfg.answerStands(ctx, state, text); ok {
 					storeFinishSummary(ctx, rec, &msgs, before)
 					return nil
 				}
