@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/config"
@@ -53,6 +54,49 @@ func TestTeamGetsTheProject(t *testing.T) {
 	r.RunTurn(context.Background(), Request{Text: "What does the app do?", SessionID: id, Cwd: folder, Intent: "answer", NoBadge: true, FullHistory: true})
 	raw, _ = json.Marshal(messagesOf(t, model, n))
 	lacks(t, "the next turn", string(raw), "changed since your last answer", "is not in the project any more")
+}
+
+// yesUser says yes to each question of a team.
+type yesUser struct{ *boxUser }
+
+func (yesUser) AskQuestion(context.Context, interaction.Question) (interaction.Answer, error) {
+	return interaction.Answer{Choice: interaction.ChoiceApprove}, nil
+}
+
+// The question about the shared files is time that the lead waits for the user, so it is no
+// time of work.
+func TestTheFilesQuestionIsNoWork(t *testing.T) {
+	config.ResetRemoteState()
+	t.Cleanup(config.ResetRemoteState)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	svc := newSharedService(map[string]string{"code.md": "The code word is heron."})
+	r, _, folder := chatRunner(t, svc)
+	near := r.Client.Endpoint()
+	r.Sandbox, r.Tools = boxEngine(t), nil
+	r.Profile.Agent.Team, r.Profile.Agents.Mode = true, config.AgentsOff
+	r.Profile.Privacy.AllowRemote = true
+	r.Profile.Models = map[string]config.Model{
+		"far": {Endpoint: "http://203.0.113.9/v1", Model: "m", Context: 32768, PriceIn: 1, PriceOut: 1}, "near": {Endpoint: near, Model: "m", Context: 32768}}
+	r.Profile.Roles.Main = "near"
+	r.OpenConfirm = func(bool) (agent.Confirmer, func(), error) { return yesUser{&boxUser{t: t}}, func() {}, nil }
+	const thinks = 300 * time.Millisecond
+	r.AskRemote = func(context.Context, interaction.Question) (interaction.Answer, error) {
+		time.Sleep(thinks)
+		return interaction.Answer{Choice: interaction.ChoiceNo}, nil
+	}
+	var last team.Board
+	card := team.Card{Name: "shop", Goal: "A shop.", Lead: team.Member{Model: "near"}, Workers: []team.Member{{Name: "a", Role: "You help.", Model: "far"}}, Limits: team.Limits{Money: 1, Workers: 1, Tries: 1}}
+	res := r.RunTurn(context.Background(), Request{Text: "Say what you would do.", SessionID: svc.code(t), Cwd: folder, Attended: true, NoBadge: true,
+		Team: &TeamRun{Card: card, Board: func(b team.Board, _ string) { last = b }}})
+	if res.ExitCode != 0 {
+		t.Fatalf("the team did not answer: %+v", res)
+	}
+	if len(last.Waits) != 2 {
+		t.Fatalf("want the questions about the provider and about the files: %+v", last.Waits)
+	}
+	if one := last.Waits[1]; one.What != team.LeadName || one.To.Sub(one.From) < thinks {
+		t.Errorf("the wait for the files is %+v", one)
+	}
 }
 
 // Every member gets what its own model may see: the notes always, and the files after a
