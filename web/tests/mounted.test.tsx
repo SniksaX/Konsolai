@@ -321,3 +321,26 @@ test("a sent message is not in the next box, and an unsent one is", async () => 
   await tick();
   page.body.removeChild(holder);
 });
+
+test("the work of the messages before is one click away, and the choice stays for the tab", async () => {
+  const stored = new Map<string, string>();
+  const storage = { getItem: (name: string) => stored.get(name) ?? null, setItem: (name: string, text: string) => void stored.set(name, text), removeItem: (name: string) => void stored.delete(name) };
+  const old = { ...RUN, turn: 1, live: false, endedAt: START + 60_000, board: readBoard({ ...RAW, line: { ...RAW.line, state: "over" } }) };
+  const newest = { ...RUN, turn: 2, userSeq: 5 };
+  const messages = [{ seq: 1, role: "user", content: "Look at the market" }, { seq: 5, role: "user", content: "Build the best app" }];
+  const props = { run: newest, runs: [old, newest], messages, storage };
+  const alone = await mount(work({ storage }));
+  const choice = has("button", "All");
+  await alone.end();
+  const view = await mount(work(props));
+  const before = has('[title="Look at the market"]');
+  await click(find("button", "All"));
+  const all = has('[title="Look at the market"]');
+  await view.end();
+  const again = await mount(work(props));
+  const kept = has('[title="Look at the market"]');
+  await click(find("button", "Last message"));
+  const last = has('[title="Look at the market"]');
+  await again.end();
+  assert.deepEqual({ choice, before, all, kept, last }, { choice: false, before: false, all: true, kept: true, last: false });
+});
