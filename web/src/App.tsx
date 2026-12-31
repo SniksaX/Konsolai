@@ -3454,11 +3454,11 @@ export function App(): React.ReactElement {
           openDraft({ card: kept.card, general: kept.general, why: "" });
         }
       }}
-      onCard={(card, why, isHere) => {
+      onCard={(card, why, isHere, job) => {
         const full = card.workers.length > 0 ? card : { ...card, workers: [newWorker([], card.lead.model, card.lead.effort)] };
         // The user went away meanwhile: the card waits, and never takes the place of another one.
         if (isHere || (teamPageRef.current?.kind !== "draft" && keptCardRef.current === null)) {
-          keepTeamCard({ place: shownPlace, general: false, card: full });
+          keepTeamCard({ place: shownPlace, general: false, card: full, job });
           setKeptChanges((count) => count + 1);
         }
         if (isHere) {
@@ -3738,14 +3738,19 @@ export function App(): React.ReactElement {
                 draft={cardOpen.kind === "draft" ? cardOpen.draft : null}
                 sidebarOpen={sidebarOpen}
                 onSaved={(team, note) => {
+                  const job = keptCardRef.current?.job ?? "";
                   keepTeamCard(null);
                   teamsList.refresh();
                   startWithTeam(team);
+                  if (job.length > 0) {
+                    writtenCount.current += 1;
+                    setWritten({ text: job, session: sessionKey(null), nonce: writtenCount.current });
+                  }
                   if (note.length > 0) {
                     setBanner({ message: note, actions: [] });
                   }
                 }}
-                onDraft={(card) => keepTeamCard({ place: shownPlace, general: cardOpen.kind === "draft" && cardOpen.draft.general, card })}
+                onDraft={(card) => keepTeamCard({ place: shownPlace, general: cardOpen.kind === "draft" && cardOpen.draft.general, card, job: keptCardRef.current?.job ?? "" })}
                 onChanged={teamsList.refresh}
                 onLost={(team, why) => setBanner({ message: `The last change in the card of ${team.name} was not saved. ${why}`, actions: [] })}
                 onDeleted={(team, conversations) => {
