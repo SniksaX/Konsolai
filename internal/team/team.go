@@ -15,6 +15,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/staging"
@@ -687,6 +688,19 @@ func (t *Team) hook(member string, m Model) {
 			return done, err
 		})
 	}
+	m.Client.SetFailHook(func(err error) {
+		kind := llm.TroubleOf(err)
+		if kind == "" {
+			return
+		}
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		card, _ := t.st.Card.member(member)
+		if t.st.Halted == "" {
+			t.st.Trouble, t.st.Details = true, short(redact.String(err.Error()), 600)
+		}
+		t.haltFor(troubleText(kind, card.Model))
+	})
 	m.Client.SetUsageHook(func(u llm.Usage) {
 		cost, _ := m.Price.Cost(u.PromptTokens, u.CachedTokens, u.CompletionTokens)
 		t.paid(member, cost)
@@ -694,6 +708,21 @@ func (t *Team) hook(member string, m Model) {
 			m.OnUsage(u)
 		}
 	})
+}
+
+// troubleText says what is wrong with a model and what the user can do.
+func troubleText(kind llm.Trouble, model string) string {
+	switch kind {
+	case llm.WrongKey:
+		return "The key for the model " + model + " is not accepted. Check the key in the settings, or choose another model."
+	case llm.NoMoney:
+		return "There is no money left at the provider of the model " + model + ". Pay in there, or choose another model."
+	case llm.UnknownModel:
+		return "The provider does not know the model " + model + ". Check its name in the settings, or choose another model."
+	case llm.Broken:
+		return "The provider of the model " + model + " has a problem right now. Try again later, or choose another model."
+	}
+	return "The model " + model + " cannot be reached. Is your VPN on, or choose another model."
 }
 
 // mayNotAct says why a member may not use a tool that acts outside. Everybody in a
