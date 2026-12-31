@@ -762,7 +762,7 @@ func askDeleteKey(env *Env, name string) (bool, error) {
 	if env.Interactor == nil && !term.IsTerminal(int(os.Stdin.Fd())) {
 		return false, nil
 	}
-	if stays, err := config.ModelStays(configPath(env), name); err != nil || stays {
+	if stays, err := config.ModelStays(configPath(env), env.Profile.Name, name); err != nil || stays {
 		return false, err
 	}
 	return confirmReset(env, "Delete its key too?")
@@ -802,7 +802,7 @@ func writeModel(env *Env, name string, m config.Model, remove bool) error {
 		_, err := env.ConfigSvc.ApplyModel(name, m, remove)
 		return err
 	}
-	return config.UpsertModel(configPath(env), name, m, remove)
+	return config.UpsertProfileModel(configPath(env), env.Profile.Name, name, m, remove)
 }
 
 // addModelProvider adds a model from a provider preset and prints what it set.
@@ -898,6 +898,7 @@ func setModelID(env *Env, name, id string, session bool) int {
 		return 2
 	}
 	m.Model = id
+	config.FillPrices(&m)
 	c.Models[name] = m
 	if err := config.Validate(c); err != nil {
 		fmt.Fprintln(env.errw(), err)
@@ -1142,6 +1143,7 @@ func addModel(env *Env, name, endpoint, id string, session bool) int {
 	if m.MaxConcurrent == 0 {
 		m.MaxConcurrent = config.DefaultMaxConcurrentFor(endpoint)
 	}
+	config.FillPrices(&m)
 	c.Models[name] = m
 	if err := config.Validate(c); err != nil && strings.Contains(err.Error(), name) {
 		fmt.Fprintln(env.errw(), err)
