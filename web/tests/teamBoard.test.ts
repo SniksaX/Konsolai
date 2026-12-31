@@ -39,7 +39,7 @@ test("board: each worker in a few words", () => {
   assert.equal(text(now, "api"), "The routes");
   assert.equal(text(now, "page"), "Sleeps, needs API");
   assert.deepEqual(needsOf(now, now.tasks[1]!), [], "a joined task is no reason to wait");
-  assert.equal(boardTitle(now), "1 works, 1 sleeps");
+  assert.equal(boardTitle(now), "1 worker at work, 1 sleeps");
   assert.equal(caughtLine(now), "it caught one mistake on the way");
   const memory = board({ tasks: [{ id: "screen", title: "The page", worker: "page", status: "waiting", memory: true }] });
   assert.equal(text(memory, "page"), "Sleeps, waits for free memory");
