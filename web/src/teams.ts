@@ -282,6 +282,18 @@ export function serverNote(server: McpServer, may: Access): { readonly note: str
   return { note: server.strangers ? "People you don't know can write what it shows" : "Only you or your team write what it shows", blocked: false };
 }
 
+let saving: Promise<unknown> = Promise.resolve();
+
+/** cardSaves notes a card that is on its way to the server. */
+export function cardSaves(work: Promise<unknown>): void {
+  saving = Promise.allSettled([saving, work]);
+}
+
+/** cardsSaved ends when no card is on its way, so that a turn starts with the newest one. */
+export async function cardsSaved(): Promise<void> {
+  await saving;
+}
+
 // ---- words -------------------------------------------------------------------
 
 /** dollars is "$1.13", and "$5" for a round amount. */
