@@ -258,6 +258,10 @@ func TestStrangersOfAServer(t *testing.T) {
 	if again := s.call("GET", "/api/mcp", "", 200, nil); again != raw {
 		t.Errorf("%s, before %s", again, raw)
 	}
+	raw = s.call("PATCH", "/api/mcp/testdata", `{"strangers":true}`, 200, nil)
+	if !strings.Contains(raw, `{"name":"testdata","on":true,"strangers":true}`) {
+		t.Errorf("the yes is lost: %s", raw)
+	}
 	s.call("PATCH", "/api/mcp/mail", `{"strangers":true,"enabled":true}`, 400, nil)
 	s.call("PATCH", "/api/mcp/mail", `{}`, 400, nil)
 	s.call("PATCH", "/api/mcp/none", `{"strangers":true}`, 404, nil)

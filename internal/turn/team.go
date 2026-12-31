@@ -159,6 +159,8 @@ type teamTurn struct {
 	dec       intent.Decision
 	lang      string
 	stored    string
+	// strangers says that the history can hold text that a team read of strangers.
+	strangers bool
 }
 
 // teamCannot says why no team can work in this turn, or "".
@@ -197,6 +199,7 @@ func (r *Runner) runTeam(ctx context.Context, req Request, tt teamTurn) (int, st
 		dir = TeamSessionDir(tt.sessionID)
 	}
 	tt.lead = &leadShared{}
+	tt.strangers = r.heardStrangers(ctx, req, tt)
 	log := r.beginTeamLog(ctx, req, tt)
 	defer log.end()
 	free, err := teamSlot(ctx, r.Profile.TeamRuns(), func() {
@@ -258,6 +261,11 @@ func (r *Runner) runTeam(ctx context.Context, req Request, tt teamTurn) (int, st
 		why = WhyClosed
 	}
 	log.over(t, dir, why)
+	if st.Strangers[team.LeadName] && !req.Team.Stored {
+		if err := keepStrangers(tt.sessionID); err != nil {
+			r.warnLine("Konsolai could not note that this team read text of strangers: " + err.Error())
+		}
+	}
 	if !req.Team.Stored {
 		r.say(event.LevelMuted, teamMoney(st))
 	}
@@ -323,7 +331,7 @@ func (r *Runner) teamOptions(ctx context.Context, req Request, tt teamTurn, dir 
 	}
 	search := tools.NewSearch(prof)
 	return team.Options{
-		Dir: dir, Project: project, Engine: r.Sandbox, Hide: hide, History: SanitizeAnswerHistory(tt.history), Room: limits.Shared().Room,
+		Dir: dir, Project: project, Engine: r.Sandbox, Hide: hide, History: SanitizeAnswerHistory(tt.history), Strangers: tt.strangers, Room: limits.Shared().Room,
 		Servers: teamServers(prof), Connect: r.teamServer, Share: r.teamShare(tt),
 		Model: r.teamModel,
 		Provider: func(name string) string {

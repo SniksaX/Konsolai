@@ -138,7 +138,7 @@ func (l *teamLog) changed() {
 
 func (l *teamLog) queued(card team.Card) {
 	b := team.EmptyBoard(card, l.tt.guard == nil)
-	b.Line.State = team.RunQueued
+	b.Line.State, b.Strangers = team.RunQueued, l.tt.strangers
 	l.send(b, "", true)
 }
 

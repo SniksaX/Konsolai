@@ -30,8 +30,11 @@ type Board struct {
 	// Look says whether somebody looked at the page at the end, or why not.
 	Look string `json:"look,omitempty"`
 	// NewCard says that the run goes on with a card that the user changed.
-	NewCard bool      `json:"new_card,omitempty"`
-	Began   time.Time `json:"began"`
+	NewCard bool `json:"new_card,omitempty"`
+	// Strangers says that the lead read text of a stranger. The next run of the
+	// conversation has its talk, so it needs to know.
+	Strangers bool      `json:"strangers"`
+	Began     time.Time `json:"began"`
 }
 
 // Line is the state of a run in one line.
@@ -124,7 +127,7 @@ func EmptyBoard(c Card, noFolder bool) Board {
 
 func (s *State) board(paper bool, tight map[string]bool, reach map[string]Reach) Board {
 	b := Board{Team: s.Card.Shown(), Goal: clip(s.Card.Goal, boardText), Paper: paper, Tasks: []BoardTask{}, Lead: append([]Span{}, s.Lead...), Waits: slices.Clone(s.Waits),
-		Check: s.Agreement.Check, Limits: s.Card.Limits, Outside: len(s.Outside), Look: s.Look, Began: s.Began,
+		Check: s.Agreement.Check, Limits: s.Card.Limits, Outside: len(s.Outside), Look: s.Look, Began: s.Began, Strangers: s.Strangers[leadName],
 		Line: Line{State: RunWorks, Workers: len(s.Card.Workers), Money: s.Card.Limits.Money, Why: s.Halted, Trouble: s.Trouble, Details: s.Details}}
 	switch {
 	case s.Closed:

@@ -47,7 +47,12 @@ func (r *Runner) teamServer(ctx context.Context, name string, m team.Member) ([]
 	}
 	if server.Private {
 		r.teamAsk.Lock()
-		yes := rt.privateAllowed(r.chat(), name, r.Profile.ModelRemote(m.Model), false, r.MCPPrivateConfirm)
+		// A team can use more than one provider, and a yes counts for the one in the question.
+		asked := name
+		if r.Profile.ModelRemote(m.Model) {
+			asked += " (model at " + config.URLHost(r.Profile.Models[m.Model].Endpoint) + ")"
+		}
+		yes := rt.privateAllowed(r.chat(), asked, r.Profile.ModelRemote(m.Model), false, r.MCPPrivateConfirm)
 		r.teamAsk.Unlock()
 		if !yes {
 			return nil, nil, errors.New("it is private, and you did not allow a model of another computer to use it")

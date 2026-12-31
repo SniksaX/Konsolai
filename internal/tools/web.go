@@ -26,6 +26,8 @@ type webFetchTool struct {
 	cache WebCache
 	onWeb func(url, title, text string)
 	busy  Busy
+	// askHosts is Options.AskHosts.
+	askHosts bool
 }
 
 func newWebFetch(cache WebCache, onWeb func(url, title, text string)) *webFetchTool {
@@ -58,8 +60,10 @@ type webFetchAction struct {
 	kind  ActionKind
 	// privateOK says the host was already private when the question was asked.
 	privateOK bool
-	onWeb     func(url, title, text string)
-	busy      Busy
+	// oneHost refuses every redirect to another host.
+	oneHost bool
+	onWeb   func(url, title, text string)
+	busy    Busy
 }
 
 var fetchAllowSuffixes = []string{
@@ -148,7 +152,11 @@ func (t *webFetchTool) Prepare(rawArgs string) (Action, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, errors.New("tools: web_fetch: url must be an absolute http or https URL")
 	}
-	return &webFetchAction{cache: t.cache, url: u.String(), host: u.Hostname(), kind: classifyFetchURL(u), privateOK: hostPrivate(u.Hostname()), onWeb: t.onWeb, busy: t.busy}, nil
+	kind := classifyFetchURL(u)
+	if t.askHosts {
+		kind = Mutating
+	}
+	return &webFetchAction{cache: t.cache, url: u.String(), host: u.Hostname(), kind: kind, oneHost: t.askHosts, privateOK: hostPrivate(u.Hostname()), onWeb: t.onWeb, busy: t.busy}, nil
 }
 
 func (a *webFetchAction) Summary() string  { return "fetch " + a.url }

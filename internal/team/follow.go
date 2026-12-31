@@ -19,6 +19,10 @@ func GoOn(ctx context.Context, o Options, now Card) (*Team, error) {
 func (t *Team) follow(ctx context.Context, now Card) error {
 	s := t.st
 	if reflect.DeepEqual(now, s.File) {
+		// The settings can say something else about a server than when the run began.
+		if err := s.Card.Check(t.o.known()); err != nil {
+			return err
+		}
 		return t.checkMembers(s.Card)
 	}
 	next := mergeCards(s.File, s.Card, now)
