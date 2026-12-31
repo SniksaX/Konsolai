@@ -173,6 +173,8 @@ export interface TeamChange {
   readonly updated_at: string;
   readonly card?: TeamCard;
   readonly to_general?: boolean;
+  /** 0 is "No project". Only for a team without a conversation. */
+  readonly project_id?: number;
 }
 
 export interface WebClient {
