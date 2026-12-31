@@ -249,8 +249,11 @@ export function newWorker(others: readonly CardWorker[], model: string, effort: 
   return { name: "", title: `Worker ${number}`, role: "", model, effort, may: "reads", mcp: [] };
 }
 
+/** What stands on a card whose workers write files while the team has no folder. */
+export const NEEDS_FOLDER = "These workers write files. Choose a project first.";
+
 /** cardGap says what a card still needs before it can be saved, or "". */
-export function cardGap(card: TeamCard, general: boolean): string {
+export function cardGap(card: TeamCard, general: boolean, noFolder = false): string {
   if (card.title.trim().length === 0) {
     return "The team needs a name.";
   }
@@ -271,7 +274,7 @@ export function cardGap(card: TeamCard, general: boolean): string {
   if (twice !== undefined) {
     return `Two workers have the name ${twice.title.trim()}.`;
   }
-  return "";
+  return noFolder && card.workers.some((worker) => worker.may === "changes") ? NEEDS_FOLDER : "";
 }
 
 /** serverNote says whether a worker can have a server, in plain words. */
