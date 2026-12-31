@@ -153,6 +153,8 @@ export interface TeamMemberProps {
   readonly noSandbox: boolean;
   /** A question of the team is open: nobody reads a message now. */
   readonly asks: boolean;
+  /** The card of that question. */
+  readonly question?: React.ReactNode;
   readonly asksForWork?: boolean;
   readonly onBack: () => void;
   readonly onOpenQuestion: () => void;
@@ -210,8 +212,9 @@ export function TeamMember(props: TeamMemberProps): React.ReactElement {
           {parts.length === 0 ? <p className="team-talk__none">{missing ? "What it did could not be loaded." : rows === null ? "Loading what it did" : "It did nothing yet."}</p> : null}
         </div>
       </div>
+      {props.asks && props.question ? <div className="ask-dock">{props.question}</div> : null}
       <div className="team-work__dock">
-        {props.asks ? (
+        {props.asks && (!props.question || props.asksForWork === true) ? (
           <p className="team-tell__note">
             {props.asksForWork === true ? `The team asks to keep its work. What you write to ${member.title} is a change to it.` : "The team waits for your answer."}{" "}
             <button type="button" className="team-link" onClick={props.onOpenQuestion}>
