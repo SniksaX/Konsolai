@@ -795,7 +795,7 @@ func troubleText(kind llm.Trouble, model string) string {
 	case llm.Broken:
 		return "The provider of the model " + model + " has a problem right now. Try again later, or choose another model."
 	}
-	return "The model " + model + " cannot be reached. Is your VPN on, or choose another model."
+	return "The model " + model + " cannot be reached. If it needs a VPN, check that. Or choose another model."
 }
 
 // mayNotAct says why a member may not use a tool that acts outside. Everybody in a
