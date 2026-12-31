@@ -33,6 +33,7 @@ import type { Picked } from "../pick";
 import { MAX_PICTURES, PICTURE_TYPES, TEXT_NEEDED, TOO_MANY, pastesFiles, readPicture } from "../pictures";
 import type { Picture } from "../pictures";
 import type { ApprovalPolicy, Bootstrap, CommandInfo, ModelInfo } from "../types";
+import { keepBoxText, readBoxText } from "../teams";
 import { SUB_AGENTS_MODES, subAgentsNote } from "../subAgents";
 import type { SubAgentsMode } from "../subAgents";
 import { MenuButton, MenuOptions, MenuSwitch } from "./Menu";
@@ -193,6 +194,7 @@ export function Composer({
   pickLevels = null,
   onRemovePick,
   team = null,
+  storage = null,
 }: {
   readonly bootstrap: Bootstrap;
   readonly models?: readonly ModelInfo[];
@@ -257,12 +259,20 @@ export function Composer({
   readonly pickLevels?: PickLevels | null;
   readonly onRemovePick?: () => void;
   readonly team?: ComposerTeam | null;
+  /** Keeps the text that is not sent, for this tab. */
+  readonly storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
 }): React.ReactElement {
   const listed = models ?? bootstrap.models;
   const displayModels = (Array.isArray(listed) ? listed : []).filter(
     (option): option is ModelInfo => option !== null && typeof option === "object",
   );
-  const [text, setText] = React.useState(initialText ?? "");
+  const [text, setText] = React.useState(() => (initialText.length > 0 ? initialText : readBoxText(storage)));
+  React.useEffect(() => keepBoxText(storage, text), [storage, text]);
+  // The first message can replace this box at once, before the effect above runs.
+  const emptyBox = (): void => {
+    setText("");
+    keepBoxText(storage, "");
+  };
   const [pictures, setPictures] = React.useState<readonly Picture[]>(initialPictures);
   /** So many files are being read. */
   const [reading, setReading] = React.useState(0);
@@ -305,7 +315,8 @@ export function Composer({
     }
     const current = textRef.current;
     // Words of the user stay; an untouched starter is replaced by the next one.
-    const next = current.trim().length === 0 || current === starterRef.current ? starter.text : `${current}\n${starter.text}`;
+    // A box that is drawn again has the starter already.
+    const next = current.trim().length === 0 || current === starterRef.current ? starter.text : current.includes(starter.text) ? current : `${current}\n${starter.text}`;
     starterRef.current = next;
     setText(next);
     textareaRef.current?.focus();
@@ -473,7 +484,7 @@ export function Composer({
         return;
       }
       const command = lookupCommand(serverCommands, parsed.name);
-      setText("");
+      emptyBox();
       setPaletteHidden(false);
       if (command === null) {
         onUnknownCommand?.(parsed.name);
@@ -494,7 +505,7 @@ export function Composer({
       onSend(trimmed, model);
     }
     setPictureNote("");
-    setText("");
+    emptyBox();
     setPaletteHidden(false);
   };
   // The setting is the old one until the server has answered; the button shows the choice.
