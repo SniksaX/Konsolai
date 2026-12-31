@@ -260,16 +260,9 @@ func (t *Team) report(ctx context.Context, id, head string, left []string, text 
 		}
 	}
 	slices.Sort(changed)
-	var open []string
-	for _, rel := range k.Conflicts {
-		f := mine.at(rel, start)
-		data, err := t.repo.read(ctx, f)
-		if err != nil {
-			return err
-		}
-		if hasMarks(data[f.Hash]) {
-			open = append(open, rel)
-		}
+	open, err := t.repo.open(ctx, mine, start, k.Conflicts)
+	if err != nil {
+		return err
 	}
 	if len(open) > 0 {
 		return fmt.Errorf("these files still have both versions between the marks <<<<<<< and >>>>>>>: %s", strings.Join(open, ", "))
