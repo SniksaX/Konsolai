@@ -11,6 +11,7 @@ import { SideSwitch } from "../src/components/SideSwitch";
 import { TeamCardPage } from "../src/components/TeamCard";
 import { TeamNew } from "../src/components/TeamNew";
 import { GeneralChoices, TeamRunCard, TeamTalk, WaitingList } from "../src/components/TeamRun";
+import { MemberPartView, TeamMember } from "../src/components/TeamMember";
 import { TeamWork } from "../src/components/TeamWork";
 import { readQuestion } from "../src/live";
 import { readBoard } from "../src/teamBoard";
@@ -145,7 +146,7 @@ test("waiting: one row for each question, with its project", () => {
 });
 
 const work = (props: Record<string, unknown> = {}): string =>
-  draw(TeamWork, { client: {}, sessionId: "s1", job: "Build it", run: run(), now: START + 300_000, live: true, stopping: false, noSandbox: false, hears: true, onEdit: nothing, onStop: nothing, onGoOn: nothing, onStopWorker: nothing, onTell: nothing, ...props });
+  draw(TeamWork, { client: {}, sessionId: "s1", job: "Build it", run: run(), now: START + 300_000, live: true, stopping: false, noSandbox: false, hears: true, onEdit: nothing, onStop: nothing, onGoOn: nothing, onStopWorker: nothing, onTell: nothing, runs: [run()], messages: [], said: [], asks: false, onTellWorker: nothing, onChat: nothing, ...props });
 
 test("board: every member, the state in words, stop for one and for all", () => {
   const text = words(work());
@@ -158,6 +159,23 @@ test("board: every member, the state in words, stop for one and for all", () => 
   const over = words(work({ run: run({ state: "over" }, false), live: false, hears: false }));
   assert.doesNotMatch(over, /Stop all|Stop only|Message to the lead/);
   assert.doesNotThrow(() => work({ run: null, live: false }));
+});
+
+test("board: a worker opens its conversation, with a way back and a box", () => {
+  const html = work();
+  assert.equal((html.match(/title="Double click opens the conversation"/g) ?? []).length, 3);
+  assert.match(words(html), /\|Open conversation\|/);
+  const talk = (props: Record<string, unknown> = {}): string =>
+    words(draw(TeamMember, { client: {}, sessionId: "s1", member: readBoard(RAW)!.members[2], runs: [run()], messages: [], said: ["To Page: Make it green."], now: START, live: true, noSandbox: false, asks: false, onBack: nothing, onOpenQuestion: nothing, onStopWorker: nothing, onTell: nothing, ...props }));
+  assert.match(talk(), /\|Back to the team\|/);
+  assert.match(talk(), /\|Make it green\.\|/);
+  assert.match(talk(), /\|Message to Page\|/);
+  assert.doesNotMatch(talk(), /waits for your answer/);
+  assert.match(talk({ asks: true }), /The team waits for your answer\. \|Open the question\|/);
+  const parts = [{ by: "lead", key: "a", text: "Make the page.", more: "The agreement" }, { by: "member", key: "b", steps: null, answer: "It is **blue**.", running: false }, { by: "report", key: "c", text: "All done." }];
+  const shown = parts.map((part) => draw(MemberPartView, { part, title: "Page", noSandbox: false, now: START })).join("");
+  assert.match(shown, /It is <strong>blue<\/strong>\./);
+  assert.match(words(shown), /The lead gave it this\|[\s\S]*What came with it\|The agreement\|[\s\S]*The report of the lead\|/);
 });
 
 const cardPage = (props: Record<string, unknown> = {}): string =>
