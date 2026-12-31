@@ -20,7 +20,9 @@ type Board struct {
 	Members []BoardMember `json:"members"`
 	Tasks   []BoardTask   `json:"tasks"`
 	// Lead are the steps of the lead: the agreement and the checks.
-	Lead   []Span `json:"lead"`
+	Lead []Span `json:"lead"`
+	// Waits are the times when the run waited for the user.
+	Waits  []Span `json:"waits,omitempty"`
 	Check  string `json:"check,omitempty"`
 	Limits Limits `json:"limits"`
 	// Outside counts the calls that acted outside.
@@ -121,7 +123,7 @@ func EmptyBoard(c Card, noFolder bool) Board {
 }
 
 func (s *State) board(paper bool, tight map[string]bool, reach map[string]Reach) Board {
-	b := Board{Team: s.Card.Shown(), Goal: clip(s.Card.Goal, boardText), Paper: paper, Tasks: []BoardTask{}, Lead: append([]Span{}, s.Lead...),
+	b := Board{Team: s.Card.Shown(), Goal: clip(s.Card.Goal, boardText), Paper: paper, Tasks: []BoardTask{}, Lead: append([]Span{}, s.Lead...), Waits: slices.Clone(s.Waits),
 		Check: s.Agreement.Check, Limits: s.Card.Limits, Outside: len(s.Outside), Look: s.Look, Began: s.Began,
 		Line: Line{State: RunWorks, Workers: len(s.Card.Workers), Money: s.Card.Limits.Money, Why: s.Halted, Trouble: s.Trouble, Details: s.Details}}
 	switch {
