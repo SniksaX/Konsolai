@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import type { TurnView } from "../src/conversation.ts";
-import { teamTurns } from "../src/teamTurns.ts";
+import { stepsOf, teamTurns } from "../src/teamTurns.ts";
 import type { TeamRun } from "../src/teamBoard.ts";
 
 const turn = (userSeq: number | null, userText: string, more: Partial<TurnView> = {}): TurnView =>
@@ -82,4 +82,14 @@ test("a pause is no failure: the card of the run says why", () => {
   const failed = turn(1, "a", { failureReason: "the team is paused" });
   assert.equal(teamTurns([failed], [paused], [], [])[0]!.turn.failureReason, null);
   assert.equal(teamTurns([failed], [run(1)], [], [])[0]!.turn.failureReason, "the team is paused");
+});
+
+test("the steps of the lead stay with their run, without the tools that the board shows", () => {
+  const step = (id: string, verb: string, target: string) => ({ id, verb, target });
+  const did = (...rows: readonly unknown[]): Partial<TurnView> => ({ work: { rows } as never });
+  const runs = [run(1), run(5)];
+  const parts = teamTurns([turn(1, "a", did(step("1", "Read", "x.md"), step("2", "Used", "team_give"))), turn(3, "more", did(step("3", "Wrote", "y.js"))), turn(5, "b", { ...did(step("4", "Ran", "npm test")), answerHtml: "<p>x</p>" })], runs, [], []);
+  assert.deepEqual(stepsOf(parts, runs[0]!).map((row) => row.id), ["1", "3"]);
+  assert.deepEqual(stepsOf(parts, runs[1]!).map((row) => row.id), ["4"]);
+  assert.deepEqual(stepsOf(parts, run(9)), []);
 });
