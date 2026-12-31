@@ -135,7 +135,7 @@ function parts({ session = ENDED, live, views = [], question = null, tab = "chat
     onStopTurn: nothing, onRenameSession: nothing, onDeleteSession: nothing,
   } as never));
   const head = plain(React.createElement(TopBar, {
-    session, folder: session === DRAFT ? "" : "shop", folderPath: "/w/shop", branch: "main", tab, onTab: nothing, sidebarOpen, onOpenSidebar: nothing, connection: null,
+    session, folderPath: session === DRAFT ? "" : "/w/shop", branch: "main", tab, onTab: nothing, sidebarOpen, onOpenSidebar: nothing, connection: null,
     changeCount: changedFileCount(session, question?.kind === "keep_files" ? question.review : undefined, active ? live.liveFileChanges : []),
   } as never));
   const page = tab === "changes"
