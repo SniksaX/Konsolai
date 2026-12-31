@@ -429,7 +429,8 @@ func (t *Team) names(m Member) []string {
 // no guard and no box. more are the tools of its servers.
 func (t *Team) registry(guard *safety.Guard, box *staging.Box, m Member, more served, own ...tools.Tool) (*tools.Registry, error) {
 	opts := t.o.Tools
-	opts.Box, opts.StartApps, opts.Busy, opts.Quiet, opts.OnWebFetch, opts.Recall = box, false, nil, nil, nil, nil
+	opts.Box, opts.Busy, opts.Quiet, opts.OnWebFetch, opts.Recall = box, nil, nil, nil, nil
+	opts.StartApps = opts.StartApps && m.Name == leadName && guard != nil
 	opts.Look = opts.Look && m.Name == leadName
 	opts.Scratch = tools.NewScratch() // it lies in the copy, and nothing is made outside
 	files := t.o.Files
@@ -444,6 +445,9 @@ func (t *Team) registry(guard *safety.Guard, box *staging.Box, m Member, more se
 		} else if m.May == "" {
 			return nil, fmt.Errorf("team card: %s has the tool %s, which does not exist here or is switched off", m.Shown(), n)
 		}
+	}
+	if opts.StartApps {
+		names = append(names, tools.StartAppName)
 	}
 	if m.May == MayWeb && len(names) == 0 && len(m.MCP) == 0 {
 		return nil, fmt.Errorf("team card: %s reads the web, and the web is switched off in the settings", m.Shown())
@@ -543,6 +547,11 @@ func (t *Team) hold(guard *safety.Guard, m Member, tool tools.Tool, more map[str
 	r, ok := more[name]
 	if !ok {
 		r = reachOf(name, t.o.Reach)
+	}
+	if name == tools.StartAppName {
+		// The agent asks before each start. It runs on the machine, so what a stranger
+		// wrote closes it like every other way out.
+		return startTool{tool, func() string { return t.mayNotAct(member) }}
 	}
 	if fileTools[name] {
 		tool = insideTool{tool, guard}
