@@ -340,9 +340,16 @@ func addTalk(dir, member string, m llm.Message) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(talkFile(dir, member), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(talkFile(dir, member), os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
+	}
+	last := []byte{'\n'}
+	if fi, err := f.Stat(); err == nil && fi.Size() > 0 {
+		_, _ = f.ReadAt(last, fi.Size()-1)
+	}
+	if last[0] != '\n' {
+		b = append([]byte{'\n'}, b...) // a crash cut the line before
 	}
 	_, err = f.Write(append(b, '\n'))
 	return errors.Join(err, f.Close())
