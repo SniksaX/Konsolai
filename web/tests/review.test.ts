@@ -350,7 +350,7 @@ test("what a session waits for, in a few words", () => {
     ["keep_files", { review: { ...EMPTY, files: [file()] } }, "Waits for your yes"],
     ["host_command", { access: { command: "x", network: true } }, "Asks for the network"],
     ["host_command", { access: { command: "x", network: true, no_sandbox: true } }, "Asks for your machine"],
-    ["host_command", {}, "Asks about a command"],
+    ["host_command", {}, "Waits for your yes"],
     ["plan_approval", {}, "Asks about the plan"],
     ["clarify", {}, "Asks what you mean"],
     ["run_confirm", { title: "Run it?" }, "Asks to run a command"],
