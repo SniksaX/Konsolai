@@ -3639,6 +3639,14 @@ export function App(): React.ReactElement {
                   openPlace(team.projectId ?? NO_PLACE);
                   openTeamPage({ kind: "card", id: team.id });
                 }}
+                onPlace={(place) => {
+                  showPlace(place);
+                  refreshWorkspacesRef.current();
+                }}
+                onPickFolder={(pick) => {
+                  setFolderFor({ pick });
+                  setPickerOpen(true);
+                }}
                 onStart={startWithTeam}
                 onOpenServers={() => {
                   openSettings();
