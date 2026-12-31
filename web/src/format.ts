@@ -92,6 +92,16 @@ export function formatVersion(app: string | null | undefined): string {
   return trimmed.startsWith("v") ? trimmed : `v${trimmed}`;
 }
 
+/** shortModel is the last part of a model name that is a path, such as /data/models/small. */
+export function shortModel(name: string): string {
+  return name.split("/").filter((part) => part.length > 0).at(-1) ?? name;
+}
+
+/** modelFullName is the whole name behind modelDisplayName. */
+export function modelFullName(model: { readonly model?: string; readonly served?: string } | null | undefined): string {
+  return [model?.model, model?.served].map((name) => (typeof name === "string" ? name.trim() : "")).find((name) => name.length > 0) ?? "";
+}
+
 /**
  * modelDisplayName is the most specific label a model row has: the configured
  * model id, else what its server offers, else its name in the settings, else its
@@ -101,13 +111,9 @@ export function formatVersion(app: string | null | undefined): string {
 export function modelDisplayName(
   model: { readonly model?: string; readonly served?: string; readonly entry?: string; readonly name?: string } | null | undefined,
 ): string {
-  const id = typeof model?.model === "string" ? model.model.trim() : "";
+  const id = shortModel(modelFullName(model));
   if (id.length > 0) {
     return id;
-  }
-  const served = typeof model?.served === "string" ? (model.served.trim().split("/").at(-1) ?? "") : "";
-  if (served.length > 0) {
-    return served;
   }
   const entry = typeof model?.entry === "string" ? model.entry.trim() : "";
   if (entry.length > 0) {
