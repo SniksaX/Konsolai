@@ -191,6 +191,15 @@ test("board: every member, the state in words, stop for one and for all", () => 
   assert.doesNotThrow(() => work({ run: null, live: false }));
 });
 
+test("board: an open question stands in the title, with the way to it", () => {
+  const asks = words(work({ asks: true, hears: false }));
+  assert.match(asks, /\|1 works, 1 sleeps, one question waits for you\|/);
+  assert.match(asks, /\|Show the question\|/);
+  const idle = readBoard({ ...RAW, members: [member("lead", "Lead", "working"), member("api", "API", "done")] });
+  assert.match(words(work({ asks: true, hears: false, run: { ...(run() as object), board: idle } })), /\|A question waits for you\|/);
+  assert.doesNotMatch(words(work()), /question/);
+});
+
 test("board: a title that is cut ends once", () => {
   assert.match(words(work({ job: "Build it" })), /Build it\. \$1\.13/);
   assert.match(words(work({ job: "A long title\u2026" })), /A long title\u2026 \$1\.13/);
