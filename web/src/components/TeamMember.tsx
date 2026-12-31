@@ -7,14 +7,13 @@ import type { WebClient } from "../api";
 import { storedAgentAnswerView } from "../conversation";
 import { effortLabel, readEffort } from "../effort";
 import { IconChevron } from "../icons";
-import { answerHtmlFromMarkdown } from "../markdown";
 import { isRecord, readArray } from "../read";
 import type { BoardMember, TeamRun } from "../teamBoard";
 import { memberParts } from "../teamMember";
 import type { MemberPart } from "../teamMember";
 import type { Message } from "../types";
-import { MarkdownBlock } from "./CodeBlock";
 import { ModelName } from "./ModelName";
+import { TeamWords } from "./TeamWords";
 import { WorkCard } from "./TurnView";
 
 /** TellBox writes to a member. It gives the text back when the message did not go. */
@@ -58,19 +57,6 @@ export function TellBox({ to, onTell }: { readonly to: string; readonly onTell: 
   );
 }
 
-/** The files are in the copy of the worker, so a name of one is no link. */
-const noLink = (): null => null;
-
-function Words({ text, label }: { readonly text: string; readonly label: string }): React.ReactElement {
-  return (
-    <section className="answer" aria-label={label}>
-      <div className="answer__body">
-        <MarkdownBlock html={answerHtmlFromMarkdown(text)} resolveFileLinks={noLink} />
-      </div>
-    </section>
-  );
-}
-
 export function MemberPartView({ part, title, noSandbox, now }: { readonly part: MemberPart; readonly title: string; readonly noSandbox: boolean; readonly now: number }): React.ReactElement {
   if (part.by === "you") {
     return (
@@ -85,7 +71,7 @@ export function MemberPartView({ part, title, noSandbox, now }: { readonly part:
     return (
       <div className="team-member-talk__lead">
         <p className="team-member-talk__who">The report of the lead</p>
-        <Words text={part.text} label="The report of the lead" />
+        <TeamWords text={part.text} label="The report of the lead" />
       </div>
     );
   }
@@ -95,7 +81,7 @@ export function MemberPartView({ part, title, noSandbox, now }: { readonly part:
         {part.text.length > 0 ? (
           <>
             <p className="team-member-talk__who">The lead gave it this</p>
-            <Words text={part.text} label="The task" />
+            <TeamWords text={part.text} label="The task" />
           </>
         ) : null}
         {part.more.length > 0 ? (
@@ -110,7 +96,7 @@ export function MemberPartView({ part, title, noSandbox, now }: { readonly part:
   return (
     <>
       {part.steps !== null ? <WorkCard view={storedAgentAnswerView(part.steps, now)} live={part.running} tryFirst={true} noSandbox={noSandbox} /> : null}
-      {part.answer.length > 0 ? <Words text={part.answer} label={`The answer of ${title}`} /> : null}
+      {part.answer.length > 0 ? <TeamWords text={part.answer} label={`The answer of ${title}`} /> : null}
     </>
   );
 }
