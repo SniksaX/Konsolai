@@ -36,6 +36,9 @@ func (t *Team) Join(ctx context.Context, id string) (string, error) {
 	if k.Notes {
 		return "", fmt.Errorf("%s made notes. There is nothing to join", id)
 	}
+	if k.Status == Joined {
+		return "", fmt.Errorf("%s is joined already. Join another one that is done, or wait with team_wait", id)
+	}
 	if k.Status != Done {
 		return "", fmt.Errorf("%s is %s. Only a task that is done can be joined", id, k.Status)
 	}
