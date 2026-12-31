@@ -178,9 +178,10 @@ and each worker, and `may` (`reads`, `changes` or `web`) in place of `tools`. Th
 name comes from the title. `Card.Check` is the one place for the rules, for both.
 
 **From words.** One call to the main model gets the words of the user and the models, tools
-and servers that exist. Its answer goes through the same check. A wrong one is tried once
-more; then an empty card opens with the words as the goal and one line that says why. More
-money than the default is lowered, and a server is only named in the job of the worker.
+and servers that exist. Its answer goes through the same check. A card with more money,
+workers or tries than the defaults is a wrong one too. A wrong one is tried once more;
+then an empty card opens with the words as the goal and one line that says why. A server
+is only named in the job of the worker.
 Nothing is saved.
 
 **Money.** The client asks before each call. A member's last call says what the next
@@ -226,7 +227,7 @@ comes again.
 ## The general lead
 
 A turn with two tools and nothing else. `team_reports` reads the newest report of each team
-of the project that reports to it, and up to five older ones by name. `offer_choices` shows
+of the project that reports to it, or the last five of one team by name. `offer_choices` shows
 at most three choices with the message for a team of this project. Which reports it read
 comes from the calls, not from its text. A report stands between marks that it cannot
 write, and the prompt says that it is data. A remote model is asked about once in each
