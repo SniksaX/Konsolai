@@ -13,6 +13,8 @@ import { isRecord } from "../read";
 import { LEAD, ROW, boardTitle, memberLine, memberState, runFoot, timeLine } from "../teamBoard";
 import type { Bar, Board, BoardMember, BoardSpan, Join, TeamRun, TimeLine } from "../teamBoard";
 import { dollars } from "../teams";
+import type { Message } from "../types";
+import { TeamMember, TellBox } from "./TeamMember";
 import { StepRows } from "./TurnView";
 
 export interface TeamWorkProps {
@@ -22,6 +24,13 @@ export interface TeamWorkProps {
   readonly job: string;
   /** The newest run; null before the first one. */
   readonly run: TeamRun | null;
+  /** All runs of the conversation, the newest last. */
+  readonly runs: readonly TeamRun[];
+  readonly messages: readonly Message[];
+  /** Messages of this page that the history does not have yet. */
+  readonly said: readonly string[];
+  /** A question of the team is open. */
+  readonly asks: boolean;
   readonly now: number;
   /** Its turn works in this page. */
   readonly live: boolean;
@@ -34,6 +43,9 @@ export interface TeamWorkProps {
   readonly onGoOn: () => void;
   readonly onStopWorker: (name: string) => void;
   readonly onTell: (text: string) => void;
+  readonly onTellWorker: (member: BoardMember, text: string) => Promise<void>;
+  /** Opens the conversation, which is that of the lead. */
+  readonly onChat: () => void;
 }
 
 const percent = (value: number): string => `${Math.round(value * 100) / 100}%`;
@@ -138,7 +150,7 @@ function useTalk(client: TeamWorkProps["client"], sessionId: string, member: Boa
   return state.key === key ? state : { talk: null, missing: false };
 }
 
-function MemberPanel({ props, run, member }: { readonly props: TeamWorkProps; readonly run: TeamRun; readonly member: BoardMember }): React.ReactElement {
+function MemberPanel({ props, run, member, onOpen }: { readonly props: TeamWorkProps; readonly run: TeamRun; readonly member: BoardMember; readonly onOpen: () => void }): React.ReactElement {
   const { board } = run;
   const { talk, missing } = useTalk(props.client, props.sessionId, member, run.turn, props.live);
   const rows = talk === null ? [] : storedAgentAnswerView(talk, props.now).rows;
@@ -156,6 +168,9 @@ function MemberPanel({ props, run, member }: { readonly props: TeamWorkProps; re
             Stop only this one
           </button>
         ) : null}
+        <button type="button" className="button button--ghost" onClick={onOpen}>
+          Open conversation
+        </button>
       </div>
       {member.role.length > 0 ? <p className="team-talk__job">{member.role}</p> : null}
       {member.name === LEAD ? (
@@ -170,36 +185,12 @@ function MemberPanel({ props, run, member }: { readonly props: TeamWorkProps; re
   );
 }
 
-function TellLead({ onTell }: { readonly onTell: (text: string) => void }): React.ReactElement {
-  const [text, setText] = React.useState("");
-  return (
-    <form
-      className="team-tell"
-      onSubmit={(event: React.FormEvent<HTMLFormElement>) => {
-        event.preventDefault();
-        if (text.trim().length > 0) {
-          onTell(text.trim());
-          setText("");
-        }
-      }}
-    >
-      <label>
-        <span className="sr-only">Message to the lead</span>
-        <input type="text" autoComplete="off" placeholder="Write to the lead" value={text} onChange={(event: React.ChangeEvent<HTMLInputElement>) => setText(event.target.value)} />
-      </label>
-      <button type="submit" className="composer__send" aria-label="Send" title="Send">
-        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
-        </svg>
-      </button>
-    </form>
-  );
-}
-
 export function TeamWork(props: TeamWorkProps): React.ReactElement {
   const { run, now, live } = props;
   // null: the first one that works.
   const [picked, setPicked] = React.useState<string | null>(null);
+  // The worker whose conversation is open.
+  const [opened, setOpened] = React.useState<string | null>(null);
   const board = run?.board ?? null;
   if (run === null || board === null || board.members.length === 0) {
     return (
@@ -208,6 +199,36 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
       </div>
     );
   }
+  const talksTo = board.members.find((one) => one.name === opened && one.name !== LEAD);
+  if (talksTo !== undefined) {
+    return (
+      <TeamMember
+        key={talksTo.name}
+        client={props.client}
+        sessionId={props.sessionId}
+        member={talksTo}
+        runs={props.runs}
+        messages={props.messages}
+        said={props.said}
+        now={now}
+        live={live}
+        noSandbox={props.noSandbox}
+        asks={props.asks}
+        onBack={() => setOpened(null)}
+        onOpenQuestion={props.onChat}
+        onStopWorker={props.onStopWorker}
+        onTell={props.onTellWorker}
+      />
+    );
+  }
+  const open = (name: string): void => {
+    setPicked(name);
+    if (name === LEAD) {
+      props.onChat();
+    } else {
+      setOpened(name);
+    }
+  };
   const time = timeLine(run, now);
   const member = board.members.find((one) => one.name === picked) ?? board.members.find((one) => one.name !== LEAD && one.state === "working") ?? board.members.find((one) => one.name !== LEAD) ?? (board.members[0] as BoardMember);
   return (
@@ -247,7 +268,7 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
                   const line = memberLine(board, one);
                   return (
                     <li key={one.name} className="team-board__row">
-                      <button type="button" className="team-board__member" aria-pressed={one === member} onClick={() => setPicked(one.name)}>
+                      <button type="button" className="team-board__member" aria-pressed={one === member} title="Double click opens the conversation" onClick={() => setPicked(one.name)} onDoubleClick={() => open(one.name)}>
                         <Glyph name={state.mark} className={`tone--${state.tone}`} />
                         <span className="team-board__who">
                           <span className="team-board__name">{one.title}</span>
@@ -273,12 +294,12 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
               </div>
             </div>
           </div>
-          <MemberPanel key={member.name} props={props} run={run} member={member} />
+          <MemberPanel key={member.name} props={props} run={run} member={member} onOpen={() => open(member.name)} />
         </div>
       </div>
       {live && props.hears ? (
         <div className="team-work__dock">
-          <TellLead onTell={props.onTell} />
+          <TellBox to="the lead" onTell={props.onTell} />
         </div>
       ) : null}
     </div>
