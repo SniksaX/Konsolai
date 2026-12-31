@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	chromeFix = "install chromium or set KONSOLAI_CHROME"
+	chromeFix = "install Chrome or Chromium, not as a snap, or set KONSOLAI_CHROME"
 	modelFix  = "start the server of the model, or choose another one with /set model main <name>"
 	dbFix     = "/set database <url>"
 )
