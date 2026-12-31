@@ -14,6 +14,7 @@ import { LEAD, ROW, boardTitle, memberLine, memberState, runFoot, timeLine } fro
 import type { Bar, Board, BoardMember, BoardSpan, Join, TeamRun, TimeLine } from "../teamBoard";
 import { dollars } from "../teams";
 import type { Message } from "../types";
+import { ModelName } from "./ModelName";
 import { TeamMember, TellBox } from "./TeamMember";
 import { StepRows } from "./TurnView";
 
@@ -161,7 +162,7 @@ function MemberPanel({ props, run, member, onOpen }: { readonly props: TeamWorkP
       <div className="team-talk__head">
         <h3>{member.title}</h3>
         <span className="team-talk__model">
-          {member.model}, {effortLabel(readEffort(member.effort)).toLowerCase()} effort
+          <ModelName name={member.model} />, {effortLabel(readEffort(member.effort)).toLowerCase()} effort
         </span>
         {works && member.name !== LEAD ? (
           <button type="button" className="button button--ghost" onClick={() => props.onStopWorker(member.name)}>
