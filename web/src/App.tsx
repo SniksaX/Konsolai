@@ -3478,9 +3478,16 @@ export function App(): React.ReactElement {
     }
   };
   // At work the worker reads the message itself; else it begins a normal turn of the team.
+  const asksForWork = turnActive && live.question?.kind === "keep_files" && live.question.choices.some((choice) => choice.decision === "change");
   const tellWorker = async (id: string, member: BoardMember, text: string): Promise<void> => {
     if (!turnActive || client?.tellWorker === undefined) {
       sendTurnRef.current(toMember(member.title, text), "");
+      return;
+    }
+    if (asksForWork) {
+      // Nobody reads messages now, but the question takes a change, and the lead passes it on.
+      setTab("chat");
+      answerQuestion("change", toMember(member.title, text));
       return;
     }
     try {
@@ -3813,6 +3820,7 @@ export function App(): React.ReactElement {
                 messages={session?.messages ?? NO_MESSAGES}
                 said={[...(saidToLead[selectedId] ?? []), ...(live.optimisticUser === null ? [] : [live.optimisticUser])]}
                 asks={turnActive && live.question !== null}
+                asksForWork={asksForWork}
                 onTellWorker={(member, text) => tellWorker(selectedId, member, text)}
                 onChat={() => setTab("chat")}
               />
