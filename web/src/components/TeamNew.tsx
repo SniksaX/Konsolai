@@ -24,7 +24,7 @@ export interface TeamNewProps {
   readonly kept?: boolean;
   readonly onOpenKept?: (() => void) | undefined;
   /** here: the user still looks at this page. */
-  readonly onCard: (card: TeamCard, why: string, here: boolean) => void;
+  readonly onCard: (card: TeamCard, why: string, here: boolean, job: string) => void;
   /** An empty card with these words as the goal. */
   readonly onEmpty: (goal: string) => void;
   readonly onGeneral: () => void;
@@ -70,7 +70,7 @@ export function TeamNew({ client, place, why, fix, canLead, storage = null, kept
       (answer) => {
         if (isRecord(answer)) {
           keepTeamWords(storage, place, "");
-          onCard(readCard(answer["card"]), readTrimmed(answer["why"]), here.current);
+          onCard(readCard(answer["card"]), readTrimmed(answer["why"]), here.current, words);
         }
       },
       (error: unknown) => {
