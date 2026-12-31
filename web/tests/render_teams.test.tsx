@@ -162,7 +162,7 @@ test("board: every member, the state in words, stop for one and for all", () => 
 
 const cardPage = (props: Record<string, unknown> = {}): string =>
   draw(TeamCardPage, {
-    client: {}, state: STATE, projects: [SHOP], models: [], place: 7, team: STATE.teams[0], draft: null, sidebarOpen: true, onSaved: nothing, onChanged: nothing, onDeleted: nothing, onCopied: nothing, onStart: nothing, onOpenServers: nothing, onClose: nothing,
+    client: {}, state: STATE, projects: [SHOP], models: [], place: 7, team: STATE.teams[0], draft: null, sidebarOpen: true, onSaved: nothing, onChanged: nothing, onDeleted: nothing, onCopied: nothing, onStart: nothing, onOpenServers: nothing, onPlace: nothing, onPickFolder: nothing, onClose: nothing,
     ...props,
   });
 
@@ -180,6 +180,21 @@ test("card: a saved team, a new one, and a general lead", () => {
   assert.match(fresh, /models\.example/, "a new provider is named");
   assert.doesNotMatch(fresh, /Copy to another project/);
   assert.doesNotThrow(() => cardPage({ team: null, draft: { general: true, card: newCard(true, "near", "high", LIMITS), why: "" } }));
+});
+
+test("card: the project stands near the top, and workers that write files need one", () => {
+  const files = { ...newCard(false, "near", "high", LIMITS, "Do it"), title: "Files", workers: STATE.teams[0]!.card.workers };
+  const draft = { general: false, card: files, why: "" };
+  const none = cardPage({ team: null, draft, place: 0 });
+  assert.match(none, /aria-label="Project: No project"/);
+  assert.match(words(none), /These workers write files\. Choose a project first\./);
+  assert.match(none, /What API may do: Changes files/, "it is not turned into something else");
+  const shop = cardPage({ team: null, draft });
+  assert.match(shop, /aria-label="Project: Shop"/);
+  assert.match(words(shop), /\|\/work\/shop\|/);
+  assert.doesNotMatch(words(shop), /Choose a project first/);
+  assert.doesNotMatch(cardPage(), /aria-label="Project: /, "a team with a conversation stays in its project");
+  assert.match(words(cardPage()), /\|Project\|Shop\|\/work\/shop\|/);
 });
 
 test("new team: nothing starts, and what is missing stands there", () => {
