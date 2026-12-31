@@ -19,8 +19,10 @@ import type { CardDraft, TeamsClient } from "./components/TeamCard";
 import { MissingLine, TeamNew } from "./components/TeamNew";
 import { WaitingList } from "./components/TeamRun";
 import { TeamWork } from "./components/TeamWork";
+import { buildConversation } from "./conversation";
 import { whoAsks, withLive, withModelNames } from "./teamBoard";
 import type { BoardMember, TeamRun } from "./teamBoard";
+import { teamTurns } from "./teamTurns";
 import { toMember } from "./teamMember";
 import { NO_PLACE, cardsSaved, dollars, dropTeamWords, keepCard, newCard, newWorker, placeName, questionsOf, readKeptCard, readPlace, readTeams, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
 import type { KeptCard, Team, TeamPlace } from "./teams";
@@ -3858,6 +3860,8 @@ export function App(): React.ReactElement {
                   sendTurnRef.current(text, "");
                 }}
                 runs={workRuns}
+                turns={session === null ? [] : teamTurns(buildConversation({ session, live, turnActive, now: clock }), workRuns, [], session.messages)}
+                storage={safeSessionStorage()}
                 messages={session?.messages ?? NO_MESSAGES}
                 said={[...(saidToLead[selectedId] ?? []), ...(live.optimisticUser === null ? [] : [live.optimisticUser])]}
                 asks={asksOnWork}
