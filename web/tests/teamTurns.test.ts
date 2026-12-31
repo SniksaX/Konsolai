@@ -29,6 +29,15 @@ test("a turn with an end stays one, and so does one with its own run", () => {
   assert.equal(teamTurns([turn(1, "a"), turn(3, "continue")], [run(1), run(3)], [], []).length, 2);
 });
 
+test("a message after a paused run begins the next one, also before the list has it", () => {
+  const at = (second: number): string => new Date(Date.UTC(2026, 11, 1, 10, 0, second)).toISOString();
+  const over = { ...run(1), endedAt: Date.parse(at(10)) };
+  const next = run(null, true);
+  const parts = teamTurns([turn(1, "a", { sentAt: at(0) }), turn(3, "continue", { live: true, running: true, sentAt: at(20) })], [over, next], [], []);
+  assert.deepEqual(parts.map((part) => part.run), [over, next]);
+  assert.equal(teamTurns([turn(1, "a", { sentAt: at(0) }), turn(3, "Use blue", { sentAt: at(5) })], [over], [], []).length, 1, "sent while it worked");
+});
+
 test("while it works, a message that was just sent stands there once", () => {
   const live = turn(1, "a", { live: true, running: true });
   const said = (messages: readonly never[]): readonly unknown[] => teamTurns([live], [run(1, true)], ["Use blue"], messages)[0]!.then;
