@@ -109,6 +109,8 @@ export interface EscState {
   readonly focusInField: boolean;
   /** That focused field is the composer textarea. */
   readonly focusIsComposer: boolean;
+  /** There are words in the composer, such as a message to the lead of a team at work. */
+  readonly writes?: boolean;
   readonly turnActive: boolean;
 }
 
@@ -117,7 +119,7 @@ export type EscAction = "close-shortcuts" | "stop-turn" | "none";
 /**
  * WEB-28 Q9a: Esc never stops a running turn while a dialog/panel is open
  * or another field is focused. The shortcuts close first, then any open
- * modal/field swallows Esc, and only the composer/body can stop the turn.
+ * modal/field swallows Esc, and only an empty composer or the body can stop the turn.
  */
 export function escAction(state: EscState): EscAction {
   if (state.shortcutsOpen) {
@@ -126,7 +128,7 @@ export function escAction(state: EscState): EscAction {
   if (state.settingsOpen || state.pickerOpen || state.dialogOpen) {
     return "none";
   }
-  if (state.focusInField && !state.focusIsComposer) {
+  if (state.focusInField && (!state.focusIsComposer || state.writes === true)) {
     return "none";
   }
   if (state.turnActive) {
