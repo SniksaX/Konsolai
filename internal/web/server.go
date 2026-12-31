@@ -627,6 +627,10 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 		payload["store_warning"] = warning
 	}
 	s.addSandbox(payload)
+	// The page writes a folder as "~/shop" with it.
+	if home, err := os.UserHomeDir(); err == nil {
+		payload["home"] = home
+	}
 	// Themes, appearance, the approval mode and other settings come from the
 	// feature files (R9/R11) without editing the bootstrap shape here.
 	for k, v := range s.bootstrapExtras() {
