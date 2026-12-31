@@ -133,6 +133,26 @@ func TestTeamsAreStored(t *testing.T) {
 	if _, err := s.UpdateTeam(ctx, team, saw); !errors.Is(err, ErrTeamChanged) {
 		t.Error("an old page wrote over a newer card:", err)
 	}
+	// A team without a conversation can go to another project, and only to one that is there.
+	moved := none
+	moved.ProjectID = p.ID
+	moved.Name = "Moved"
+	if moved, err = s.UpdateTeam(ctx, moved, none.UpdatedAt); err != nil || moved.ProjectID != p.ID {
+		t.Fatalf("%+v %v", moved, err)
+	}
+	lost := moved
+	lost.ProjectID += 99
+	if _, err := s.UpdateTeam(ctx, lost, moved.UpdatedAt); !errors.Is(err, ErrNoSharedProject) {
+		t.Error("a project that is not there:", err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO sessions (profile, cwd, mode, model, title, status, kind, team_id) VALUES ('p', '/w', 'code', 'm', 't', 'finished', 'code', $1)`, moved.ID); err != nil {
+		t.Fatal(err)
+	}
+	back := moved
+	back.ProjectID = 0
+	if _, err := s.UpdateTeam(ctx, back, moved.UpdatedAt); !errors.Is(err, ErrTeamStarted) {
+		t.Error("a team with a conversation left its project:", err)
+	}
 	if _, err := s.UpdateTeam(ctx, Team{ID: team.ID, Profile: "other", Name: "x", Card: []byte(`{}`)}, changed.UpdatedAt); !errors.Is(err, ErrNoTeam) {
 		t.Error("another profile:", err)
 	}
