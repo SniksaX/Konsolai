@@ -9,7 +9,7 @@ import { ENTRY_PREFIX, modelChoices } from "../composer";
 import { EFFORT_PRESETS, effortLabel, effortNote, readEffort } from "../effort";
 import { cx, shortModel } from "../format";
 import { IconClose } from "../icons";
-import { ACCESS, NAME_MAX, NEEDS_FOLDER, NO_PLACE, cardGap, cardHosts, cardSaves, dollars, placeName, readTeam, sentence, serverNote, teamsAt, withWorker } from "../teams";
+import { ACCESS, NAME_MAX, NEEDS_FOLDER, NO_PLACE, cardGap, cardHosts, cardSaves, dollars, mayStart, placeName, readTeam, sentence, serverNote, teamsAt, withWorker } from "../teams";
 import type { Access, CardLead, CardWorker, Team, TeamCard, TeamPlace, TeamsState } from "../teams";
 import { newName, readSharedProject } from "../shared";
 import type { SharedProject } from "../shared";
@@ -490,6 +490,11 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
     const next = to > 0 ? MONEY.find((amount) => amount > now) : MONEY.filter((amount) => amount < now).at(-1);
     return next === undefined ? null : () => setLimit({ money: next });
   };
+  const all = card.limits.all_teams ?? 0;
+  const forAll = (to: 1 | -1): (() => void) | null => {
+    const next = to > 0 ? MONEY.find((amount) => amount > all) : MONEY.filter((amount) => amount < all).at(-1);
+    return next === undefined ? null : () => setLimit({ all_teams: next });
+  };
   const number = (key: "workers" | "tries", low: number, high: number, to: 1 | -1): (() => void) | null => {
     const next = card.limits[key] + to;
     return next < low || next > high ? null : () => setLimit({ [key]: next });
@@ -713,14 +718,24 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
         </div>
         <div className="team-card__limits">
           <Stepper name={general ? "Money for one answer" : "Money for one run"} text={dollars(card.limits.money)} less={money(-1)} more={money(1)} />
-          {general ? null : (
+          {general ? (
+            card.starts === true ? <Stepper name="Money for all teams" text={dollars(all)} less={forAll(-1)} more={forAll(1)} /> : null
+          ) : (
             <>
               <Stepper name="Workers at most" text={String(card.limits.workers)} less={number("workers", Math.max(1, card.workers.length), state.maxWorkers, -1)} more={number("workers", 1, state.maxWorkers, 1)} />
               <Stepper name="Failed tries before it stops" text={String(card.limits.tries)} less={number("tries", 1, 10, -1)} more={number("tries", 1, 10, 1)} />
             </>
           )}
         </div>
-        {general ? null : (
+        {general ? (
+          <button type="button" role="switch" className="team-switch" aria-checked={card.starts === true} onClick={() => pick(mayStart(typed.current, typed.current.starts !== true))}>
+            <span>
+              <span className="team-switch__name">May start teams</span>
+              <span className="team-switch__note">It shows you a plan and asks once. Each team still asks you about its files.</span>
+            </span>
+            <span className={cx("menu__switch", card.starts === true && "menu__switch--on")} aria-hidden="true" />
+          </button>
+        ) : (
           <button type="button" role="switch" className="team-switch" aria-checked={!card.fixed} onClick={() => pick({ ...typed.current, fixed: !typed.current.fixed })}>
             <span>
               <span className="team-switch__name">The lead may change the team</span>
