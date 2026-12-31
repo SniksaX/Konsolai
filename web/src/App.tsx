@@ -19,7 +19,7 @@ import type { CardDraft, TeamsClient } from "./components/TeamCard";
 import { MissingLine, TeamNew } from "./components/TeamNew";
 import { WaitingList } from "./components/TeamRun";
 import { TeamWork } from "./components/TeamWork";
-import { withLive } from "./teamBoard";
+import { withLive, withModelNames } from "./teamBoard";
 import type { BoardMember, TeamRun } from "./teamBoard";
 import { toMember } from "./teamMember";
 import { NO_PLACE, cardsSaved, dollars, newCard, newWorker, placeName, questionsOf, readPlace, readTeams, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
@@ -3350,7 +3350,7 @@ export function App(): React.ReactElement {
   // The board of the stream counts until the finished run is loaded.
   const runLoaded = teamRuns !== null && !turnActive && teamRuns.runs.at(-1)?.live === false;
   const runsNow = teamRuns === null ? withLive(NO_RUNS, live.teamBoard) : withLive(teamRuns.runs, runLoaded ? null : live.teamBoard);
-  const newestRun = runsNow.at(-1) ?? null;
+  const workRuns = withModelNames(runsNow, displayModels);
   const teamWhy = teamsList.state?.why ?? "";
   const teamFix = teamsList.state?.fix ?? "";
   const startsNew = isTeam && selectedId === null && !hasTurn && chosenTeam === null;
@@ -3682,7 +3682,7 @@ export function App(): React.ReactElement {
                 client={client as WebClient}
                 sessionId={selectedId}
                 job={session?.title ?? ""}
-                run={newestRun}
+                run={workRuns.at(-1) ?? null}
                 now={clock}
                 live={turnActive}
                 stopping={selectedStopping || live.stopping}
@@ -3698,7 +3698,7 @@ export function App(): React.ReactElement {
                   setTab("chat");
                   sendTurnRef.current(text, "");
                 }}
-                runs={runsNow}
+                runs={workRuns}
                 messages={session?.messages ?? NO_MESSAGES}
                 said={[...(saidToLead[selectedId] ?? []), ...(live.optimisticUser === null ? [] : [live.optimisticUser])]}
                 asks={turnActive && live.question !== null}
