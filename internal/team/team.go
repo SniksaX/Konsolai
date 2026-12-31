@@ -338,6 +338,17 @@ func (t *Team) askUser(ctx context.Context, who string, q interaction.Question) 
 	return err == nil && !a.Cancelled && a.Choice == interaction.ChoiceApprove, err
 }
 
+// Waits books that who waits for the user from now until the returned function is called.
+// That time does not count as work.
+func (t *Team) Waits(who string) (over func()) {
+	at := 0
+	_ = t.change(func(s *State) {
+		at = len(s.Waits)
+		s.Waits = append(s.Waits, Span{What: who, From: time.Now()})
+	})
+	return func() { _ = t.change(func(s *State) { s.Waits[at].To = time.Now() }) }
+}
+
 func (t *Team) ask(ctx context.Context, who string, q interaction.Question) (interaction.Answer, error) {
 	if t.o.Ask == nil {
 		return interaction.Answer{Choice: interaction.ChoiceReject}, nil
@@ -350,13 +361,9 @@ func (t *Team) ask(ctx context.Context, who string, q interaction.Question) (int
 	if ctx.Err() != nil {
 		return interaction.Answer{}, ctx.Err()
 	}
-	at := 0
-	_ = t.change(func(s *State) {
-		at = len(s.Waits)
-		s.Waits = append(s.Waits, Span{What: who, From: time.Now()})
-	})
+	over := t.Waits(who)
 	a, err := t.o.Ask(ctx, who, q)
-	_ = t.change(func(s *State) { s.Waits[at].To = time.Now() })
+	over()
 	if err == nil && a.Choice == interaction.ChoiceQuit {
 		// It stops all of them, and is nobody's failed try.
 		t.mu.Lock()
