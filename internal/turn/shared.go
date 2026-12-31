@@ -586,10 +586,13 @@ func (r *Runner) sharedNeedsMain(ctx context.Context, s *sharedTurn) bool {
 	return s.hasFiles() && (len(s.pictures) > 0 || !r.sharedMayGo(ctx, s, r.Profile.Roles.Fast, s.files, false))
 }
 
-// chatPrompt is the prompt of a chat.
-func chatPrompt(s *sharedTurn) string {
-	if s == nil {
+// chatPrompt is the prompt of a chat. folder is the one that it may read, or "".
+func chatPrompt(s *sharedTurn, folder string) string {
+	switch {
+	case s == nil:
 		return agent.ChatPrompt
+	case folder == "":
+		return strings.Replace(agent.ChatPrompt, agent.ChatNoProject, agent.ChatInProject, 1)
 	}
-	return strings.Replace(agent.ChatPrompt, agent.ChatNoProject, agent.ChatInProject, 1)
+	return strings.NewReplacer(agent.ChatNoProject, fmt.Sprintf(agent.ChatWithFolder, folder), agent.ChatNoFiles, agent.ChatReadsFiles).Replace(agent.ChatPrompt)
 }
