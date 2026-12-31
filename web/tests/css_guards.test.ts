@@ -975,3 +975,12 @@ test("a notice keeps its lines: the sandbox's list has one file per line", () =>
   assert.equal(span["white-space"], "pre-wrap");
   assert.equal(span["overflow-wrap"], "anywhere", "a long path does not widen the chat");
 });
+
+test("a message box: the focus ring stands around the whole box and not around its text", () => {
+  for (const [file, box, field] of [["composer.css", ".composer:has(.composer__text:focus-visible)", ".composer__text:focus-visible"], ["teams.css", ".team-tell:has(input:focus-visible)", ".team-tell input:focus-visible"]] as const) {
+    const rules = topLevelRules(parseCss(pageCss(file)));
+    assert.equal(mergedDeclarations(rules, box)["outline"], "2px solid var(--accent)", file);
+    assert.equal(mergedDeclarations(rules, field)["outline"], "none", file);
+    assert.equal(mergedDeclarations(rules, field)["box-shadow"], "none", file);
+  }
+});
