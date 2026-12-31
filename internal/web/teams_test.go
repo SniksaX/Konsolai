@@ -205,6 +205,20 @@ func TestTeamCards(t *testing.T) {
 	}
 	s.call("PATCH", path, `{"to_general":true}`, 400, nil)
 
+	// Without a conversation it can go to another project, with a card that fits there.
+	move := func(status int, project int64, more string) (got teamJSON) {
+		s.call("PATCH", path, fmt.Sprintf(`{"updated_at":%q,"project_id":%d%s}`, next.UpdatedAt, project, more), status, &got)
+		return got
+	}
+	writes := `,"card":` + cardJSON("App", func(c *team.Card) { c.Workers[0].May, c.Goal = team.MayChange, "The page of the shop." })
+	move(422, words, writes)
+	next = move(200, words, `,"card":`+cardJSON("App", nil))
+	if *next.ProjectID != words {
+		t.Errorf("%+v", next)
+	}
+	next = move(200, shop, writes)
+	next = move(200, shop, `,"card":`+cardJSON("App", func(c *team.Card) { c.Goal = "The page of the shop." }))
+
 	// The copy has the card and nothing else.
 	var copied teamJSON
 	s.call("POST", path+"/copy", fmt.Sprintf(`{"project_id":%d}`, words), 201, &copied)
