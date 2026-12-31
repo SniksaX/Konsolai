@@ -271,6 +271,9 @@ func TestHistoryClearCommandRejectAndUsage(t *testing.T) {
 	if !handled || res.ExitCode != 3 {
 		t.Fatalf("handled=%v exit %d items %+v", handled, res.ExitCode, res.Items)
 	}
+	if title := asker.Questions()[0].Title; !strings.Contains(title, "conversations of teams and their open runs") {
+		t.Errorf("the question does not name the teams: %q", title)
+	}
 	if _, err := svc.SessionByID(context.Background(), target); err != nil {
 		t.Fatalf("rejected clear removed the session: %v", err)
 	}
