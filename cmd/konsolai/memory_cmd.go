@@ -12,6 +12,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/ui"
 	"github.com/SniksaX/Konsolai/internal/undo"
 )
@@ -116,12 +117,12 @@ func runForget(ctx context.Context, mem *memory.Guard, scope string, id int64) i
 }
 
 func runPrune(ctx context.Context, mem *memory.Guard, retentionDays int) int {
-	s := mem.Store()
+	s := mem.Service()
 	if s == nil {
 		fmt.Fprintln(os.Stderr, noMemory)
 		return 1
 	}
-	if err := s.PruneIfDue(ctx, retentionDays); err != nil {
+	if err := turn.Prune(ctx, s, retentionDays); err != nil {
 		fmt.Fprintln(os.Stderr, "konsolai:", err)
 		return 1
 	}
