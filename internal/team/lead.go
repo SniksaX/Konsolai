@@ -57,7 +57,7 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 		return err
 	}
 	t.mu.Lock()
-	t.st.Halted = ""
+	t.st.Halted, t.st.Trouble, t.st.Details = "", false, ""
 	card, closed := t.st.Card, t.st.Closed
 	again, packages, changed := len(t.st.Tasks) > 0, t.st.Packages != "", t.st.NewCard
 	t.mu.Unlock()
