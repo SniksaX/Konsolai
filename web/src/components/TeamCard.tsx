@@ -18,6 +18,7 @@ import { useEscape } from "../useEscape";
 import { Dialog } from "./Dialog";
 import { MenuButton, MenuCheck } from "./Menu";
 import { MissingLine } from "./TeamNew";
+import { homePath } from "../workspace";
 
 export type TeamsClient = Pick<WebClient, "createTeam" | "changeTeam" | "deleteTeam" | "copyTeam" | "createProject">;
 
@@ -36,6 +37,8 @@ export interface TeamCardPageProps {
   readonly models: readonly ModelInfo[];
   /** The project of the card, 0 for "No project". */
   readonly place: number;
+  /** The home folder, so that a path is short. */
+  readonly home?: string;
   /** null: draft is a new one. */
   readonly team: Team | null;
   readonly draft: CardDraft | null;
@@ -548,7 +551,7 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
                 text={placeName(place, projects)}
                 accent={gapOfFolder}
                 value={String(place)}
-                choices={[...projects.map((project) => ({ value: String(project.id), name: project.name, note: project.folder.length > 0 ? project.folder : "No folder, so only words" })), { value: String(NO_PLACE), name: "No project", note: "Only words, no files" }]}
+                choices={[...projects.map((project) => ({ value: String(project.id), name: project.name, note: project.folder.length > 0 ? homePath(project.folder, props.home ?? "") : "No folder, so only words" })), { value: String(NO_PLACE), name: "No project", note: "Only words, no files" }]}
                 open={choosing}
                 onOpenChange={(open) => {
                   if (open) {
@@ -576,7 +579,7 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
             )}
             {folder.length > 0 ? (
               <span className="team-card__path" title={folder}>
-                {folder}
+                {homePath(folder, props.home ?? "")}
               </span>
             ) : null}
             {gapOfFolder ? (
@@ -656,8 +659,8 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
                     </span>
                     <span className="team-member__tools">
                       <MenuButton
-                        label={`Tools of ${title}`}
-                        text={has === 0 ? "No tools" : has === 1 ? (one.mcp[0] ?? "") : `${has} tools`}
+                        label={`MCP servers of ${title}`}
+                        text={has === 0 ? "No servers" : has === 1 ? (one.mcp[0] ?? "") : `${has} servers`}
                         value={null}
                         choices={[]}
                         align="right"
