@@ -14,6 +14,8 @@ export interface MenuButtonProps<T extends string> {
   readonly label: string;
   /** The choice, as the button shows it. */
   readonly text: string;
+  /** The whole name when text is only a part of it: on hover and read out. */
+  readonly full?: string | undefined;
   /** Shown after the text, quieter; a long text is cut before it. */
   readonly tail?: string;
   /** Read out after the text: what the button shows only as a mark. */
@@ -48,6 +50,7 @@ function entriesOf(menu: HTMLElement): HTMLElement[] {
 export function MenuButton<T extends string>({
   label,
   text,
+  full = text,
   tail = "",
   detail = "",
   icon,
@@ -141,7 +144,8 @@ export function MenuButton<T extends string>({
         className={dots ? "icon-button menu-dots" : cx("menu-button__button", accent && "menu-button__button--accent", warn && "menu-button__button--warn")}
         aria-haspopup="menu"
         aria-expanded={shown}
-        aria-label={dots ? label : [`${label}: ${text}`, tail, detail].filter((part) => part.length > 0).join(", ")}
+        aria-label={dots ? label : [`${label}: ${full}`, tail, detail].filter((part) => part.length > 0).join(", ")}
+        title={dots ? undefined : full}
         disabled={disabled}
         onClick={() => setOpen(true)}
         onKeyDown={(event: React.KeyboardEvent<HTMLButtonElement>) => {
@@ -192,7 +196,10 @@ export function MenuButton<T extends string>({
               >
                 {dots ? null : <span className="menu__mark">{choice.value === value ? <Glyph name="ok" size={12} /> : null}</span>}
                 <span className="menu__words">
-                  <span className="menu__name">{choice.name}</span>{" "}
+                  <span className="menu__name" title={choice.full}>
+                    {choice.name}
+                  </span>{" "}
+                  {choice.full !== undefined ? <span className="sr-only">{choice.full}</span> : null}
                   {choice.note !== undefined ? <span className="menu__note">{choice.note}</span> : null}
                 </span>
               </button>
