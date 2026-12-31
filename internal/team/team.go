@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -740,11 +741,16 @@ func (t *Team) hook(member string, m Model) {
 		}
 		t.mu.Lock()
 		defer t.mu.Unlock()
-		card, _ := t.st.Card.member(member)
+		// As the card shows it: the last part of its name, else its name in the settings.
+		name := path.Base(m.Client.ModelID())
+		if name == "." || name == "/" {
+			card, _ := t.st.Card.member(member)
+			name = card.Model
+		}
 		if t.st.Halted == "" {
 			t.st.Trouble, t.st.Details = true, short(redact.String(err.Error()), 600)
 		}
-		t.haltFor(troubleText(kind, card.Model))
+		t.haltFor(troubleText(kind, name))
 	})
 	m.Client.SetUsageHook(func(u llm.Usage) {
 		cost, _ := m.Price.Cost(u.PromptTokens, u.CachedTokens, u.CompletionTokens)
