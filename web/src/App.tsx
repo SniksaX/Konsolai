@@ -279,6 +279,11 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return tag === "input" || tag === "textarea" || tag === "select" || target.isContentEditable;
 }
 
+/** settingsError leaves the reason of a refused delete as the server says it. */
+function settingsError(error: unknown): string {
+  return error instanceof ApiError && error.status === 409 && error.message.length > 0 ? error.message : describeError(error);
+}
+
 function describeError(error: unknown): string {
   if (error instanceof ApiError) {
     // 0.7.1 A11: method, path, status and reason; a network failure says the
@@ -1203,6 +1208,36 @@ export function App(): React.ReactElement {
     [saveConfigKey],
   );
 
+  // Which key is without a model is known by the server alone.
+  const reloadSecrets = React.useCallback((): Promise<void> => {
+    return (client?.getSecrets?.() ?? Promise.resolve(null)).then(
+      (raw) => {
+        const secrets = readSecrets(raw);
+        if (secrets !== null) {
+          setSecretsData(secrets);
+        }
+      },
+      () => undefined,
+    );
+  }, [client]);
+
+  const deleteSecretHandler = React.useCallback(
+    (name: string): void => {
+      if (client === null || client.deleteSecret === undefined) {
+        setConfigError("This server does not expose key deletes.");
+        return;
+      }
+      setConfigError(null);
+      void client
+        .deleteSecret(name)
+        .catch((error: unknown) => {
+          setConfigError(settingsError(error));
+        })
+        .then(reloadSecrets);
+    },
+    [client, reloadSecrets],
+  );
+
   const saveSecretHandler = React.useCallback(
     (name: string, value: string): void => {
       if (client === null) {
@@ -1219,17 +1254,19 @@ export function App(): React.ReactElement {
             const secrets = previous?.secrets ?? [];
             const found = secrets.some((secret) => secret.name === name);
             return {
+              ...previous,
               secrets: found
                 ? secrets.map((secret) => (secret.name === name ? { ...secret, set: true } : secret))
                 : [...secrets, { name, set: true }],
             };
           });
+          return reloadSecrets();
         })
         .catch((error: unknown) => {
           setConfigError(describeError(error));
         });
     },
-    [client],
+    [client, reloadSecrets],
   );
 
   const switchProfileHandler = React.useCallback(
@@ -1278,26 +1315,31 @@ export function App(): React.ReactElement {
   );
 
   const deleteModelHandler = React.useCallback(
-    (name: string): void => {
+    (name: string, withKey: boolean): void => {
       if (client === null || client.deleteModel === undefined) {
         setConfigError("This server does not expose model deletes.");
         return;
       }
       setModelBusy(name);
+      setConfigError(null);
       void client
-        .deleteModel(name)
-        .then(() => reloadModels(client))
-        .then((fresh) => {
+        .deleteModel(name, withKey)
+        .catch((error: unknown) => {
+          setConfigError(settingsError(error));
+        })
+        // The model can be gone also when its key could not be deleted.
+        .then(() => Promise.all([reloadModels(client), reloadSecrets()]))
+        .then(([fresh]) => {
           setModelsData(fresh);
         })
         .catch((error: unknown) => {
-          setConfigError(describeError(error));
+          setConfigError((before) => before ?? describeError(error));
         })
         .finally(() => {
           setModelBusy(null);
         });
     },
-    [client],
+    [client, reloadSecrets],
   );
 
   const saveModelHandler = React.useCallback(
@@ -4094,6 +4136,7 @@ export function App(): React.ReactElement {
           onApplyTheme={applyTheme}
           onApplyAppearance={applyAppearance}
           onSaveSecret={saveSecretHandler}
+          onDeleteSecret={deleteSecretHandler}
           onSwitchProfile={switchProfileHandler}
           onProbeModel={probeModelHandler}
           onDeleteModel={deleteModelHandler}
