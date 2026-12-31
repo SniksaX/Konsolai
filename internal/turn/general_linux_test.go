@@ -184,14 +184,17 @@ func TestSuggestTeam(t *testing.T) {
 	}
 
 	r, model := set(answer("Here it is:\n```json\n" + good + "\n```"))
-	got, err := r.SuggestTeam(context.Background(), "I want a shop.", false)
+	got, err := r.SuggestTeam(context.Background(), "I want a shop.", false, nil)
 	if err != nil || got.Why != "" || got.Card.Title != "Shop" || len(got.Card.Workers) != 2 {
 		t.Fatalf("%+v, %v", got, err)
 	}
 	for _, w := range got.Card.Workers {
-		if len(w.MCP) != 0 || !strings.Contains(w.Role, "would help here") {
+		if len(w.MCP) != 0 || strings.Contains(w.Role, "server") {
 			t.Errorf("%+v", w)
 		}
+	}
+	if got.Card.Words != "I want a shop." || !strings.Contains(got.Note, "testdata could help API, and mail could help Prices") {
+		t.Errorf("words %q, note %q", got.Card.Words, got.Note)
 	}
 	has(t, "the request", model.bodies[0], "I want a shop.", "testdata", "mail", "near")
 	lacks(t, "the request", model.bodies[0], `\"off\"`)
@@ -207,19 +210,27 @@ func TestSuggestTeam(t *testing.T) {
 		"two of one name":   strings.Replace(good, `"Prices"`, `"api"`, 1),
 	} {
 		r, model := set(answer(bad), answer(good))
-		if got, err := r.SuggestTeam(context.Background(), "I want a shop.", false); err != nil || got.Card.Title != "Shop" || len(model.bodies) != 2 {
+		if got, err := r.SuggestTeam(context.Background(), "I want a shop.", false, nil); err != nil || got.Card.Title != "Shop" || len(model.bodies) != 2 {
 			t.Errorf("%s: %+v, %v, %d calls", what, got, err, len(model.bodies))
 		}
 	}
 
 	r, model = set(answer("no"), answer("no"), answer(good))
-	got, err = r.SuggestTeam(context.Background(), "I want a shop.", false)
+	got, err = r.SuggestTeam(context.Background(), "I want a shop.", false, nil)
 	if err != nil || got.Card.Goal != "I want a shop." || len(got.Card.Workers) != 0 || got.Why == "" || strings.Contains(got.Why, "\n") || len(model.bodies) != 2 {
 		t.Errorf("%+v, %v, %d calls", got, err, len(model.bodies))
 	}
+	// A model that does not answer is not offered, and a card with it is tried once more.
+	far := strings.Replace(good, `"lead":{"model":"near"}`, `"lead":{"model":"asleep"}`, 1)
+	r, model = set(answer(far), answer(good))
+	r.Profile.Models["asleep"] = r.Profile.Models["near"]
+	if got, err = r.SuggestTeam(context.Background(), "I want a shop.", false, []string{"asleep"}); err != nil || got.Card.Lead.Model != "near" || len(model.bodies) != 2 {
+		t.Errorf("a model that is offline: %+v, %v, %d calls", got, err, len(model.bodies))
+	}
+	lacks(t, "the request with a model offline", model.bodies[0], "asleep")
 	// Without a folder a worker that writes files keeps "changes", and the user chooses one.
 	r, model = set(answer(good))
-	if got, err = r.SuggestTeam(context.Background(), "I want a shop.", true); err != nil || got.Why != "" || got.Card.Workers[0].May != team.MayChange {
+	if got, err = r.SuggestTeam(context.Background(), "I want a shop.", true, nil); err != nil || got.Why != "" || got.Card.Workers[0].May != team.MayChange {
 		t.Errorf("without a folder: %+v, %v", got, err)
 	}
 	has(t, "the request without a folder", model.bodies[0], "the user then chooses a folder")
