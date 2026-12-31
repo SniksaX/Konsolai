@@ -33,6 +33,8 @@ export interface TeamWorkProps {
   readonly said: readonly string[];
   /** The member whose question is open, by its name, or "". */
   readonly asks: string;
+  /** The card of that question, so it is answered here too. */
+  readonly question?: React.ReactNode;
   /** That question is about the work, so words to a worker are a change to it. */
   readonly asksForWork?: boolean;
   readonly now: number;
@@ -223,6 +225,7 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
         live={live}
         noSandbox={props.noSandbox}
         asks={props.asks !== ""}
+        question={props.question}
         asksForWork={props.asksForWork === true}
         onBack={() => setOpened(null)}
         onOpenQuestion={props.onChat}
@@ -256,7 +259,7 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
             <button type="button" className="button button--ghost" onClick={props.onEdit}>
               Edit team
             </button>
-            {live && props.asks !== "" ? (
+            {live && props.asks !== "" && !props.question ? (
               <button type="button" className="button button--primary" onClick={props.onChat}>
                 Show the question
               </button>
@@ -314,6 +317,7 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
           <MemberPanel key={member.name} props={props} run={run} member={member} onOpen={() => open(member.name)} />
         </div>
       </div>
+      {live && props.question ? <div className="ask-dock">{props.question}</div> : null}
       {/* Words that are not sent stay in sight, also when nobody reads them now. */}
       {(live && props.hears) || typedTo(box).length > 0 ? (
         <div className="team-work__dock">
