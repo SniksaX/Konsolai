@@ -478,6 +478,7 @@ export type QuestionKind =
   | "keep_files"
   | "show_plan"
   | "start_app"
+  | "start_teams"
   // The last check of a turn runs. The question goes away when it ends.
   | "check_running";
 
@@ -711,6 +712,15 @@ export interface StartApp {
   readonly replaces: string;
 }
 
+/** What a general lead wants to start, or the message that goes back to a team. */
+export interface TeamsPlan {
+  readonly parts: readonly { readonly team: string; readonly message: string; readonly after: readonly string[]; readonly money: number }[];
+  /** The most that the teams can use together, and that the general lead can use itself. */
+  readonly teams: number;
+  readonly lead: number;
+  readonly back: boolean;
+}
+
 export interface Question {
   readonly question_id: string;
   readonly kind: QuestionKind;
@@ -731,6 +741,7 @@ export interface Question {
   readonly access?: Access;
   readonly plan?: ShowPlan;
   readonly app?: StartApp;
+  readonly teams?: TeamsPlan;
   /** What a remote_confirm question about the shared files of a project is about. */
   readonly shared?: SharedCard;
 }
