@@ -83,11 +83,12 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 	}
 	more, away := t.leadServers(ctx, m, card)
 	defer t.Pause()
+	stopped := false // since the last step of the lead
 	cfg := agent.Config{
 		Client: model.Client, Out: io.Discard, Err: io.Discard, Plain: true, HideStats: true, Stats: &agent.Stats{}, Pricing: model.Price,
 		MaxSteps: cmp.Or(t.o.MaxSteps, 80), Clarify: true, PendingMessages: t.heard, Unfinished: t.anyOpen,
 		// Each step of the lead lets the team go on, also after a stop and "Go on".
-		StepHandoff: func() string { t.listen(true); _ = t.Go(); return "" },
+		StepHandoff: func() string { stopped = false; t.listen(true); _ = t.Go(); return "" },
 	}
 	shared := t.share(ctx, m, model.Client, text)
 	talk := readTalk(t.o.Dir, leadName)
@@ -143,7 +144,6 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 	}
 	ctx = t.mayHalt(ctx)
 	defer t.mayHalt(nil)
-	stopped := false
 	cfg.AfterStop = func(atQuestion bool) (context.Context, bool) {
 		stopped = true
 		t.listen(false)
@@ -467,7 +467,13 @@ func (a lastAction) Run(ctx context.Context) (tools.Result, error) {
 		a.t.stop(id, errLeadStop)
 	}
 	a.t.all.Wait()
-	a.t.listen(false)
+	a.t.mu.Lock()
+	wrote := len(a.t.words) > 0 // while the others were stopped
+	a.t.hears = wrote
+	a.t.mu.Unlock()
+	if wrote {
+		return tools.Result{IsError: true, Output: "finish: the user wrote to you. Read it first."}, nil
+	}
 	return a.Action.Run(ctx)
 }
 
@@ -491,14 +497,8 @@ func (t *Team) openMarks(ctx context.Context) (out []string) {
 	if err != nil {
 		return nil
 	}
-	data, err := t.repo.read(ctx, slices.Collect(maps.Values(fs))...)
-	if err != nil {
+	if out, err = t.repo.open(ctx, fs, t.starts(), slices.Collect(maps.Keys(fs))); err != nil {
 		return nil
-	}
-	for rel, f := range fs {
-		if hasMarks(data[f.Hash]) {
-			out = append(out, rel)
-		}
 	}
 	for _, rel := range t.Snapshot().Aside {
 		if fs[rel].Hash != "" {
