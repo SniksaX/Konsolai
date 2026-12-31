@@ -9,8 +9,9 @@ import { ENTRY_PREFIX, modelChoices } from "../composer";
 import { EFFORT_PRESETS, effortLabel, effortNote, readEffort } from "../effort";
 import { cx } from "../format";
 import { IconClose } from "../icons";
-import { ACCESS, NAME_MAX, NO_PLACE, cardGap, cardHosts, cardSaves, dollars, newWorker, placeName, readTeam, sentence, serverNote, teamsAt } from "../teams";
-import type { Access, CardLead, CardWorker, Team, TeamCard, TeamsState } from "../teams";
+import { ACCESS, NAME_MAX, NEEDS_FOLDER, NO_PLACE, cardGap, cardHosts, cardSaves, dollars, newWorker, placeName, readTeam, sentence, serverNote, teamsAt } from "../teams";
+import type { Access, CardLead, CardWorker, Team, TeamCard, TeamPlace, TeamsState } from "../teams";
+import { newName, readSharedProject } from "../shared";
 import type { SharedProject } from "../shared";
 import type { ModelInfo } from "../types";
 import { useEscape } from "../useEscape";
@@ -18,7 +19,7 @@ import { Dialog } from "./Dialog";
 import { MenuButton, MenuCheck } from "./Menu";
 import { MissingLine } from "./TeamNew";
 
-export type TeamsClient = Pick<WebClient, "createTeam" | "changeTeam" | "deleteTeam" | "copyTeam">;
+export type TeamsClient = Pick<WebClient, "createTeam" | "changeTeam" | "deleteTeam" | "copyTeam" | "createProject">;
 
 /** A card that is not saved yet. */
 export interface CardDraft {
@@ -45,6 +46,10 @@ export interface TeamCardPageProps {
   readonly onLost: (team: Team, why: string) => void;
   readonly onDeleted: (team: Team, conversations: number) => void;
   readonly onCopied: (team: Team) => void;
+  /** The card stands in this project now. */
+  readonly onPlace: (place: TeamPlace) => void;
+  /** Lets the user choose a folder on this machine. */
+  readonly onPickFolder: (pick: (path: string) => void) => void;
   readonly onStart: (team: Team) => void;
   /** Opens the settings where the user says who can write what a server shows. */
   readonly onOpenServers: () => void;
@@ -57,6 +62,31 @@ const MONEY = [0.25, 0.5, 1, 2, 3, 5, 8, 10, 15, 20, 30, 50, 100, 200, 500, 1000
 function reason(error: unknown): string {
   // The server says these in whole sentences.
   return error instanceof ApiError && error.status >= 400 && error.status < 500 ? sentence(error.message.replace(/^team card: /, "")) : describeApiError(error);
+}
+
+/** projectWith gives the project of a folder, and makes one when there is none. */
+async function projectWith(client: TeamsClient, folder: string, projects: readonly SharedProject[]): Promise<number> {
+  const there = projects.find((project) => project.folder === folder);
+  if (there !== undefined) {
+    return there.id;
+  }
+  const taken = projects.map((project) => project.name);
+  for (;;) {
+    const name = newName(folder, taken);
+    try {
+      const made = readSharedProject(await client.createProject?.({ name, folder }));
+      if (made === null) {
+        throw new Error("The answer of the server could not be read.");
+      }
+      return made.id;
+    } catch (error) {
+      // Another page can have taken the name.
+      if (!(error instanceof ApiError && error.status === 409 && /name/.test(error.message)) || taken.length > 1000) {
+        throw error;
+      }
+      taken.push(name);
+    }
+  }
 }
 
 /** Stepper is a number with a button on each side. */
@@ -148,7 +178,12 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
   const latest = React.useRef(props);
   latest.current = props;
   const general = team?.general ?? draft?.general ?? false;
-  const paper = place === NO_PLACE || (projects.find((project) => project.id === place)?.folder ?? "").length === 0;
+  const folder = projects.find((project) => project.id === place)?.folder ?? "";
+  const paper = place === NO_PLACE || folder.length === 0;
+  const started = (team?.conversations ?? 0) > 0;
+  const [choosing, setChoosing] = React.useState(false);
+  // The worker that shall change files as soon as there is a folder.
+  const wants = React.useRef<number | null>(null);
   const others = teamsAt(state.teams, place).filter((one) => !one.general);
   const hasLead = state.teams.some((one) => one.general && (one.projectId ?? NO_PLACE) === place);
 
@@ -199,7 +234,7 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
     show(next.card);
   };
   /** change sends one change; the card of somebody else wins over it. */
-  const change = async (what: { readonly card?: TeamCard; readonly to_general?: boolean }, last = false): Promise<Team | null> => {
+  const change = async (what: { readonly card?: TeamCard; readonly to_general?: boolean; readonly project_id?: number }, last = false): Promise<Team | null> => {
     const id = latest.current.team?.id;
     if (id === undefined || client.changeTeam === undefined || gone.current) {
       return null;
@@ -227,7 +262,7 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
       if (now === saved.current.card) {
         return;
       }
-      const gap = cardGap(now, general);
+      const gap = cardGap(now, general, paper);
       if (gap.length > 0) {
         say(closed.current ? gap : `${gap} It is not saved yet.`);
         return;
@@ -297,8 +332,40 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
   };
   const setLimit = (part: Partial<TeamCard["limits"]>): void => pick({ ...typed.current, limits: { ...typed.current.limits, ...part } });
 
+  /** settle puts the team into a project, with what a worker waited for. */
+  const settle = async (to: TeamPlace, hasFolder: boolean): Promise<void> => {
+    const at = wants.current;
+    wants.current = null;
+    const next = at !== null && hasFolder ? worker(at, { may: "changes" }) : typed.current;
+    if (latest.current.team === null) {
+      show(next);
+      setNote("");
+    } else {
+      const moved = await change({ project_id: to, ...(cardGap(next, false).length === 0 ? { card: next } : {}) });
+      if (moved === null) {
+        return;
+      }
+      setNote("");
+      take(moved);
+    }
+    latest.current.onPlace(to);
+  };
+  const choose = (to: TeamPlace): void => {
+    window.clearTimeout(timer.current);
+    void inTurn(() => settle(to, (projects.find((project) => project.id === to)?.folder ?? "").length > 0));
+  };
+  const chooseFolder = (path: string): void => {
+    window.clearTimeout(timer.current);
+    void inTurn(async () => settle(await projectWith(client, path, latest.current.projects), true));
+  };
+
   const create = (): void => {
-    const gap = cardGap(typed.current, general);
+    const gap = cardGap(typed.current, general, paper);
+    if (gap === NEEDS_FOLDER) {
+      setNote("");
+      setChoosing(true);
+      return;
+    }
     if (gap.length > 0 || client.createTeam === undefined || busy) {
       setNote(gap);
       return;
@@ -405,6 +472,7 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
   const outside = others.filter((one) => !shownTeams.includes(one));
   const full = card.workers.length >= Math.min(card.limits.workers, state.maxWorkers);
   const firstModel = card.lead.model;
+  const gapOfFolder = !general && paper && card.workers.some((one) => one.may === "changes");
   return (
     <div className="team-page">
       <section className="team-card" aria-label="Team card">
@@ -446,6 +514,55 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
             </button>
           )}
         </div>
+        {general ? null : (
+          <div className="team-card__project">
+            <span className="team-card__label">Project</span>
+            {started ? (
+              <span className="team-card__you">{placeName(place, projects)}</span>
+            ) : (
+              <MenuButton
+                label="Project"
+                text={placeName(place, projects)}
+                accent={gapOfFolder}
+                value={String(place)}
+                choices={[...projects.map((project) => ({ value: String(project.id), name: project.name, note: project.folder.length > 0 ? project.folder : "No folder, so only words" })), { value: String(NO_PLACE), name: "No project", note: "Only words, no files" }]}
+                open={choosing}
+                onOpenChange={(open) => {
+                  if (open) {
+                    wants.current = null;
+                  }
+                  setChoosing(open);
+                }}
+                onPick={(to) => choose(Number(to))}
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  className="menu__item menu__item--plain"
+                  onClick={() => {
+                    setChoosing(false);
+                    props.onPickFolder(chooseFolder);
+                  }}
+                >
+                  <span className="menu__words">
+                    <span className="menu__name">New project</span> <span className="menu__note">Choose a folder on this machine</span>
+                  </span>
+                </button>
+              </MenuButton>
+            )}
+            {folder.length > 0 ? (
+              <span className="team-card__path" title={folder}>
+                {folder}
+              </span>
+            ) : null}
+            {gapOfFolder ? (
+              <span className="team-card__needs" role="status">
+                {NEEDS_FOLDER}
+              </span>
+            ) : null}
+          </div>
+        )}
         <MissingLine why={general ? "" : state.why} fix={state.fix} />
         {note.length > 0 ? (
           <p className="team-card__note" role="alert">
@@ -503,8 +620,15 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
                         label={`What ${title} may do`}
                         text={ACCESS.find((access) => access.value === one.may)?.name ?? ""}
                         value={one.may}
-                        choices={ACCESS.map((access) => (access.value === "changes" && paper ? { ...access, note: "This team has no folder, so there are no files to change", disabled: true } : paper && access.value === "reads" ? { ...access, note: "Writes notes for the team" } : access))}
-                        onPick={(may) => setMay(at, may)}
+                        choices={ACCESS.map((access) => (access.value === "changes" && paper && one.may !== "changes" ? (started ? { ...access, note: "This team has no folder. Copy it to a project first", disabled: true } : { ...access, note: "Choose a project with a folder first", quiet: true }) : paper && access.value === "reads" ? { ...access, note: "Writes notes for the team" } : access))}
+                        onPick={(may) => {
+                          if (may === "changes" && paper) {
+                            wants.current = at;
+                            setChoosing(true);
+                          } else {
+                            setMay(at, may);
+                          }
+                        }}
                       />
                     </span>
                     <span className="team-member__tools">
