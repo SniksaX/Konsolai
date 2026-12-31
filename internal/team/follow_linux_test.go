@@ -16,7 +16,11 @@ import (
 // cut runs a team until at is closed, stops it there, and leaves the run on disk.
 func (b *bench) cut(c Card, at chan struct{}) {
 	b.t.Helper()
-	team := b.start(c)
+	b.cutTeam(b.start(c), at)
+}
+
+func (b *bench) cutTeam(team *Team, at chan struct{}) {
+	b.t.Helper()
 	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
 	defer stop()
 	go func() { <-at; stop() }()
