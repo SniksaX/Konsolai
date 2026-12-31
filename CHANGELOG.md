@@ -3,7 +3,7 @@
 ### Added
 - Teams: a lead and up to eight workers share one job, each worker in a sealed copy of its own, with one question at the end. They are new, and a team costs more than one agent. A team belongs to a project or to "No project" and has a card with the models, what each worker may do, its MCP servers and the limits ($5 for one run, 4 workers and 3 tries when you do not change them). You say yes to each provider, and a run that reaches a money limit pauses and can go on. They need Linux with the sandbox. Details in docs/teams.md and docs/design/teams.md.
 - `/team` in the terminal lists and starts the teams of the project of this folder, and YAML cards in your config folder. `agent.team` is on by default; `/set team off` hides teams. `agent.team_runs` (2, 1 to 4) is how many teams work at the same time.
-- Web page: Teams, a third tab next to Chat and Code. It has the teams of one project at a time, what waits for you in all projects, a card for each team that saves by itself, a new team from your own words, the live card of a run, and a board that shows who waits for whom. Its conversations are not in the lists of Chat and Code; Search finds them. Details in docs/teams.md.
+- Web page: Teams, a third tab next to Chat and Code. It has the teams of one project at a time, what waits for you in all projects, a card for each team that saves by itself, a new team from your own words, the live card of a run, and a board that shows who waits for whom. A double click on a worker there opens what it did, and you can write to it. A run that is paused goes on with the card of now, so another model can be chosen when one does not answer. After the files are kept, a team starts the app like a session in Code. Its conversations are not in the lists of Chat and Code; Search finds them. Details in docs/teams.md.
 - One general lead for each project reads the reports of the teams, compares them and offers choices. It never starts anything.
 - An MCP server has the key `strangers`, true when it is not set: can people you don't know write what it shows? With `false` a worker that sees the project can have the server, with `true` only one that does not see it.
 - New API routes under `/api/teams`, `/api/sessions/{id}/team` and `/api/mcp`, and the event `team_run` on the stream. Details in docs/web-api.md.
@@ -14,10 +14,14 @@
 - Migration 0026 adds one column, `shared_projects.notes`. It changes no row.
 
 ### Changed
+- Web page, Code and Teams: the header shows the path of the folder from your home folder. A click shows the whole path and "Copy path". After the files are kept, the line says where, such as "Kept in ~/shop". `GET /api/bootstrap` has `home`.
+- "Run the app" also works for a folder with only an HTML page: Konsolai shows the folder on this machine, after the usual question.
+- Web page: of a model name that is a path, only the last part is shown, and a long one is cut before the effort. The whole name is there on hover and for a screen reader.
 - `/project rules` shows the notes one after the other. `/project rules <text>` still replaces everything, but with two notes or more it needs `--yes`.
 - `/project` says in one line when something in a note was stored as `[REDACTED]`.
 
 ### Fixed
+- Web page: the ring of a message box that has the focus goes around the whole box, not only around the text.
 - Lines that begin with `> ` at the start of a message are a quote, and a quote does nothing by itself: `@path` in it attaches no file, the name of a shared picture sends no picture, and a path in it opens no folder. The title of a new session comes from the question below it.
 - A release no longer waits for a Mac of GitHub. The files for macOS are still built, and they are still run on every pull request and push to `dev` and `prod`.
 
