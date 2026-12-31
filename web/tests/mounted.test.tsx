@@ -6,6 +6,8 @@ import * as React from "react";
 import { createRoot } from "react-dom/client";
 
 import { ApiError } from "../src/api";
+import { Composer } from "../src/components/Composer";
+import { ProjectPage } from "../src/components/ProjectPage";
 import { SettingsPage } from "../src/components/SettingsPage";
 import { TeamCardPage } from "../src/components/TeamCard";
 import { TeamNew } from "../src/components/TeamNew";
@@ -230,4 +232,92 @@ test("a key without a model is deleted after one question", async () => {
   await click(find("button", "Confirm delete"));
   await view.end();
   assert.deepEqual(sent, ["old"]);
+});
+
+test("a card that is made or filled in by hand leaves the typed words in place", async () => {
+  const stored = new Map<string, string>();
+  const storage = { getItem: (name: string) => stored.get(name) ?? null, setItem: (name: string, text: string) => void stored.set(name, text), removeItem: (name: string) => void stored.delete(name) };
+  const said: string[] = [];
+  const client = { suggestTeam: async () => ({ card: CARD, why: "", note: "The server db could help API." }) };
+  const view = await mount(React.createElement(TeamNew as never, { client, place: 7, why: "", fix: "", canLead: false, storage, onCard: (_card: unknown, why: string) => { said.push(why); }, onEmpty: nothing, onGeneral: nothing } as never));
+  await type(find("textarea"), "Fifteen minutes of typing.");
+  await click(find("button", "Fill in the card myself"));
+  assert.deepEqual([...stored.values()], ["Fifteen minutes of typing."]);
+  await click(find("button", "Make the card"));
+  assert.deepEqual([...stored.values()], ["Fifteen minutes of typing."]);
+  assert.deepEqual(said, ["The server db could help API."]);
+  await view.end();
+});
+
+test("a question of the team is answered on its Work page", async () => {
+  const view = await mount(work({ asks: "mail", question: React.createElement("button", null, "Allow it") }));
+  assert.equal(has("button", "Allow it"), true);
+  assert.equal(has("button", "Show the question"), false);
+  await view.show(work({ asks: "" }));
+  assert.equal(has("button", "Allow it"), false);
+  await view.end();
+});
+
+/** A project page on a server that remembers what it was asked. */
+async function projectPage(detail: Record<string, unknown>, refuses = false): Promise<{ readonly calls: string[]; readonly name: () => string; readonly end: () => Promise<void> }> {
+  const calls: string[] = [];
+  const project = { ...SHOP, folder: "" };
+  const client = {
+    getProject: async () => ({ project, files: [], sessions: [], tokens: 0, ...detail }),
+    changeProject: async () => { calls.push("change"); return project; },
+    deleteProject: async () => {
+      calls.push("delete");
+      if (refuses) {
+        throw new ApiError("conflict", "It has teams.", 409);
+      }
+    },
+  };
+  const view = await mount(React.createElement(ProjectPage as never, { client, open: { id: 7, folder: "" }, projects: [], live: new Map(), stamp: 0, sidebarOpen: true, onOpenSidebar: nothing, onCreated: nothing, onOpenProject: nothing, onChanged: nothing, onDeleted: () => calls.push("gone"), onOpenSession: nothing, onStart: nothing, onPickFolder: nothing, onMove: nothing, onClose: nothing } as never));
+  const field = (): any => find('input[placeholder="Name of the project"]');
+  await type(field(), "");
+  on(field()).onBlur({ relatedTarget: null });
+  await tick(20);
+  return { calls, name: () => on(field()).value, end: view.end };
+}
+
+test("a project whose name is made empty goes when nothing is in it", async () => {
+  const view = await projectPage({});
+  assert.deepEqual(view.calls, ["delete", "gone"]);
+  await view.end();
+});
+
+test("a project with something in it gets its name back", async () => {
+  for (const detail of [{ sessions: [{ id: "s1" }] }, { files: [{ id: 1, name: "a.txt", size: 1, use: "always", pdf: false }] }, { project: { ...SHOP, folder: "/work/shop" } }, { project: { ...SHOP, folder: "", notes: ["A note."] } }]) {
+    const view = await projectPage(detail);
+    assert.deepEqual(view.calls, [], JSON.stringify(detail));
+    assert.equal(view.name(), "Shop");
+    await view.end();
+  }
+  const teams = await projectPage({}, true);
+  assert.deepEqual(teams.calls, ["delete"]);
+  assert.equal(teams.name(), "Shop");
+  await teams.end();
+});
+
+test("a sent message is not in the next box, and an unsent one is", async () => {
+  const stored = new Map<string, string>();
+  const storage = { getItem: (name: string) => stored.get(name) ?? null, setItem: (name: string, text: string) => void stored.set(name, text), removeItem: (name: string) => void stored.delete(name) };
+  const models = [{ name: "near", model: "near", remote: false, status: "online" }];
+  let replace: () => void = nothing;
+  const box = (key: string): React.ReactElement => React.createElement(Composer as never, { key, bootstrap: { models }, models, disabled: false, active: false, stopping: false, approvalMode: "ask", onApprovalChange: nothing, onSend: () => replace(), onStop: nothing, storage } as never);
+  const holder = page.createElement("div");
+  page.body.appendChild(holder);
+  const root = createRoot(holder as never);
+  root.render(box("one"));
+  await tick();
+  await type(find("textarea"), "Build it");
+  root.render(box("two"));
+  await tick();
+  assert.equal(on(find("textarea")).value, "Build it");
+  replace = () => root.render(box("three"));
+  await click(find("button.composer__send"));
+  assert.equal(on(find("textarea")).value, "");
+  root.unmount();
+  await tick();
+  page.body.removeChild(holder);
 });
