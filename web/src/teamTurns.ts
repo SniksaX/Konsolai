@@ -47,9 +47,14 @@ function begins(text: string, report: string): boolean {
   return part.length > 0 && whole.startsWith(part);
 }
 
-/** partOfRun: the turn before did not end, so this one is a message to its lead. */
-function partOfRun(turn: TurnView, before: TurnView, runs: readonly TeamRun[]): boolean {
+/** partOfRun: the turn before did not end, so this one is a message to its lead. first is the turn that began the run. */
+function partOfRun(turn: TurnView, before: TurnView, first: TurnView, runs: readonly TeamRun[]): boolean {
   if (turn.userSeq === null || runs.some((run) => run.userSeq === turn.userSeq)) {
+    return false;
+  }
+  // Sent after the end of that run, it began the next one, which the list does not have yet.
+  const ended = runs.find((run) => run.userSeq === first.userSeq)?.endedAt ?? null;
+  if (ended !== null && Date.parse(turn.sentAt ?? "") > ended) {
     return false;
   }
   return !before.live && before.answerHtml === null && before.answerText.trim().length === 0 && before.failureReason === null;
@@ -80,7 +85,7 @@ export function teamTurns(turns: readonly TurnView[], runs: readonly TeamRun[], 
   for (const turn of turns) {
     const group = groups.at(-1);
     const before = group?.at(-1);
-    if (group !== undefined && before !== undefined && partOfRun(turn, before, runs)) {
+    if (group !== undefined && before !== undefined && partOfRun(turn, before, group[0] as TurnView, runs)) {
       group.push(turn);
     } else {
       groups.push([turn]);
