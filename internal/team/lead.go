@@ -35,7 +35,7 @@ const leadRules = `You lead a team. %s
 The team: %s
 Look at the project first. If the direction is not clear, ask the user before you give out work. Then:
 1. team_agree: write a short agreement with names, API, data and who owns which files, and the command that must pass after each join. Every worker gets it.
-2. team_give: give each worker a task that it can finish alone. When a task needs the files of another one, name it in needs. Its worker sleeps until that one is joined. Two workers must not own the same file.
+2. team_give: give each worker a task that it can finish alone. Two workers must not own the same file. Workers start together: when the agreement fixes the names and the data, nobody waits. Name a task in needs only when this one must read or run its real files; its worker sleeps until that one is joined. What the user says about the order counts first.
 3. team_wait until something is finished, then team_join one task at a time. A conflict or a red check goes back to the worker by itself.
 4. When all is joined, run the check yourself in your copy, and finish with one report for the user. Your copy has everything that is joined.
 ` + reportRules + `
@@ -50,7 +50,7 @@ const leadPaperRules = `You lead a team without a folder. %s
 The team: %s
 Nobody has files here. Each worker makes notes, and your report is the result. If the direction is not clear, ask the user before you give out work. Then:
 1. team_agree: write a short agreement: what the result is, for whom, in what form, and who does what. Every worker gets it.
-2. team_give: give each worker a task that it can finish alone. When a task needs the notes of another one, name it in needs. Its worker sleeps until then.
+2. team_give: give each worker a task that it can finish alone. Workers start together. Name a task in needs only when this one must read its notes; its worker sleeps until then. What the user says about the order counts first.
 3. team_wait until something is finished, and read the notes. When something is missing, give a new task.
 4. Make one result of the notes, and finish with it.
 ` + reportRules + ` When the user asked for a text, the text itself comes after the report, whole, and does not count for the length.
@@ -303,7 +303,7 @@ func (t *Team) leadTools(fixed bool) []tools.Tool {
 				return t.Agree(Agreement{Sections: a.Sections, Owners: a.Owners, Check: a.Check})
 			}),
 		tool("team_give", "Give tasks to workers. They start at once, or when all in needs is joined.",
-			`{"type":"object","properties":{"tasks":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"title":{"type":"string","description":"What it is in at most 5 words, for the user."},"worker":{"type":"string"},"goal":{"type":"string","description":"All the worker must know besides the agreement."},"needs":{"type":"array","items":{"type":"string"}},"instead":{"type":"string","description":"A task that failed or was stopped, whose place this one takes."}},"required":["id","worker","goal"],"additionalProperties":false}}},"required":["tasks"],"additionalProperties":false}`,
+			`{"type":"object","properties":{"tasks":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"title":{"type":"string","description":"What it is in at most 5 words, for the user."},"worker":{"type":"string"},"goal":{"type":"string","description":"All the worker must know besides the agreement."},"needs":{"type":"array","items":{"type":"string"},"description":"Only tasks whose real files or notes this one must read or run. Leave it out when the agreement is enough: then both start at once."},"instead":{"type":"string","description":"A task that failed or was stopped, whose place this one takes."}},"required":["id","worker","goal"],"additionalProperties":false}}},"required":["tasks"],"additionalProperties":false}`,
 			func(_ context.Context, a struct {
 				Tasks []Order `json:"tasks"`
 			}) (string, error) {
