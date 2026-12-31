@@ -59,10 +59,11 @@ export interface TeamRunCardProps {
   readonly onWatch?: (() => void) | undefined;
   /** Only for the newest run that is paused. */
   readonly onGoOn?: (() => void) | undefined;
+  readonly onEdit?: (() => void) | undefined;
 }
 
 /** TeamRunCard is the card in the conversation. It stays there after the run. */
-export function TeamRunCard({ run, now, live, stopping, asks: asking = "", onStop, onWatch, onGoOn }: TeamRunCardProps): React.ReactElement {
+export function TeamRunCard({ run, now, live, stopping, asks: asking = "", onStop, onWatch, onGoOn, onEdit }: TeamRunCardProps): React.ReactElement {
   const { board } = run;
   const workers = workersOf(board);
   const why = pauseText(run);
@@ -99,6 +100,12 @@ export function TeamRunCard({ run, now, live, stopping, asks: asking = "", onSto
           {why}
         </p>
       ) : null}
+      {why.length > 0 && board.line.details.length > 0 ? (
+        <details className="team-run__details">
+          <summary>Details</summary>
+          <p>{board.line.details}</p>
+        </details>
+      ) : null}
       <div className="team-run__foot">
         <span className="team-run__sum">{runFoot(run, now, true)}</span>
         {works && onStop !== undefined ? (
@@ -109,6 +116,11 @@ export function TeamRunCard({ run, now, live, stopping, asks: asking = "", onSto
         {onWatch !== undefined ? (
           <button type="button" className="button button--ghost" onClick={onWatch}>
             {works ? "Watch the work" : "Show the work"}
+          </button>
+        ) : null}
+        {onGoOn !== undefined && onEdit !== undefined && board.line.trouble ? (
+          <button type="button" className="button button--ghost" onClick={onEdit}>
+            Edit team
           </button>
         ) : null}
         {onGoOn !== undefined ? (
