@@ -411,11 +411,15 @@ func mcpSetValue(env *Env, kind string, args []string, session bool) int {
 // writeMCPServer routes the MCP server write through the config service when
 // one is installed, keeping the direct atomic editor fallback.
 func writeMCPServer(env *Env, name string, server config.MCPServer, remove bool) error {
+	profile := ""
+	if env != nil {
+		profile = env.Profile.Name
+	}
 	if env != nil && env.ConfigSvc != nil {
 		_, err := env.ConfigSvc.ApplyMCPServer(name, server, remove)
 		return err
 	}
-	return config.UpsertMCPServer(configPath(env), name, server, remove)
+	return config.UpsertMCPServer(configPath(env), profile, name, server, remove)
 }
 
 func mcpApply(env *Env, name string, server config.MCPServer, session bool) int {
