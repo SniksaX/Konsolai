@@ -59,7 +59,7 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 	t.mu.Lock()
 	t.st.Halted = ""
 	card, closed := t.st.Card, t.st.Closed
-	again, packages := len(t.st.Tasks) > 0, t.st.Packages != ""
+	again, packages, changed := len(t.st.Tasks) > 0, t.st.Packages != "", t.st.NewCard
 	t.mu.Unlock()
 	if closed {
 		return errors.New("team: this run is over")
@@ -119,6 +119,9 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 			text += "\nThe packages that you installed are not in your copy any more. Install them again before the end; the workers still have them."
 		}
 	}
+	if len(changed) > 0 {
+		text += "\n\nThe user changed the team card. It counts from now on:\n- " + strings.Join(changed, "\n- ")
+	}
 	ctx = t.mayHalt(ctx)
 	defer t.mayHalt(nil)
 	stopped := false
@@ -139,6 +142,9 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 	cfg.Sink = words
 	if t.o.Configure != nil {
 		t.o.Configure(m, &cfg)
+	}
+	if err := t.change(func(s *State) { s.NewCard = nil }); err != nil {
+		return err
 	}
 	t.listen(true)
 	err = agent.Run(ctx, cfg, "The goal of the team: "+card.Goal, text)
@@ -358,11 +364,12 @@ func (t *Team) ChangeCard(ctx context.Context, text []byte) (string, error) {
 			if m, ok := next.member(k.Worker); !ok && k.Status != Joined && !k.Status.ended() {
 				wrong = fmt.Errorf("%s still has the task %s", k.Worker, k.ID)
 				return
-			} else if ok && !k.Status.ended() && k.Status != Joined && (m.web(t.o.Reach) != k.Web || t.makesNotes(m) != k.Notes) {
+			} else if ok && !k.Status.ended() && k.Status != Joined && !t.fits(*k, m, ok) {
 				wrong = fmt.Errorf("%s still has the task %s, which its new tools do not fit", k.Worker, k.ID)
 				return
 			}
 		}
+		t.forget(s.Card, next)
 		s.Card = next
 		for _, m := range next.members() {
 			if p := t.o.Provider(m.Model); p != "" && !slices.Contains(s.Approved, p) {
