@@ -68,7 +68,7 @@
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
-  padding: 0 12px 12px;
+  padding: 12px;
 }
 
 .team-new__ask p {
@@ -1157,10 +1157,19 @@ button.team-from__report:hover {
 .team-tell {
   display: flex;
   align-items: center;
-  padding-right: 8px;
+  padding-right: 7px;
   background: var(--panel-3);
   border-radius: 16px;
   box-shadow: 0 0 0 1px var(--border-soft), 0 16px 40px -20px var(--shadow-strong);
+}
+
+.team-tell:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+}
+
+.team-tell input:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
 .team-tell label {
