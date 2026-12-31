@@ -160,7 +160,7 @@ type News struct {
 type State struct {
 	Project string `json:"project"`
 	Card    Card   `json:"card"`
-	// File is the card as the user wrote it, see Follow.
+	// File is the card as the user wrote it, see GoOn.
 	File      Card               `json:"file"`
 	Approved  []string           `json:"approved_providers,omitempty"`
 	Agreement Agreement          `json:"agreement"`
@@ -187,6 +187,10 @@ type State struct {
 	Closed bool `json:"closed,omitempty"`
 	// Halted says which limit paused the whole run, or is "".
 	Halted string `json:"halted,omitempty"`
+	// NewCard is what the lead still has to hear about a card that the user changed.
+	NewCard []string `json:"new_card,omitempty"`
+	// Skip is how many messages at the start of a member's talk its model does not get.
+	Skip map[string]int `json:"skip,omitempty"`
 	// Report is the last answer of the lead.
 	Report string `json:"report,omitempty"`
 	// Began is the start of the run, and Lead are the steps of the lead: the
@@ -301,6 +305,12 @@ func addTalk(dir, member string, m llm.Message) error {
 }
 
 func readTalk(dir, member string) []llm.Message {
+	out := talkLines(dir, member)
+	// A call without its answer is no valid conversation.
+	return append(out, llm.MissingToolReplies(out)...)
+}
+
+func talkLines(dir, member string) []llm.Message {
 	f, err := os.Open(talkFile(dir, member))
 	if err != nil {
 		return nil
@@ -318,7 +328,16 @@ func readTalk(dir, member string) []llm.Message {
 			out = append(out, m)
 		}
 	}
-	// A call without its answer is no valid conversation.
+	return out
+}
+
+// history is the talk of a member as its model gets it.
+func (t *Team) history(member string) []llm.Message {
+	t.mu.Lock()
+	skip := t.st.Skip[member]
+	t.mu.Unlock()
+	out := talkLines(t.o.Dir, member)
+	out = out[min(skip, len(out)):]
 	return append(out, llm.MissingToolReplies(out)...)
 }
 
