@@ -126,15 +126,17 @@ test("run: a worker that asks, a pause with its reason, and the end", () => {
   assert.match(paused, /\|The daily limit of m is reached\.\|/);
   assert.match(paused, /\|Show the work\|Go on\|/);
   assert.doesNotMatch(paused, /Stop all/);
+  // It goes on and asks for the new provider: the old reason is over.
+  assert.doesNotMatch(words(runCard({ asks: "lead", run: run({ state: "paused", why: "the daily limit of m is reached" }) })), /daily limit/);
   assert.match(words(runCard({ run: run({ state: "queued" }) })), /It waits for another team/);
   assert.doesNotMatch(words(runCard({ run: run({ state: "over" }, false), live: false })), /Stop all|Go on/);
 });
 
 test("run: a model that cannot be reached is a plain sentence with two buttons", () => {
-  const line = { state: "paused", why: "The model far cannot be reached. Is your VPN on, or choose another model.", trouble: true, details: "llm: chat: dial tcp 192.0.2.1:80" };
+  const line = { state: "paused", why: "The model far cannot be reached. If it needs a VPN, check that. Or choose another model.", trouble: true, details: "llm: chat: dial tcp 192.0.2.1:80" };
   const props = { live: false, onGoOn: nothing, onEdit: nothing };
   const html = runCard({ run: run(line, false), ...props });
-  assert.match(words(html), /\|The model far cannot be reached\. Is your VPN on, or choose another model\.\|Details\|llm: chat: dial tcp 192\.0\.2\.1:80\|/);
+  assert.match(words(html), /\|The model far cannot be reached\. If it needs a VPN, check that\. Or choose another model\.\|Details\|llm: chat: dial tcp 192\.0\.2\.1:80\|/);
   assert.match(words(html), /\|Edit team\|Go on\|/);
   assert.match(html, /<details class="team-run__details"><summary>/, "the address is closed at first");
   assert.doesNotMatch(words(runCard({ run: run({ state: "paused", why: "The money is used up" }, false), ...props })), /Edit team|Details/);
@@ -242,6 +244,8 @@ test("card: a saved team, a new one, and a general lead", () => {
   assert.match(html, /value="API"/);
   assert.match(text, /\|\$5\|/);
   assert.match(text, /Copy to another project/);
+  assert.match(text, /\|\/work\/shop\|/);
+  assert.match(words(cardPage({ home: "/work" })), /\|~\/shop\|/);
   assert.doesNotMatch(text, /Save the team/);
   const fresh = words(cardPage({ team: null, draft: { general: false, card: newCard(false, "far", "high", LIMITS, "Do it"), why: "the model gave no card" } }));
   assert.match(fresh, /Save the team/);
