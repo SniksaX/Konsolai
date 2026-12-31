@@ -115,6 +115,13 @@ test("run: one that goes on with a changed card says so", () => {
   assert.doesNotMatch(words(runCard()), /new card/);
 });
 
+test("run: whether somebody looked at the page stands in the conversation", () => {
+  const look = "Nobody looked at the page: it is turned off (agent.look).";
+  const looked = { ...(run() as Record<string, unknown>), board: readBoard({ ...RAW, look }) };
+  assert.ok(words(runCard({ run: looked })).includes(`|${look}|`));
+  assert.doesNotMatch(words(runCard()), /looked at/i);
+});
+
 test("talk: a message to the lead stands as one of the user", () => {
   const html = draw(TeamTalk, { words: [{ by: "you", text: "Use blue" }, { by: "lead", text: "Blue it is." }] });
   assert.match(html, /aria-label="Your message to the lead"/);
