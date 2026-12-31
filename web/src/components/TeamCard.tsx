@@ -9,7 +9,7 @@ import { ENTRY_PREFIX, modelChoices } from "../composer";
 import { EFFORT_PRESETS, effortLabel, effortNote, readEffort } from "../effort";
 import { cx, shortModel } from "../format";
 import { IconClose } from "../icons";
-import { ACCESS, NAME_MAX, NEEDS_FOLDER, NO_PLACE, cardGap, cardHosts, cardSaves, dollars, placeName, readTeam, sentence, serverNote, teamsAt, withWorker } from "../teams";
+import { ACCESS, NAME_MAX, NEEDS_FOLDER, NO_PLACE, WORDS_MAX, cardGap, cardHosts, cardSaves, dollars, placeName, readTeam, sentence, serverNote, teamsAt, withWorker } from "../teams";
 import type { Access, CardLead, CardWorker, Team, TeamCard, TeamPlace, TeamsState } from "../teams";
 import { newName, readSharedProject } from "../shared";
 import type { SharedProject } from "../shared";
@@ -521,6 +521,12 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
               <span className="sr-only">Goal</span>
               <textarea className="team-field team-card__goal" rows={2} placeholder={general ? "What should it tell you?" : "What is done when the team is done?"} value={card.goal} onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => type({ ...typed.current, goal: event.target.value })} />
             </label>
+            {general ? null : (
+              <label className="team-card__words">
+                <span className="team-card__label">Your words, only for the lead</span>
+                <textarea className="team-field team-card__goal" rows={2} maxLength={WORDS_MAX} placeholder="What you want, in your own words" value={card.words} onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => type({ ...typed.current, words: event.target.value })} />
+              </label>
+            )}
           </div>
           {team !== null ? (
             <button
