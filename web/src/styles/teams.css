@@ -581,6 +581,30 @@
   overflow-wrap: anywhere;
 }
 
+.team-run__details {
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.team-run__details summary {
+  width: fit-content;
+  min-height: 30px;
+  padding-right: 8px;
+  border-radius: 8px;
+  line-height: 30px;
+  cursor: pointer;
+}
+
+.team-run__details p {
+  margin: 0;
+  padding-bottom: 6px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .team-run__foot {
   display: flex;
   flex-wrap: wrap;
