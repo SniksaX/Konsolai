@@ -498,6 +498,7 @@ button.work__header:hover {
   flex: 1 1 200px;
   min-width: 0;
   font-weight: 500;
+  overflow-wrap: anywhere;
 }
 
 .turn-end--dropped .glyph,
