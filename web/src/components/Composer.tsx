@@ -23,7 +23,7 @@ import {
 import type { FolderRef } from "../composer";
 import { DEFAULT_EFFORT, EFFORT_PRESETS, effortLabel, effortNote } from "../effort";
 import type { EffortPreset } from "../effort";
-import { cx, modelDisplayName } from "../format";
+import { cx, modelDisplayName, modelFullName } from "../format";
 import type { AgentFlow } from "../home";
 import { IconClose, IconFile, IconFolder, IconPicture } from "../icons";
 import { applyMention, mentionAt, mentionFiles, readMentions } from "../mention";
@@ -873,6 +873,7 @@ export function Composer({
             <MenuButton
               label="Model"
               text={selectedModel !== null ? modelDisplayName(selectedModel) : gone.length > 0 ? gone : "No model"}
+              {...(selectedModel !== null && modelFullName(selectedModel).length > 0 ? { full: modelFullName(selectedModel) } : {})}
               tail={selectedModel !== null ? modelPlace(selectedModel) : gone.length > 0 ? "not in the settings" : ""}
               warn={gone.length > 0}
               detail={notUp}
