@@ -971,7 +971,7 @@ export function isLocalServiceQuestion(question: Pick<Question, "kind" | "choice
 
 /** A search asks with the kind of a remote model, but only its words leave this machine. */
 export function isWebSearchQuestion(question: Pick<Question, "kind" | "title">): boolean {
-  return question.kind === "remote_confirm" && question.title.startsWith("Search the web with ");
+  return question.kind === "remote_confirm" && /^(?:.{1,60} asks: )?Search the web with /u.test(question.title);
 }
 
 const WAITS: Readonly<Record<string, string>> = {
