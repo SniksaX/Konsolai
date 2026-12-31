@@ -16,6 +16,7 @@ export const NEVER_AUTO_APPROVAL_KINDS: readonly QuestionKind[] = [
   "check_running",
   "show_plan",
   "start_app",
+  "start_teams",
 ];
 
 /** isNeverAutoQuestion reports the kinds that always render a card. */
@@ -40,7 +41,7 @@ export function shouldRenderQuestion(
 }
 
 /** The answer to one of these shows in the step it was about, in the plan, or in the line at the end. */
-const SHOWN_BY_ITS_STEP: ReadonlySet<string> = new Set(["host_command", "sensitive_write", "confirm_action", "keep_files", "show_plan", "start_app"]);
+const SHOWN_BY_ITS_STEP: ReadonlySet<string> = new Set(["host_command", "sensitive_write", "confirm_action", "keep_files", "show_plan", "start_app", "start_teams"]);
 
 /** shouldRenderAnsweredQuestion applies the same suppression to answered cards. */
 export function shouldRenderAnsweredQuestion(
