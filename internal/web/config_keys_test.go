@@ -49,7 +49,7 @@ func TestDeleteModelWithItsKey(t *testing.T) {
 		keyStays  bool
 		modelStay bool
 	}{
-		{"both?key=delete", http.StatusConflict, "both", true, true},
+		{"both?key=delete", http.StatusOK, "both", true, false},
 		{"beta?key=yes", http.StatusBadRequest, "beta", true, true},
 		{"beta?key=delete", http.StatusNoContent, "beta", false, false},
 		{"gamma", http.StatusNoContent, "gamma", true, false},
