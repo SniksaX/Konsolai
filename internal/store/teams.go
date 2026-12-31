@@ -267,7 +267,7 @@ func (s *Store) SetTeamRun(ctx context.Context, run TeamRun) error {
 			VALUES ($1::uuid, $2, $3, $4::jsonb, $5, $6, $7)
 			ON CONFLICT (session_id, turn_id) DO UPDATE SET
 				status = EXCLUDED.status, state = EXCLUDED.state, report = EXCLUDED.report, ended_at = EXCLUDED.ended_at`,
-			run.SessionID, run.Turn, run.Status, string(redact.JSON(run.State)), redact.String(run.Report), run.StartedAt, run.EndedAt)
+			run.SessionID, run.Turn, run.Status, string(redact.JSON(storableJSON(run.State))), redact.String(storable(run.Report)), run.StartedAt, run.EndedAt)
 		return err
 	})
 }
