@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -91,6 +92,7 @@ func (s *Server) registerConfigRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/config", s.postConfig)
 	mux.HandleFunc("GET /api/config/secrets", s.getConfigSecrets)
 	mux.HandleFunc("POST /api/config/secrets", s.postConfigSecrets)
+	mux.HandleFunc("DELETE /api/config/secrets/{name}", s.deleteConfigSecret)
 	mux.HandleFunc("GET /api/config/models", s.getConfigModels)
 	mux.HandleFunc("POST /api/config/models", s.postConfigModel)
 	mux.HandleFunc("PATCH /api/config/models/{name}", s.patchConfigModel)
@@ -520,9 +522,10 @@ func modelKeySet(cfg config.Config, name string) bool {
 	return ok && strings.TrimSpace(key) != ""
 }
 
-// getConfigSecrets serves the write-only secret store listing.
+// getConfigSecrets serves the write-only secret store listing. When it is not
+// sure which stored keys have no model, unused is empty.
 func (s *Server) getConfigSecrets(w http.ResponseWriter, r *http.Request) {
-	cfg, _, err := s.loadConfig()
+	cfg, svc, err := s.loadConfig()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "could not load the configuration")
 		return
@@ -536,7 +539,39 @@ func (s *Server) getConfigSecrets(w http.ResponseWriter, r *http.Request) {
 		_, set := config.ReadSecret(config.SearchKeyName)
 		rows = append(rows, map[string]any{"name": config.SearchKeyName, "set": set})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"secrets": rows})
+	unused, err := config.UnusedSecrets(svc.Path())
+	if err != nil || unused == nil {
+		unused = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"secrets": rows, "unused": unused})
+}
+
+// deleteConfigSecret deletes a stored key that no model of any profile has.
+func (s *Server) deleteConfigSecret(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if _, ok := config.ReadSecret(name); !ok {
+		writeError(w, http.StatusNotFound, "not_found", "no stored key of this name")
+		return
+	}
+	unused, err := config.UnusedSecrets(s.configService().Path())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "could not load the configuration")
+		return
+	}
+	if !slices.Contains(unused, name) {
+		message := "a model still uses this key"
+		if name == config.SearchKeyName {
+			message = "the web search uses this key"
+		}
+		writeError(w, http.StatusConflict, "conflict", message)
+		return
+	}
+	if _, err := config.DeleteSecret(name); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "could not delete the key")
+		return
+	}
+	s.logConfigChange("secrets." + name)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // postConfigSecrets serves the write-only secret route. The value is stored
@@ -946,7 +981,8 @@ func (s *Server) patchConfigModel(w http.ResponseWriter, r *http.Request) {
 }
 
 // deleteConfigModel removes one model unless it is the last one or the main
-// role. A fast role model is unassigned in the same request.
+// role. A fast role model is unassigned in the same request. With key=delete its
+// stored key goes too, unless a model of this name stays in another profile.
 func (s *Server) deleteConfigModel(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	cfg, svc, err := s.loadConfig()
@@ -966,6 +1002,24 @@ func (s *Server) deleteConfigModel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "the main role model cannot be removed")
 		return
 	}
+	withKey := false
+	switch r.URL.Query().Get("key") {
+	case "":
+	case "delete":
+		withKey = true
+		stays, err := config.ModelStays(svc.Path(), name)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal", "could not load the configuration")
+			return
+		}
+		if stays {
+			writeError(w, http.StatusConflict, "conflict", "a profile has its own model of this name and needs the key; remove the model without its key")
+			return
+		}
+	default:
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid key")
+		return
+	}
 	if cfg.Roles.Fast == name {
 		if _, _, err := svc.Apply(configsvc.Change{Key: "roles.fast", Value: "", Remove: true}); err != nil {
 			writeError(w, http.StatusInternalServerError, "internal", "could not unassign the fast role")
@@ -977,6 +1031,16 @@ func (s *Server) deleteConfigModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logConfigChange("models." + name)
+	if withKey {
+		deleted, err := config.DeleteSecret(name)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal", "the model is removed, but its key could not be deleted")
+			return
+		}
+		if deleted {
+			s.logConfigChange("secrets." + name)
+		}
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
