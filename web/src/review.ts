@@ -804,7 +804,7 @@ export function reviewFacts(review: Review, canKeep: boolean): ReviewFacts {
     extras: extraFacts(review.extras),
     packages: packageRows(review),
     lists: filledLists([
-      { title: "These also changed in your project:", tone: "bad", lines: conflicts },
+      { title: "These also changed in your project:", tone: "bad", lines: conflicts.every((name) => (review.problem ?? "").includes(name)) ? [] : conflicts },
       { title: "Not kept in any case:", tone: null, lines: [...partLines(review.refused_parts), ...itemLines(review.refused ?? [])] },
     ]),
     stays:
@@ -824,12 +824,15 @@ export function reviewFacts(review: Review, canKeep: boolean): ReviewFacts {
   };
 }
 
+/** What "Put both together" says to the model. The sealed copy gets the project's version first. */
+const BOTH = "Keep both: what is in the project now, and your changes.";
+
 /** One answer of a card. Only one of them is the main button. */
 export interface AnswerButton {
   readonly decision: Decision;
   readonly label: string;
   readonly main: boolean;
-  /** What the answer says besides, such as the numbers of the selected extras. */
+  /** What the answer says besides, such as the numbers of the selected extras. A change with a text goes out at once. */
   readonly text?: string;
 }
 
@@ -858,7 +861,7 @@ export function reviewHead(question: Question, selected = ""): ReviewHead {
   if (review !== undefined) {
     title = "Keep these changes?";
     if ((review.conflicts ?? []).length > 0) {
-      [tone, title] = ["bad", "Your project changed too, so nothing can be copied. Change something, or drop the changes?"];
+      [tone, title] = ["bad", `Your project changed too, so nothing is copied yet. ${offers("continue") ? "Go on" : "Put both together"}?`];
     } else if (!canKeep) {
       [tone, title] = offers("keep_some")
         ? ["ask", "Only build output or what tests left is there. Keep any of it?"]
@@ -878,15 +881,18 @@ export function reviewHead(question: Question, selected = ""): ReviewHead {
   const keep: Decision = some ? "keep_some" : "approve";
   const main: Decision = (canKeep || some) && !anyway ? keep : offers("continue") && review?.same_again !== true ? "continue" : "change";
   const keepAll = anyway ? "Keep anyway" : "Keep all";
-  const order: readonly (readonly [Decision, string])[] = [
+  // After a stop "Go on" does the same.
+  const both = main === "change" && (review?.conflicts ?? []).length > 0 && offers("change");
+  const order: readonly (readonly [Decision, string, string?])[] = [
     ["reject", "Keep nothing"],
     ["change", "Change something"],
+    ...(both ? [["change", "Put both together", BOTH] as const] : []),
     [keep, !some ? keepAll : canKeep ? `${keepAll}, also what is selected` : "Keep what is selected"],
     ["continue", "Go on"],
   ];
   const buttons = order
     .filter(([decision]) => decision === "reject" || offers(decision))
-    .map(([decision, label]) => ({ decision, label, main: decision === main, ...(decision === "keep_some" ? { text: selected } : {}) }));
+    .map(([decision, label, text]) => ({ decision, label, main: decision === main && (!both || text !== undefined), ...(decision === "keep_some" ? { text: selected } : text !== undefined ? { text } : {}) }));
   return { title, tone, buttons: [...buttons.filter((button) => !button.main), ...buttons.filter((button) => button.main)] };
 }
 
