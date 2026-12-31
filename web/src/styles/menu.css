@@ -124,6 +124,10 @@
   cursor: default;
 }
 
+.menu__item--quiet {
+  color: var(--muted);
+}
+
 .menu__mark {
   padding-top: 4px;
   color: var(--accent);
