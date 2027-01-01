@@ -216,7 +216,8 @@ What they are is in [teams.md](teams.md). They need a database: without one ever
 | `GET /api/sessions/{id}/team/talk?worker=api` | `200 {"talks":[row]}`: the same for all runs of the conversation, the oldest first |
 | `GET /api/sessions/{id}/team/pages/{hash}` | `200`, a JPEG of the page of a worker, `no-store`; `404` when it is gone, `409 idle` when nobody works |
 | `GET /api/sessions/{id}/team/pages/{hash}/parts` | `200 {"parts":[{"element","name","text","x","y","width","height"}]}`: what the picture shows, in pixels of the page |
-| `POST /api/sessions/{id}/team/message` `{"text"}` | `204`; the lead reads it before its next step |
+| `POST /api/sessions/{id}/team/message` `{"text","from_general"?}` | `204`; the lead reads it before its next step |
+| `GET /api/sessions/{id}/team/asks` | for a general lead: `{"asks":[{"team","session_id","turn_id","question","board"}]}`, the open questions of the teams that it follows. Answer with the `turn_id` as for any question |
 | `POST /api/sessions/{id}/team/message` `{"text","worker","pick"?}` | `200 {"said":"To API, who reads it now: …"}`: the worker reads it before its next step, and `said` stands in the conversation. `pick` is `{"element","text","selector"}`, the element that the words are about. `409 idle` while the question at the end is open or nobody works; then send `To API: …` as a normal message |
 | `POST /api/sessions/{id}/team/stop` `{"worker"}` | `204`; the others go on |
 | `GET /api/mcp` | `200 {"servers":[{"name","on","strangers"}]}` |
@@ -234,6 +235,8 @@ What they are is in [teams.md](teams.md). They need a database: without one ever
 - `hosts` has the host of each model that is remote, by its name in the settings.
 - `state` of a run is `queued` (waits for another team), `works`, `paused` or `over`. `why` in `line` says which limit paused it. A run that no Konsolai does any more is `paused`, with "Konsolai was closed."
 - `needs` is what waits for the user: `keep` (the question about the work), `yes` (another question), `decision` (choices of the general lead) or `go_on`. It is missing when nothing waits, also after the user's own stop.
+- `asks_for` on a conversation of a general lead are the conversations of its teams whose question it shows.
+- `from_general` in `POST /api/turns` or `team/message` is the conversation of the general lead from which the user writes. It then follows that team: its board has `sent` (`team`, `team_id`, `session_id`), and a turn with `> <team_news>"App" ended a run.</team_news>` begins there when the run is over.
 - The list has the newest 500 conversations of all teams, `conversations` counts all of a team.
 
 A card has the fields of [the YAML card](design/teams.md#the-team-card), as JSON: `title`, `goal`, `lead`, `workers`, `limits` and `fixed` ("The lead may not change the team"). A worker has `title`, `role`, `model`, `effort`, `may` (`reads`, `changes` or `web`) and `mcp`. The server makes the short `name` from `title`. A card of a general lead has no workers. It can have `starts` ("May start teams") with `limits.all_teams`, the most dollars for all teams of one plan; both are refused on another card.
