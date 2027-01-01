@@ -1210,6 +1210,81 @@ button.team-from__report:hover {
   overflow-wrap: anywhere;
 }
 
+/* The page that a designer makes, and a large picture of it that takes a click. */
+.member-page {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.member-page__found,
+.member-page__note {
+  margin: 0;
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.member-page__note {
+  color: var(--text-soft);
+}
+
+.page-shot {
+  max-height: calc(94vh - 220px);
+  overflow: auto;
+}
+
+.page-shot__frame {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto;
+}
+
+.page-shot__frame--pick {
+  cursor: crosshair;
+}
+
+.page-shot__image {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+}
+
+.page-shot__part {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--accent);
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+.page-shot__part--chosen {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.page-shot__ask {
+  padding-top: 12px;
+}
+
+.page-shot__about {
+  margin: 0 0 8px;
+  color: var(--text-soft);
+  font-size: 13.5px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.dialog:has(.page-shot) {
+  width: auto;
+  min-width: min(420px, 100%);
+  max-width: min(1100px, 100%);
+  max-height: 94vh;
+}
+
 .team-tell__note {
   margin: 0;
   padding: 0 18px 8px;
