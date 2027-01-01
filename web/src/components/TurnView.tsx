@@ -764,7 +764,7 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
     regenerateUnavailable: props.regenerateUnavailable,
   };
   return (
-    <section className={cx("turn", turn.live && "turn--live")} aria-label={`Turn ${index + 1}`}>
+    <section className={cx("turn", turn.live && "turn--live")} data-seq={turn.userSeq ?? undefined} aria-label={`Turn ${index + 1}`}>
       {props.agent !== undefined ? (
         <ul className="work__row-list">
           <AgentStep agent={props.agent.run} turnRunning={props.agent.turnRunning} onOpen={props.onOpenAgent} onStop={props.onStopAgent} onRename={props.onRenameAgent} />
