@@ -260,6 +260,7 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	// answer 204 instead of replaying the finished turn.
 	s.freeTurn(lt)
 	lt.finish(end.exitCode)
+	s.tellGeneral(tctx, lt, req, cancelled)
 }
 
 // callStartTurn runs the core with panic recovery: a turn goroutine must never
@@ -1545,6 +1546,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 	if !newSession && req.live == nil {
 		s.keepChoice(r.Context(), sessionID, req)
 	}
+	s.follow(r.Context(), sessionID, req.Team, req.FromGeneral)
 	lt, tctx := s.newTurn(r.Context(), sessionID, sessionCWD, req)
 	trace.Info("turn", "create", "turn", lt.id, "session", sessionID, "workspace", sessionCWD,
 		"profile", s.opts.Profile, "model", s.turnTraceModelID(req.Model))
