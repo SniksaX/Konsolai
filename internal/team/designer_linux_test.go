@@ -136,6 +136,23 @@ func TestPagePictures(t *testing.T) {
 	if p := team.Board().Members[1].Page; p == nil || p.Views[0].Hash != "h4" {
 		t.Errorf("the board has %+v", p)
 	}
+	// A pause keeps the newest look and gives it back, and the end of the run drops it.
+	team.keepShots()
+	if got, parts := PausedPicture(team.o.Dir, "h4"); string(got) != "of h4" || len(parts) != 1 {
+		t.Errorf("the pause kept %q with %v", got, parts)
+	}
+	if got, _ := PausedPicture(team.o.Dir, "h2"); got != nil {
+		t.Errorf("the pause kept an old look: %q", got)
+	}
+	if team.shots = takeShots(team.o.Dir); team.Board().Members[1].Page.Views[0].Hash != "h4" {
+		t.Error("the run that goes on lost its picture")
+	}
+	team.st.Closed = true
+	team.keepShots()
+	if got, _ := PausedPicture(team.o.Dir, "h4"); got != nil {
+		t.Error("a run that is over keeps pictures")
+	}
+	team.st.Closed = false
 	team.shots = nil // a new start of Konsolai
 	if p := team.Board().Members[1].Page; p == nil || p.Views[0].Hash != "" || p.Path != "/" {
 		t.Errorf("after a new start the board has %+v", p)
