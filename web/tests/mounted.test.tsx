@@ -37,17 +37,77 @@ async function mount(element: React.ReactElement): Promise<{ readonly show: (nex
 }
 
 const cardPage = (props: Record<string, unknown>): React.ReactElement =>
-  React.createElement(TeamCardPage as never, { client: {}, state: state([]), projects: [SHOP], models: [], place: 0, team: null, draft: null, sidebarOpen: false, onSaved: nothing, onChanged: nothing, onLost: nothing, onDeleted: nothing, onCopied: nothing, onPlace: nothing, onPickFolder: nothing, onStart: nothing, onOpenServers: nothing, onClose: nothing, ...props } as never);
+  React.createElement(TeamCardPage as never, { client: {}, state: state([]), projects: [SHOP], models: [], place: 0, team: null, draft: null, sidebarOpen: false, onSaved: nothing, onChanged: nothing, onLost: nothing, onDeleted: nothing, onCopied: nothing, onPlace: nothing, onProjects: nothing, onPickFolder: nothing, onStart: nothing, onOpenServers: nothing, onClose: nothing, ...props } as never);
 
-test("a typed change of a saved card is sent", async () => {
+const tab = (): { readonly getItem: (name: string) => string | null; readonly setItem: (name: string, text: string) => void; readonly removeItem: (name: string) => void; readonly size: () => number } => {
+  const stored = new Map<string, string>();
+  return { getItem: (name) => stored.get(name) ?? null, setItem: (name, text) => void stored.set(name, text), removeItem: (name) => void stored.delete(name), size: () => stored.size };
+};
+
+test("a change of a saved card is sent with Save and not before", async () => {
   const sent: any[] = [];
   const client = { changeTeam: async (_id: number, change: any) => { sent.push(change); return teamRow({ card: change.card, updated_at: "a2" }); } };
   const teams = state([teamRow()]);
   const view = await mount(cardPage({ client, state: teams, team: teams.teams[0] }));
+  const clean = has("button", "Save");
   await type(find('textarea[placeholder="What is its job?"]'), "Writes all of it");
+  await click(find('button[role="switch"]', "The lead may change the team"));
   await tick(700);
-  assert.equal(sent[0]?.card.workers[0].role, "Writes all of it");
+  const before = { sent: sent.length, starts: on(find("button", "New conversation")).disabled };
+  await click(find("button", "Save"));
+  await tick();
+  const after = { save: has("button", "Save"), starts: on(find("button", "New conversation")).disabled };
   await view.end();
+  assert.deepEqual({ clean, before, after }, { clean: false, before: { sent: 0, starts: true }, after: { save: false, starts: false } });
+  assert.equal(sent.length, 1);
+  assert.deepEqual([sent[0].card.workers[0].role, sent[0].card.fixed], ["Writes all of it", true]);
+});
+
+test("Discard gives the saved card back, and a change that is taken back is none", async () => {
+  const teams = state([teamRow()]);
+  const view = await mount(cardPage({ client: { changeTeam: () => assert.fail("nothing is sent") }, state: teams, team: teams.teams[0] }));
+  const job = (): any => find('textarea[placeholder="What is its job?"]');
+  const first = on(job()).value as string;
+  await type(job(), "Another job");
+  await click(find("button", "Discard"));
+  const back = on(job()).value as string;
+  await type(job(), "Another job");
+  await type(job(), first);
+  const asks = has("button", "Save");
+  await view.end();
+  assert.deepEqual({ back, asks }, { back: first, asks: false });
+});
+
+test("changes that are not saved are there again, and the user hears that they are not saved", async () => {
+  const storage = tab();
+  const lost: string[] = [];
+  const teams = state([teamRow()]);
+  const page1 = { client: {}, state: teams, team: teams.teams[0], storage, onLost: (team: any) => lost.push(team.name) };
+  const view = await mount(cardPage(page1));
+  await type(find('textarea[placeholder="What is its job?"]'), "A long new job");
+  await view.end();
+  const again = await mount(cardPage(page1));
+  const text = on(find('textarea[placeholder="What is its job?"]')).value as string;
+  await click(find("button", "Discard"));
+  await again.end();
+  assert.deepEqual({ lost: lost.length, text, left: storage.size() }, { lost: 1, text: "A long new job", left: 0 });
+});
+
+test("a card that changed somewhere else meanwhile takes no words away", async () => {
+  const sent: any[] = [];
+  const client = { changeTeam: async (_id: number, change: any) => { sent.push(change); return teamRow({ card: change.card, updated_at: "a3" }); } };
+  const first = state([teamRow()]);
+  const view = await mount(cardPage({ client, state: first, team: first.teams[0] }));
+  await type(find('textarea[placeholder="What is its job?"]'), "My words");
+  const other = state([teamRow({ card: { ...CARD, goal: "Another goal" }, updated_at: "a2" })]);
+  await view.show(cardPage({ client, state: other, team: other.teams[0] }));
+  const said = page.body.textContent as string;
+  const text = find('textarea[placeholder="What is its job?"]').value as string;
+  await click(find("button", "Save"));
+  await view.end();
+  assert.match(said, /changed somewhere else meanwhile/);
+  assert.equal(text, "My words");
+  assert.equal(sent[0].updated_at, "a2");
 });
 
 test("a team card that is not saved is kept with each change", async () => {
@@ -137,34 +197,36 @@ test("the focus goes along when the conversation of a worker opens and closes", 
   assert.deepEqual({ inside, back }, { inside: true, back: true });
 });
 
-test("a project that is chosen keeps the text that was typed before and since", async () => {
+test("a project that is chosen goes with Save, and words that were typed since stay", async () => {
   let answer: () => void = nothing;
-  const client = { changeTeam: (_id: number, change: any) => new Promise((done) => { answer = () => done(teamRow({ project_id: change.project_id, card: change.card ?? CARD, updated_at: "a2" })); }) };
+  const sent: any[] = [];
+  const client = { changeTeam: (_id: number, change: any) => new Promise((done) => { sent.push(change); answer = () => done(teamRow({ project_id: change.project_id, card: change.card ?? CARD, updated_at: "a2" })); }) };
   const teams = state([teamRow()]);
   const view = await mount(cardPage({ client, state: teams, team: teams.teams[0] }));
   const goal = (): any => find('textarea[placeholder="What is done when the team is done?"]');
   await click(find('button[aria-haspopup="menu"]', "No project"));
   await click(find('button[role="menuitemradio"]', "Shop"));
+  const before = sent.length;
+  await click(find("button", "Save"));
   await type(goal(), "Build the shop with a search and a filter.");
   answer();
   await tick();
   const text = goal().value as string;
+  const asks = has("button", "Save");
   await view.end();
-  assert.equal(text, "Build the shop with a search and a filter.");
+  assert.deepEqual({ before, project: sent[0]?.project_id, text, asks }, { before: 0, project: 7, text: "Build the shop with a search and a filter.", asks: true });
 });
 
-test("a project that is chosen keeps changes that cannot be saved yet", async () => {
-  const client = { changeTeam: async (_id: number, change: any) => teamRow({ project_id: change.project_id, card: change.card ?? CARD, updated_at: "a2" }) };
+test("a card that cannot be saved yet says why and keeps its words", async () => {
   const teams = state([teamRow()]);
-  const view = await mount(cardPage({ client, state: teams, team: teams.teams[0] }));
+  const view = await mount(cardPage({ client: { changeTeam: () => assert.fail("nothing is sent") }, state: teams, team: teams.teams[0] }));
   await type(find('textarea[placeholder="What is its job?"]'), "A long new job for this worker");
-  await type(find('input[placeholder="API"]'), ""); // the name comes last
-  await tick(700);
-  await click(find('button[aria-haspopup="menu"]', "No project"));
-  await click(find('button[role="menuitemradio"]', "Shop"));
+  await type(find('input[placeholder="API"]'), "");
+  await click(find("button", "Save"));
   const text = find('textarea[placeholder="What is its job?"]').value as string;
+  const told = has('[role="alert"]');
   await view.end();
-  assert.equal(text, "A long new job for this worker");
+  assert.deepEqual({ text, told }, { text: "A long new job for this worker", told: true });
 });
 
 test("a general lead is saved also when one team could not be put under it, and the user hears it", async () => {
@@ -344,25 +406,54 @@ test("a sent message is not in the next box, and an unsent one is", async () => 
   page.body.removeChild(holder);
 });
 
-test("the work of the messages before is one click away, and the choice stays for the tab", async () => {
-  const stored = new Map<string, string>();
-  const storage = { getItem: (name: string) => stored.get(name) ?? null, setItem: (name: string, text: string) => void stored.set(name, text), removeItem: (name: string) => void stored.delete(name) };
+test("the work of each message before is one line that a click opens", async () => {
   const old = { ...RUN, turn: 1, live: false, endedAt: START + 60_000, board: readBoard({ ...RAW, line: { ...RAW.line, state: "over" } }) };
   const newest = { ...RUN, turn: 2, userSeq: 5 };
   const messages = [{ seq: 1, role: "user", content: "Look at the market" }, { seq: 5, role: "user", content: "Build the best app" }];
-  const props = { run: newest, runs: [old, newest], messages, storage };
-  const alone = await mount(work({ storage }));
-  const choice = has("button", "All");
-  await alone.end();
-  const view = await mount(work(props));
-  const before = has('[title="Look at the market"]');
-  await click(find("button", "All"));
-  const all = has('[title="Look at the market"]');
+  const view = await mount(work({ run: newest, runs: [old, newest], messages }));
+  const boards = (): number => page.body.querySelectorAll('[aria-label="Who waits for what"]').length;
+  const folded = boards();
+  await click(find("button", "Look at the market"));
+  const open = boards();
+  await click(find("button", "Look at the market"));
+  const again = boards();
   await view.end();
-  const again = await mount(work(props));
-  const kept = has('[title="Look at the market"]');
-  await click(find("button", "Last message"));
-  const last = has('[title="Look at the market"]');
-  await again.end();
-  assert.deepEqual({ choice, before, all, kept, last }, { choice: false, before: false, all: true, kept: true, last: false });
+  assert.deepEqual({ folded, open, again }, { folded: 1, open: 2, again: 1 });
+});
+
+test("workers without a job take one line until a click", async () => {
+  const board = readBoard({ ...RAW, members: [...RAW.members, { ...(member("seo", "Search", "idle") as any), spent: 0 }, { ...(member("ads", "Ads", "idle") as any), spent: 0 }] });
+  const run = { ...RUN, board };
+  const view = await mount(work({ run, runs: [run] }));
+  const rows = (): number => page.body.querySelectorAll('[class="team-board__row"]').length;
+  const before = rows();
+  await click(find("button", "2 without a job: Search, Ads"));
+  const after = rows();
+  await view.end();
+  assert.deepEqual({ before, after }, { before: 2, after: 4 });
+});
+
+test("the row of the lead opens its steps and thoughts, and the row of a worker its conversation", async () => {
+  const opened: string[] = [];
+  const view = await mount(React.createElement(TeamRunCard as never, { run: RUN, now: START + 30_000, live: true, stopping: false, thinks: "The header is too tall.", leadNow: { phase: "thinks", tokens: 40, text: "Now the footer." }, onOpenMember: (name: string) => opened.push(name) } as never));
+  const closed = page.body.textContent.includes("Now the footer.");
+  await click(find("button", "Lead"));
+  const text = page.body.textContent as string;
+  await click(find('[title="Open the conversation of Mail"]'));
+  await view.end();
+  assert.deepEqual({ closed, opened }, { closed: false, opened: ["mail"] });
+  assert.match(text, /The header is too tall\./);
+  assert.match(text, /Now the footer\./);
+});
+
+test("a choice in the settings counts only after Save", async () => {
+  const sent: any[] = [];
+  const model = { name: "far", model: "m", endpoint: "https://models.example/v1", remote: true, key_set: true, roles: ["fast"] };
+  const view = await mount(settings({ section: "models", models: { models: [model], roles: { main: "", fast: "far" } }, onSaveModel: (next: unknown) => { sent.push(next); } }));
+  const role = (): any => page.querySelector('[aria-label="Role of far"]');
+  await click(role().querySelectorAll("button")[0]);
+  const before = sent.length;
+  await click(find("button", "Save"));
+  await view.end();
+  assert.deepEqual({ before, roles: sent[0]?.roles }, { before: 0, roles: ["main"] });
 });
