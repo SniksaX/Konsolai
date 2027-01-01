@@ -11,7 +11,9 @@ import { isRecord, readArray } from "../read";
 import type { BoardMember, TeamRun } from "../teamBoard";
 import { keepTyped, memberParts, typedTo } from "../teamMember";
 import type { MemberPart } from "../teamMember";
+import type { MemberNow } from "../memberNow";
 import type { Message } from "../types";
+import { MemberNowView } from "./MemberNow";
 import { ModelName } from "./ModelName";
 import { TeamWords } from "./TeamWords";
 import { WorkCard } from "./TurnView";
@@ -148,6 +150,8 @@ export interface TeamMemberProps {
   /** Messages of this page that the history does not have yet. */
   readonly said: readonly string[];
   readonly now: number;
+  /** What it does between two steps, or null. */
+  readonly doesNow?: MemberNow | null;
   /** The turn of the team runs in this page. */
   readonly live: boolean;
   readonly noSandbox: boolean;
@@ -170,7 +174,8 @@ export function TeamMember(props: TeamMemberProps): React.ReactElement {
   const box = React.useRef<HTMLDivElement>(null);
   const atEnd = React.useRef(true);
   const last = parts.at(-1);
-  const shown = `${parts.length} ${last?.by === "member" ? `${last.steps?.transcript?.length ?? 0} ${last.answer.length}` : ""}`;
+  const doesNow = works ? (props.doesNow ?? null) : null;
+  const shown = `${doesNow?.phase ?? ""} ${doesNow !== null && doesNow.text.length > 0} ${parts.length} ${last?.by === "member" ? `${last.steps?.transcript?.length ?? 0} ${last.answer.length}` : ""}`;
   React.useEffect(() => {
     if (atEnd.current && box.current !== null) {
       box.current.scrollTop = box.current.scrollHeight;
@@ -209,6 +214,7 @@ export function TeamMember(props: TeamMemberProps): React.ReactElement {
               <MemberPartView part={part} title={member.title} noSandbox={props.noSandbox} now={props.now} />
             </div>
           ))}
+          {doesNow !== null ? <MemberNowView now={doesNow} title={member.title} unread={last?.by === "you"} /> : null}
           {parts.length === 0 ? <p className="team-talk__none">{missing ? "What it did could not be loaded." : rows === null ? "Loading what it did" : "It did nothing yet."}</p> : null}
         </div>
       </div>
