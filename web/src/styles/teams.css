@@ -1697,3 +1697,79 @@ button.team-from__report:hover {
     padding: 0 16px 16px;
   }
 }
+
+/* The way through a team, and who works now (components/TeamPath.tsx). */
+.team-path {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  padding: 0 16px 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.team-path__one {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 11px;
+  color: var(--text-soft);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.team-path__one:hover {
+  color: var(--text);
+  background: var(--panel-2);
+}
+
+.team-path__one--here,
+.team-path__one--here:hover {
+  color: var(--text);
+  background: var(--panel-3);
+}
+
+.team-now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  margin: 0;
+  padding: 0 4px 8px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.team-now__one {
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  color: inherit;
+  background: none;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.team-now__one {
+  cursor: pointer;
+}
+
+button.team-now__one:hover {
+  color: var(--text);
+}
+
+.team-now__one b {
+  color: var(--text-soft);
+  font-weight: 500;
+}
