@@ -54,7 +54,7 @@ export function TeamTalk({ words }: { readonly words: readonly Said[] }): React.
 function pauseText(run: TeamRun, works: boolean): string {
   const { state, why } = run.board.line;
   if (state === "queued") {
-    return "It waits for another team. It starts by itself.";
+    return "Only a few teams work at the same time. It starts by itself when another one ends. How many, you choose in the settings (team_runs).";
   }
   if (state !== "paused" || works) {
     return "";
