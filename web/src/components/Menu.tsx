@@ -29,8 +29,8 @@ export interface MenuButtonProps<T extends string> {
   readonly choices: readonly (MenuChoice<T> & Pick<MenuThing, "Icon" | "danger">)[];
   /** Another choice than the current one. The focus is on the button again by then. */
   readonly onPick: (value: T) => void;
-  /** The menu of a right click on a choice. This menu is closed by then. */
-  readonly onChoiceMenu?: ((event: React.MouseEvent<HTMLElement>, value: T) => void) | undefined;
+  /** The menu of a right click on a choice. This menu stays open below it until close. */
+  readonly onChoiceMenu?: ((event: React.MouseEvent<HTMLElement>, value: T, close: () => void) => void) | undefined;
   readonly disabled?: boolean;
   /** The text in the accent color: something is still to choose. */
   readonly accent?: boolean;
@@ -153,8 +153,8 @@ export interface MenuListProps<T extends string> {
   readonly value: T | null;
   readonly choices: readonly (MenuChoice<T> & Pick<MenuThing, "Icon" | "danger">)[];
   readonly onPick: (value: T) => void;
-  /** The menu of a right click on a choice. This menu is closed by then. */
-  readonly onChoiceMenu?: ((event: React.MouseEvent<HTMLElement>, value: T) => void) | undefined;
+  /** The menu of a right click on a choice. This menu stays open below it, until close. */
+  readonly onChoiceMenu?: ((event: React.MouseEvent<HTMLElement>, value: T, close: () => void) => void) | undefined;
   readonly onClose: () => void;
   /** What the menu stands next to. */
   readonly place: () => Parameters<typeof menuPlace>[0] | null;
@@ -239,12 +239,7 @@ export function MenuList<T extends string>({ label, plain, value, choices, onPic
               className={cx("menu__item", plain && "menu__item--plain", choice.quiet === true && "menu__item--quiet", choice.danger === true && "menu__item--danger")}
               aria-checked={plain ? undefined : choice.value === value}
               aria-disabled={choice.disabled === true ? true : undefined}
-              onContextMenu={(event: React.MouseEvent<HTMLElement>) => {
-                if (onChoiceMenu !== undefined) {
-                  onClose();
-                  onChoiceMenu(event, choice.value);
-                }
-              }}
+              onContextMenu={(event: React.MouseEvent<HTMLElement>) => onChoiceMenu?.(event, choice.value, onClose)}
               onClick={() => {
                 if (choice.disabled === true) {
                   return;
