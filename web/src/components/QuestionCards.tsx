@@ -1342,7 +1342,7 @@ function remoteHost(title: string): string | undefined {
 
 const NOT_YET = "Nothing is sent until you approve this question.";
 const THIS_CHAT = "A yes counts for this chat only.";
-const ALL_CHATS = "\u201cAlways for this host\u201d counts for every chat of this page, also new ones, until you take it back in Settings, Models.";
+const ALL_CHATS = "\u201cAlways for this host\u201d counts for every chat of this page, also new ones, until you take it back in Settings, Models and keys.";
 
 function whatLeaves(kind: Question["kind"], subject: string, always: boolean): readonly string[] {
   if (kind === "remote_confirm") {
