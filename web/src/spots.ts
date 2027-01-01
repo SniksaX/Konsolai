@@ -23,6 +23,8 @@ export interface Spot {
   readonly side: Side;
   readonly tab: "chat" | "trajectory" | "changes" | "work";
   readonly page: SpotPage | null;
+  /** The worker whose conversation is open on Work. */
+  readonly member: string | null;
   readonly file: OpenedFile | null;
 }
 
@@ -67,7 +69,7 @@ export function readSpot(state: unknown): Spot | null {
   if ((session !== null && typeof session !== "string") || (side !== "chat" && side !== "code" && side !== "team") || (tab !== "chat" && tab !== "trajectory" && tab !== "changes" && tab !== "work")) {
     return null;
   }
-  return { session, side, tab, page: readPage(value["page"]), file: readFile(value["file"]) };
+  return { session, side, tab, page: readPage(value["page"]), member: typeof value["member"] === "string" ? value["member"] : null, file: readFile(value["file"]) };
 }
 
 export function sameSpot(one: Spot, other: Spot): boolean {
