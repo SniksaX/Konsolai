@@ -450,6 +450,16 @@ export function ChatView({
   const [opened, setOpened] = React.useState<{ readonly picture: ShownPicture; readonly session: string } | null>(null);
   const { ref: followRef, behind, follow: jumpToLatest } = useFollow(turnViews === undefined ? sessionId : `${sessionId} agent`, turnViews === undefined ? keeper : null);
   const logElement = React.useRef<HTMLElement | null>(null);
+  // How many messages came while the reader was further up.
+  const [unread, setUnread] = React.useState<{ readonly page: string; readonly from: number | null; readonly now: number }>({ page: "", from: null, now: 0 });
+  const readPage = turnViews === undefined ? sessionId : `${sessionId} agent`;
+  React.useLayoutEffect(() => {
+    const now = logElement.current?.querySelectorAll(".message").length ?? 0;
+    const from = !behind ? null : unread.page === readPage && unread.from !== null ? unread.from : now;
+    if (unread.page !== readPage || unread.from !== from || unread.now !== now) {
+      setUnread({ page: readPage, from, now });
+    }
+  });
   const logRef = React.useCallback(
     (node: HTMLDivElement | null): void => {
       logElement.current = node;
@@ -675,9 +685,10 @@ export function ChatView({
   }
 
   // Over the box and all that stands above it, or at the top while a question is open.
+  const fresh = behind && unread.from !== null ? Math.max(0, unread.now - unread.from) : 0;
   const jump = behind ? (
     <button type="button" className="chat__jump" onClick={jumpToLatest}>
-      <IconChevron className="chevron chevron--open" /> Jump to latest
+      <IconChevron className="chevron chevron--open" /> {fresh > 0 ? `${fresh} new message${fresh === 1 ? "" : "s"}` : "Jump to latest"}
     </button>
   ) : null;
   return (
