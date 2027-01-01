@@ -355,10 +355,10 @@ func (r *Runner) teamOptions(ctx context.Context, req Request, tt teamTurn, dir 
 	asker, _ := tt.asker.(agent.QuestionAsker)
 	calls := r.agentCallTrace(ctx)
 	sink := func(member string) event.Sink {
-		if r.Sink == nil || member == team.LeadName {
-			return r.Sink
+		if r.Sink == nil {
+			return nil
 		}
-		return newWorkerSink(r.Sink, member)
+		return newMemberSink(r.Sink, member)
 	}
 	hide := append(r.hidden(), teamsDir())
 	project := ""
