@@ -35,10 +35,11 @@ The card has:
 | Failed tries before it stops | 3 when you do not change it, for each task |
 | The lead may change the team | only inside your limits. A new provider, more access or more money asks you. It can take out a worker that the job does not need, for this run: the board says why, and what the worker did stays there. Your card keeps the worker |
 
-What a worker may do is one of three:
+What a worker may do is one of four:
 
 - **Reads only**: it sees the project and writes notes.
 - **Changes files**: in a sealed copy of its own. Nothing reaches your project before your yes.
+- **Designs pages**: the same, and it decides how the pages look. It opens its pages in a browser while it works, and so do you. See [the designer](#the-designer).
 - **Reads the web**: it never sees the project. Its notes count as text of strangers, and whoever reads them has no way out any more.
 
 A team without a folder has only workers that write notes. Its result is the report.
@@ -63,6 +64,19 @@ Each message is one run of the team. The card in the conversation shows who does
 **The work.** "Work" shows who does what now. While no worker has a task, the lead shows its own newest step, and its steps stand below. "Last message" shows the work of your newest message, "All" that of every message of the conversation, the newest first.
 
 **One worker.** On "Work", a double click on a worker, or "Open conversation" below, shows all that it did in this conversation. While it works, you see what it thinks as it comes, or that it writes its next step. In the box there you write to this worker. While it works, it reads the message before its next step, and the lead gets the message too. When it has nothing to do while the team works, only the lead gets the message. While the question at the end is open, the message counts as a change to the work. When the team is done, it starts a new run: the lead gives the task to this worker, joins and checks it, and you get one question at the end. Your message can change the task, but not the rights, the tools or the limits of the worker.
+
+### The designer
+
+A worker that "Designs pages" chooses one style and makes the pages with it. After each page it opens it in a browser in the sandbox, on a phone and on a desktop, repairs what is wrong and looks again. A model that cannot read pictures gets what is wrong as text. Chromium or Chrome must be on this machine, and [the look](safety.md#looking-at-the-page) must be on.
+
+You see the same pictures while it works: on "Work", at this worker. Click one to open it large, then click what should change and write how. The designer gets your words with the element before its next step. Without a click your words are about the whole page. To stop it, press "Stop only this one".
+
+- A picture is how the page looked at the last look, not the running app. Nobody can click through it.
+- The pictures are in memory only. They go when the run is over or Konsolai stops; what was found stays.
+- A page behind a sign-in is opened with the test account that the app makes itself.
+- While the question at the end is open, write the change there.
+
+The lead gets the last pictures of the page with the work of the designer, or what was found as text.
 
 At the end the lead looks at a changed page in a browser, like a normal session. The pictures stand next to the question, and when it could not look, the reason stands in the card. Then you get a report of at most 150 words and one question about the files: keep all, some, or nothing. When somebody changed the same files in the meantime, for example another team, you are told, and "Put both together" lets the team join both versions. Nothing is overwritten without a question. After your yes, the line says where the files are, such as "Kept in ~/shop". With "Keep nothing" the run is over, and its report says so.
 
@@ -105,6 +119,8 @@ The notes and shared files of the project go to the lead and to every worker tha
 - An answer of a team cannot be written again. Send a new message.
 
 ## Going back
+
+v1.2.1 does not know "Designs pages". Give such a worker "Changes files" before you go back, or the team does not start there. A run that is open must be over before.
 
 v1.2.0 does not know "May start teams". Switch it off before you go back. Otherwise the general lead does not start there and says "invalid team card", until you change something on its card once.
 
