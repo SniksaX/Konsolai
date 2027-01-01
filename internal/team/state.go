@@ -201,6 +201,8 @@ type State struct {
 	// Trouble says that a model does not answer, and Details is the error of the program.
 	Trouble bool   `json:"trouble,omitempty"`
 	Details string `json:"details,omitempty"`
+	// Gone are the workers that this run began with or got, and that left.
+	Gone []Gone `json:"gone,omitempty"`
 	// NewCard is what the lead still has to hear about a card that the user changed.
 	NewCard []string `json:"new_card,omitempty"`
 	// Skip is how many messages at the start of a member's talk its model does not get.
