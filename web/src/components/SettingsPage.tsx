@@ -306,7 +306,6 @@ function KeyControl({
             aria-label={`${configKey.key} toggle`}
             onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
               onDraft(event.target.checked);
-              onSave(event.target.checked);
             }}
           />
           <span className="sx-switch__track" aria-hidden="true" />
@@ -323,7 +322,6 @@ function KeyControl({
           aria-label={`${configKey.key} choice`}
           onChange={(event: React.ChangeEvent<HTMLSelectElement>) => {
             onDraft(event.target.value);
-            onSave(event.target.value);
           }}
         >
           {(configKey.options ?? []).map((option) => (
@@ -422,7 +420,7 @@ function ConfigRow({
   const note = keyNote(configKey.key);
   const dirty = !readOnly && isFieldDirty(configKey, draft);
   const problem = configKey.type === "number" ? numberDraftProblem(configKey, draft) : null;
-  const autoSave = configKey.type === "switch" || configKey.type === "select";
+  const picks = configKey.type === "switch" || configKey.type === "select";
   const id = `sx-key-${domId(configKey.key)}`;
   return (
     <li className={classForDraft(dirty, readOnly, saved)} data-key={configKey.key}>
@@ -456,7 +454,7 @@ function ConfigRow({
           </p>
         ) : null}
         {problem !== null ? <p className="sx-row-error">{problem}</p> : null}
-        {!autoSave && dirty ? (
+        {dirty ? (
           <div className="sx-row-actions">
             <button
               type="button"
@@ -483,7 +481,7 @@ function ConfigRow({
             </button>
           </div>
         ) : null}
-        {autoSave && !readOnly && isFieldDirty(configKey, draftFromDefault(configKey)) === true && !saved ? (
+        {picks && !dirty && !readOnly && isFieldDirty(configKey, draftFromDefault(configKey)) === true && !saved ? (
           <button type="button" className="button button--ghost button--small" disabled={saving} onClick={onReset}>
             Reset to default
           </button>
@@ -596,9 +594,10 @@ function ModelCard({
   const name = configuredModelName(model.name);
   const [draft, setDraft] = React.useState(() => modelFieldDraft(model));
   const [withKey, setWithKey] = React.useState(false);
-  const role = roleSelection(model.roles);
+  const saved = roleSelection(model.roles);
+  const [role, setRole] = React.useState(saved);
   const chip = probeChip(probe);
-  const next = modelFromDraft(model, draft);
+  const next = { ...modelFromDraft(model, draft), ...(role === saved || role === "" ? {} : { roles: [role] }) };
   const problem = PRICES.map(({ field }) => priceProblem(draft[field])).find((text) => text !== null) ?? null;
   const badLimit = model.remote ? dayLimitProblem(draft) : null;
   const badContext = next.context === model.context && draft.context === String(model.context) ? null : contextProblem(draft.context);
@@ -607,9 +606,10 @@ function ModelCard({
     problem === null &&
     badLimit === null &&
     badContext === null &&
-    (["model", "endpoint", "price_in", "price_cached", "price_out", "day_limit", "vision", "context"] as const).some((field) => next[field] !== model[field]);
+    (role !== saved || (["model", "endpoint", "price_in", "price_cached", "price_out", "day_limit", "vision", "context"] as const).some((field) => next[field] !== model[field]));
+  const unsaved = changed || problem !== null || badLimit !== null || badContext !== null;
   return (
-    <li className="sx-model-card" data-model={name} data-unsaved={changed || problem !== null || badLimit !== null || badContext !== null}>
+    <li className="sx-model-card" data-model={name} data-unsaved={unsaved}>
       <div className="sx-model-card__head">
         <h3 className="sx-model-name" title={name}>
           {name}
@@ -641,7 +641,7 @@ function ModelCard({
             aria-pressed={role === choice}
             disabled={busy}
             onClick={() => {
-              onSave({ ...next, roles: [choice] });
+              setRole(choice);
             }}
           >
             {choice === "main" ? "Main" : "Fast"}
@@ -805,20 +805,33 @@ function ModelCard({
             ))}
             {draft.vision === undefined ? <span className="sx-note sx-note--muted">Not set: only deepseek-flash reads them.</span> : null}
           </div>
-          <div className="sx-row-actions">
-            <button
-              type="button"
-              className={cx("button", changed && "button--primary")}
-              disabled={busy || problem !== null || badLimit !== null || badContext !== null}
-              onClick={() => {
-                onSave(next);
-              }}
-            >
-              Save
-            </button>
-          </div>
         </div>
       </details>
+      {unsaved ? (
+        <div className="sx-row-actions">
+          <button
+            type="button"
+            className="button button--primary"
+            disabled={busy || !changed}
+            onClick={() => {
+              onSave(next);
+            }}
+          >
+            Save
+          </button>
+          <button
+            type="button"
+            className="button button--ghost"
+            disabled={busy}
+            onClick={() => {
+              setDraft(modelFieldDraft(model));
+              setRole(saved);
+            }}
+          >
+            Discard
+          </button>
+        </div>
+      ) : null}
     </li>
   );
 }
