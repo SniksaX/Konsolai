@@ -86,6 +86,10 @@ At the end the lead looks at a changed page in a browser, like a normal session.
 
 **A model that does not answer.** When a model cannot be reached, its key is wrong, its provider has no money left or does not know it, the run pauses and says so in one sentence. "Edit team" opens the card, where you can choose another model, and "Go on" goes on. What the program said is behind "Details".
 
+**A small plan first.** When your request leaves much open, the lead shows in two or three lines what it will make and asks at most three questions. Click an answer, write your own, or skip. A clear request starts at once.
+
+**Good pages.** A worker that makes pages starts from a good example: yours, when you give a picture or a link, else one that comes with Konsolai. Before it finishes, somebody else looks at the page like a strict customer and names the three worst defects, at most twice. A page about a product shows real pictures of it, never an imitation.
+
 **Stop.** All workers stand still at once and nothing is lost, also not their own tries. The lead says where each one is and what it would do next. Nobody goes on before you answer. A second Stop ends that answer too.
 
 **Limits.** At a limit the run pauses, and a button leads to that limit: the money of the team, or the daily limit of a model in the settings. Then press "Go on". At most two teams work at the same time (`agent.team_runs`, 1 to 4); one more waits in a line.
