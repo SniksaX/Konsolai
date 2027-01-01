@@ -148,6 +148,16 @@
   background: var(--panel-3);
 }
 
+.sx-nav__icon {
+  flex: none;
+  color: var(--muted);
+}
+
+.sx-nav__item:hover .sx-nav__icon,
+.sx-nav__item--active .sx-nav__icon {
+  color: inherit;
+}
+
 .sx-nav__chevron {
   order: 1;
   margin-left: auto;
