@@ -90,6 +90,8 @@ type BoardMember struct {
 	Added   int      `json:"added,omitempty"`
 	Removed int      `json:"removed,omitempty"`
 	Notes   bool     `json:"notes,omitempty"`
+	// Page is how the page of a designer looked last.
+	Page *Page `json:"page,omitempty"`
 }
 
 // BoardTask is one task.
@@ -155,7 +157,7 @@ func (s *State) board(paper bool, tight map[string]bool, reach map[string]Reach)
 		members, gone[g.Name] = append(members, g.Member), g.Why
 	}
 	for _, m := range members {
-		row := BoardMember{Name: m.Name, Title: m.Shown(), Role: clip(m.Role, boardText), Model: m.Model, Effort: m.Effort, Spent: s.Spent[m.Name], State: "idle"}
+		row := BoardMember{Name: m.Name, Title: m.Shown(), Role: clip(m.Role, boardText), Model: m.Model, Effort: m.Effort, Spent: s.Spent[m.Name], State: "idle", Page: s.shownPage(m.Name)}
 		if m.Name == leadName {
 			row.State = "working"
 			if b.Line.State != RunWorks {
