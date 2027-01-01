@@ -1220,10 +1220,9 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				err = errElidedArgs
 			}
 			repeatedOK, told := false, ""
-			if err == nil && call.Function.Name == "run_shell" {
-				if ran, dup := state.shellOK[shellOKKey(action, cfg.Guard)]; dup {
-					var reason string
-					reason, told = ran.repeated()
+			if err == nil {
+				var reason string
+				if reason, told = state.askedBefore(call, action, cfg.Guard); reason != "" {
 					err, repeatedOK = errors.New(reason), true
 				}
 			}
@@ -1284,6 +1283,10 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Decision: decision, IsError: true, Meta: meta, Output: tm.Content, ToolCallID: call.ID})
 				if state.prepRejects >= identicalRejectLimit(cfg) {
 					what := shortArgSummary(call.Function.Arguments)
+					if repeatedOK && call.Function.Name == pageTool {
+						return state.circle(fmt.Sprintf("the model asked %d more times for the same look at a page while nothing changed", state.prepRejects),
+							"You asked again and again for the same look at the page, although nothing changed: "+inShort(what, deedWhatMax))
+					}
 					if repeatedOK {
 						return state.circle(fmt.Sprintf("the model asked %d more times for a command that had already run while nothing changed, %s", state.prepRejects, shownCmd(what)),
 							"You asked again and again for this command, although it had already run with exit 0 and nothing changed: "+inShort(what, deedWhatMax))
@@ -1875,6 +1878,9 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 						}
 					}
 				}
+			}
+			if call.Function.Name == pageTool && !result.IsError {
+				state.noteLook(call, st.Steps)
 			}
 			if kind == tools.Mutating && !result.IsError {
 				state.acted = true
