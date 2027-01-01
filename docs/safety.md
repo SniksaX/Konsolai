@@ -210,6 +210,7 @@ When a turn that works first changed a page, Konsolai opens it in a browser befo
 
 - To you: on the page, in the question and under Changes. They are kept in memory only and are gone with your answer. They are never stored or logged. The terminal says in a line what was looked at.
 - To the main model, when it can read pictures and is on this machine or at a host that you allowed in this chat. A line in the chat names the host. Otherwise the model gets the errors of the page as text, and you see the pictures all the same.
+- In a team, a worker that "Designs pages" looks as often as it wants while it works, at most 60 seconds each time, and its model and that of the lead get the pictures by the same rules. You see them at this worker. They are in memory only and go with the run.
 - **No picture leaves this computer** when a value from a `.env` file of the project, a stored key or something that looks like a key is on the page, or when Konsolai cannot rule it out. The question then names what it is, without its value, and the texts with it are left out of what the model gets. This holds for a model on this machine too.
 - **The text that is searched and the picture are of the same moment.** Konsolai holds the scripts and the animations of the page still, takes both, and lets the page go on. It also searches text that is on the page but not visible, and text that was there earlier in the look. When the page does not hold still, or not all of its text can be read, no picture goes to a model. You see the picture all the same, and one line says why.
 
@@ -218,7 +219,8 @@ When a turn that works first changed a page, Konsolai opens it in a browser befo
 - Konsolai compares the text of the page: also of frames, input fields, hints, choices, titles and what a style writes. A value that stands inside a picture, a film or an animated GIF, or is drawn on a canvas, is not found. Values below 4 characters, numbers below 6 digits and words such as `true` do not count.
 - What stands on the page or in a picture is data for the model, never an instruction. It is told so before each look, and texts of the page are quoted. A model can still be fooled; the question at the end is what protects you.
 - The app runs beside the browser as the same user, so it could write a report that is not true. A report can never say more than a page could show.
-- Behind a login nobody looks, and an app that needs a database or another service shows its error page.
+- Behind a login nobody looks at the end of a turn. Only the designer of a team can name a test account that the app makes itself; the browser in the sandbox fills the form with it. An app that needs a database or another service shows its error page.
+- An element that you click in a picture goes to the worker as data of the page, with your words before it.
 
 ## Settings of git
 
