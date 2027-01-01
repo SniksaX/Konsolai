@@ -341,6 +341,14 @@
   padding: 10px;
 }
 
+.toast__text {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 .toast__undo {
   margin: -4px -6px -4px 4px;
   padding: 4px 9px;
