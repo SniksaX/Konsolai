@@ -168,3 +168,67 @@ func TestGiveNamesTheWorkerOnce(t *testing.T) {
 	})
 	b.status(b.run(card("a")), map[string]Status{"one": Joined})
 }
+
+// A page of a worker's own tries opens like every other, and an address without a page is said.
+func TestDesignerOpensItsTry(t *testing.T) {
+	b, c := designBench(t, false, map[string][]step{
+		leadName: {agree("", nil), give(order{"id": "one", "worker": "ada", "goal": "Make the page."}), do("team_wait", obj{}), do("team_join", obj{"task": "one"}), done("The page is there.")},
+		"ada": {
+			write("index.html", shopPage),
+			write("scratch/try.html", strings.Replace(shopPage, "Save it", "A try", 1)),
+			do(seePageName, obj{"page": "/scratch/try.html", "measure": "save.textContent", "width": 390}),
+			do(seePageName, obj{"page": "/scratch/try.html", "start_command": "python3 -m http.server 8123", "start_port": 8123, "measure": "save.textContent", "width": 390}),
+			do(seePageName, obj{"page": "/nowhere.html"}),
+			do(seePageName, obj{"steps": []obj{{"do": "drag", "on": "#save"}}}),
+			do(seePageName, obj{"steps": []obj{{"do": "press", "text": "Tab"}}, "measure": "document.activeElement.id"}),
+			done("The page is there."),
+		},
+	})
+	b.goOn(b.start(c))
+	saw := b.model.results("ada")
+	if len(saw) < 7 {
+		t.Fatalf("the designer saw %q", saw)
+	}
+	for i, want := range map[int]string{2: "'A try'", 3: "'A try'", 4: "There is no page at this address", 5: "do must be click, hover, type or press", 6: "'save'"} {
+		if !strings.Contains(saw[i], want) {
+			t.Errorf("look %d does not say %q: %s", i, want, saw[i])
+		}
+	}
+	if !strings.Contains(saw[2], "Nobody clicked anything") || !strings.Contains(saw[6], "done one after the other: press Tab") {
+		t.Errorf("what was done is not said: %s %s", saw[2], saw[6])
+	}
+	if lead := strings.Join(b.model.results(leadName), "\n"); !strings.Contains(lead, "opened its page /, did this on it: press Tab, last with this result: nothing wrong was found.") {
+		t.Errorf("the lead saw %s", lead)
+	}
+}
+
+// Who only reads opens the page of the others too, and runs no command for it.
+func TestCheckerSeesThePage(t *testing.T) {
+	b, c := designBench(t, false, map[string][]step{
+		leadName: {agree("", nil), give(order{"id": "one", "worker": "ada", "goal": "Check the page."}), do("team_wait", obj{}), done("It works.")},
+		"ada":    {do(seePageName, obj{"steps": []obj{{"do": "click", "on": "Save it"}}, "measure": "document.title"}), done("The button can be clicked.")},
+	})
+	plain := b.opts.Configure
+	b.opts.Configure = func(m Member, cfg *agent.Config) {
+		if m.May == MayRead {
+			m.May = MayChange // the bench gives the browser by this
+		}
+		plain(m, cfg)
+	}
+	writeFiles(t, b.project, map[string]string{"index.html": shopPage})
+	c.Workers[0].May = MayRead
+	b.goOn(b.start(c))
+	saw := b.model.results("ada")
+	if len(saw) < 1 || !strings.Contains(saw[0], "'Shop'") || !strings.Contains(saw[0], "Nothing wrong was found.") {
+		t.Fatalf("the checker saw %q", saw)
+	}
+	first := b.model.calls("ada")[0]
+	if !strings.Contains(first.Messages[0].Content, "the only browser here") {
+		t.Error("the checker does not know that this is its browser")
+	}
+	for _, tool := range first.Tools {
+		if tool == "run_shell" || tool == "write_file" {
+			t.Errorf("the checker has %s", tool)
+		}
+	}
+}
