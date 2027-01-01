@@ -182,6 +182,8 @@ type Team struct {
 	newCard bool
 	// halt ends the turn of the lead when the run is paused, and is nil without one.
 	halt context.CancelCauseFunc
+	// planned says that the user saw a plan for this message.
+	planned bool
 	// words are messages of the user that the lead has not read yet. hears says that it
 	// will come to read them.
 	words []string
