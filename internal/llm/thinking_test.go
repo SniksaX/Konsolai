@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -193,6 +194,43 @@ func TestCutReasoningGetsMoreRoomThenNoThinking(t *testing.T) {
 				if r.Attempt != i+1 || r.Of != 2 || r.Wait != 0 || !strings.Contains(r.Why(), "reasoning left no room") {
 					t.Errorf("retry %+v: %s", r, r.Why())
 				}
+			}
+		})
+	}
+}
+
+// In the middle of long work the second try gets no more room, but the word to take one
+// small step. The word is for these tries only.
+func TestCutReasoningOfASmallStep(t *testing.T) {
+	tool := ToolSpec{Type: "function", Function: FunctionSpec{Name: "write_file", Parameters: json.RawMessage(`{"type":"object"}`)}}
+	for name, tt := range map[string]struct {
+		listens bool
+		tools   []ToolSpec
+		caps    []int
+		want    string
+	}{
+		"listens":  {true, []ToolSpec{tool}, []int{5096, 5096}, "thorough"},
+		"goes on":  {false, []ToolSpec{tool}, []int{5096, 5096, 1000}, "quick"},
+		"no tools": {true, nil, []int{5096, 1000 + 32768, 1000}, "quick"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, got := thinkServer(t, func(w http.ResponseWriter, r thinkRequest) {
+				if tt.listens && strings.Contains(string(r.Messages[len(r.Messages)-1]), "Take one small step now") {
+					thinker(100)(w, r)
+					return
+				}
+				thinker(1<<30)(w, r)
+			})
+			c.SetThinkingOff(ThinkingOffToggle)
+			c.SetReasoningHeadroom(4096, true)
+			msgs := []Message{{Role: RoleUser, Content: "go"}}
+			msg, _, err := c.Complete(context.Background(), msgs, tt.tools, ChatOptions{MaxTokens: 1000, ModelDecides: true, SmallSteps: true})
+			var caps []int
+			for _, r := range *got {
+				caps = append(caps, r.MaxTokens)
+			}
+			if err != nil || msg.Content != tt.want || !slices.Equal(caps, tt.caps) || len(msgs) != 1 {
+				t.Fatalf("%q %v, caps %v, want %v", msg.Content, err, caps, tt.caps)
 			}
 		})
 	}
