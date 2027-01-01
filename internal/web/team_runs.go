@@ -499,7 +499,7 @@ func (s *Server) teamAtWork(svc session.TeamsService, r *http.Request) (*team.Te
 }
 
 // teamPage answers with a picture of a page that a worker of this team looked at. It is in
-// memory alone: a pause keeps the newest one, and it is gone when the run is over.
+// memory alone: a pause and the end keep the newest one until Konsolai starts again.
 func (s *Server) teamPage(svc session.TeamsService, w http.ResponseWriter, r *http.Request) error {
 	data, _, err := s.pagePicture(svc, r)
 	if err != nil {
