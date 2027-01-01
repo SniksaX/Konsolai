@@ -10,7 +10,7 @@ The contributor workflow is: branch from `dev`; make one commit per file with a 
 
 ## See what happened in a session
 
-`scripts/session-trace.py` prints one session from the database: each message with its steps, the errors, the questions, the workers and the model calls. It only reads. It takes the database from `KONSOLAI_DATABASE_URL`, or from a container with `--container` and `--database`. `--list` shows the last sessions, `--session` takes the start of an id, `--turn 2` shows one message, and `--full` prints whole arguments and outputs. The output holds your messages and the content of files, so read it before you share it.
+`scripts/session-trace.py` prints one session from the database: each message with its steps, the errors, the questions, the workers and the model calls. It only reads. It takes the database from `KONSOLAI_DATABASE_URL`, or from a container with `--container` and `--database`. `--list` shows the last sessions, `--session` takes the start of an id, `--turn 2` shows one message, and `--full` prints whole arguments and outputs. When Konsolai ran with `--trace-full`, model calls that failed or were cut off are shown too, `--calls` shows all of them, and `--who writer --full` shows what one member was sent and answered, whole. `--state` is the state folder, when it is not the usual one. The output holds your messages and the content of files, so read it before you share it.
 
 ## Evaluation of the search
 
