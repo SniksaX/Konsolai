@@ -68,7 +68,7 @@ test("each place has its own address, and the address leads back to it", () => {
 
 test("an address holds no folder and no file, and a strange one is none", () => {
   assert.equal(addressOf({ ...HOME, session: "s1", file: FILE }), "/code/s1");
-  assert.equal(addressOf({ ...HOME, page: { kind: "project", id: null, folder: "/home/me/secret" } }), "/project");
+  assert.equal(addressOf({ ...HOME, page: { kind: "project", id: null, folder: "/work/secret" } }), "/project");
   for (const strange of ["/", "/else", "/code/s1/else", "/code/s1/changes/ada", "/team/x", "/project/0", "/usage/1", "/code/%zz"]) {
     assert.equal(readAddress(strange), null);
   }
