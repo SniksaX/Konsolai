@@ -665,3 +665,21 @@ test("a right click on a project of the Teams side offers to edit it, and a clic
   await view.end();
   assert.deepEqual({ closed, edited, none, placed }, { closed: true, edited: [7], none: true, placed: [] });
 });
+
+test("notifications ask the browser on Save, and a refusal is said at the switch", async () => {
+  const asked: boolean[] = [];
+  let why = "Blocked here.";
+  const view = await mount(settings({ section: "notifications", dingEnabled: true, noticesOn: false, onNotices: async (next: boolean) => { asked.push(next); return why; } }));
+  on(find('[aria-label^="Show a notification"]')).onChange({ target: { checked: true } });
+  await tick();
+  const before = asked.length;
+  await click(find("button", "Save"));
+  await tick(20);
+  const refused = has("p", "Blocked here.");
+  why = "";
+  await click(find("button", "Save"));
+  await tick(20);
+  const said = has("p", "Blocked here.");
+  await view.end();
+  assert.deepEqual({ before, refused, said, asked }, { before: 0, refused: true, said: false, asked: [true, true] });
+});
