@@ -18,7 +18,9 @@ import { pictureData } from "../pictures";
 import { memberState } from "../teamBoard";
 import type { BoardMember, TeamRun } from "../teamBoard";
 import { useTalk } from "../useTalk";
+import { useStage } from "../useStage";
 import { openMenu } from "./ContextMenu";
+import { DesignBar } from "./DesignBar";
 import { MemberNowView } from "./MemberNow";
 import { copyOut } from "./Toast";
 import { TellBox } from "./TellBox";
@@ -124,6 +126,7 @@ export function DesignView(props: DesignViewProps): React.ReactElement {
     const place = event.currentTarget.getBoundingClientRect();
     return look === null ? null : partAt(parts, look.view, (event.clientX - place.left) / place.width, (event.clientY - place.top) / place.height);
   };
+  const view = useStage(look?.view.width ?? 0);
   const problems = page === null ? [] : [...(page.why.length > 0 ? [page.why] : []), ...page.found];
   return (
     <aside className="right-panel app-view design-view" aria-label={`The page of ${member.title}`} hidden={props.hidden}>
@@ -135,23 +138,6 @@ export function DesignView(props: DesignViewProps): React.ReactElement {
           </span>
         </p>
         <span className="app-view__end">
-          <span className="sx-segmented" role="radiogroup" aria-label="Screen">
-            {["desktop", "phone"].map((name) => (
-              <button
-                key={name}
-                type="button"
-                role="radio"
-                aria-checked={size === name}
-                className={cx("sx-segment", size === name && "sx-segment--active")}
-                onClick={() => {
-                  setChosen(null);
-                  setSize(name);
-                }}
-              >
-                {name === "phone" ? "Phone" : "Desktop"}
-              </button>
-            ))}
-          </span>
           {props.alone ? (
             <button type="button" className="button button--ghost button--small" onClick={props.onClose}>
               {props.besideTalk ? `Back to ${member.title}` : "Back to the chat"}
@@ -163,15 +149,28 @@ export function DesignView(props: DesignViewProps): React.ReactElement {
           )}
         </span>
       </header>
-      <div className="design-view__stage">
+      <DesignBar
+        size={size}
+        onSize={(name) => {
+          setChosen(null);
+          setSize(name);
+        }}
+        tool={view.tool}
+        onTool={view.setTool}
+        zoom={view.shown}
+        fits={view.zoom === null}
+        onZoom={view.setZoom}
+        disabled={look === null}
+      />
+      <div ref={view.stage} className={cx("design-view__stage", view.moves && "design-view__stage--moves")} tabIndex={0} role="region" aria-label="The page" onKeyDown={view.onKeyDown} onKeyUp={view.onKeyUp} onPointerDown={view.onPointerDown}>
         {look === null ? (
           <p className="team-talk__none">{works ? `The page comes here as soon as ${member.title} opens it.` : "There is no picture of the page any more."}</p>
         ) : (
           <div
-            className={cx("page-shot__frame", canPick && "page-shot__frame--pick")}
+            className={cx("page-shot__frame", canPick && !view.moves && "page-shot__frame--pick", view.zoom !== null && "page-shot__frame--zoomed")}
             // A phone is as wide as a phone, also where there is more room.
-            style={{ maxWidth: `min(100%, ${look.view.width}px)` }}
-            onMouseMove={(event: React.MouseEvent<HTMLDivElement>) => setOver(canPick ? at(event) : null)}
+            style={view.zoom === null ? { maxWidth: `min(100%, ${look.view.width}px)` } : { width: `${Math.round(look.view.width * view.zoom)}px` }}
+            onMouseMove={(event: React.MouseEvent<HTMLDivElement>) => setOver(canPick && !view.moves ? at(event) : null)}
             onMouseLeave={() => setOver(null)}
             onContextMenu={(event: React.MouseEvent<HTMLDivElement>) => {
               const part = at(event);
@@ -187,12 +186,12 @@ export function DesignView(props: DesignViewProps): React.ReactElement {
               }
             }}
             onClick={(event: React.MouseEvent<HTMLDivElement>) => {
-              if (canPick) {
+              if (canPick && !view.moves) {
                 setChosen(at(event));
               }
             }}
           >
-            <img className="page-shot__image" src={look.src} alt={`${reveal(look.path)}, ${look.view.name}, ${look.view.width} wide`} width={look.view.across} height={look.view.down} />
+            <img className="page-shot__image" draggable={false} src={look.src} alt={`${reveal(look.path)}, ${look.view.name}, ${look.view.width} wide`} width={look.view.across} height={look.view.down} />
             {over !== null && over !== chosen ? <span className="page-shot__part" style={placeOf(over, look.view)} /> : null}
             {chosen !== null ? <span className="page-shot__part page-shot__part--chosen" style={placeOf(chosen, look.view)} /> : null}
           </div>
