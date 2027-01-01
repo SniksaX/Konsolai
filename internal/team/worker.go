@@ -195,19 +195,30 @@ func (t *Team) round(ctx context.Context, id string, r *round) error {
 		t.o.Configure(m, &cfg)
 	}
 	sees := cfg.Look != nil && cfg.Look.Why == ""
+	if m.May == MayChange {
+		reg = reg.Add(examplesTool())
+		cfg.Tools = reg
+	}
 	switch {
 	case m.May == MayChange && sees:
-		cfg.Prompt += designRules + seeRules + onlyBrowser
+		cfg.Prompt += designRules + exampleRules + seeRules + shotRules + onlyBrowser
 	case m.May == MayChange:
-		cfg.Prompt += designRules
+		cfg.Prompt += designRules + exampleRules
 	case m.May == MayRead && sees:
 		cfg.Prompt += checkRules + onlyBrowser
 	default:
 		sees = false // a card with tools by name has only those
 	}
 	if sees {
-		var pics []llm.Picture
-		cfg.Tools = reg.Add(t.pageTool(m, cfg, &pics))
+		var pics, unjudged []llm.Picture
+		cfg.Tools = reg.Add(t.pageTool(m, cfg, func(seen []llm.Picture) { pics, unjudged = seen, seen }))
+		if finish, ok := reg.Get("finish"); ok && m.May == MayChange {
+			cfg.Tools = cfg.Tools.Replace("finish", judged{finish, t, k, model, func() []llm.Picture {
+				one := unjudged
+				unjudged = nil
+				return one
+			}})
+		}
 		cfg.PendingPictures = func() (out []llm.Message) {
 			if len(pics) > 0 {
 				out, pics = append(out, agent.PagePictures("the page", pics)), nil
