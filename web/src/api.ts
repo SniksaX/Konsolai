@@ -383,6 +383,7 @@ export const STREAM_EVENT_TYPES: readonly StreamEventType[] = [
   "model_retry",
   "plan_progress",
   "team_run",
+  "agent_now",
   "question",
   "question_ended",
   "context_reset",
