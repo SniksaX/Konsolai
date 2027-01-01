@@ -74,7 +74,8 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 		return err
 	}
 	t.mu.Lock()
-	t.st.Halted, t.st.Trouble, t.st.Details, t.st.Look = "", false, "", ""
+	t.st.Halted, t.st.Limit, t.st.Trouble, t.st.Details, t.st.Look = "", "", false, "", ""
+	t.st.asks(text)
 	held := t.st.UserStop && len(t.st.Tasks) > 0 // nobody goes on before the lead read the answer
 	t.st.UserStop = false
 	card, closed := t.st.Card, t.st.Closed
@@ -98,6 +99,7 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 		StepHandoff: func() string {
 			stopped = false
 			t.listen(true)
+			t.forgetLook()
 			if !held {
 				_ = t.Go()
 			}
@@ -244,8 +246,19 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 			s.Closed, s.Halted = true, ""
 		}
 		s.UserStop = stopped && !over && s.Halted == ""
+		if !s.Closed {
+			s.Look = "" // the work goes on, so this was not its end
+		}
 		s.Report = redact.String(report)
 	}))
+}
+
+// forgetLook takes the last look at the end away once the lead works again: what it says is
+// about files that change now.
+func (t *Team) forgetLook() {
+	if t.Snapshot().Look != "" {
+		_ = t.change(func(s *State) { s.Look = "" })
+	}
 }
 
 // mayHalt gives the turn of the lead a context that haltFor can end. nil takes it away.
