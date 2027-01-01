@@ -1126,6 +1126,8 @@ export interface ModelRetryData {
   readonly attempt: number;
   readonly of: number;
   readonly wait_ms: number;
+  /** The call waits until the connection is back, at most wait_ms. */
+  readonly offline?: boolean;
   readonly agent?: string;
 }
 
