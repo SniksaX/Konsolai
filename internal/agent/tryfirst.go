@@ -197,6 +197,10 @@ type carry struct {
 	looks int
 	// askedStart says that the model was asked how to start the app of the page.
 	askedStart bool
+	// part is what is ready while the turn goes on, or "". keptPart says that the user kept
+	// one already. See Config.ShowNow.
+	part     string
+	keptPart bool
 }
 
 // Held is a try-first turn whose work the user did not keep. With its Box it is
@@ -246,6 +250,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 		return err // nothing waits, so there is nothing to ask about
 	}
 	for cfg.TryFirst && !cfg.Part && c.state != nil {
+		if errors.Is(err, errShowNow) {
+			err = nil
+		}
 		live, again, reviewed := cfg.review(ctx, c, err)
 		if !again {
 			return cfg.startKept(live, c, reviewed)
