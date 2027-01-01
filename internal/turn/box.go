@@ -11,6 +11,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/staging"
+	"github.com/SniksaX/Konsolai/internal/trace"
 )
 
 // openBox returns the sandbox for the model's shell commands. nil runs them on
@@ -51,7 +52,7 @@ func (r *Runner) openBox(ctx context.Context, guard *safety.Guard, throwaway, tr
 
 // hidden are the settings files that no sandbox shows.
 func (r *Runner) hidden() []string {
-	out := config.ProtectedPaths()
+	out := append(config.ProtectedPaths(), trace.CallsDir())
 	if r.Config != nil {
 		file := r.Config.Path()
 		out = append(out, file)
