@@ -3820,7 +3820,7 @@ export function App(): React.ReactElement {
       place={shownPlace}
       why={teamWhy}
       fix={teamFix}
-      canLead={here.some((team) => !team.general) && !here.some((team) => team.general)}
+      canLead={!here.some((team) => team.general)}
       storage={safeLocalStorage()}
       kept={keptCardRef.current !== null}
       onOpenKept={() => {
