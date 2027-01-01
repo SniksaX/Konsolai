@@ -736,6 +736,10 @@ kbd.kbd {
   border-radius: 8px;
 }
 
+.icon-button--on {
+  color: var(--accent);
+}
+
 .icon-button:hover {
   color: var(--text);
   background: var(--panel-2);
