@@ -133,7 +133,7 @@ func (cfg Config) lookAt(ctx context.Context, rec Recorder, c *carry, p sandbox.
 		return not("it already looked twice")
 	}
 	job, dir, built, ok := cfg.lookJob(ctx, c.state, pr, touched, written, read)
-	if named := c.state.look; !ok && !c.askedStart && stop == nil && !(cfg.Reopen && c.st.Steps == 0) &&
+	if named := c.state.look; !ok && !c.askedStart && stop == nil && c.part == "" && !(cfg.Reopen && c.st.Steps == 0) &&
 		named != nil && named.Page != "" && named.Start.Command == "" && c.state.appArgs == "" {
 		c.askedStart = true
 		cfg.say("nobody knows how to start the app of the page; the model is asked for the command")
@@ -186,7 +186,8 @@ func (cfg Config) lookAt(ctx context.Context, rec Recorder, c *carry, p sandbox.
 		pics = picturesOf(report)
 	}
 	works := len(wrong) > 0 || report.Failed != "" && report.Output != "" || len(pics) > 0 || cfg.Look.Tell
-	if c.looks > 1 || stop != nil || cfg.Reopen && c.st.Steps == 0 || !works {
+	// A part that is ready goes to the user as it is: its maker looked at it already.
+	if c.looks > 1 || stop != nil || c.part != "" || cfg.Reopen && c.st.Steps == 0 || !works {
 		if secret != "" {
 			l.notes = append(l.notes, send)
 		}
