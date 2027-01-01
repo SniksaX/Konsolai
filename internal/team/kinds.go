@@ -123,6 +123,10 @@ func (s startTool) Prepare(raw string) (tools.Action, error) {
 	return s.Tool.Prepare(raw)
 }
 
+// ForUser is the tool behind the button. A member that may not start the app names the
+// command in finish, and only the click of the user starts it, after a question with it.
+func (s startTool) ForUser() tools.Tool { return s.Tool }
+
 // actTool asks the user before each call of a tool that acts outside. mayNot says
 // why this member may not even ask, or is "".
 type actTool struct {
