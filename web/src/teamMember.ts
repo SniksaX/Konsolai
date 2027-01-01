@@ -20,6 +20,9 @@ export type MemberPart =
 const WROTE = "The user wrote to you: ";
 const NOW = ", who reads it now";
 
+/** What Konsolai puts below words about an element of a page, see internal/design. */
+const ABOUT = "\n\n<picked_element ";
+
 /** toMember is a message to a worker as the conversation of the team has it. */
 export function toMember(title: string, text: string): string {
   return `To ${title}: ${text}`;
@@ -137,7 +140,7 @@ function partsOfTalk(row: Record<string, unknown>, id: string, running: boolean)
       parts.push({ by: "lead", key: `${id}-${parts.length}`, text: "", more: task?.more ?? head.trim() });
     }
     for (const text of wrote) {
-      parts.push({ by: "you", key: `${id}-${parts.length}`, text: text.trim() });
+      parts.push({ by: "you", key: `${id}-${parts.length}`, text: (text.split(ABOUT)[0] ?? "").trim() });
     }
   }
   flush(running);
