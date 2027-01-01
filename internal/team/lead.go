@@ -99,7 +99,6 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 		StepHandoff: func() string {
 			stopped = false
 			t.listen(true)
-			t.forgetLook()
 			if !held {
 				_ = t.Go()
 			}
@@ -272,14 +271,6 @@ func (s *State) lastLook() string {
 		result = fmt.Sprintf("%d things can be wrong", n)
 	}
 	return fmt.Sprintf("%s looked at the page last: %s.", cmp.Or(m.Shown(), who), result)
-}
-
-// forgetLook takes the last look at the end away once the lead works again: what it says is
-// about files that change now.
-func (t *Team) forgetLook() {
-	if t.Snapshot().Look != "" {
-		_ = t.change(func(s *State) { s.Look = "" })
-	}
 }
 
 // mayHalt gives the turn of the lead a context that haltFor can end. nil takes it away.
