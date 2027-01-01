@@ -253,6 +253,7 @@ export function readReview(value: unknown): Review | null {
       same_again: value["same_again"] === true,
       not_whole: text(value["not_whole"]),
       by_user: value["by_user"] === true,
+      part: text(value["part"]),
       problem: text(value["problem"]),
       not_tested: text(value["not_tested"]),
       files: list(value["files"], readFile),
@@ -900,6 +901,7 @@ export function reviewHead(question: Question, selected = ""): ReviewHead {
   const failed = review?.check?.result === "failed";
   const stopped = review?.stopped ?? "";
   const byUser = review?.by_user === true;
+  const part = review?.part ?? "";
   let title = question.title.length > 0 ? question.title : "Keep these changes?";
   let tone: Tone = "ask";
   if (review !== undefined) {
@@ -914,6 +916,8 @@ export function reviewHead(question: Question, selected = ""): ReviewHead {
       [tone, title] = ["warn", "You stopped it. What about the work so far?"];
     } else if (stopped.length > 0) {
       [tone, title] = ["bad", `Stopped: ${stopped}. Keep the changes so far?`];
+    } else if (part.length > 0) {
+      title = `${part} Keep it now?`;
     } else if (failed) {
       [tone, title] = ["bad", "The check failed. Keep the changes so far?"];
     } else if (review.check?.result !== "passed") {
@@ -932,10 +936,10 @@ export function reviewHead(question: Question, selected = ""): ReviewHead {
     ["change", "Change something"],
     ...(both ? [["change", "Put both together", BOTH] as const] : []),
     [keep, !some ? keepAll : canKeep ? `${keepAll}, also what is selected` : "Keep what is selected"],
-    ["continue", "Go on"],
+    ["continue", part.length > 0 ? "Decide later" : "Go on"],
   ];
   const buttons = order
-    .filter(([decision]) => decision === "reject" || offers(decision))
+    .filter(([decision]) => (decision === "reject" && part.length === 0) || offers(decision))
     .map(([decision, label, text]) => ({ decision, label, main: decision === main && (!both || text !== undefined), ...(decision === "keep_some" ? { text: selected } : text !== undefined ? { text } : {}) }));
   return { title, tone, buttons: [...buttons.filter((button) => !button.main), ...buttons.filter((button) => button.main)] };
 }
