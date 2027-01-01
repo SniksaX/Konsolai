@@ -1819,7 +1819,7 @@ button.team-from__report:hover {
   background: var(--panel-3);
 }
 
-.team-now {
+.team-busy {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1831,7 +1831,7 @@ button.team-from__report:hover {
   line-height: 20px;
 }
 
-.team-now__one {
+.team-busy__one {
   max-width: 100%;
   padding: 0;
   overflow: hidden;
@@ -1844,15 +1844,15 @@ button.team-from__report:hover {
   white-space: nowrap;
 }
 
-button.team-now__one {
+button.team-busy__one {
   cursor: pointer;
 }
 
-button.team-now__one:hover {
+button.team-busy__one:hover {
   color: var(--text);
 }
 
-.team-now__one b {
+.team-busy__one b {
   color: var(--text-soft);
   font-weight: 500;
 }
