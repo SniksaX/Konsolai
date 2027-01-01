@@ -62,6 +62,8 @@ type asked struct {
 	Who      string
 	Messages []llm.Message
 	Tools    []string
+	// Pictures is how many the request carries.
+	Pictures int
 	// gone is closed when the other side does not wait for the answer any more.
 	gone <-chan struct{}
 }
@@ -108,6 +110,7 @@ func newModel(t *testing.T, scripts map[string][]step) *model {
 	})
 	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
+		raw, pictures := withoutPictures(raw)
 		var req struct {
 			Messages []llm.Message `json:"messages"`
 			Tools    []llm.ToolSpec
@@ -115,7 +118,7 @@ func newModel(t *testing.T, scripts map[string][]step) *model {
 		if err := json.Unmarshal(raw, &req); err != nil {
 			t.Errorf("a strange request: %v", err)
 		}
-		a := asked{Who: leadName, Messages: req.Messages, gone: r.Context().Done()}
+		a := asked{Who: leadName, Messages: req.Messages, Pictures: pictures, gone: r.Context().Done()}
 		for _, s := range req.Tools {
 			a.Tools = append(a.Tools, s.Function.Name)
 		}
@@ -146,6 +149,38 @@ func newModel(t *testing.T, scripts map[string][]step) *model {
 	t.Cleanup(srv.Close)
 	m.url = srv.URL + "/v1"
 	return m
+}
+
+// withoutPictures makes plain text of the messages with pictures, and counts those.
+func withoutPictures(raw []byte) ([]byte, int) {
+	var req map[string]any
+	if json.Unmarshal(raw, &req) != nil {
+		return raw, 0
+	}
+	n := 0
+	list, _ := req["messages"].([]any)
+	for _, one := range list {
+		msg, _ := one.(map[string]any)
+		parts, ok := msg["content"].([]any)
+		if !ok {
+			continue
+		}
+		var text []string
+		for _, part := range parts {
+			p, _ := part.(map[string]any)
+			if said, ok := p["text"].(string); ok {
+				text = append(text, said)
+			} else {
+				n++
+			}
+		}
+		msg["content"] = strings.Join(text, "\n")
+	}
+	out, err := json.Marshal(req)
+	if n == 0 || err != nil {
+		return raw, n
+	}
+	return out, n
 }
 
 // calls returns the requests of a member, or of all with "".
