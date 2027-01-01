@@ -56,9 +56,11 @@ import { contextOf } from "../status";
 import { useFollow } from "../useFollow";
 import { TeamNowLine } from "./TeamPath";
 import type { Keeper } from "../useFollow";
+import { MOST_MENTIONS } from "../quote";
+import type { Mention } from "../quote";
 import { DEFAULT_EFFORT } from "../effort";
 import type { EffortPreset } from "../effort";
-import { boxModel, goneBlock, modelKey, placeholderFor } from "../composer";
+import { boxModel, modelKey, placeholderFor } from "../composer";
 import type { SubAgentsMode } from "../subAgents";
 import { todoView } from "../todo";
 import type { LiveAgent } from "../agents";
@@ -159,7 +161,8 @@ export interface ChatViewProps {
   readonly sandboxFix?: string;
   readonly onSend: (text: string, model: string, pictures?: readonly Picture[]) => void;
   /** Sends a question about a marked part of an answer. What waits in the box stays there. */
-  readonly onMention?: (text: string, model: string) => void;
+  readonly mentions?: readonly Mention[];
+  readonly onMentions?: (next: readonly Mention[]) => void;
   /** The model of the box; the page holds it, because every way to send uses it. */
   readonly chosenModel?: string | null;
   readonly onChooseModel?: (model: string) => void;
@@ -346,7 +349,8 @@ export function ChatView({
   sandboxWhy = "",
   sandboxFix = "",
   onSend,
-  onMention,
+  mentions = [],
+  onMentions,
   chosenModel = null,
   onChooseModel,
   onStop,
@@ -445,7 +449,7 @@ export function ChatView({
     }
   }, [askedId]);
   const sessionId = session !== null ? safeText(session.id) : "";
-  const { model: inBox, gone } = boxModel(models ?? bootstrap.models, chosenModel);
+  const { model: inBox } = boxModel(models ?? bootstrap.models, chosenModel);
   // The picture of a message that is shown large.
   const [opened, setOpened] = React.useState<{ readonly picture: ShownPicture; readonly session: string } | null>(null);
   const { ref: followRef, behind, follow: jumpToLatest } = useFollow(turnViews === undefined ? sessionId : `${sessionId} agent`, turnViews === undefined ? keeper : null);
@@ -589,6 +593,8 @@ export function ChatView({
       picked={turnViews === undefined ? picked : null}
       pickLevels={turnViews === undefined ? pickLevels : null}
       {...(onRemovePick !== undefined ? { onRemovePick } : {})}
+      mentions={mentions}
+      {...(onMentions !== undefined ? { onMentions } : {})}
       onStop={onStop}
       chat={chat}
       {...(isHome ? { placeholder: placeholderFor({ home: true, chat, active: false, disabled: false }), autoFocus: true, ...(folder !== undefined ? { folder } : {}) } : {})}
@@ -805,22 +811,11 @@ export function ChatView({
         {chat ? null : appBar}
         {composer}
       </div>
-      {onMention !== undefined ? (
+      {onMentions !== undefined ? (
         <MentionBox
           key={sessionId}
           log={logElement}
-          blocked={
-            // While a team works its lead reads, as in the box below.
-            (composerDisabled ?? (team === null ? turnActive : team.blocked || (team.general && turnActive)))
-              ? team !== null
-                ? "The lead cannot read this now."
-                : placeholderFor({ home: false, chat, active: turnActive, disabled: true })
-              : (goneBlock(safeArray(models ?? bootstrap.models), gone)?.text ?? "")
-          }
-          onSend={(text: string) => {
-            jumpToLatest();
-            onMention(text, inBox !== null ? modelKey(inBox) : (chosenModel ?? ""));
-          }}
+          onAttach={(mention: Mention) => onMentions([...mentions, mention].slice(-MOST_MENTIONS))}
         />
       ) : null}
       {opened !== null && opened.session === sessionId ? <PictureDialog picture={opened.picture} onClose={() => setOpened(null)} /> : null}
