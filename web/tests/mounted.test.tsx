@@ -511,7 +511,7 @@ test("Work opens the worker that the path names, and the whole team again", asyn
 test("a yes that is held counts once, and a short press does not", async () => {
   let yes = 0;
   const view = await mount(React.createElement(HoldButton as never, { label: "Hold", disabled: false, onDone: () => { yes += 1; } } as never));
-  const button = (): any => on(find("button", "Hold"));
+  const button = (): any => on(find("button"));
   const key = (name: string, repeat = false): any => ({ key: name, nativeEvent: { repeat }, preventDefault: nothing });
   button().onPointerDown({ button: 0 });
   await tick();
