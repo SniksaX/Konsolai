@@ -396,6 +396,9 @@ export function GeneralChoices({ board, name = "", busy = false, follow = [], on
   return (
     <>
       {choices.length > 0 ? (
+        <p className="team-from">What you can do next. Nothing waits for it, and you can also answer in your own words.</p>
+      ) : null}
+      {choices.length > 0 ? (
         <ul className="team-choices" aria-label="What you can do">
           {choices.map((choice, index) => (
             <ChoiceRow key={`${index}-${choice.title}`} choice={choice} name={`choice ${name} ${index}`} busy={busy} onSend={onSend} onWrite={onWrite} onNewTeam={onNewTeam} />
