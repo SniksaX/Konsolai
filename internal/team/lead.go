@@ -96,7 +96,7 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 		talk = t.o.History
 	}
 	cfg.History = shared.around(talk)
-	own := append(shared.Tools, t.leadTools(card.Fixed)...)
+	own := append(shared.Tools, t.leadTools(card)...)
 	var guard *safety.Guard
 	rules := leadPaperRules
 	if t.o.Project == "" {
@@ -129,7 +129,7 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 	}
 	finish, _ := cfg.Tools.Get("finish")
 	cfg.Tools = cfg.Tools.Replace("finish", lastTool{finish, t})
-	cfg.Prompt = fmt.Sprintf(rules, m.Role, t.who()) + away + shared.System
+	cfg.Prompt = fmt.Sprintf(rules, m.Role, t.who()) + t.fileRules(card) + away + shared.System
 	if _, ok := cfg.Tools.Get(tools.StartAppName); ok {
 		cfg.Prompt = tools.WithStartCommand(cfg.Prompt) + startRules
 	}
@@ -315,7 +315,7 @@ const (
 	oneTaskWhy = `{"type":"object","properties":{"task":{"type":"string"},"why":{"type":"string"}},"required":["task","why"],"additionalProperties":false}`
 )
 
-func (t *Team) leadTools(fixed bool) []tools.Tool {
+func (t *Team) leadTools(card Card) []tools.Tool {
 	list := []tools.Tool{
 		tool("team_agree", "Write or replace the agreement of the team. The workers that a change touches are told.",
 			`{"type":"object","properties":{"sections":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"text":{"type":"string"},"for":{"type":"array","items":{"type":"string"},"description":"The workers it is about. Leave it out for all."}},"required":["name","text"],"additionalProperties":false}},"owners":{"type":"object","additionalProperties":{"type":"string"},"description":"File or folder to worker."},"check":{"type":"string","description":"The one command that must pass after each join, without network."}},"required":["sections"],"additionalProperties":false}`,
@@ -354,9 +354,12 @@ func (t *Team) leadTools(fixed bool) []tools.Tool {
 				return t.ChangeCard(ctx, []byte(a.Card))
 			}),
 	}
+	if t.canAskBuilder(card) {
+		list = append(list, t.builderTool())
+	}
 	return slices.DeleteFunc(list, func(tool tools.Tool) bool {
 		name := tool.Spec().Function.Name
-		return fixed && name == "team_card" || t.o.Project == "" && (name == "team_join" || name == "team_send_back")
+		return card.Fixed && name == "team_card" || t.o.Project == "" && (name == "team_join" || name == "team_send_back")
 	})
 }
 
