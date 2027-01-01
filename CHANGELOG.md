@@ -27,6 +27,8 @@
 - One file, one team: a file that a team writes is refused to the other teams of the project until you kept or refused the work.
 - In the sidebar the teams stand inside the general lead and fold. A right click or the three dots on a team give New conversation, Edit and Delete.
 - "General lead" at the top of every team page leads back to its conversation.
+- A general lead can be there before the first team of a project.
+- A lost connection is waited for, up to a minute, and the work goes on by itself. After a change of the network no call hangs on the old connection any more.
 - Work of the general lead: all its teams, who does what, and one click to each of them.
 - Each page has its own address, without a reload between them.
 - Nothing that you type gets lost: answers, messages to a worker, cards and settings wait in the browser. A setting that is not saved has a mark. Keys and passwords are never kept.
@@ -52,6 +54,10 @@
 - A project is made with a click on "Create the project". Before, the first letters of a name made it, and an empty name deleted it.
 
 ### Fixed
+- After a change of the network each call waited two minutes on the old connection, until the team paused.
+- A folded team still showed its conversations that work. It hides all now, and its title says what goes on inside.
+- "Needs a decision" stood at a general lead that only offered choices. It says "Offers next steps" now, without a warning.
+- A paused team said that nothing was kept. It says that the team still has its work.
 - A team conversation opened slowly after some pauses, up to a minute. It opens at once now.
 - The picture of a page was gone after a pause. The newest one stays.
 - A conversation that the general lead began had the first words of a long order as its name. It has the short name of the work now.
