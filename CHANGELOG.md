@@ -18,7 +18,7 @@
 - A right click opens the menu of a conversation, an answer, a file, a worker or a part of a page. Three dots open the same menu. Text fields and selected text keep the menu of the browser.
 - The lead and the workers stand in a row at the top of a team: one click goes to any of them and back. A line over the message box says who works on what.
 - Tools over the page of a worker: desktop or phone, point or move, and the zoom.
-- A button at the right of the bar lists the pages and documents that were made in a conversation and the files that you opened. A click opens one beside the chat.
+- The right side has tabs, as a browser or VS Code: the running app, the page of a designer and every file that you open, each in its own form (Markdown, pictures and drawings, CSV as a table, code with colours). The button in the bar hides the side and shows it again, and only the cross of a tab closes one. Each conversation keeps its tabs. The + lists what was made in the conversation and what you opened.
 - A command that runs outside the sandbox, or that can change a database, says in one plain sentence what it changes, and its yes is held for one second.
 - Undo after a picture is removed, "Settings saved", "2 new messages", and a word when the connection is gone.
 - A right click on a project in the list of the Teams side offers "Edit project".
@@ -46,6 +46,7 @@
 ### Fixed
 - A worker could take the same look at a page again and again until its steps were used up. The third look in the same way is not taken while nothing changed, and a worker that goes on asking ends its try early.
 - A question about a sentence that you selected could not be sent while the team worked.
+- Esc closed the open file and stopped the running turn with the same press. It does one thing now.
 - A question of the lead of a team never reached the user: it was skipped without a word.
 - "continue" could change the language of the answers. They stay in the first language of the user, until the user asks for another one in the chat.
 - An order of the lead with the same key twice was read in two ways, so the lead stopped good work. It is refused now.
