@@ -51,6 +51,8 @@ import { markAgentRenamed, markAgentStopping, mergeAgents, readAgentRuns } from 
 import { workspaceFetchFile } from "./components/FileView";
 import { SettingsPage } from "./components/SettingsPage";
 import { SetupScreen } from "./components/SetupScreen";
+import { askForNotices, readNotices, workOf, writeNotices } from "./news";
+import { useNews } from "./useNews";
 import type { Mention } from "./quote";
 import type { Look, SettingsSection } from "./components/SettingsPage";
 import { WorkspacePicker } from "./components/WorkspacePicker";
@@ -404,6 +406,7 @@ export function App(): React.ReactElement {
   const [dingEnabled, setDingEnabled] = React.useState<boolean>(() =>
     typeof window !== "undefined" ? readDingEnabled(window.localStorage) : true,
   );
+  const [noticesOn, setNoticesOn] = React.useState<boolean>(() => readNotices(safeLocalStorage()));
   const dingPlayerRef = React.useRef<DingPlayer | null>(null);
   const lastDingedQuestionRef = React.useRef<string | null>(null);
   const [session, setSession] = React.useState<SessionDetail | null>(null);
@@ -955,6 +958,16 @@ export function App(): React.ReactElement {
     if (typeof window !== "undefined") {
       writeDingEnabled(window.localStorage, enabled);
     }
+  }, []);
+
+  const saveNotices = React.useCallback(async (on: boolean): Promise<string> => {
+    const why = on ? await askForNotices() : "";
+    if (why.length === 0) {
+      setNoticesOn(on);
+      writeNotices(safeLocalStorage(), on);
+      toast("Settings saved");
+    }
+    return why;
   }, []);
 
   // R5: workspaces group sessions by their cwd; "current" starts new sessions.
@@ -2489,14 +2502,20 @@ export function App(): React.ReactElement {
   const closeProject = React.useCallback((): void => {
     setProjectPage(null);
   }, []);
+  const moveRef = React.useRef<(sessionId: string, to: number | null, back: boolean) => void>(() => undefined);
   const moveToProject = React.useCallback(
-    (sessionId: string, to: number | null): void => {
+    (sessionId: string, to: number | null, back = false): void => {
       if (client?.moveToProject === undefined) {
         return;
       }
+      const moved = findSession(projectSourcesRef.current, sessionId);
+      const from = moved === null ? to : (moved.project_id ?? null);
       client.moveToProject(sessionId, to).then(
         () => {
           refreshWorkspacesRef.current();
+          if (!back) {
+            toast("Moved", from === to ? null : () => moveRef.current(sessionId, from, true));
+          }
         },
         (error: unknown) => {
           setBanner({ message: `Could not move the session: ${describeError(error)}`, actions: [] });
@@ -2506,6 +2525,7 @@ export function App(): React.ReactElement {
     },
     [client],
   );
+  moveRef.current = moveToProject;
   /** The next session starts in this project: a chat belongs to it, a coding session works in its folder. */
   const startInProject = React.useCallback(
     (kind: SessionKind, project: SharedProject): void => {
@@ -3287,6 +3307,8 @@ export function App(): React.ReactElement {
       setDesign({ session: selectedKey, member: painted.name, size: "desktop", open: true });
     }
   }, [painted?.name, narrow, selectedKey, design?.session]);
+
+  useNews(workOf(nowRows({ projects: sidebarProjects, views: runningViews, runningIds: runningSessions }), teams), boot.phase === "ready" && teamsList.asked, selectedKey, noticesOn, selectSession);
 
   if (boot.phase === "loading") {
     // WEB-28 Q15: the boot brand lives inside StateViews now.
@@ -4426,6 +4448,8 @@ export function App(): React.ReactElement {
           appearance={savedAppearance}
           dingEnabled={dingEnabled}
           onToggleDing={toggleDing}
+          noticesOn={noticesOn}
+          onNotices={saveNotices}
           config={configData}
           configLoading={configLoading}
           configError={configError}
