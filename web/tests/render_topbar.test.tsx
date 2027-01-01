@@ -68,6 +68,13 @@ test("header: a team shows the folder in the same way", () => {
   assert.match(html, /aria-label="Folder: \/work\/slug-demo, \/ main"/);
 });
 
+test("header: the way back to the general lead is there, also before the first message", () => {
+  const lead = { name: "The boss", onOpen: () => undefined };
+  assert.match(topBar({ lead }), /title="Back to the conversation with The boss"[\s\S]*General lead/);
+  assert.match(topBar({ lead, session: null, sidebarOpen: true }), /General lead/);
+  assert.doesNotMatch(topBar({}), /General lead/);
+});
+
 test("header: the menu of the folder has the whole path and copies it", () => {
   const html = renderToString(React.createElement(PathEntry, { path: "/work/slug-demo" }));
   assert.match(html, /<p class="menu__path">\/work\/slug-demo<\/p>/);
