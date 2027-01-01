@@ -3568,6 +3568,10 @@ export function App(): React.ReactElement {
       throw new Error(error instanceof ApiError && error.code === "idle" ? sentence(error.message) : describeError(error));
     }
   };
+  const openLimits = (): void => {
+    openSettings();
+    setSettingsSection("models");
+  };
   const goOnWithTeam = (): void => {
     setTab("chat");
     sendTurnRef.current("continue", "");
@@ -3595,6 +3599,7 @@ export function App(): React.ReactElement {
           blocked: selectedId === null && chosenTeam?.general !== true && teamWhy.length > 0,
           onGoOn: goOnWithTeam,
           onEdit: editTeam,
+          onLimits: openLimits,
           onWatch: () => setTab("work"),
           onOpenMember: (name: string) => {
             setWorkMember(name);
@@ -3912,6 +3917,7 @@ export function App(): React.ReactElement {
                 onEdit={editTeam}
                 onStop={stopTurn}
                 onGoOn={goOnWithTeam}
+                onLimits={openLimits}
                 onStopWorker={(name) => {
                   client?.stopWorker?.(selectedId, name).catch((error: unknown) => setBanner({ message: describeError(error), actions: [] }));
                 }}
