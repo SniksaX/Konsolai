@@ -29,6 +29,9 @@ const strayReasoning = 64
 // answerNow asks for the answer when a model cannot be told not to think.
 const answerNow = "Answer now. Keep any reasoning to a few sentences."
 
+// stepNow is for a model that planned all its work in its thoughts.
+const stepNow = "Your last try used all its room for thinking, and nothing of it was kept. Do not plan the whole work and do not write code in your thoughts. Take one small step now with one tool call, such as writing the first small file."
+
 // SetThinkingOff sets how this provider switches thinking off for one request.
 // An empty style means that there is no known way.
 func (c *Client) SetThinkingOff(style string) {
@@ -153,7 +156,8 @@ func cutByReasoning(finish string, msg Message, usage Usage, reasoningModel, thi
 }
 
 // roomTries is how many tries follow a reply that was cut off during its
-// reasoning: one with much more room and one without thinking.
+// reasoning: one with much more room, or with the word to take a small step, and one
+// without thinking.
 const roomTries = 2
 
 // nextAfterCut prepares the options of the next try after such a reply, and the
@@ -164,7 +168,12 @@ func (c *Client) nextAfterCut(msgs []Message, tools []ToolSpec, opts ChatOptions
 	}
 	var ce *cutError
 	empty := errors.As(cut, &ce) && ce.empty
-	if !opts.moreRoom && !empty {
+	if opts.SmallSteps && !opts.stepTold && !opts.moreRoom && ce == nil && len(tools) > 0 && errors.Is(cut, ErrReasoningTruncated) {
+		step := opts
+		step.stepTold = true
+		return step, withWord(msgs, stepNow), true
+	}
+	if !opts.moreRoom && !opts.stepTold && !empty {
 		more := opts
 		more.moreRoom = true
 		if c.outputTokens(msgs, tools, more) > c.outputTokens(msgs, tools, opts) {
@@ -182,6 +191,10 @@ func (c *Client) nextAfterCut(msgs []Message, tools []ToolSpec, opts ChatOptions
 	}
 	// The model cannot be told not to think, or thinks all the same.
 	last.moreRoom = true
-	msgs = Normalize(append(append([]Message(nil), msgs...), Message{Role: RoleUser, Content: answerNow}))
-	return last, msgs, true
+	return last, withWord(msgs, answerNow), true
+}
+
+// withWord adds a word of Konsolai for one try.
+func withWord(msgs []Message, text string) []Message {
+	return Normalize(append(append([]Message(nil), msgs...), Message{Role: RoleUser, Content: text}))
 }
