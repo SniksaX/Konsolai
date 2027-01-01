@@ -303,6 +303,12 @@ export function needsOf(board: Board, task: BoardTask): readonly string[] {
   return [...new Set(open.map((other) => memberTitle(board, other.worker)))];
 }
 
+/** waitsFor says for whom the lead waits. Before the run begins that is another team. */
+function waitsFor(board: Board): string {
+  const busy = workersOf(board).filter((worker) => worker.state === "working").map((worker) => worker.title);
+  return busy.length > 0 ? `Waits for ${busy.join(", ")}` : board.tasks.length > 0 ? "Waits for its workers" : "Waits for another team";
+}
+
 /** memberState is what a member of the team does now, in a few words. */
 export function memberState(board: Board, member: BoardMember): MemberState {
   if (member.name === LEAD) {
@@ -312,7 +318,7 @@ export function memberState(board: Board, member: BoardMember): MemberState {
         return { mark: "work", tone: "accent", text: board.tasks.length === 0 ? "Makes the plan" : "Watches and joins" };
       case "waiting":
       case "queued":
-        return { mark: "sleep", tone: "muted", text: "Waits for another team" };
+        return { mark: "sleep", tone: "muted", text: waitsFor(board) };
       case "paused":
         return { mark: "warn", tone: "warn", text: "Paused" };
       default:
