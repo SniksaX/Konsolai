@@ -1,23 +1,29 @@
 ## v1.3.0
 
 ### Added
-- A worker of a team can design pages. "Designs pages" on its row lets it change files like a builder, choose the style, and open its pages in a browser in the sandbox while it works. It repairs what it sees and looks again. A model that cannot read pictures gets what is wrong as text. "Describe your team" suggests such a worker for pages.
-- You see the page of the designer while it works, on a phone and on a desktop. Click a part of the picture and write what should change: the designer gets both before its next step. The pictures are in memory only and go with the run.
-- The designer can look behind a sign-in with the test account that the app makes itself.
-- The lead gets the last pictures of the page with the work of the designer.
-- The page stands beside the chat while the designer works, like the chat and the work in one view: the newest picture, its last steps and what it thinks. Before the first picture nothing moves, and a close counts for the conversation.
+- A worker of a team sees the pages that it makes. "Changes files" is now "Builds and designs": the worker also chooses the style, opens its pages in a browser in the sandbox while it works, repairs what it sees and looks again. A model that cannot read pictures gets what is wrong as text. With more than one such worker, one of them makes all the pages.
+- You see the page of a worker while it works, on a phone and on a desktop. Click a part of the picture and write what should change: the worker gets both before its next step. The pictures are in memory only and go with the run.
+- A worker can look behind a sign-in with the test account that the app makes itself.
+- The lead gets the last pictures of the page with the work of the worker.
+- The page stands beside the chat while its worker works, like the chat and the work in one view: the newest picture, its last steps and what it thinks. Before the first picture nothing moves, and a close counts for the conversation.
 - A click on the lead in the card of the chat shows its steps and what it thinks. A click on a worker opens its conversation.
-- New card value `may: designs`, `page` in the board of a member, `pick` in the message to a worker, and the routes `/api/sessions/{id}/team/pages/{hash}`. Details in docs/web-api.md. There is no migration.
+- New: `page` in the board of a member, `pick` in the message to a worker, and the routes `/api/sessions/{id}/team/pages/{hash}`. Details in docs/web-api.md. There is no migration.
 
 ### Changed
-- A change in the card of a team counts only after Save. Changes that are not saved are kept for the tab. In the settings, the switches and choices under Configuration and the role of a model have a Save too.
+- A change in the card of a team counts only after Save. Changes that are not saved are kept for the tab. The same counts for the name of a project and for the settings: Configuration, the role of a model, the theme, the sound and the MCP servers. A theme is shown at once and stays when you save it.
 - Work shows the newest message whole and each older one as one line. Workers without a job share one line.
-- The conversation with a worker shows what it said, and below that one line for the steps that are over. The newest steps stay open while it works. The page of a designer stands beside it, large, in place of small pictures at the end.
+- The conversation with a worker shows what it said, and below that one line for the steps that are over. The newest steps stay open while it works. The page that it makes stands beside it, large, in place of small pictures at the end.
 - A lead that waits for its workers sleeps on the page, and the line says for whom it waits. Its mark turned before, as if it worked.
-- The lead knows that its designer checks the pages in a browser, so it gives out no tool for that.
+- The lead knows that its workers check their pages in a browser, so it gives out no tool for that.
+- A new folder `scratch` in the project, where models put their own tries, is not kept unless you select it, and the workers of a team do not share it.
+- A project is made with a click on "Create the project". Before, the first letters of a name made it, and an empty name deleted it.
 
 ### Fixed
 - The steps of a worker stood among those of the lead while the team worked.
+- A command that was refused for a path says how to go on. Models tried the same command again and again.
+- A lead that named the worker once for all tasks got an error.
+- Two workers that wanted the same site at the same time asked twice.
+- The tokens of a worker were stored as 0.
 
 ## v1.2.1
 
