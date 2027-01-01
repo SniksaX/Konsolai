@@ -1249,7 +1249,7 @@ button.team-from__report:hover {
 
 .team-member-talk__title {
   display: flex;
-  flex: 1 1 260px;
+  flex: 1 1 120px;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 2px 12px;
@@ -1397,7 +1397,7 @@ button.team-from__report:hover {
 }
 
 .design-view__stage {
-  flex: 1 1 0;
+  flex: 0 1 auto;
   min-height: 160px;
   overflow: auto;
   background: var(--well);
@@ -1416,6 +1416,11 @@ button.team-from__report:hover {
 
 .design-view__ask {
   flex: none;
+}
+
+/* Below the steps the box stands at the end, like that of the chat. */
+.design-view__does + .design-view__ask--end {
+  margin-top: auto;
 }
 
 .design-view .team-tell {
