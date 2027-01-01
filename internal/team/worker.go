@@ -191,8 +191,8 @@ func (t *Team) round(ctx context.Context, id string, r *round) error {
 	if t.o.Configure != nil {
 		t.o.Configure(m, &cfg)
 	}
-	if m.May == MayDesign {
-		cfg.Prompt += designerRules
+	if m.May == MayChange {
+		cfg.Prompt += designRules
 		if cfg.Look != nil && cfg.Look.Why == "" {
 			var pics []llm.Picture
 			cfg.Prompt += seeRules
@@ -809,10 +809,14 @@ func (t *Team) collect(ctx context.Context, box *staging.Box, c sandbox.Changes,
 			left = append(left, s)
 		}
 	}
+	_, err := os.Lstat(filepath.Join(t.o.Project, safety.ScratchFolder))
+	newScratch := errors.Is(err, os.ErrNotExist)
 	for _, w := range c.List {
 		switch {
 		case !goodPath(w.Path):
 			note(w.Path, "not shared")
+		case newScratch && safety.InScratch(w.Path+"/x"):
+			note(safety.ScratchFolder, "only for tries, so it stays with the worker")
 		case safety.ToolCache(w.Path+"/x") != "": // no word: it can be made again
 		case safety.DependencyFolder(w.Path+"/x") != "":
 			note(safety.DependencyFolder(w.Path+"/x"), "installed packages")
