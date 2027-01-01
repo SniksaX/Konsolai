@@ -175,6 +175,7 @@ function MemberPanel({ props, run, member, live, onOpen }: { readonly props: Tea
   const line = memberLine(board, member);
   const works = live && member.state === "working";
   const doesNow = works ? props.membersNow?.[member.name] : undefined;
+  const now = doesNow === undefined ? null : <MemberNowView now={doesNow} title={member.title} />;
   return (
     <section className="team-talk" aria-label={`The work of ${member.title}`}>
       <div className="team-talk__head">
@@ -194,14 +195,15 @@ function MemberPanel({ props, run, member, live, onOpen }: { readonly props: Tea
       {member.role.length > 0 ? <p className="team-talk__job">{member.role}</p> : null}
       {member.name === LEAD ? (
         <>
+          {now}
           <LeadSteps board={board} live={run.live} />
-          {own.length > 0 ? <StepRows rows={own} noSandbox={props.noSandbox} /> : board.lead.length === 0 ? <p className="team-talk__none">{works ? "The lead makes the plan." : "Its steps are in the conversation."}</p> : null}
+          {own.length > 0 ? <StepRows rows={own} noSandbox={props.noSandbox} /> : board.lead.length === 0 && doesNow === undefined ? <p className="team-talk__none">{works ? "The lead makes the plan." : "Its steps are in the conversation."}</p> : null}
         </>
       ) : (
         <>
           <p className="team-talk__job">{line.text}</p>
-          {doesNow !== undefined ? <MemberNowView now={doesNow} title={member.title} /> : null}
-          {rows.length > 0 ? <StepRows rows={rows} noSandbox={props.noSandbox} /> : <p className="team-talk__none">{missing ? "What it did could not be loaded." : member.state === "working" ? "It begins." : "It did nothing yet."}</p>}
+          {now}
+          {rows.length > 0 ? <StepRows rows={rows} noSandbox={props.noSandbox} /> : doesNow !== undefined ? null : <p className="team-talk__none">{missing ? "What it did could not be loaded." : member.state === "working" ? "It begins." : "It did nothing yet."}</p>}
         </>
       )}
     </section>
