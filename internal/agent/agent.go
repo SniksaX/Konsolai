@@ -293,6 +293,11 @@ type Config struct {
 	// agent tasks; the loop appends it at the next step boundary. nil keeps no
 	// note (agents disabled).
 	StepHandoff func() string
+	// ShowNow says what is ready to be kept before the turn is over, in one sentence, or "".
+	// Only a try-first turn asks it, before each step.
+	ShowNow func() string
+	// KeptPart runs when the user kept such a part. nil does nothing.
+	KeptPart func(context.Context) error
 	// StoredTask is what the transcript records as the user message. Empty means
 	// task itself; a frontend that adds model-only context sets it so the stored
 	// message stays exactly what the user typed.
@@ -765,6 +770,11 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 		}
 		if cfg.Stop != nil && cfg.Stop() {
 			break
+		}
+		if cfg.TryFirst && !cfg.Part && cfg.ShowNow != nil {
+			if c.part = cfg.ShowNow(); c.part != "" {
+				return errShowNow
+			}
 		}
 		if cfg.PendingMessages != nil {
 			for _, text := range cfg.PendingMessages() {
