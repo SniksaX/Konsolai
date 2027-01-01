@@ -302,8 +302,13 @@ are, and [the design](design/teams.md) how they work. What holds for them:
   or more access asks you.
 - The general lead has two tools: one reads reports of the teams of its project, one shows you
   choices. It has no files, no shell, no network and no MCP server, and nothing it writes is
-  sent. A choice puts a message into the box, and you send it. A report can repeat text of a
+  sent. A choice shows you its message, and you send it. A report can repeat text of a
   stranger, so read the message before you send it.
+- When a team that you wrote to from there is over, Konsolai lets the general lead read its
+  report and answer. It can only do that, and its questions and those of its teams are
+  answered by you.
+- What you typed or changed and did not save stays in the storage of this browser. A key, a
+  password, an address with one in it, and any setting that can hold one are never kept.
 - With "May start teams" on its card, off by default, the general lead has two more tools: one
   proposes a plan, one sends a team of the plan back. The plan starts only after your yes to
   the whole of it, and no approval mode answers this question. Each team keeps its own card,
