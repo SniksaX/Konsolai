@@ -1108,6 +1108,10 @@ test("a dropped connection takes the half answer away, and the line about it goe
   // The extra try of a sub-agent is not about this answer.
   const other = frames(["text_delta", { text: "mine" }], ["model_retry", { agent: "a1", reason: "the connection to the provider dropped", attempt: 1, of: 3, wait_ms: 1 }]);
   assert.equal(other.streamText, "mine");
+  // Without a connection everybody waits: it is said, and the answer so far stays.
+  const gone = frames(["text_delta", { text: "mine" }], ["model_retry", { agent: "a1", reason: "x", attempt: 1, of: 3, wait_ms: 60000, offline: true }]);
+  assert.equal(gone.streamText, "mine");
+  assert.match(gone.notices[0]?.text ?? "", /no connection.*goes on by itself/);
   const ended = frames(...start, ["text_delta", { text: "half again" }], ["turn_ended", { status: "failed", exit_code: 1, reason: "x", go_on: true }]);
   assert.equal(ended.streamText, "");
   assert.equal(ended.trajectory.some((event) => event.id === "live-answer"), false);
