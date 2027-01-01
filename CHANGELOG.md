@@ -3,6 +3,8 @@
 ### Added
 - A worker of a team sees the pages that it makes. "Changes files" is now "Builds and designs": the worker also chooses the style, opens its pages in a browser in the sandbox while it works, repairs what it sees and looks again. A model that cannot read pictures gets what is wrong as text. With more than one such worker, one of them makes all the pages.
 - You see the page of a worker while it works, on a phone and on a desktop. Click a part of the picture and write what should change: the worker gets both before its next step. The pictures are in memory only and go with the run.
+- `see_page` clicks, hovers, types and presses keys before it looks, measures with JavaScript and takes one width of the screen. A worker that only reads has it too, without a command of its own. The lead orders no other browser.
+- A task that names a file which another worker has yet to make: the lead is asked once whether it needs that task.
 - A worker can look behind a sign-in with the test account that the app makes itself.
 - The lead gets the last pictures of the page with the work of the worker.
 - The page stands beside the chat while its worker works, like the chat and the work in one view: the newest picture, its last steps and what it thinks. Before the first picture nothing moves, and a close counts for the conversation.
@@ -19,6 +21,7 @@
 - A project is made with a click on "Create the project". Before, the first letters of a name made it, and an empty name deleted it.
 
 ### Fixed
+- A worker could not open a page that it made in `scratch`, and an address without a page looked like a white page. Now it is said.
 - The steps of a worker stood among those of the lead while the team worked.
 - A command that was refused for a path says how to go on. Models tried the same command again and again.
 - A lead that named the worker once for all tasks got an error.
