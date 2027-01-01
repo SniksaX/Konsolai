@@ -46,6 +46,7 @@
 - The look at a changed page starts the app when the page lies in a folder such as `public` next to a `package.json` with a start script. Before, it opened the bare folder and reported requests that failed only because of that.
 - Web page: a lead that works alone shows its newest step and all its steps. Before, the page said "Makes the plan" until the end.
 - The model is told to keep the databases of its tries out of the project. Before, the question at the end could list them one by one.
+- The question "Which of these do you want to keep?" shows each file once and says what happens to your other changes. New databases that a program left in one folder are one line with all their files. Before, each file stood there twice, and a database was called something that runs later.
 - An answer that was cut off is tried again with more room, but not with all the room of a large model. Before, DeepSeek refused that call and the worker lost its round. When a provider refuses the size, Konsolai asks for what it accepts and remembers it.
 - A NUL byte in what a model or a tool wrote no longer costs you the answer, the report or the card of a run.
 - Storing a key stops with an error when the file with the keys cannot be read. Before, the other keys were lost.
