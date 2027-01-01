@@ -101,6 +101,8 @@ export interface TeamChat {
   readonly money: string;
   readonly below: React.ReactNode;
   readonly missing: React.ReactNode;
+  /** Stands over the box of a new and of an open conversation. */
+  readonly today: React.ReactNode;
   /** Nothing can start here. */
   readonly blocked: boolean;
   readonly onGoOn: () => void;
@@ -683,6 +685,7 @@ export function ChatView({
             <>
               {historyLine}
               {team?.missing}
+              {team?.today}
               {composer}
             </>
           }
@@ -818,6 +821,7 @@ export function ChatView({
         {pendingQuestion === null ? jump : null}
         {historyLine}
         {teamNow}
+        {turnActive ? null : team?.today}
         {chat ? null : appBar}
         {composer}
       </div>
