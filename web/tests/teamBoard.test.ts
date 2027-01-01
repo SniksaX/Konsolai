@@ -54,7 +54,7 @@ test("board: each worker in a few words", () => {
 });
 
 test("board: the way through a team has who has a job, and who is open", () => {
-  const now = board({ members: [...RAW.members, member("seo", "idle"), member("ads", "idle")] });
+  const now = board({ members: [...RAW.members, member("seo", "idle", "", { spent: 0 }), member("ads", "idle", "", { spent: 0 })] });
   assert.deepEqual(pathOf(now, "lead").map((one) => one.name), ["lead", "data", "api", "page"]);
   assert.deepEqual(pathOf(now, "ads").map((one) => one.name), ["lead", "data", "api", "page", "ads"]);
 });
