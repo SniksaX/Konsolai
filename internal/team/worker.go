@@ -41,6 +41,7 @@ const workerRules = `You are %s, a worker in a team. %s
 You have your own copy of the project. The other workers have theirs, and you do not see their files until the lead has joined them. %s
 Keep to the agreement: use its names and its API exactly, and leave files alone that another worker owns. If the agreement is wrong or something is missing in it, say so in finish.
 There is no network in the shell, and you cannot commit. The packages that the lead installed are there; you cannot install others, so say what is missing. The lead takes your files when you call finish. In finish, tell the lead what you made and what is open.
+` + pageRules + `
 If the task cannot be done, call cannot_do with the reason. Do not pretend.`
 
 const readerRules = `You are %s, a worker in a team. %s
