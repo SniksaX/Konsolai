@@ -43,6 +43,8 @@ export interface DesignViewProps {
   readonly hidden: boolean;
   /** It stands in place of the chat, on a small screen. */
   readonly alone: boolean;
+  /** The conversation with the worker stands beside it, with its steps and a box to write. */
+  readonly besideTalk: boolean;
   readonly onTell: (text: string, pick: Picked | null) => Promise<void>;
   readonly onClose: () => void;
 }
@@ -149,7 +151,7 @@ export function DesignView(props: DesignViewProps): React.ReactElement {
           </span>
           {props.alone ? (
             <button type="button" className="button button--ghost button--small" onClick={props.onClose}>
-              Back to the chat
+              {props.besideTalk ? `Back to ${member.title}` : "Back to the chat"}
             </button>
           ) : (
             <button type="button" className="icon-button" aria-label="Close the page view" title="Close" onClick={props.onClose}>
@@ -164,6 +166,8 @@ export function DesignView(props: DesignViewProps): React.ReactElement {
         ) : (
           <div
             className={cx("page-shot__frame", canPick && "page-shot__frame--pick")}
+            // A phone is as wide as a phone, also where there is more room.
+            style={{ maxWidth: `min(100%, ${look.view.width}px)` }}
             onMouseMove={(event: React.MouseEvent<HTMLDivElement>) => setOver(canPick ? at(event) : null)}
             onMouseLeave={() => setOver(null)}
             onClick={(event: React.MouseEvent<HTMLDivElement>) => {
@@ -186,33 +190,36 @@ export function DesignView(props: DesignViewProps): React.ReactElement {
           </button>
         </p>
       ) : null}
-      <section className="design-view__does" aria-label={`What ${member.title} does`}>
-        {problems.map((line, index) => (
-          <p key={`${index}-${line}`} className="member-page__found">
-            {reveal(line)}
-          </p>
-        ))}
-        {steps.length > 0 ? <StepRows rows={steps} noSandbox={props.noSandbox} /> : null}
-        {works && props.doesNow !== null ? <MemberNowView now={props.doesNow} title={member.title} /> : null}
-        {!works ? <p className="team-talk__none">{state.text}</p> : null}
-      </section>
-      {props.hears ? (
-        <div className="design-view__ask">
+      {props.besideTalk && problems.length === 0 ? null : (
+        <section className="design-view__does" aria-label={props.besideTalk ? "What was found" : `What ${member.title} does`}>
+          {problems.map((line, index) => (
+            <p key={`${index}-${line}`} className="member-page__found">
+              {reveal(line)}
+            </p>
+          ))}
+          {!props.besideTalk && steps.length > 0 ? <StepRows rows={steps} noSandbox={props.noSandbox} /> : null}
+          {!props.besideTalk && works && props.doesNow !== null ? <MemberNowView now={props.doesNow} title={member.title} /> : null}
+          {!props.besideTalk && !works ? <p className="team-talk__none">{state.text}</p> : null}
+        </section>
+      )}
+      {props.hears && (!props.besideTalk || canPick) ? (
+        <div className={cx("design-view__ask", !props.besideTalk && "design-view__ask--end")}>
           <p className="page-shot__about" aria-live="polite">
             {chosen !== null ? (
               <>
                 About: {partWords(chosen)}{" "}
                 <button type="button" className="team-link" onClick={() => setChosen(null)}>
-                  The whole page
+                  {props.besideTalk ? "Not this" : "The whole page"}
                 </button>
               </>
             ) : canPick ? (
-              "Click what should change, or write about the whole page."
+              props.besideTalk ? "Click what should change." : "Click what should change, or write about the whole page."
             ) : (
               "Write what should change."
             )}
           </p>
-          <TellBox id={`${sessionId} ${member.name} page`} to={member.title} onTell={(text) => props.onTell(text, chosen === null ? null : pickOf(chosen)).then(() => setChosen(null))} />
+          {/* Beside the conversation there is a box already: this one is only for the chosen part. */}
+          {props.besideTalk && chosen === null ? null : <TellBox id={`${sessionId} ${member.name} page`} to={member.title} onTell={(text) => props.onTell(text, chosen === null ? null : pickOf(chosen)).then(() => setChosen(null))} />}
         </div>
       ) : null}
     </aside>
