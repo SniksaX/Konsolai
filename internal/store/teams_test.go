@@ -357,7 +357,12 @@ func TestTeamRunsAndReports(t *testing.T) {
 	if err := s.SetTeamRun(ctx, TeamRun{SessionID: overID, Turn: 1, Status: "over", State: []byte(state), StartedAt: first}); err != nil {
 		t.Fatal(err)
 	}
-	for id, want := range map[string]string{appID: overID, "planned": overID, overID: "", "nobody": ""} {
+	// Another conversation of a team that reports to it comes back in its newest one.
+	alone, quiet, newest := teamSession(t, s, texts, "on its own"), teamSession(t, s, silent, "quiet"), teamSession(t, s, over, "newest")
+	if _, err := s.pool.Exec(ctx, `UPDATE sessions SET last_activity_at = now() + interval '1 hour' WHERE id = $1::uuid`, newest); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{appID: overID, "planned": overID, alone: newest, quiet: "", overID: "", "nobody": ""} {
 		if got, err := s.GeneralOf(ctx, "p", id); err != nil || got != want {
 			t.Errorf("the general lead of %q: %q %v", id, got, err)
 		}
