@@ -121,6 +121,9 @@ func (t *Team) Board() Board {
 	defer t.mu.Unlock()
 	b := t.st.board(t.o.Project == "", t.tight, t.o.Reach)
 	b.NewCard = t.newCard
+	if t.waits && b.Line.State == RunWorks {
+		b.Members[0].State = "waiting"
+	}
 	t.showPages(&b)
 	return b
 }
