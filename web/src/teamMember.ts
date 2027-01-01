@@ -28,6 +28,12 @@ export function toMember(title: string, text: string): string {
   return `To ${title}: ${text}`;
 }
 
+/** saidText is how the user reads a message to a worker. That it was read at once is for the lead. */
+export function saidText(text: string): string {
+  const head = text.slice(0, text.indexOf(": ") + 2);
+  return head.startsWith("To ") && head.endsWith(`${NOW}: `) ? `${head.slice(0, -NOW.length - 2)}: ${text.slice(head.length)}` : text;
+}
+
 /** wordsFor is the text of a message to this worker, or null. reads: the worker got it itself. */
 export function wordsFor(title: string, text: string): { readonly text: string; readonly reads: boolean } | null {
   for (const [head, reads] of [[`To ${title}${NOW}: `, true], [`To ${title}: `, false]] as const) {
