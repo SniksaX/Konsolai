@@ -2,7 +2,7 @@
 
 ### Added
 - A worker of a team sees the pages that it makes. "Changes files" is now "Builds and designs": the worker also chooses the style, opens its pages in a browser in the sandbox while it works, repairs what it sees and looks again. A model that cannot read pictures gets what is wrong as text. With more than one such worker, one of them makes all the pages.
-- You see the page of a worker while it works, on a phone and on a desktop. Click a part of the picture and write what should change: the worker gets both before its next step. The pictures are in memory only and go with the run.
+- You see the page of a worker while it works, on a phone and on a desktop. Click a part of the picture and write what should change: the worker gets both before its next step. The pictures are in memory only. The newest one stays when the run is over.
 - `see_page` clicks, hovers, types and presses keys before it looks, measures with JavaScript and takes one width of the screen. A worker that only reads has it too, without a command of its own. The lead orders no other browser.
 - A task that names a file which another worker has yet to make: the lead is asked once whether it needs that task.
 - A worker can look behind a sign-in with the test account that the app makes itself.
@@ -34,6 +34,9 @@
 - Nothing that you type gets lost: answers, messages to a worker, cards and settings wait in the browser. A setting that is not saved has a mark. Keys and passwords are never kept.
 - Notifications, off until you switch them on in Settings: your system tells you when a conversation needs you or its work is over while you look at another window. In the page a short message with "Open" says the same about the other conversations.
 - Undo after a conversation is moved to another project.
+- A page that is ready is shown to you while the other workers go on: keep it, change something, or decide later.
+- A line over the message box says when the daily limit of a model is nearly used up, with a link to that setting.
+- The page says that Teams is in beta.
 - New dependency of the page: `lucide-react` (ISC), for the icons.
 - New: `page` in the board of a member, `pick` in the message to a worker, and the routes `/api/sessions/{id}/team/pages/{hash}`. Details in docs/web-api.md. There is no migration.
 
@@ -67,6 +70,13 @@
 - A question of the lead of a team never reached the user: it was skipped without a word.
 - "continue" could change the language of the answers. They stay in the first language of the user, until the user asks for another one in the chat.
 - An order of the lead with the same key twice was read in two ways, so the lead stopped good work. It is refused now.
+- A task that the lead gave again with better facts was refused. The worker gets the new words now.
+- The lead gave a task that makes a file to a worker that cannot write. It is told to choose another one.
+- The button of a question came only after about 30 seconds in the open conversation of the general lead. It comes at once.
+- A team that waits for a free place says so. Before, the general lead guessed another reason.
+- The view of a page for the phone showed the desktop after a look at one width.
+- A lead without network lost the packages that it had installed after a pause. It has them again for its checks.
+- A model that only thinks in the middle of its work is stopped earlier and told to take one small step.
 - The tries of a worker in `scratch` were gone after Stop, and it made them again.
 - The card showed an old look at the page after Stop.
 - A worker could not open a page that it made in `scratch`, and an address without a page looked like a white page. Now it is said.
