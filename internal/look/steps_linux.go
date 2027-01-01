@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -114,7 +115,8 @@ func (v *view) measureWith(expression string) string {
 			Exception struct{ Description string }
 		}
 	}
-	script := "(async () => { const look = (" + strings.TrimSuffix(strings.TrimSpace(expression), ";") + "\n); return JSON.stringify(typeof look === 'function' ? await look() : await look) ?? 'undefined'; })()"
+	// Only the start is shown. What comes after it is there to find secrets at the cut.
+	script := "(async () => { const look = (" + strings.TrimSuffix(strings.TrimSpace(expression), ";") + "\n); return (JSON.stringify(typeof look === 'function' ? await look() : await look) ?? 'undefined').slice(0, " + strconv.Itoa(4*maxMeasured) + "); })()"
 	err := v.call("Runtime.evaluate", map[string]any{"expression": script, "awaitPromise": true, "returnByValue": true, "timeout": askTime.Milliseconds(), "userGesture": true}, &got, 2*askTime)
 	switch {
 	case err != nil:
@@ -129,10 +131,6 @@ func (v *view) measureWith(expression string) string {
 	var text string
 	if json.Unmarshal(got.Result.Value, &text) != nil {
 		return "it gave nothing that can be shown"
-	}
-	// Only the start is shown. What comes after it is there to find secrets at the cut.
-	if r := []rune(text); len(r) > 4*maxMeasured {
-		text = string(r[:4*maxMeasured])
 	}
 	return text
 }
