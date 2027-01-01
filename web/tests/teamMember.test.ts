@@ -6,7 +6,7 @@ import type { LiveAgent } from "../src/agents.ts";
 import { storedAgentAnswerView } from "../src/conversation.ts";
 import { readBoard } from "../src/teamBoard.ts";
 import type { BoardMember, TeamRun } from "../src/teamBoard.ts";
-import { memberParts, toMember, wordsFor } from "../src/teamMember.ts";
+import { memberParts, saidText, toMember, wordsFor } from "../src/teamMember.ts";
 import type { MemberPart } from "../src/teamMember.ts";
 import type { Message } from "../src/types.ts";
 
@@ -28,6 +28,9 @@ test("a message to a worker is found by its name", () => {
   assert.deepEqual(wordsFor("Page", toMember("Page", "Do it")), { text: "Do it", reads: false });
   assert.deepEqual(wordsFor("Page", "To Page, who reads it now: Do it"), { text: "Do it", reads: true });
   assert.equal(wordsFor("Page", "To Pager: Do it"), null);
+  assert.equal(saidText("To Page, who reads it now: Do it: now"), "To Page: Do it: now");
+  assert.equal(saidText("Ask Ada, who reads it now: today"), "Ask Ada, who reads it now: today");
+  assert.equal(saidText("Do it"), "Do it");
 });
 
 test("words about an element of its page stand without what Konsolai added", () => {
