@@ -34,7 +34,7 @@ import { changedFileCount } from "./changeCount";
 import { ChatView } from "./components/ChatView";
 import { ContextMenuHost } from "./components/ContextMenu";
 import { ShelfButton } from "./components/ShelfButton";
-import { ToastHost } from "./components/Toast";
+import { ToastHost, toast } from "./components/Toast";
 import type { ComposerDraft } from "./components/Composer";
 import { AppBar, AppOutputDialog } from "./components/AppBar";
 import { AppView } from "./components/AppView";
@@ -1234,6 +1234,9 @@ export function App(): React.ReactElement {
           }
           if (key === "ui.appearance" && typeof value === "string") {
             setAppearanceMode(value);
+          }
+          if (key !== "agent.flow") {
+            toast("Settings saved");
           }
         })
         .catch((error: unknown) => {
