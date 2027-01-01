@@ -16,6 +16,7 @@ export interface MemberPageProps {
   readonly client: Pick<WebClient, "teamPageParts">;
   readonly sessionId: string;
   readonly page: MemberPage;
+  /** The name of the member. */
   readonly title: string;
   /** Names the box for the words, so that they stay while it is closed. */
   readonly box: string;
@@ -58,7 +59,7 @@ function PageDialog(props: MemberPageProps & { readonly view: PageView; readonly
   };
   const canPick = props.hears && parts.length > 0;
   return (
-    <Dialog title={`${reveal(props.page.path)} on a ${view.name}`} onClose={props.onClose}>
+    <Dialog title={`The page ${reveal(props.page.path)}, ${view.name}`} onClose={props.onClose}>
       <div className="page-shot">
         <div
           className={canPick ? "page-shot__frame page-shot__frame--pick" : "page-shot__frame"}
@@ -106,7 +107,7 @@ export function MemberPageView(props: MemberPageProps): React.ReactElement {
   const shown = page.views.filter((view) => view.hash.length > 0);
   return (
     <section className="member-page" aria-label={`The page of ${props.title}`}>
-      <p className="team-member-talk__who">{page.why.length > 0 ? "Its page could not be opened" : `Its page ${reveal(page.path)}, as it looks now`}</p>
+      <p className="team-member-talk__who">{page.why.length > 0 ? "Its page could not be opened" : `Its page ${reveal(page.path)}, as it ${shown.length > 0 ? "looks now" : "looked last"}`}</p>
       {shown.length > 0 ? (
         <div className="check__pictures">
           {shown.map((view) => {
