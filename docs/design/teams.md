@@ -152,6 +152,16 @@ words of each worker, but none of a worker that read strangers. It answers with 
 proposal. Until the first step of the next turn is over, or until it calls `team_wait`,
 no worker runs.
 
+**The plan.** `team_plan` asks one to three `clarify` questions, with the plan as `detail` of
+the first. It works once for a message. A first agreement after fewer than 40 words of
+the user reminds the lead of it. Before v1.3 the question of a lead never reached the user.
+
+**The strict customer.** `finish` of a worker that makes pages first sends its last pictures
+to its model in a new talk, with only the request and the goal. What comes back holds the
+finish, at most twice for a task. Without pictures (a model that reads none, a secret on
+the page) nobody judges. `see_page` with `save` stores the first screen as a JPEG, never
+of a page with a secret.
+
 **What the lead reads again.** A call with a key that stands twice is refused, because Go
 joins the two values and the model sees only the last. When nothing is open any more, the
 lead gets all that the user wrote in this run and compares it with the result.
