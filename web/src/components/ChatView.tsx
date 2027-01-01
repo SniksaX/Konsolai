@@ -39,7 +39,7 @@ import type { ComposerDraft, ComposerFolder } from "./Composer";
 import { GeneralChoices, LeadWords, TeamPlanCard, TeamRunCard, TeamTalk } from "./TeamRun";
 import { teamTurns } from "../teamTurns";
 import type { TeamTurn } from "../teamTurns";
-import { whoAsks } from "../teamBoard";
+import { LEAD, whoAsks } from "../teamBoard";
 import type { TeamRun } from "../teamBoard";
 import { Home } from "./Home";
 import { MentionBox } from "./MentionBox";
@@ -102,6 +102,8 @@ export interface TeamChat {
   /** Opens the card of the team. */
   readonly onEdit: () => void;
   readonly onWatch: () => void;
+  /** Opens the conversation of one worker. */
+  readonly onOpenMember: (name: string) => void;
   readonly onWrite: (teamId: number, message: string) => void;
   /** Opens New team with these words in the box. */
   readonly onNewTeam: (words: string) => void;
@@ -617,6 +619,9 @@ export function ChatView({
               <TeamRunCard
                 run={run}
                 steps={part.steps}
+                thinks={part.thinks}
+                leadNow={turn.live ? (live?.membersNow[LEAD] ?? null) : null}
+                {...(turn.last ? { onOpenMember: team.onOpenMember } : {})}
                 now={clock}
                 live={turn.live && turnActive}
                 stopping={stopping}
