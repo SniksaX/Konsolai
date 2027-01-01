@@ -38,15 +38,15 @@ export function TeamNowLine({ board, steps, onOpen }: { readonly board: Board; r
   const working = busyWorkers(board).filter((member) => member.state === "working");
   const lead = board.members.find((member) => member.name === LEAD);
   return (
-    <p className="team-now" role="status" aria-label="Who works now">
+    <p className="team-busy" role="status" aria-label="Who works now">
       <Glyph name="run" size={11} />
       {working.length === 0 ? (
-        <span className="team-now__one">
+        <span className="team-busy__one">
           <b>{lead?.title ?? "Lead"}</b> {leadLine(board, steps)}
         </span>
       ) : (
         working.map((member) => (
-          <button key={member.name} type="button" className="team-now__one" title={`Open the conversation of ${member.title}`} onClick={() => onOpen(member.name)}>
+          <button key={member.name} type="button" className="team-busy__one" title={`Open the conversation of ${member.title}`} onClick={() => onOpen(member.name)}>
             <b>{member.title}</b> {memberLine(board, member).text}
           </button>
         ))
