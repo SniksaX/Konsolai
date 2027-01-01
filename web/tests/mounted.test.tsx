@@ -459,6 +459,23 @@ test("a choice in the settings counts only after Save", async () => {
   assert.deepEqual({ before, roles: sent[0]?.roles }, { before: 0, roles: ["main"] });
 });
 
+test("beside the conversation of its worker the page has no steps, and a box only for a chosen part", async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(new Blob(["png"], { type: "image/png" }))) as never;
+  (globalThis as any).FileReader = class { result = "data:image/png;base64,cG5n"; onload = nothing; readAsDataURL(): void { setTimeout(() => this.onload(), 0); } };
+  const client = { teamTalk: async () => ({ talk: null }), teamPageParts: async () => ({ parts: [{ element: "div", name: ".card", text: "Customer", x: 0, y: 0, width: 800, height: 400 }] }) };
+  const board = readBoard({ ...RAW, members: [member("lead", "Lead", "waiting"), { ...(member("mail", "Mail", "working", "news") as any), page: { path: "/new", views: [{ name: "desktop", width: 1280, hash: "h1", picture_width: 1280, picture_height: 800 }] } }] }) as any;
+  const pane = await mount(React.createElement(DesignView as never, { client, sessionId: "s1", run: { ...RUN, board }, member: board.members[1], now: START, doesNow: { phase: "thinks", tokens: 3, text: "The header." }, live: true, hears: true, noSandbox: false, size: "desktop", hidden: false, alone: false, besideTalk: true, onTell: async () => undefined, onClose: nothing } as never));
+  await tick(20);
+  const before = { box: page.querySelector("input") !== null, thinks: page.body.textContent.includes("The header."), hint: has("p", "Click what should change.") };
+  on(find(".page-shot__frame")).onClick({ clientX: 0, clientY: 0, currentTarget: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }) } });
+  await tick();
+  const chosen = page.querySelector("input") !== null;
+  await pane.end();
+  globalThis.fetch = real;
+  assert.deepEqual({ before, chosen }, { before: { box: false, thinks: false, hint: true }, chosen: true });
+});
+
 test("the page beside the chat names what it shows, and stays while the user asks about a part of it", async () => {
   const real = globalThis.fetch;
   globalThis.fetch = (async () => new Response(new Blob(["png"], { type: "image/png" }))) as never;
@@ -468,7 +485,7 @@ test("the page beside the chat names what it shows, and stays while the user ask
   const board = (path: string, hash: string): any => readBoard({ ...RAW, members: [member("lead", "Lead", "waiting"), { ...(member("mail", "Mail", "working", "news") as any), page: { path, views: hash === "" ? [] : [{ name: "desktop", width: 1280, hash, picture_width: 1280, picture_height: 800 }] } }] });
   const view = (path: string, hash: string): React.ReactElement => {
     const run = { ...RUN, board: board(path, hash) };
-    return React.createElement(DesignView as never, { client, sessionId: "s1", run, member: run.board.members[1], now: START, doesNow: null, live: true, hears: true, noSandbox: false, size: "desktop", hidden: false, alone: false, onTell: async (text: string, pick: unknown) => { told.push([text, pick !== null]); }, onClose: nothing } as never);
+    return React.createElement(DesignView as never, { client, sessionId: "s1", run, member: run.board.members[1], now: START, doesNow: null, live: true, hears: true, noSandbox: false, size: "desktop", hidden: false, alone: false, besideTalk: false, onTell: async (text: string, pick: unknown) => { told.push([text, pick !== null]); }, onClose: nothing } as never);
   };
   const shows = (): string => (find("img").getAttribute("alt") as string).split(",")[0]!;
   const pane = await mount(view("/new", "h1"));
