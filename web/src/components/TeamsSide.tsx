@@ -4,8 +4,9 @@ import { ChevronRight, MessageSquarePlus, Pencil, Trash2 } from "lucide-react";
 import * as React from "react";
 
 import { cx } from "../format";
+import { Glyph } from "../glyphs";
 import { IconFolder } from "../icons";
-import { NO_PLACE, inTree, isLive, placeName, placeRows } from "../teams";
+import { NO_PLACE, foldedState, inTree, placeName, placeRows } from "../teams";
 import type { Team, TeamConversation, TeamPlace } from "../teams";
 import type { SharedProject } from "../shared";
 import { openMenu } from "./ContextMenu";
@@ -92,8 +93,8 @@ interface GroupsProps {
 
 /**
  * TeamGroups are the teams, each a title that opens its card, with its conversations. The
- * teams that report to the general lead stand inside it. What works or waits for the user
- * never hides in a folded team.
+ * teams that report to the general lead stand inside it. The title of a folded team says
+ * what works or waits for the user in it.
  */
 export function TeamGroups(props: GroupsProps): React.ReactElement {
   const { teams, project } = props;
@@ -101,22 +102,18 @@ export function TeamGroups(props: GroupsProps): React.ReactElement {
   return (
     <>
       {tree.map(({ team, under }) => (
-        <TeamGroup key={team.id} {...props} team={team} under={under} hidden={false} />
+        <TeamGroup key={team.id} {...props} team={team} under={under} />
       ))}
     </>
   );
 }
 
-function TeamGroup({ team, under, hidden, ...props }: GroupsProps & { readonly team: Team; readonly under: readonly Team[]; /** A folded general lead is around it. */ readonly hidden: boolean }): React.ReactElement | null {
+function TeamGroup({ team, under, ...props }: GroupsProps & { readonly team: Team; readonly under: readonly Team[] }): React.ReactElement {
   const { openCard, onOpenCard, onStart, onDelete, onFold, folded = new Set<string>(), project, isOpen = () => false, row } = props;
-  const own = onFold !== undefined && folded.has(foldKey(team));
-  const closed = own || hidden;
-  const rows = closed ? team.sessions.filter(isLive) : team.sessions;
+  const closed = onFold !== undefined && folded.has(foldKey(team));
   const inside = [team, ...under].flatMap((one) => one.sessions);
-  if (hidden && rows.length === 0) {
-    return null;
-  }
-  const hides = own && inside.some((session) => isOpen(session.id) && !isLive(session));
+  const hides = closed && inside.some((session) => isOpen(session.id));
+  const state = closed ? foldedState([team, ...under]) : null;
   const things: readonly MenuThing[] = [
     ...(onStart !== undefined ? [{ value: "start", name: "New conversation", Icon: MessageSquarePlus }] : []),
     { value: "edit", name: "Edit", Icon: Pencil },
@@ -138,8 +135,8 @@ function TeamGroup({ team, under, hidden, ...props }: GroupsProps & { readonly t
         className={cx("project__title project__title--opens", openCard === team.id && "project__title--open")}
         onContextMenu={(event: React.MouseEvent<HTMLElement>) => openMenu(event, { label, things, onPick: pick })}
       >
-        {onFold !== undefined && !hidden && inside.length + under.length > 0 ? (
-          <button type="button" className={cx("icon-button team-group__fold", own && "team-group__fold--folded")} aria-expanded={!own} aria-label={`${own ? "Expand" : "Collapse"} ${team.name}`} onClick={() => onFold(foldKey(team))}>
+        {onFold !== undefined && inside.length + under.length > 0 ? (
+          <button type="button" className={cx("icon-button team-group__fold", closed && "team-group__fold--folded")} aria-expanded={!closed} aria-label={`${closed ? "Expand" : "Collapse"} ${team.name}`} onClick={() => onFold(foldKey(team))}>
             <ChevronRight size={14} strokeWidth={1.7} aria-hidden="true" />
           </button>
         ) : (
@@ -149,7 +146,11 @@ function TeamGroup({ team, under, hidden, ...props }: GroupsProps & { readonly t
           <span className="project__name">{team.name}</span>
           {project !== undefined ? <span className="sb-place__of">{project(team)}</span> : null}
         </button>
-        {hides ? (
+        {state !== null ? (
+          <span className="project__selected-marker" title={state.label}>
+            <Glyph name={state.mark} label={state.label} className={`tone--${state.tone}`} />
+          </span>
+        ) : hides ? (
           <span className="project__selected-marker" role="img" title="The open conversation is in it" aria-label="The open conversation is in it">
             <span className="team-group__dot" />
           </span>
@@ -158,17 +159,17 @@ function TeamGroup({ team, under, hidden, ...props }: GroupsProps & { readonly t
           <MenuButton dots align="right" label={label} text="" value={null} choices={things} onPick={pick} />
         </span>
       </h2>
-      {rows.length > 0 ? (
+      {!closed && team.sessions.length > 0 ? (
         <ul className="sb-rows">
-          {rows.map((session) => (
+          {team.sessions.map((session) => (
             <li key={session.id}>{row(session, team)}</li>
           ))}
         </ul>
       ) : null}
-      {under.length > 0 ? (
+      {!closed && under.length > 0 ? (
         <div className="team-group__under">
           {under.map((one) => (
-            <TeamGroup key={one.id} {...props} team={one} under={[]} hidden={own} />
+            <TeamGroup key={one.id} {...props} team={one} under={[]} />
           ))}
         </div>
       ) : null}
