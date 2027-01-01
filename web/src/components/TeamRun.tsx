@@ -10,7 +10,9 @@ import { IconChevron } from "../icons";
 import { longLine } from "../memberNow";
 import type { MemberNow, MembersNow } from "../memberNow";
 import { LEAD, WAITS_FOR_USER, busyWorkers, leadLine, memberLine, memberState, planFoot, planState, runFoot } from "../teamBoard";
-import type { Board, BoardMember, TeamPlan, TeamRun } from "../teamBoard";
+import type { Board, BoardMember, TeamChoice, TeamPlan, TeamRun } from "../teamBoard";
+import type { FollowedTeam } from "../generalLead";
+import { keep, readKeptText } from "../kept";
 import { dollars, sentence } from "../teams";
 import type { TeamLine, WaitingRow } from "../teams";
 import type { WorkRow } from "../answerView";
@@ -257,10 +259,138 @@ export function TeamPlanCard({ board, plan, live, stopping, onStop, onOpen }: { 
   );
 }
 
-/** GeneralChoices are the ways that a general lead offers. A click writes a message, and never sends it. */
-export function GeneralChoices({ board, onWrite, onNewTeam, onOpenReport }: { readonly board: Board; readonly onWrite: (teamId: number, message: string) => void; readonly onNewTeam: (words: string) => void; readonly onOpenReport: (sessionId: string) => void }): React.ReactElement | null {
+/** One way that a general lead offers. Its message opens in place, and the user sends it. */
+function ChoiceRow({ choice, name, busy, onSend, onWrite, onNewTeam }: { readonly choice: TeamChoice; readonly name: string; readonly busy: boolean; readonly onSend: (teamId: number, message: string) => Promise<void>; readonly onWrite: (teamId: number, message: string) => void; readonly onNewTeam: (words: string) => void }): React.ReactElement {
+  const [draft, setDraft] = React.useState<string | null>(() => readKeptText(name) || null);
+  const [sending, setSending] = React.useState(false);
+  const [failed, setFailed] = React.useState("");
+  const clicked = React.useRef(false);
+  const field = React.useRef<HTMLTextAreaElement | null>(null);
+  const write = (text: string | null): void => {
+    setDraft(text);
+    // The words of the general lead come back with a click, so only changed ones are kept.
+    keep(name, text === choice.message ? null : text);
+  };
+  React.useEffect(() => {
+    if (draft !== null && clicked.current) {
+      clicked.current = false;
+      field.current?.focus();
+      field.current?.setSelectionRange(draft.length, draft.length);
+    }
+  }, [draft]);
+  const send = (): void => {
+    const text = (draft ?? "").trim();
+    if (text.length === 0 || sending || busy) {
+      return;
+    }
+    setSending(true);
+    setFailed("");
+    onSend(choice.teamId, text)
+      .then(() => write(null))
+      .catch((error: unknown) => setFailed(error instanceof Error ? error.message : String(error)))
+      .finally(() => setSending(false));
+  };
+  return (
+    <li className="team-choices__row">
+      <div className="team-choices__what">
+        <p className="team-choices__title">{choice.title}</p>
+        <p className="team-choices__line">{choice.line}</p>
+      </div>
+      {choice.team.length === 0 ? (
+        <button type="button" className="button button--ghost team-choices__button" title="Opens New team with these words to check. Nothing is saved." onClick={() => onNewTeam(choice.message)}>
+          Make this team
+        </button>
+      ) : draft === null ? (
+        <button
+          type="button"
+          className="button button--ghost team-choices__button"
+          title="Shows the message first. Nothing is sent yet."
+          onClick={() => {
+            clicked.current = true;
+            write(choice.message);
+          }}
+        >
+          Write to {choice.team}
+        </button>
+      ) : (
+        <form
+          className="team-choices__form"
+          onSubmit={(event: React.FormEvent<HTMLFormElement>) => {
+            event.preventDefault();
+            send();
+          }}
+        >
+          <textarea
+            ref={field}
+            className="team-choices__text"
+            aria-label={`Message to ${choice.team}`}
+            rows={4}
+            value={draft}
+            disabled={sending}
+            onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => write(event.target.value)}
+          />
+          {failed.length > 0 ? (
+            <p className="team-run__why" role="alert">
+              {failed}
+            </p>
+          ) : null}
+          <div className="team-choices__actions">
+            <button type="submit" className="button button--primary" disabled={sending || busy || draft.trim().length === 0} aria-busy={sending} title={busy ? "The general lead still writes" : `You stay here, and hear when ${choice.team} is over`}>
+              {sending ? "Sending…" : `Send to ${choice.team}`}
+            </button>
+            <button type="button" className="button button--ghost" disabled={sending} onClick={() => onWrite(choice.teamId, draft)}>
+              Open its conversation
+            </button>
+            <button type="button" className="button button--ghost" disabled={sending} onClick={() => write(null)}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+    </li>
+  );
+}
+
+/** FollowedTeams are the conversations that the user began from here, each with how it stands. */
+export function FollowedTeams({ rows, onOpen }: { readonly rows: readonly FollowedTeam[]; readonly onOpen: (sessionId: string) => void }): React.ReactElement | null {
+  const waits = rows.some((row) => row.tone === "accent" || row.tone === "warn");
+  return rows.length === 0 ? null : (
+    <section className="team-run team-follow" aria-label="The teams that you wrote to from here">
+      <ul className="team-run__rows">
+        {rows.map((row) => (
+          <li key={row.sessionId} className="team-run__row team-run__row--plan">
+            <Glyph name={row.mark} label={row.text} className={`tone--${row.tone}`} />
+            <span className="team-run__name" title={row.team}>
+              {row.team}
+            </span>
+            <span className="team-run__text">{row.text}</span>
+            <span className="team-run__cost">{row.spent === null ? "" : dollars(row.spent)}</span>
+            <button type="button" className="button button--ghost team-run__open" aria-label={`Open the conversation of ${row.team}`} onClick={() => onOpen(row.sessionId)}>
+              Open
+            </button>
+          </li>
+        ))}
+      </ul>
+      {waits ? <p className="team-run__note team-follow__note">The general lead writes here when a team is over.</p> : null}
+    </section>
+  );
+}
+
+/** GeneralChoices are the ways that a general lead offers, and the teams that the user wrote to. */
+export function GeneralChoices({ board, name = "", busy = false, follow = [], onSend, onWrite, onNewTeam, onOpenReport }: {
+  readonly board: Board;
+  /** Names this answer, so a changed message is still there later. */
+  readonly name?: string;
+  /** The general lead still writes. */
+  readonly busy?: boolean;
+  readonly follow?: readonly FollowedTeam[];
+  readonly onSend: (teamId: number, message: string) => Promise<void>;
+  readonly onWrite: (teamId: number, message: string) => void;
+  readonly onNewTeam: (words: string) => void;
+  readonly onOpenReport: (sessionId: string) => void;
+}): React.ReactElement | null {
   const { choices, reports } = board;
-  if (choices.length === 0 && reports.length === 0) {
+  if (choices.length === 0 && reports.length === 0 && follow.length === 0) {
     return null;
   }
   return (
@@ -268,24 +398,11 @@ export function GeneralChoices({ board, onWrite, onNewTeam, onOpenReport }: { re
       {choices.length > 0 ? (
         <ul className="team-choices" aria-label="What you can do">
           {choices.map((choice, index) => (
-            <li key={`${index}-${choice.title}`} className="team-choices__row">
-              <div className="team-choices__what">
-                <p className="team-choices__title">{choice.title}</p>
-                <p className="team-choices__line">{choice.line}</p>
-              </div>
-              {choice.team.length > 0 ? (
-                <button type="button" className="button button--ghost team-choices__button" title="Opens its conversation with a message to check. Nothing is sent." onClick={() => onWrite(choice.teamId, choice.message)}>
-                  Write to {choice.team}
-                </button>
-              ) : (
-                <button type="button" className="button button--ghost team-choices__button" title="Opens New team with these words to check. Nothing is saved." onClick={() => onNewTeam(choice.message)}>
-                  Make this team
-                </button>
-              )}
-            </li>
+            <ChoiceRow key={`${index}-${choice.title}`} choice={choice} name={`choice ${name} ${index}`} busy={busy} onSend={onSend} onWrite={onWrite} onNewTeam={onNewTeam} />
           ))}
         </ul>
       ) : null}
+      <FollowedTeams rows={follow} onOpen={onOpenReport} />
       {reports.length > 0 ? (
         <p className="team-from">
           From the reports of
