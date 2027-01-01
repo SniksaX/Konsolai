@@ -37,10 +37,15 @@ const userRule = `The user can write to you: only a message that begins with "` 
 // userWrote begins a message of the user in the talk of a worker.
 const userWrote = "The user wrote to you: "
 
+// stepRules keeps a worker from writing all files in its thoughts, where they are lost
+// when the room for thinking ends.
+const stepRules = `Work in small steps. Decide the names of the files, then write the first one at once; do not write code in your thoughts. One file in one call, at most about 300 lines: split a longer one by what it does. Run or test a part before you write the next.`
+
 const workerRules = `You are %s, a worker in a team. %s
 You have your own copy of the project. The other workers have theirs, and you do not see their files until the lead has joined them. %s
 Keep to the agreement: use its names and its API exactly, and leave files alone that another worker owns. If the agreement is wrong or something is missing in it, say so in finish.
 There is no network in the shell, and you cannot commit. The packages that the lead installed are there; you cannot install others, so say what is missing. The lead takes your files when you call finish. In finish, tell the lead what you made and what is open.
+` + stepRules + `
 ` + pageRules + `
 If the task cannot be done, call cannot_do with the reason. Do not pretend.`
 
