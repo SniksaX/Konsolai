@@ -1,5 +1,6 @@
 // The one menu of the page: a button that says what is chosen, and a list with
 // a name and one short line for each choice.
+import type { Copy } from "lucide-react";
 import * as React from "react";
 import { createPortal } from "react-dom";
 
@@ -25,7 +26,7 @@ export interface MenuButtonProps<T extends string> {
   readonly icon?: React.ReactNode;
   /** null: nothing is chosen yet. */
   readonly value: T | null;
-  readonly choices: readonly MenuChoice<T>[];
+  readonly choices: readonly (MenuChoice<T> & Pick<MenuThing, "Icon" | "danger">)[];
   /** Another choice than the current one. The focus is on the button again by then. */
   readonly onPick: (value: T) => void;
   readonly disabled?: boolean;
@@ -43,6 +44,13 @@ export interface MenuButtonProps<T extends string> {
   readonly dots?: boolean;
   /** The menu is drawn apart from its button, for one in the sidebar that slides. */
   readonly apart?: boolean;
+}
+
+/** A thing to do in a menu of three dots or of a right click. */
+export interface MenuThing extends MenuChoice<string> {
+  readonly Icon?: typeof Copy;
+  /** It takes something away: in red, below a line. */
+  readonly danger?: boolean;
 }
 
 function entriesOf(menu: HTMLElement): HTMLElement[] {
@@ -73,7 +81,6 @@ export function MenuButton<T extends string>({
   const [ownOpen, setOwnOpen] = React.useState(false);
   const shown = (open ?? ownOpen) && !disabled;
   const button = React.useRef<HTMLButtonElement | null>(null);
-  const menu = React.useRef<HTMLDivElement | null>(null);
 
   const setOpen = (next: boolean): void => {
     setOwnOpen(next);
@@ -82,61 +89,6 @@ export function MenuButton<T extends string>({
   const close = (): void => {
     button.current?.focus();
     setOpen(false);
-  };
-
-  React.useLayoutEffect(() => {
-    if (!shown) {
-      return undefined;
-    }
-    const place = (): void => {
-      const list = menu.current;
-      if (button.current === null || list === null) {
-        return;
-      }
-      list.style.maxHeight = "none";
-      const at = menuPlace(
-        button.current.getBoundingClientRect(),
-        { width: list.offsetWidth, height: list.offsetHeight },
-        { width: document.documentElement.clientWidth, height: window.innerHeight },
-        align,
-      );
-      list.style.left = `${at.left}px`;
-      list.style.top = at.top === null ? "auto" : `${at.top}px`;
-      list.style.bottom = at.bottom === null ? "auto" : `${at.bottom}px`;
-      list.style.maxHeight = `${at.maxHeight}px`;
-    };
-    place();
-    const entries = menu.current === null ? [] : entriesOf(menu.current);
-    (entries.find((entry) => entry.getAttribute("aria-checked") === "true") ?? entries[0])?.focus();
-    window.addEventListener("resize", place);
-    return () => {
-      window.removeEventListener("resize", place);
-    };
-  }, [shown, align]);
-
-  const onMenuKey = (event: React.KeyboardEvent<HTMLDivElement>): void => {
-    if (event.ctrlKey || event.metaKey || event.altKey) {
-      return;
-    }
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-      return;
-    }
-    if (event.key === "Tab") {
-      // From the button, so Tab goes on to what comes after it.
-      close();
-      return;
-    }
-    const entries = entriesOf(event.currentTarget);
-    const at = entries.findIndex((entry) => entry === document.activeElement);
-    const next = menuTarget(event.key, at, entries.map((entry) => entry.textContent ?? ""));
-    if (next !== null) {
-      event.preventDefault();
-      event.stopPropagation();
-      entries[next]?.focus();
-    }
   };
 
   return (
@@ -182,44 +134,132 @@ export function MenuButton<T extends string>({
       </button>
       {shown ? (
         <Over apart={apart}>
-          {/* A click outside only closes the menu; the focus stays where it is. */}
-          <div className="menu-outside" aria-hidden="true" onMouseDown={(event: React.MouseEvent) => event.preventDefault()} onClick={close} />
-          <div ref={menu} className="menu" role="menu" aria-label={label} onKeyDown={onMenuKey}>
-            {choices.map((choice, index) => (
-              <button
-                key={`${index}-${choice.value}`}
-                type="button"
-                role={dots ? "menuitem" : "menuitemradio"}
-                tabIndex={-1}
-                className={cx("menu__item", dots && "menu__item--plain", choice.quiet === true && "menu__item--quiet")}
-                aria-checked={dots ? undefined : choice.value === value}
-                aria-disabled={choice.disabled === true ? true : undefined}
-                onClick={() => {
-                  if (choice.disabled === true) {
-                    return;
-                  }
-                  close();
-                  if (choice.value !== value) {
-                    onPick(choice.value);
-                  }
-                }}
-              >
-                {dots ? null : <span className="menu__mark">{choice.value === value ? <Glyph name="ok" size={12} /> : null}</span>}
-                <span className="menu__words">
-                  <span className="menu__name" title={choice.full}>
-                    {choice.name}
-                  </span>{" "}
-                  {choice.full !== undefined ? <span className="sr-only">{choice.full}</span> : null}
-                  {choice.note !== undefined ? <span className="menu__note">{choice.note}</span> : null}
-                </span>
-              </button>
-            ))}
-            {children !== undefined && choices.length > 0 ? <div className="menu__line" role="separator" /> : null}
+          <MenuList label={label} plain={dots} value={value} choices={choices} onPick={onPick} onClose={close} place={() => button.current?.getBoundingClientRect() ?? null} align={align}>
             {children}
-          </div>
+          </MenuList>
         </Over>
       ) : null}
     </span>
+  );
+}
+
+export interface MenuListProps<T extends string> {
+  readonly label: string;
+  /** Things to do, so nothing in it is chosen. */
+  readonly plain: boolean;
+  readonly value: T | null;
+  readonly choices: readonly (MenuChoice<T> & Pick<MenuThing, "Icon" | "danger">)[];
+  readonly onPick: (value: T) => void;
+  readonly onClose: () => void;
+  /** What the menu stands next to. */
+  readonly place: () => Parameters<typeof menuPlace>[0] | null;
+  readonly align: "left" | "right";
+  readonly children?: React.ReactNode;
+}
+
+/** MenuList is an open menu: its place, its keys and its entries. */
+export function MenuList<T extends string>({ label, plain, value, choices, onPick, onClose, place: placeOfButton, align, children }: MenuListProps<T>): React.ReactElement {
+  const menu = React.useRef<HTMLDivElement | null>(null);
+  const placeRef = React.useRef(placeOfButton);
+  placeRef.current = placeOfButton;
+  React.useLayoutEffect(() => {
+    const place = (): void => {
+      const list = menu.current;
+      const button = placeRef.current();
+      if (button === null || list === null) {
+        return;
+      }
+      list.style.maxHeight = "none";
+      const at = menuPlace(button, { width: list.offsetWidth, height: list.offsetHeight }, { width: document.documentElement.clientWidth, height: window.innerHeight }, align);
+      list.style.left = `${at.left}px`;
+      list.style.top = at.top === null ? "auto" : `${at.top}px`;
+      list.style.bottom = at.bottom === null ? "auto" : `${at.bottom}px`;
+      list.style.maxHeight = `${at.maxHeight}px`;
+    };
+    place();
+    const entries = menu.current === null ? [] : entriesOf(menu.current);
+    (entries.find((entry) => entry.getAttribute("aria-checked") === "true") ?? entries[0])?.focus();
+    window.addEventListener("resize", place);
+    return () => {
+      window.removeEventListener("resize", place);
+    };
+  }, [align]);
+
+  const onMenuKey = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+      return;
+    }
+    if (event.key === "Tab") {
+      // From the button, so Tab goes on to what comes after it.
+      onClose();
+      return;
+    }
+    const entries = entriesOf(event.currentTarget);
+    const at = entries.findIndex((entry) => entry === document.activeElement);
+    const next = menuTarget(event.key, at, entries.map((entry) => entry.textContent ?? ""));
+    if (next !== null) {
+      event.preventDefault();
+      event.stopPropagation();
+      entries[next]?.focus();
+    }
+  };
+  const firstDanger = choices.findIndex((choice) => choice.danger === true);
+  return (
+    <>
+      {/* A click outside only closes the menu; the focus stays where it is. */}
+      <div
+        className="menu-outside"
+        aria-hidden="true"
+        onMouseDown={(event: React.MouseEvent) => event.preventDefault()}
+        onClick={onClose}
+        onContextMenu={(event: React.MouseEvent) => {
+          event.preventDefault();
+          onClose();
+        }}
+      />
+      <div ref={menu} className="menu" role="menu" aria-label={label} onKeyDown={onMenuKey} onContextMenu={(event: React.MouseEvent) => event.preventDefault()}>
+        {choices.map((choice, index) => (
+          <React.Fragment key={`${index}-${choice.value}`}>
+            {index === firstDanger && index > 0 ? <div className="menu__line" role="separator" /> : null}
+            <button
+              type="button"
+              role={plain ? "menuitem" : "menuitemradio"}
+              tabIndex={-1}
+              className={cx("menu__item", plain && "menu__item--plain", choice.quiet === true && "menu__item--quiet", choice.danger === true && "menu__item--danger")}
+              aria-checked={plain ? undefined : choice.value === value}
+              aria-disabled={choice.disabled === true ? true : undefined}
+              onClick={() => {
+                if (choice.disabled === true) {
+                  return;
+                }
+                onClose();
+                if (choice.value !== value) {
+                  onPick(choice.value);
+                }
+              }}
+            >
+              {plain ? null : <span className="menu__mark">{choice.value === value ? <Glyph name="ok" size={12} /> : null}</span>}
+              {choice.Icon !== undefined ? <choice.Icon className="menu__icon" size={15} strokeWidth={1.7} aria-hidden="true" /> : null}
+              <span className="menu__words">
+                <span className="menu__name" title={choice.full}>
+                  {choice.name}
+                </span>{" "}
+                {choice.full !== undefined ? <span className="sr-only">{choice.full}</span> : null}
+                {choice.note !== undefined ? <span className="menu__note">{choice.note}</span> : null}
+              </span>
+            </button>
+          </React.Fragment>
+        ))}
+        {children !== undefined && choices.length > 0 ? <div className="menu__line" role="separator" /> : null}
+        {children}
+      </div>
+    </>
   );
 }
 
