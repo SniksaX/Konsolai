@@ -62,6 +62,8 @@ type looked struct {
 	page   string
 	took   time.Duration
 	notes  []string
+	// did are the steps that were done on the page, in words, or "".
+	did string
 	// told says that the model got it, and ran that somebody looked.
 	told, ran bool
 }
@@ -308,7 +310,11 @@ func (l *looked) facts(pr proposal) *interaction.ReviewLook {
 			}
 			f.Views = append(f.Views, view)
 		}
-		if len(f.Found) == 0 {
+		switch {
+		case len(f.Found) > 0:
+		case l.did != "":
+			f.Notes = append([]string{"Nothing wrong was found after these steps: " + l.did + "."}, f.Notes...)
+		default:
 			f.Notes = append([]string{"Nothing wrong was found. It was only opened: nobody clicked anything."}, f.Notes...)
 		}
 	}
