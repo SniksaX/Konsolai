@@ -472,6 +472,9 @@ func (t *Team) give(s *State, orders []Order) error {
 	if c := circle(tasks); c != nil {
 		return fmt.Errorf("these tasks wait for each other: %s", strings.Join(c, " needs "))
 	}
+	if err := t.unsaid(s, tasks, orders); err != nil {
+		return err
+	}
 	s.Tasks = tasks
 	return nil
 }
