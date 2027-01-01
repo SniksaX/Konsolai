@@ -6,7 +6,7 @@ import { readActiveTurn } from "./live.ts";
 import { isRecord, readArray, readTrimmed } from "./read.ts";
 import { readBoard } from "./teamBoard.ts";
 import type { Board, SentTeam, TeamRun } from "./teamBoard.ts";
-import { conversationState, dollars } from "./teams.ts";
+import { conversationState, dollars, isLive } from "./teams.ts";
 import type { Team, TeamConversation, Tone } from "./teams.ts";
 import type { Question } from "./types.ts";
 
@@ -78,6 +78,13 @@ export function sentFrom(board: Board, runs: readonly TeamRun[]): readonly SentT
   const at = runs.findIndex((run) => run.board === board);
   const later = new Set(at < 0 ? [] : runs.slice(at + 1).flatMap((run) => (run.board.sent ?? []).map((one) => one.sessionId)));
   return (board.sent ?? []).filter((one) => !later.has(one.sessionId));
+}
+
+/** alsoAtWork are the teams below the general lead that work or wait for the user and were not written to from here. */
+export function alsoAtWork(teams: readonly Team[], place: number | null, known: readonly SentTeam[]): readonly SentTeam[] {
+  return teams
+    .filter((team) => !team.general && team.toGeneral && team.projectId === place)
+    .flatMap((team) => team.sessions.filter((session) => isLive(session) && !known.some((one) => one.sessionId === session.id)).map((session) => ({ team: team.name, teamId: team.id, sessionId: session.id })));
 }
 
 /** One team on the Work page of a general lead. */
