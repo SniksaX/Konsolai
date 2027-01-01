@@ -46,7 +46,7 @@ On a terminal with colors, Konsolai draws a session and a one-shot run in the sa
 | Network, or outside the sandbox | `y` allow once, `n` refuse, `q` stop the turn |
 | A file that runs code later | `y` yes, `n` no, `q` stop |
 | Keep these changes? | `y` keep all, `c` change something, `n` keep nothing, and `g` go on after a limit, each with Enter. A number such as `1` or `1,2` keeps all and also that build output or what tests left |
-| Which of these N do you want to keep? | the numbers to keep, such as `1,3`, `y` all of them, `n` none |
+| Which of these N do you want to keep? | the numbers to keep, such as `1,3`, `y` all of them, `n` none of them. Your other changes have their own question |
 | You stopped it. What about the work so far? | `g` go on, `y` keep anyway, `c` change something, `n` keep nothing, each with Enter |
 | Undo | `y` undo, `n` leave it |
 
