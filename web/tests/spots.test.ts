@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { MAX_LOOKS, keepLook, readLook, readSpot, sameSpot, stepOf } from "../src/spots.ts";
+import { MAX_LOOKS, addressOf, keepLook, placeAt, readAddress, readLook, readSpot, sameSpot, stepOf } from "../src/spots.ts";
 import type { Spot } from "../src/spots.ts";
 
 const memory = (): { getItem: (name: string) => string | null; setItem: (name: string, text: string) => void; removeItem: (name: string) => void } => {
@@ -45,4 +45,33 @@ test("a conversation keeps its open file and where the user was reading", () => 
   assert.deepEqual([readLook(storage, "s1").reading, readLook(storage, "t0").reading, readLook(storage, "t1").reading], [null, null, { seq: 1, into: 1 }]);
   storage.setItem("konsolai.web.looks", '[["a",{"file":{"path":3},"reading":{"seq":"x"}}],4]');
   assert.deepEqual(readLook(storage, "a"), { file: null, reading: null, opened: [], tabs: [], hidden: false });
+});
+
+test("each place has its own address, and the address leads back to it", () => {
+  const places: readonly (readonly [Partial<Spot>, string])[] = [
+    [{}, "/code"],
+    [{ side: "team" }, "/teams"],
+    [{ session: "s1" }, "/code/s1"],
+    [{ session: "s1", side: "chat", tab: "trajectory" }, "/chat/s1/trajectory"],
+    [{ session: "s1", side: "team", tab: "work", member: "ada b/c" }, "/teams/s1/work/ada%20b%2Fc"],
+    [{ session: "s1", page: { kind: "usage" } }, "/usage"],
+    [{ page: { kind: "project", id: 4, folder: "" } }, "/project/4"],
+    [{ page: { kind: "team", id: 2 } }, "/team/2"],
+    [{ page: { kind: "new-team" } }, "/team/new"],
+  ];
+  for (const [change, address] of places) {
+    const spot: Spot = { ...HOME, ...change };
+    assert.equal(addressOf(spot), address);
+    assert.deepEqual(placeAt(address, { ...spot, tab: "chat", page: null, member: null }), spot);
+  }
+});
+
+test("an address holds no folder and no file, and a strange one is none", () => {
+  assert.equal(addressOf({ ...HOME, session: "s1", file: FILE }), "/code/s1");
+  assert.equal(addressOf({ ...HOME, page: { kind: "project", id: null, folder: "/home/me/secret" } }), "/project");
+  for (const strange of ["/", "/else", "/code/s1/else", "/code/s1/changes/ada", "/team/x", "/project/0", "/usage/1", "/code/%zz"]) {
+    assert.equal(readAddress(strange), null);
+  }
+  // The conversation of the address is not the open one.
+  assert.equal(placeAt("/code/s1/changes", { ...HOME, session: "s2" }), null);
 });
