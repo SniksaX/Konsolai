@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"time"
@@ -131,11 +132,20 @@ func (s *Server) teamsNow() []turn.TeamNow {
 			board, doing, strangers := t.Now()
 			now.Stands, now.Strangers = board.Standing(time.Now(), doing, team.Held(turn.TeamSessionDir(lt.session))), strangers
 		} else if line.State == team.RunQueued {
-			now.Stands = "It waits for another team to end."
+			now.Stands = s.queuedWords()
 		}
 		out = append(out, now)
 	}
 	return out
+}
+
+// queuedWords is why a team in the line has not begun. It is no matter of files or of a yes.
+func (s *Server) queuedWords() string {
+	most := ""
+	if cfg, _, err := s.loadConfig(); err == nil {
+		most = fmt.Sprintf(" At most %d work at the same time (the setting team_runs).", cfg.TeamRuns())
+	}
+	return "It has not begun: it waits for a free place, and starts by itself when another team ends." + most + " It does not wait for files or for an answer of the user."
 }
 
 // activeTurns are the turns that run now. What is asked of them must not hold turnMu.
