@@ -9,9 +9,10 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// UpsertMCPServer writes one server under defaults.mcp.servers, keeping the
-// comments and order of the rest of the file. remove drops the server.
-func UpsertMCPServer(path, name string, server MCPServer, remove bool) error {
+// UpsertMCPServer writes one server where the file has it: in the profile when it stands
+// there, else under defaults. The comments and the order of the rest stay. profile is
+// what Resolve gets. remove drops the server in both places.
+func UpsertMCPServer(path, profile, name string, server MCPServer, remove bool) error {
 	if path == "" {
 		path = DefaultPath()
 	}
@@ -29,14 +30,21 @@ func UpsertMCPServer(path, name string, server MCPServer, remove bool) error {
 	if root == nil {
 		return fmt.Errorf("config: %s: expected a mapping", path)
 	}
-	defaults := ensureMap(root, "defaults")
-	mcp := ensureMap(defaults, "mcp")
-	servers := ensureMap(mcp, "servers")
+	file := File{}
+	if d := mapValue(root, "default_profile"); d != nil {
+		file.DefaultProfile = d.Value
+	}
+	own := mapValue(mapValue(mapValue(mapValue(root, "profiles"), selectProfile(file, profile)), "mcp"), "servers")
 	if remove {
-		deleteKey(servers, name)
-	} else {
-		body := ensureMap(servers, name)
+		deleteKey(own, name)
+		deleteKey(mapValue(mapValue(mapValue(root, "defaults"), "mcp"), "servers"), name)
+	} else if body := mapValue(own, name); body != nil && body.Kind == yaml.MappingNode {
 		writeMCPServerNode(body, server)
+		// Without the key the answer of the defaults would count.
+		setMCPScalar(body, "strangers", boolText(server.Strangers()), "!!bool")
+	} else {
+		servers := ensureMap(ensureMap(ensureMap(root, "defaults"), "mcp"), "servers")
+		writeMCPServerNode(ensureMap(servers, name), server)
 	}
 	return encodeAtomic(&doc, path)
 }
@@ -48,6 +56,11 @@ func writeMCPServerNode(body *yaml.Node, server MCPServer) {
 	setMCPScalar(body, "trust", server.TrustMode(), "!!str")
 	setMCPScalar(body, "timeout_ms", strconv.Itoa(server.Timeout()), "!!int")
 	setMCPScalar(body, "private", boolText(server.Private), "!!bool")
+	if server.Known {
+		setMCPScalar(body, "strangers", "false", "!!bool")
+	} else {
+		deleteKey(body, "strangers") // it is what no key means
+	}
 	if server.Command == "" {
 		deleteKey(body, "command")
 	} else {

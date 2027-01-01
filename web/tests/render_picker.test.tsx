@@ -76,6 +76,14 @@ test("WEB-27 P7 the picker renders exactly two panes with the selected folder hi
   assert.doesNotMatch(html, /ws-column(?![\s\S]*ws-pane)/);
 });
 
+test("the folder dialog says what the folder is for", () => {
+  const text = (asks?: string): string => renderToString(React.createElement(WorkspacePicker, pickerProps({ initialPath: SHOP, initialEntries: [], ...(asks === undefined ? {} : { asks }) })));
+  assert.match(text(), /Choose a folder[\s\S]*A new session starts in the folder that you open here\./);
+  assert.match(text("team"), /The team works in the folder that you open here\./);
+  assert.match(text("project"), /The project gets the folder that you open here\./);
+  assert.doesNotMatch(text("team"), /session starts/);
+});
+
 test("WEB-27 P7 a folder without subfolders says No subfolders", () => {
   const html = renderToString(
     React.createElement(

@@ -32,6 +32,9 @@ func (s *Store) Updated() string {
 	if s == nil || s.updatedFrom == 0 {
 		return ""
 	}
+	if s.updatedTo <= s.updatedFrom { // an older step was taken out by hand
+		return "The database was updated for this version of Konsolai."
+	}
 	return fmt.Sprintf("The database was updated for this version of Konsolai (schema %d to %d).", s.updatedFrom, s.updatedTo)
 }
 

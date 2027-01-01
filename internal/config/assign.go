@@ -239,6 +239,8 @@ func FriendlyTable() string {
 		{"approve", "ask | in_plan | all_safe", "agent.approve"},
 		{"flow", "auto | try_first | plan_first", "agent.flow"},
 		{"look", "auto | off", "agent.look"},
+		{"team", "on | off", "agent.team"},
+		{"team_runs", "1 | 2 | 3 | 4", "agent.team_runs"},
 		{"plan", "act_low|act_high|build on|off", "agent.plan.act_low, agent.plan.act_high, agent.plan.build"},
 		{"trace", "on | off", "ui.trace"},
 		{"stats", "on | off", "ui.stats"},
@@ -253,7 +255,7 @@ func FriendlyTable() string {
 		{"elide", "<trigger> <target>", "context.elide_trigger, context.elide_target"},
 		{"ctx", "warn|hot <pct>", "ui.ctx_warn_pct, ui.ctx_hot_pct"},
 		{"timeout", "shell <sec> | model <sec>", "tools.shell.default_timeout_sec, llm.idle_timeout_seconds"},
-		{"mcp", "add stdio <name> <command> [args...] | add http <name> <url> | remove | enable | disable | trust <name> ask|read_only|auto | allow | deny <name> <glob> | header | env <name> <KEY> <value>", "mcp.servers.*, mcp.max_inline_tools"},
+		{"mcp", "add stdio <name> <command> [args...] | add http <name> <url> | remove | enable | disable | trust <name> ask|read_only|auto | strangers <name> yes|no | allow | deny <name> <glob> | header | env <name> <KEY> <value>", "mcp.servers.*, mcp.max_inline_tools"},
 		{"agents", "auto | on | off | max_per_turn <n> | token_budget <n> | model <name> | depth <n>", "agents.mode, agents.max_per_turn, agents.token_budget, agents.model, agents.depth"},
 	}
 	var b strings.Builder

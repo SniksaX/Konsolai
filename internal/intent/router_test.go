@@ -251,6 +251,7 @@ func TestClassifyFallbackOnError(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	c := llm.New(srv.URL+"/v1", "main-model")
+	c.SetRetry(0, 0)
 	d, err := Classify(context.Background(), c, "which go version?", nil, true)
 	if err == nil {
 		t.Fatal("want error")

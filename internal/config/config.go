@@ -173,9 +173,17 @@ type Agent struct {
 	Flow             string        `yaml:"flow"`
 	flowSet          bool          // Flow is from the user, not the default
 	Look             string        `yaml:"look"`
+	Team             bool          `yaml:"team"`
+	TeamRuns         int           `yaml:"team_runs"`
 	Plan             PlanGate      `yaml:"plan"`
 	IdenticalRejects int           `yaml:"identical_rejects"`
 }
+
+// MaxTeamRuns is the most that agent.team_runs can be.
+const MaxTeamRuns = 4
+
+// TeamRuns is how many teams may work at the same time.
+func (c Config) TeamRuns() int { return min(max(c.Agent.TeamRuns, 1), MaxTeamRuns) }
 
 // TryFirst reports whether an act or build turn may work in the sandbox before
 // the user agrees. Anything but auto and try_first asks for a plan first.
@@ -955,6 +963,10 @@ func nonzero(n, fallback int) int {
 	}
 	return fallback
 }
+
+// TeamCardsDir holds the user's team cards. It is never beside a config.yaml that
+// lies in a project.
+func TeamCardsDir() string { return filepath.Join(configDir(), "teams") }
 
 func DefaultPath() string {
 	return filepath.Join(configDir(), "config.yaml")

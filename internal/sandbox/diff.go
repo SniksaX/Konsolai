@@ -74,7 +74,7 @@ func (c *Change) textDiff() (text, hidden string) {
 	}
 	switch {
 	case !isText(c.Before) || !isText(c.After):
-		return fmt.Sprintf("(not text: %d -> %d bytes)\n", len(c.Before), len(c.After)), "it is not text, so no diff can show the change"
+		return fmt.Sprintf("(not text: %d -> %d bytes)\n", len(c.Before), len(c.After)), reasonNotText
 	case len(c.Before)+len(c.After) > maxDiffBytes:
 		return fmt.Sprintf("(diff too large: %d -> %d bytes)\n", len(c.Before), len(c.After)), "it is too large to show a diff"
 	}

@@ -54,8 +54,8 @@ export interface ClearHistoryDialogProps {
 }
 
 const SCOPE_LABELS: Record<ClearScope, { readonly title: string; readonly detail: string }> = {
-  project: { title: "This project", detail: "Sessions of the project the server runs in." },
-  all: { title: "All sessions", detail: "Every session of the configured profile." },
+  project: { title: "This project", detail: "Sessions of the project the server runs in, without the conversations of teams." },
+  all: { title: "All sessions", detail: "Every session of the configured profile, also the conversations of teams and their open runs." },
 };
 
 /**

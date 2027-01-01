@@ -163,8 +163,8 @@ func (g *Group) Start(ctx context.Context, cmd *exec.Cmd, kind Kind) (*Job, erro
 
 // StartWithin is Start for something that gets at most this much memory for
 // itself, or what is left with leastRoom for another command. With less than half
-// of most, and on a computer that is low on memory, it does not start, and does
-// not wait. 0 is Start.
+// of most and less than leastOwn, and on a computer that is low on memory, it
+// does not start, and does not wait. 0 is Start.
 func (g *Group) StartWithin(ctx context.Context, cmd *exec.Cmd, kind Kind, most int64) (*Job, error) {
 	g.prepare()
 	g.mu.Lock()
@@ -181,7 +181,7 @@ func (g *Group) StartWithin(ctx context.Context, cmd *exec.Cmd, kind Kind, most 
 	j := &Job{g: g, kind: kind, max: own, small: own > 0}
 	if most > 0 && !j.small {
 		all, _ := g.measure()
-		if j.max = min(most, g.limit-all-leastRoom); j.max < most/2 {
+		if j.max = min(most, g.limit-all-leastRoom); j.max < min(most/2, leastOwn) {
 			return nil, &NoRoom{Free: g.free()}
 		}
 	}
@@ -268,6 +268,15 @@ func (g *Group) waitRoom(ctx context.Context, kind Kind, waiting func()) (own in
 		}
 		g.mu.Lock()
 	}
+}
+
+// Room says whether one more command fits beside what runs now.
+func (g *Group) Room() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	all, _ := g.measure()
+	_, _, enough := g.normal(all)
+	return enough
 }
 
 // normal is the usual limit from what is free now. enough says that it leaves

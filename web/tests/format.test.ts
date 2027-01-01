@@ -8,11 +8,14 @@ import {
   formatAge,
   formatMs,
   formatNs,
+  formatSentAt,
   formatTimestamp,
   formatTokens,
   formatVersion,
   humanKind,
   modelDisplayName,
+  modelFullName,
+  shortModel,
   reveal,
   sessionCountLabel,
 } from "../src/format.ts";
@@ -48,11 +51,30 @@ test("formatTimestamp handles missing and invalid dates", () => {
   assert.notEqual(formatTimestamp("2026-12-01T20:00:00Z"), "not recorded");
 });
 
+test("formatSentAt has the day only when it is not today, in the reader's zone", () => {
+  const now = new Date("2026-12-29T20:00:00Z");
+  assert.equal(formatSentAt("2026-12-29T14:32:10Z", now, "en-GB", "UTC"), "14:32");
+  assert.equal(formatSentAt("2026-12-28T14:32:10Z", now, "en-GB", "UTC"), "28 Dec, 14:32");
+  assert.equal(formatSentAt("2025-12-29T14:32:10Z", now, "en-GB", "UTC"), "29 Dec, 14:32");
+  assert.equal(formatSentAt("2026-12-28T14:32:10Z", now, "de-DE", "UTC"), "28. Dez., 14:32");
+  // The same moment is today in one zone and yesterday in another.
+  assert.equal(formatSentAt("2026-12-29T00:30:00Z", now, "en-GB", "Europe/Paris"), "01:30");
+  assert.equal(formatSentAt("2026-12-29T00:30:00Z", now, "en-GB", "America/New_York"), "28 Dec, 19:30");
+  for (const none of [undefined, null, "", "not-a-date"]) {
+    assert.equal(formatSentAt(none, now), "");
+  }
+});
+
 test("modelDisplayName falls back to the name and then a placeholder", () => {
   assert.equal(modelDisplayName({ name: "main", model: "qwen3" }), "qwen3");
   assert.equal(modelDisplayName({ name: "main", model: "" }), "main");
   assert.equal(modelDisplayName({ name: "main" }), "main");
   assert.equal(modelDisplayName({ name: "main", entry: "local-qwen", model: "", served: "/models/Qwen3-27B.gguf" }), "Qwen3-27B.gguf");
+  assert.equal(modelDisplayName({ name: "main", model: "/data/models/small-27B-Q4/" }), "small-27B-Q4");
+  assert.equal(modelFullName({ model: "/data/models/small-27B-Q4" }), "/data/models/small-27B-Q4");
+  assert.equal(modelFullName({ model: "", served: "/models/big" }), "/models/big");
+  assert.equal(modelFullName(null), "");
+  assert.equal(shortModel("/"), "/");
   assert.equal(modelDisplayName({ name: "main", entry: "local-qwen", model: "" }), "local-qwen");
   assert.equal(modelDisplayName({ name: "", model: "" }), "model");
   assert.equal(modelDisplayName(null), "model");

@@ -12,6 +12,7 @@ import type {
   ProjectGroup,
   SessionSummary,
 } from "./types.ts";
+import { splitQuote } from "./quote.ts";
 import { readArray, readBool, readNumber, readRecord, readTrimmed, readText } from "./read.ts";
 import { chatsGroup, withChats, workspacesToProjects } from "./workspace.ts";
 
@@ -295,7 +296,9 @@ export interface OptimisticSession {
 
 /** optimisticSessionTitle keeps the row/top-bar title from the first message. */
 export function optimisticSessionTitle(text: string): string {
-  const trimmed = readTrimmed(text);
+  // A quote is no title when there is a question below it.
+  const { text: said } = splitQuote(readTrimmed(text));
+  const trimmed = said.length > 0 ? said : readTrimmed(text);
   if (trimmed.length === 0) {
     return "New session";
   }

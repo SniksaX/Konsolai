@@ -4,6 +4,12 @@
 .menu-button {
   display: inline-flex;
   min-width: 0;
+  /* A long name is cut before what stands next to the button. */
+  max-width: 100%;
+}
+
+.model-name {
+  overflow-wrap: anywhere;
 }
 
 .menu-button__button {
@@ -48,6 +54,24 @@
 .menu-button__text {
   min-width: 0;
   max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The start of a path gives way before its last name does. */
+.menu-button__parts {
+  display: flex;
+  min-width: 0;
+}
+
+.menu-button__parts .menu-button__text {
+  flex: none;
+  max-width: 100%;
+}
+
+.menu-button__lead {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -124,6 +148,10 @@
   cursor: default;
 }
 
+.menu__item--quiet {
+  color: var(--muted);
+}
+
 .menu__mark {
   padding-top: 4px;
   color: var(--accent);
@@ -152,6 +180,17 @@
 .menu__note {
   color: var(--muted);
   font-size: 13px;
+}
+
+.menu__path {
+  margin: 0;
+  padding: 8px 10px;
+  color: var(--text-soft);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .menu__line {
@@ -184,6 +223,7 @@
   content: "";
 }
 
+.menu__switch--on,
 .menu__item[aria-checked="true"] .menu__switch {
   justify-content: flex-end;
   background: var(--accent);

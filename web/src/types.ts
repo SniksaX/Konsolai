@@ -60,6 +60,8 @@ export interface Bootstrap {
   readonly version: typeof API_VERSION;
   readonly app: string;
   readonly cwd: string;
+  /** The home folder of the user, to write a path as "~/shop". */
+  readonly home?: string;
   readonly history: HistoryMode;
   readonly models: readonly ModelInfo[];
   readonly approval: ApprovalPolicy;
@@ -172,6 +174,8 @@ export interface Message {
   readonly content_truncated?: boolean;
   /** Original byte size, present with content_truncated. */
   readonly content_bytes?: number;
+  /** When it was stored (RFC 3339); absent when the server does not know it. */
+  readonly created_at?: string;
   /** The pictures of a user message; absent without any. */
   readonly attachments?: readonly Attachment[];
   /** The element of the running app that went with a user message, see readPicked. */
@@ -258,6 +262,8 @@ export interface SessionAction {
   readonly started_at?: string;
   /** 0.7.1: refused by the plan gate; it runs once a plan is approved. */
   readonly waiting?: boolean;
+  /** The command already succeeded in this turn, so it was not repeated. */
+  readonly repeated?: boolean;
   /** v0.8.3: the model's short description of the call, when it gave one. */
   readonly description?: string;
   /** v0.8.3: the folder a shell call named; absent for the workspace root. */
@@ -342,6 +348,8 @@ export interface SessionDetail {
   readonly go_on?: boolean;
   /** The project of the session; null for a chat by itself. */
   readonly project?: { readonly id: number; readonly name: string } | null;
+  /** The team that works in it. */
+  readonly team?: { readonly id: number; readonly name: string; readonly general: boolean; readonly project_id: number | null } | null;
 }
 
 /** The one model that a server offers when it does not have the saved one. */
@@ -445,6 +453,8 @@ export interface TurnRequest {
   readonly pick?: Picked;
   /** Only for a new session: the project that it belongs to. */
   readonly project?: number;
+  /** Only for a new session: the team that works in it. */
+  readonly team?: number;
 }
 
 export interface TurnCreated {
@@ -591,10 +601,21 @@ export interface ReviewCommand {
   readonly partly?: boolean;
 }
 
-/** One folder of build output, such as "client/dist". Its files are not in the files of the review. */
-export interface ReviewBuilt {
+/**
+ * One folder of build output, such as ".next", or what test commands left. Its
+ * files are not in the files of the review, and it is kept only when the answer
+ * keep_some has its number, which counts from 1.
+ */
+export interface ReviewExtra {
   readonly folder: string;
+  /** It is what test commands left, and names has every file. */
+  readonly tests?: boolean;
   readonly files: number;
+  /** How many of them no diff can show. */
+  readonly no_diff?: number;
+  /** How many more cannot be copied in any case. */
+  readonly left?: number;
+  readonly network?: boolean;
   readonly command: string;
   readonly names: readonly string[];
   /** Git ignores the folder, so its files are in no diff of git. */
@@ -625,6 +646,10 @@ export interface ReviewView {
 
 export interface Review {
   readonly stopped?: string;
+  /** It stopped the same way as before the last "go on". */
+  readonly same_again?: boolean;
+  /** Says of a turn that stopped early that nobody checked the whole. */
+  readonly not_whole?: string;
   /** The user stopped the turn, and this asks about the work so far. */
   readonly by_user?: boolean;
   readonly problem?: string;
@@ -632,7 +657,7 @@ export interface Review {
   readonly not_tested?: string;
   readonly look?: ReviewLook;
   readonly files?: readonly ReviewFile[];
-  readonly built?: readonly ReviewBuilt[];
+  readonly extras?: readonly ReviewExtra[];
   readonly installs?: readonly ReviewInstall[];
   readonly parts?: readonly ReviewParts[];
   readonly locks?: readonly ReviewItem[];
@@ -782,6 +807,8 @@ export interface ToolRejectedData {
   readonly tool: string;
   readonly reason: string;
   readonly args?: string;
+  /** The command already succeeded in this turn, so it was not repeated. */
+  readonly repeated?: boolean;
 }
 
 export interface PlanData {
@@ -1026,7 +1053,7 @@ export type WireEventType =
   | "model_retry"
   | "plan_progress";
 
-export type StreamEventType = WireEventType | "turn_flow" | "question" | "question_ended" | "context_reset" | "stream_closed";
+export type StreamEventType = WireEventType | "turn_flow" | "team_run" | "agent_now" | "question" | "question_ended" | "context_reset" | "stream_closed";
 
 export interface StreamEventMap {
   readonly turn_started: TurnStartedData;
@@ -1054,10 +1081,26 @@ export interface StreamEventMap {
   readonly reasoning_delta: ReasoningDeltaData;
   readonly model_retry: ModelRetryData;
   readonly plan_progress: PlanProgressData;
+  readonly team_run: TeamRunData;
+  readonly agent_now: AgentNowData;
   readonly question: QuestionData;
   readonly question_ended: { readonly question_id: string };
   readonly context_reset: ContextResetData;
   readonly stream_closed: StreamClosedData;
+}
+
+/** The state of the run of a team, see teamBoard.ts. */
+export interface TeamRunData {
+  readonly board: unknown;
+  readonly report: string;
+}
+
+/** What a worker of a team does between two steps, see memberNow.ts. */
+export interface AgentNowData {
+  readonly agent: string;
+  readonly phase: string;
+  readonly tokens: number;
+  readonly text: string;
 }
 
 /** A model call failed on its way and is made again. What came of it is void. */
@@ -1188,7 +1231,10 @@ export interface StreamEnvelope {
 }
 
 /** "network": the request never reached the server (0.7.1 A11). */
-export type ApiErrorCode = "unauthorized" | "forbidden" | "busy" | "not_found" | "bad_request" | "conflict" | "internal" | "network" | "no_vision" | "pick_changed" | "model_gone" | "no_database";
+export type ApiErrorCode = "unauthorized" | "forbidden" | "busy" | "not_found" | "bad_request" | "conflict" | "internal" | "network" | "no_vision" | "pick_changed" | "model_gone" | "no_database" | TeamErrorCode;
+
+/** changed: somebody saved the card meanwhile. ask_remote: the words would go to a provider. */
+export type TeamErrorCode = "changed" | "card" | "team" | "teams" | "off" | "no_sandbox" | "idle" | "refused" | "ask_remote";
 
 export interface ApiErrorBody {
   readonly error: {
@@ -1438,6 +1484,8 @@ export interface SecretStatus {
 
 export interface SecretsResponse {
   readonly secrets: readonly SecretStatus[];
+  /** Stored keys that no model uses. An older server does not say it. */
+  readonly unused?: readonly string[];
 }
 
 export interface ProfileInfo {

@@ -48,6 +48,8 @@ const (
 	CheckAppearance
 	CheckWarnPct
 	CheckTemp
+	// CheckTeamRuns is 1 to MaxTeamRuns.
+	CheckTeamRuns
 	CheckTopP
 	CheckNonNeg
 	// CheckEnum refuses a value outside Allowed, also in the file.
@@ -263,6 +265,10 @@ var keyTable = []Key{
 	ks("agent.look", "look at the page that a turn changed, in a browser in the sandbox: auto | off", "", "auto",
 		func(c *Config, v string) { c.Agent.Look = v }, func(c Config) string { return c.Agent.Look }).
 		chk(CheckEnum).allowed("auto", "off").named("look").when(ApplyNext),
+	kb("agent.team", "offer teams: a lead and workers share one job", true,
+		func(c *Config, v bool) { c.Agent.Team = v }, func(c Config) bool { return c.Agent.Team }).named("team").when(ApplyNext),
+	ki("agent.team_runs", "teams that may work at the same time, 1 to 4; one more waits", 2,
+		func(c *Config, v int) { c.Agent.TeamRuns = v }, func(c Config) int { return c.Agent.TeamRuns }).chk(CheckTeamRuns).named("team_runs").when(ApplyNext),
 	kb("agent.plan.act_low", "require a plan for a low-effort act turn", false,
 		func(c *Config, v bool) { c.Agent.Plan.ActLow = v }, func(c Config) bool { return c.Agent.Plan.ActLow }).named("plan").when(ApplyNext),
 	kb("agent.plan.act_high", "require a plan for a high-effort act turn", true,
@@ -913,6 +919,10 @@ func (k Key) validate(c Config) error {
 		}
 		if v <= 0 || v > 1 {
 			return fmt.Errorf("config: %s must be 0 or in (0,1], got %g", k.Path, v)
+		}
+	case CheckTeamRuns:
+		if n := k.GetInt(c); n < 1 || n > MaxTeamRuns {
+			return fmt.Errorf("config: %s must be 1 to %d, got %d", k.Path, MaxTeamRuns, n)
 		}
 	case CheckNonNeg:
 		n := k.GetInt(c)

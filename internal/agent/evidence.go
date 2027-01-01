@@ -34,6 +34,9 @@ type commandRun struct {
 	// check says that the exit code shows whether something passed, and unclear
 	// that something ran that the exit code says nothing about.
 	check, unclear bool
+	// known says that it is a test, a build, a type check or a linter, and inline
+	// that its code stands in the command line. See counts.
+	known, inline bool
 	// noTests says that it executed no test, toFile that its output went to a
 	// file, and cut that "| tail" can have cut off whether a test ran.
 	noTests, toFile, cut bool
@@ -125,11 +128,16 @@ func (cfg Config) noteRun(ctx context.Context, state *runState, action tools.Act
 	run := commandRun{cmd: cmd, run: where.Ran(), folder: cfg.shownDir(action), exit: exit, output: lastLines(printed), dropped: r.Dropped, noExit: r.ExitCode == nil}
 	c := safety.ReadCheck(cmd)
 	run.check, run.unclear = c.Runs && c.Shown, c.Runs && !c.Shown
+	run.known, run.inline = c.Known, c.Inline
 	run.noTests, run.toFile, run.cut = r.NoTests || c.Lists, c.ToFile, r.Cut
 	if action.Kind() != tools.ReadOnly {
 		state.acted = true
 	}
-	run.mark = cfg.waitingMark(ctx)
+	left, err := cfg.Box.Changes(ctx)
+	if err == nil {
+		run.mark = left.Mark
+	}
+	state.noteBuild(run, left, err == nil)
 	switch {
 	case run.run.Place == tools.WithNetwork:
 		run.changed = state.before != run.mark
@@ -255,24 +263,28 @@ func (r commandRun) where() string {
 	return "  (in " + r.folder + ")"
 }
 
-// wholeLine shows a command on one line. Of a very long one the middle is left
-// out, and the text says so.
-func wholeLine(cmd string) string {
+// wholeCommand shows a command with its line breaks. Of a very long one the
+// middle is left out, and the text says so.
+func wholeCommand(cmd string) string {
 	const half = 1000
-	r := []rune(sandbox.VisibleName(strings.TrimSpace(cmd)))
+	r := []rune(sandbox.ShownCommand(cmd))
 	if len(r) <= 2*half {
 		return string(r)
 	}
 	return fmt.Sprintf("%s <%d characters not shown> %s", string(r[:half]), len(r)-2*half, string(r[len(r)-half:]))
 }
 
-// oneLine is a command in a list. It cannot look like a line of Konsolai.
-func oneLine(cmd string) string {
-	line := sandbox.VisibleName(strings.TrimSpace(cmd))
-	if r := []rune(line); len(r) > evidenceWidth {
-		line = string(r[:evidenceWidth]) + " ..."
+// shortCommand is a command in a list, with its line breaks.
+func shortCommand(cmd string) string { return cutText(sandbox.ShownCommand(cmd)) }
+
+// oneLine is a command in a sentence. It cannot look like a line of Konsolai.
+func oneLine(cmd string) string { return cutText(sandbox.FirstLine(cmd)) }
+
+func cutText(s string) string {
+	if r := []rune(s); len(r) > evidenceWidth {
+		return string(r[:evidenceWidth]) + " ..."
 	}
-	return line
+	return s
 }
 
 // namedCheck is the check that finish named, as run_shell would run it. folder
@@ -287,6 +299,12 @@ func (cfg Config) namedCheck(text string) namedCheck {
 func (n namedCheck) is(r commandRun) bool {
 	return n.cmd != "" && foldSpace(n.cmd) == foldSpace(r.cmd) && (n.folder == "" || n.folder == r.run.Folder)
 }
+
+// counts reports a run that says something about the project: a test, a build, a
+// type check or a linter, or what the model named as its check. Code that stands
+// in the command line, as in node -e, never does: it is no part of the project,
+// and nobody has read it.
+func (n namedCheck) counts(r commandRun) bool { return r.known || !r.inline && n.is(r) }
 
 // missing reports a named check that is not among the runs. A full list has
 // lost its first ones, so it cannot tell.
@@ -308,17 +326,23 @@ func (r commandRun) onOldCode(mark string) bool {
 // Without any such run it is one whose exit code is unclear. A run on the old
 // code never counts. mark is the state of the waiting files.
 func turnCheck(runs []commandRun, named namedCheck, mark string) (commandRun, bool) {
-	if r, ok := pickRun(runs, named, func(r commandRun) bool { return r.check && !r.onOldCode(mark) }); ok {
+	if r, ok := pickRun(runs, named, func(r commandRun) bool { return r.check && named.counts(r) && !r.onOldCode(mark) }); ok {
 		return r, true
 	}
-	return pickRun(runs, named, func(r commandRun) bool { return r.unclear && !r.onOldCode(mark) })
+	return pickRun(runs, named, func(r commandRun) bool { return r.unclear && named.counts(r) && !r.onOldCode(mark) })
 }
 
 // plainCheckNote answers a finish call whose check proves nothing, or returns
 // "" when it does. named is the command that the model gives.
 func plainCheckNote(runs []commandRun, named namedCheck, mark string) string {
 	text := named.text
-	if c := safety.ReadCheck(named.cmd); !c.Runs || c.Shown {
+	c := safety.ReadCheck(named.cmd)
+	if c.Runs && c.Inline && !c.Known {
+		return "not finished: the check does not count, because its code stands in the command line and is no part of the project: " + oneLine(text) + "\n" +
+			"Run the project's own test, build, type check or linter with run_shell, or write a small test file and run that. " +
+			"Then call finish again and give exactly that command as check. If there is none, call finish again without a check and say in the summary what was not tested."
+	}
+	if !c.Runs || c.Shown {
 		run, ok := turnCheck(runs, named, mark)
 		if !ok || !run.unclear {
 			return ""

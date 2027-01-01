@@ -46,9 +46,18 @@ func (u UseModel) line(host string) string {
 	return text + "\nTo use it: /set model id " + u.Entry + " " + id
 }
 
+// mayGoOn reports an error after which the same work can go on: the connection or
+// the server failed, or the model only thought and wrote nothing.
+func mayGoOn(err error) bool {
+	return llm.ConnectionFailed(err) || errors.Is(err, llm.ErrReasoningTruncated)
+}
+
 // modelFailed shows a model error. The result of the turn names the model that
 // would help.
 func (r *Runner) modelFailed(endpoint string, err error, trace bool) {
+	if r.storeFailed(err) {
+		return // the model has no part in it
+	}
 	fmt.Fprintln(r.errw(), ModelErrorLine(endpoint, err, trace))
-	r.useModel, r.goOn = useModelFrom(err), llm.ConnectionFailed(err)
+	r.useModel, r.goOn = useModelFrom(err), mayGoOn(err)
 }

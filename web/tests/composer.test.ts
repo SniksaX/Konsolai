@@ -7,6 +7,7 @@ import {
   agentModels,
   boxModel,
   contextPercent,
+  entersText,
   entryKey,
   flowChoices,
   folderChoices,
@@ -133,9 +134,20 @@ test("the folder menu: the recent ones, the chosen one always, then another fold
   assert.deepEqual(none.map((choice) => choice.name), ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "Open another folder"]);
   assert.equal(none.at(-1)?.value, OTHER_FOLDER);
   assert.equal(none[0]?.note, "/work/p0");
+  assert.equal(folderChoices(null, recent, "/work")[0]?.note, "~/p0");
   const far = folderChoices({ name: "p11", path: "/work/p11" }, recent);
   assert.equal(far.length, 9);
   assert.equal(far[0]?.name, "p11");
   assert.deepEqual(folderChoices({ name: "p1", path: "/work/p1" }, recent), none);
   assert.deepEqual(folderChoices(null, []).map((choice) => choice.name), ["Open another folder"]);
+});
+
+test("Enter saves or sends, but not in the middle of a word", () => {
+  const key = (name: string, more: { shiftKey?: boolean; isComposing?: boolean; keyCode?: number } = {}): boolean =>
+    entersText({ key: name, shiftKey: more.shiftKey ?? false, nativeEvent: { isComposing: more.isComposing ?? false, keyCode: more.keyCode ?? 13 } });
+  assert.equal(key("Enter"), true);
+  assert.equal(key("Enter", { shiftKey: true }), false, "a new line");
+  assert.equal(key("Enter", { isComposing: true }), false, "the end of a Japanese word");
+  assert.equal(key("Enter", { keyCode: 229 }), false, "the same in Safari");
+  assert.equal(key("a", { keyCode: 65 }), false);
 });

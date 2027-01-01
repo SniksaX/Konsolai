@@ -153,6 +153,8 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 			StartAgain:       req.StartAgain,
 			StartDev:         req.StartDev,
 			Pictures:         req.Pictures,
+			Team:             req.TeamRun,
+			General:          req.GeneralRun,
 		}
 		if req.AfterStop != nil {
 			req2.AfterStop = func(atQuestion bool) (context.Context, bool) {
@@ -223,6 +225,20 @@ func useModel(o WebStarterOptions, runner *turn.Runner, req *web.TurnRequest) (d
 func WebStarter(o WebStarterOptions) web.StartTurn {
 	_, start := newWebStarter(o)
 	return start
+}
+
+// TeamSuggester returns the function web.Options.SuggestTeam wants. It uses the settings
+// of the moment, and no turn hears of it.
+func TeamSuggester(o WebStarterOptions) func(ctx context.Context, words string, noFolder bool, offline []string) (turn.Suggestion, error) {
+	return func(ctx context.Context, words string, noFolder bool, offline []string) (turn.Suggestion, error) {
+		runner := newWebRunner(o)
+		if o.Config != nil {
+			if now := o.Config.Snapshot(); now.Name != "" {
+				runner.Profile, runner.ProfileSet = now, true
+			}
+		}
+		return runner.SuggestTeam(ctx, words, noFolder, offline)
+	}
 }
 
 // MCPPrivatePrompt adapts the page interactor to the runner's private-server

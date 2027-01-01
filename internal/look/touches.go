@@ -21,19 +21,40 @@ var (
 	// usedEnds count only when a page uses them.
 	scriptEnds  = []string{".js", ".mjs", ".ts", ".mts"}
 	pictureEnds = []string{".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".woff", ".woff2"}
+	// codeEnds is code that can write a page itself. Nobody sees in it whether it does.
+	codeEnds = []string{".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".go", ".py", ".rb", ".php", ".java", ".kt", ".scala", ".cs", ".fs", ".rs",
+		".ex", ".exs", ".clj", ".pl", ".lua", ".dart", ".swift"}
 	// starts are the scripts of a package.json that run the app, the best first.
 	starts = []string{"dev", "start:dev", "develop", "start"}
+	// served are folders whose pages a server beside them gives out.
+	served = []string{"public", "static", "www"}
 
 	reScript = regexp.MustCompile(`(?is)<script\b[^>]*\bsrc\s*=\s*["']?([^"'\s>]+)`)
 )
 
+// beside reports a file that no page is made of: a test, a story or a document.
+func beside(file string) bool {
+	return safety.IsTestFile(file) || strings.Contains(path.Base(file), ".stories.") || slices.Contains(strings.Split(path.Dir(file), "/"), "docs")
+}
+
+// Writes returns those of the files that can write a page on the server. They count
+// only when the model says that a page changed.
+func Writes(files []string) (out []string) {
+	for _, f := range files {
+		if !beside(f) && slices.Contains(codeEnds, strings.ToLower(path.Ext(f))) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 // Touches returns those of the files that change a page. A change of the server
-// alone is none.
+// alone is none, see Writes.
 func Touches(files []string, read Read) (out []string) {
 	for _, f := range files {
 		ext := strings.ToLower(path.Ext(f))
 		switch {
-		case safety.IsTestFile(f), strings.Contains(path.Base(f), ".stories."), slices.Contains(strings.Split(path.Dir(f), "/"), "docs"):
+		case beside(f):
 		case slices.Contains(pageEnds, ext),
 			slices.Contains(pictureEnds, ext) && besidePage(f, read),
 			slices.Contains(scriptEnds, ext) && scriptOfPage(f, read):
@@ -127,6 +148,11 @@ func Without(touched []string, read Read) (p Place, ok bool) {
 			if start := script(dir, read); start != "" {
 				return Place{Dir: dir, Job: Job{Start: start}}, true
 			}
+			// A server above gives out the pages of such a folder, and the data that they ask
+			// for. Without it they show only errors.
+			if start := script(path.Dir(dir), read); start != "" && slices.Contains(served, path.Base(dir)) {
+				return Place{Dir: path.Dir(dir), Job: Job{Start: start}}, true
+			}
 			if page, text := startPage(dir, read); page != "" && !needsBuild(text) {
 				p := Place{Dir: path.Dir(page)}
 				if rel, in := strings.CutPrefix("/"+file, strings.TrimSuffix("/"+strings.TrimPrefix(p.Dir, "."), "/")+"/"); plain && in && file != page {
@@ -144,21 +170,55 @@ func Without(touched []string, read Read) (p Place, ok bool) {
 
 // script is the command that starts the app of a package.json, or "".
 func script(dir string, read Read) string {
-	text, ok := read(path.Join(dir, "package.json"))
-	var pkg struct{ Scripts map[string]string }
-	if !ok || json.Unmarshal(text, &pkg) != nil {
-		return ""
-	}
+	scripts := scriptsOf(dir, read)
 	for _, name := range starts {
-		if strings.TrimSpace(pkg.Scripts[name]) == "" {
-			continue
+		if strings.TrimSpace(scripts[name]) != "" {
+			return runner(dir, read) + name
 		}
-		for file, run := range map[string]string{"bun.lock": "bun run ", "bun.lockb": "bun run ", "pnpm-lock.yaml": "pnpm run ", "yarn.lock": "yarn run "} {
-			if _, there := read(path.Join(dir, file)); there {
-				return run + name
-			}
+	}
+	return ""
+}
+
+// runner is how the package manager of dir runs a script.
+func runner(dir string, read Read) string {
+	for file, run := range map[string]string{"bun.lock": "bun run ", "bun.lockb": "bun run ", "pnpm-lock.yaml": "pnpm run ", "yarn.lock": "yarn run "} {
+		if _, there := read(path.Join(dir, file)); there {
+			return run
 		}
-		return "npm run " + name
+	}
+	return "npm run "
+}
+
+// devServer matches a program that builds the pages itself, each time they are
+// asked for.
+var devServer = regexp.MustCompile(`(?:^|[\s/])(?:next|nuxt|nuxi|astro|remix|react-router|gatsby|vinxi)\s+(?:dev|develop)\b|(?:^|[\s/])vite(?:\s+(?:dev|serve|-.*))?\s*$|react-scripts\s+start|(?:^|[\s/])ng\s+serve|webpack(?:-dev-server|\s+serve)`)
+
+// runsScript finds the name of the script in a command of a package manager.
+var runsScript = regexp.MustCompile(`^\s*(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?([\w:.-]+)`)
+
+func scriptsOf(dir string, read Read) map[string]string {
+	text, _ := read(path.Join(dir, "package.json"))
+	var pkg struct{ Scripts map[string]string }
+	_ = json.Unmarshal(text, &pkg)
+	return pkg.Scripts
+}
+
+// Dev reports a command that starts the dev server of the package.json in dir.
+func Dev(command, dir string, read Read) bool {
+	if m := runsScript.FindStringSubmatch(command); m != nil {
+		return slices.Contains([]string{"dev", "start:dev", "develop"}, m[1]) || devServer.MatchString(scriptsOf(dir, read)[m[1]])
+	}
+	return devServer.MatchString(command)
+}
+
+// Built is the command that starts the app of a package.json from its build
+// output, or "".
+func Built(dir string, read Read) string {
+	scripts := scriptsOf(dir, read)
+	for _, name := range []string{"start", "preview"} {
+		if text := strings.TrimSpace(scripts[name]); text != "" && !devServer.MatchString(text) {
+			return runner(dir, read) + name
+		}
 	}
 	return ""
 }

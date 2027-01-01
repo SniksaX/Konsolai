@@ -90,6 +90,8 @@ The `name` column is accepted by `/set` in place of a full key path. The `values
 | approve | ask \| in_plan \| all_safe | agent.approve |
 | flow | auto \| try_first \| plan_first | agent.flow |
 | look | auto \| off | agent.look |
+| team | on \| off | agent.team |
+| team_runs | \<n\> | agent.team_runs |
 | plan | act_low\|act_high\|build on\|off | agent.plan.act_low, agent.plan.act_high, agent.plan.build |
 | trace | on \| off | ui.trace |
 | stats | on \| off | ui.stats |
@@ -104,7 +106,7 @@ The `name` column is accepted by `/set` in place of a full key path. The `values
 | elide | \<trigger\> \<target\> | context.elide_trigger, context.elide_target |
 | ctx | warn\|hot \<pct\> | ui.ctx_warn_pct, ui.ctx_hot_pct |
 | timeout | shell \<sec\> \| model \<sec\> | tools.shell.default_timeout_sec, llm.idle_timeout_seconds |
-| mcp | add stdio \<name\> \<command\> [args...] \| add http \<name\> \<url\> \| remove \| enable \| disable \| trust \<name\> ask\|read_only\|auto \| allow \| deny \<name\> \<glob\> \| header \| env \<name\> \<KEY\> \<value\> | mcp.servers.*, mcp.max_inline_tools |
+| mcp | add stdio \<name\> \<command\> [args...] \| add http \<name\> \<url\> \| remove \| enable \| disable \| trust \<name\> ask\|read_only\|auto \| strangers \<name\> yes\|no \| allow \| deny \<name\> \<glob\> \| header \| env \<name\> \<KEY\> \<value\> | mcp.servers.*, mcp.max_inline_tools |
 | agents | auto \| on \| off \| max_per_turn \<n\> \| token_budget \<n\> \| model \<name\> \| depth \<n\> | agents.mode, agents.max_per_turn, agents.token_budget, agents.model, agents.depth |
 
 ## Models
@@ -130,9 +132,9 @@ konsolai /set rerank off
 
 ## When the connection drops
 
-A model call that fails on its way is made again: up to `llm.retries` times (default `3`), with waits that grow from `llm.retry_wait_ms` (default `2000`), so about 2, 5 and 15 seconds. This counts for a connection that drops before or in the middle of an answer, and for a server that answers 502, 503 or 504. Half an answer is thrown away, and half a tool call never runs. Text that a pipe or a plain terminal already printed cannot be taken back; a line on stderr says that it does not count. A server that stays silent for `llm.idle_timeout_seconds` gets one extra try, and one that refuses the connection gets one at once. `0` means no extra try.
+A model call that fails on its way is made again: up to `llm.retries` times (default `3`), with waits that grow from `llm.retry_wait_ms` (default `2000`), so about 2, 5 and 15 seconds. This counts for a connection that drops before or in the middle of an answer, and for a server that answers 500, 502, 503, 504 or 529. Only the fast model gets no extra try after 500 or 529: the main model takes over at once. Half an answer is thrown away, and half a tool call never runs. Text that a pipe or a plain terminal already printed cannot be taken back; a line on stderr says that it does not count. A server that stays silent for `llm.idle_timeout_seconds` gets one extra try, and one that refuses the connection gets one at once. `0` means no extra try.
 
-When all tries fail, the work so far stays. In an act or build turn with changes, the last question says that the connection dropped and offers to go on. Otherwise the message says it, and "Go on" on the page or `continue` in the terminal goes on from there.
+When all tries fail, the work so far stays. In an act or build turn with changes, the last question says in one sentence what happened (the connection dropped, or the model server is not available right now) and offers to go on. Otherwise the message says it, and "Go on" on the page or `continue` in the terminal goes on from there.
 
 ## Cloud models
 
@@ -197,9 +199,16 @@ What leaves the machine is the prompts and the file contents a turn attaches, pl
 
 A model entry can name the environment variable that holds its bearer key: `api_key_env`. The key is read at call time; when the variable is unset the client falls back to `~/.config/konsolai/secrets` (mode `0600`, directory `0700`, never in the repository or in `config.yaml`). `/set key <model>` reads a key with hidden input and writes that file. `/set` refuses keys as plain arguments.
 
-A model also accepts `max_tokens_field` (`max_tokens` or `max_completion_tokens`), `send_temperature` (default true; some providers reject the field), `context` (the size of the context window in tokens, at least 4096; see below), and optional `price_in` / `price_out` in USD per million tokens.
+A stored key stays when its model goes, unless you say so: `/set model remove <name>` asks "Delete its key too?" when a key is stored. No is the default, `--yes` never answers it, and nobody is asked when a profile has its own model of the same name, because all profiles share the keys. `/set key` without a name lists the stored keys that no model of any profile has, by name only, and `/set key remove <name>` deletes one of them. A key in an environment variable is never touched.
 
-`context` is how much text a model can work with. While it is not set, or `0`, Konsolai takes the number that the server reports, then the one of the provider's preset, found by the address of the endpoint. If nobody says it, Konsolai works with 32,768 tokens and says so once in the session, in `/doctor` and in the model settings, because long work can stop there. `/set model context <name> <tokens>` stores the number, and `default` in place of it unsets it. `/set model` shows the number and where it comes from.
+A model that you add without a price gets the one that Konsolai knows of its provider: today that is only `deepseek-flash`, with its price at the busiest hours. `/set model price_in` and the page change it. A model also accepts `max_tokens_field` (`max_tokens` or `max_completion_tokens`), `send_temperature` (default true; some providers reject the field), `context` (the size of the context window in tokens, at least 4096; see below), and optional `price_in` / `price_out` in USD per million tokens.
+
+`context` is how much text a model can work with. While it is not set, or `0`, Konsolai takes the number that the server reports, then the one of the provider's preset, found by the address of the endpoint. If nobody says it, Konsolai works with 32,768 tokens and says so once in the session, in `/doctor` and in the model settings, because long work can stop there. `/set model context <name> <tokens>` stores the number, and `default` in place of it unsets it. `/set model` shows the number and where it comes from. The preset of DeepSeek says 400,000. Its models take more, but each step sends everything again, so a very full window costs more.
+
+When a long turn fills the window, Konsolai makes room, and the turn goes on:
+
+- Above `context.elide_trigger` (0.6 of the window) the long texts of the older steps get shorter, the oldest first, down to `context.elide_target` (0.4): what tools gave back, and what the model sent, which is the content of `write_file`, the two texts of `edit_file`, and a long command. The call keeps the name of its file and says how much was left out. The files in your project do not change.
+- When that is not enough, the older steps go and a summary takes their place: the goal, what is done, what was tried with its result, and what is open. Konsolai writes it from what really ran. No model is asked for it, so it costs nothing.
 
 `price_cached` is the price of the input tokens that the provider served from its cache, also in USD per million. While it is not set (absent or `null`), these tokens cost `price_in`; `0` means they are free. `/set model price_in|price_out|price_cached <name> <usd>` stores a price, and `/set model price_cached <name> off` unsets it.
 
@@ -226,7 +235,7 @@ Many remote models think before they answer, and that text counts as output. Dee
 
 It is sent only to a model that is known to think: at DeepSeek always, otherwise when `reasoning_effort` is set or after the first reply with reasoning. An unknown server gets the DeepSeek field when `thinking_mode` is set. A model that refuses the word, or thinks all the same, is remembered until Konsolai ends and is not told again.
 
-A model that thinks gets `llm.thinking_max_tokens` (4096) of room on top of its answer. When the reasoning still leaves no room, Konsolai tries once with much more (at least 32,768 tokens, inside the context window), then once without thinking. A model that cannot be told not to think is asked to answer now. Each try is shown, and what the cut reply had written does not count. If all of it fails the turn says so, the work stays, and `continue` goes on.
+A model that thinks gets `llm.thinking_max_tokens` (4096) of room on top of its answer. When the reasoning still leaves no room, Konsolai tries once with much more (at least 32,768 tokens, inside the context window), then once without thinking. A worker of a team gets no more room, but the word to take one small step: with more room it would plan all its work again. A model that cannot be told not to think is asked to answer now. The next call thinks again: when a provider asks for the reasoning of every earlier answer, as DeepSeek does, an answer without reasoning goes back with an empty `reasoning_content`. Each try is shown, and what the cut reply had written does not count. If all of it fails the turn says so, the work stays, and `continue` goes on.
 
 ```sh
 konsolai /set model add gpt --provider openai
@@ -279,9 +288,11 @@ A value other than these two is refused, also in the file, so a typo cannot chan
 
 The plan of `auto` is about the direction only. A yes allows no file, no command and no network. There are at most 3 plans in a turn, and none after the first change. In a folder without source files an act or build turn starts with a plan. After Stop nothing has changed, and `continue` shows the same plan again; a terminal without a database forgets that plan when it is closed. `auto` needs the same things as `try_first`; without them the turn plans first.
 
+Your message counts more than the flow. When it says to wait for your yes before any code is written, a turn with `auto` or `try_first` only answers and changes nothing; see [safety.md](safety.md#work-first-ask-at-the-end).
+
 `agent.look` (default `auto`) opens the page that such a turn changed in a browser in the sandbox before the question at the end; see [safety.md](safety.md#looking-at-the-page). `/set look off` turns it off, from the next turn. It needs Chromium or Chrome, or `KONSOLAI_CHROME` with the path of one. The first look can cost one more round of the model, with two pictures when the model reads pictures.
 
-Every act and build turn, and a lookup that asked you something, stores one row named `turn_flow` in the `actions` table with the flow, the steps, the questions, the working time, your answering time, the last check and what became of the changes. `args` holds them as JSON, so the two flows can be compared. The row of an `auto` turn also has `plans`, how many were shown, and `plan`, the last answer: `approved`, `changed` or `stopped`. `looks` and `look_ms` say how often Konsolai looked at the page of the changes and how long that took. The row of a lookup has no flow:
+Every act and build turn, and a lookup that asked you something, stores one row named `turn_flow` in the `actions` table with the flow, the steps, the questions, the working time, your answering time, the last check and what became of the changes. `args` holds them as JSON, so the two flows can be compared. The row of an `auto` turn also has `plans`, how many were shown, and `plan`, the last answer: `approved`, `changed` or `stopped`. `looks` and `look_ms` say how often Konsolai looked at the page of the changes and how long that took. The row of a lookup has no flow, and neither has that of a turn that only answered because its message wants a yes first; that one has `waits`:
 
 ```sql
 SELECT args->>'flow' AS flow, count(*), avg((args->>'questions')::int) AS questions, avg((args->>'work_ms')::bigint) AS work_ms
@@ -323,6 +334,10 @@ konsolai /set model concurrency local 4
 ```
 
 Sub-agents read the project as it is on disk. In a turn that works in the sandbox first they do not see the changes that wait; the tool result says so.
+
+## Teams
+
+`agent.team` (`/set team on|off`, default on) offers teams: a lead and workers share one job, in the third tab of the page and with `/team` in the terminal. Off hides the tab, and `/team` then only lists the teams and drops open runs. Without the sandbox no team starts, and the tab says what is missing. `agent.team_runs` (`/set team_runs <n>`, default 2, 1 to 4) is how many teams work at the same time, over all Konsolai programs of your user on this computer; one more waits. A team keeps its place while it asks you whether to keep its work. The cards of the page lie in the database, those of the terminal are YAML files in `~/.config/konsolai/teams/`, or below `XDG_CONFIG_HOME`. See [Teams](teams.md).
 
 ## Web search
 
@@ -369,6 +384,7 @@ mcp:
 | `url`, `headers` | http only; `https`, or plain `http` on a loopback or private host; `headers` values may be a `${ENV_VAR}` reference |
 | `enabled` | default `true` |
 | `trust` | `ask` (default), `read_only` or `auto` |
+| `strangers` | default `true`; can people you don't know write what this server shows? Only for [teams](mcp.md#teams) |
 | `timeout_ms` | default `30000`; must be positive |
 | `private` | a remote main model must not see this server unless it is confirmed |
 | `tools.allow`, `tools.deny` | shell-style globs over `tool` or `server:tool`; deny wins |

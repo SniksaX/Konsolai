@@ -46,12 +46,13 @@ func hostPrivate(host string) bool {
 
 // checkRedirect applies the rules of the first request to a redirect target. A
 // page fetched with no question stays on the listed public hosts; an approved
-// one may move to another public host, never to a private address.
+// one may move to another public host, never to a private address. With oneHost it
+// stays on its host: nobody was asked about another one.
 func (a *webFetchAction) checkRedirect(to *url.URL) error {
 	if strings.EqualFold(to.Hostname(), a.host) {
 		return nil
 	}
-	if a.kind == ReadOnly && classifyFetchURL(to) != ReadOnly || hostRestricted(to.Hostname()) {
+	if a.oneHost || a.kind == ReadOnly && classifyFetchURL(to) != ReadOnly || hostRestricted(to.Hostname()) {
 		return fmt.Errorf("refused a redirect to %s; fetch that URL directly to ask for it", to.Host)
 	}
 	return nil

@@ -564,6 +564,11 @@ summary.fact__row:hover {
   background: var(--panel-2);
 }
 
+/* The files or the change of one group, under its words. */
+.keep-group {
+  padding: 0 10px 8px 36px;
+}
+
 .clarify-key {
   flex: none;
   min-width: 14px;

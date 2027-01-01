@@ -35,6 +35,10 @@ func scriptModelBodies(t *testing.T, calls []llm.Message, bodies *[]string) *llm
 			return
 		}
 		body, _ := io.ReadAll(r.Body)
+		if len(body) == 0 { // it asks what the server can
+			http.NotFound(w, r)
+			return
+		}
 		mu.Lock()
 		if bodies != nil {
 			*bodies = append(*bodies, string(body))
@@ -66,7 +70,7 @@ func shellCall(id, cmd, cwd string) llm.Message {
 func checkDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	for name, text := range map[string]string{"tests.sh": "echo 3 passed\n", "smoke.sh": "echo smoke ok\n", "none.sh": "echo 0 passed\n"} {
+	for name, text := range map[string]string{"tests.sh": "echo 3 passed\n", "test-bad.sh": "exit 3\n", "smoke.sh": "echo smoke ok\n", "test-none.sh": "echo 0 passed\n"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -133,7 +137,7 @@ func TestStallAfterFailingCheckStaysFailed(t *testing.T) {
 	res, events := stallAfter(t,
 		shellCall("c1", "exit 127", ""),
 		shellCall("c2", "sh tests.sh", ""),
-		shellCall("c3", "exit 3", ""),
+		shellCall("c3", "sh test-bad.sh", ""),
 	)
 	if res.ExitCode != 5 {
 		t.Fatalf("exit %d, want 5", res.ExitCode)
@@ -141,7 +145,7 @@ func TestStallAfterFailingCheckStaysFailed(t *testing.T) {
 	if te := turnEnded(t, events); te.Status != event.StatusFailed {
 		t.Fatalf("turn_ended status %q", te.Status)
 	}
-	want := "stopped after steps with no new result · last check failed: exit 3 (exit 3)"
+	want := "stopped after steps with no new result · last check failed: sh test-bad.sh (exit 3)"
 	if res.Reason != want {
 		t.Fatalf("reason %q, want %q", res.Reason, want)
 	}
@@ -150,11 +154,11 @@ func TestStallAfterFailingCheckStaysFailed(t *testing.T) {
 // TestStallAfterAnEmptyCheckStaysFailed: a run without tests, and one whose
 // exit code hides the result, prove nothing.
 func TestStallAfterAnEmptyCheckStaysFailed(t *testing.T) {
-	res, _ := stallAfter(t, shellCall("c1", "sh none.sh", ""))
-	if want := "stopped after steps with no new result · no tests ran in the last check: sh none.sh (exit 0)"; res.ExitCode != 5 || res.Reason != want {
+	res, _ := stallAfter(t, shellCall("c1", "sh test-none.sh", ""))
+	if want := "stopped after steps with no new result · no tests ran in the last check: sh test-none.sh (exit 0)"; res.ExitCode != 5 || res.Reason != want {
 		t.Errorf("exit %d, reason %q, want %q", res.ExitCode, res.Reason, want)
 	}
-	for _, cmd := range []string{"sh tests.sh | tail -f", "sh none.sh | tail -1", "sh tests.sh || true", "sh tests.sh; echo done"} {
+	for _, cmd := range []string{"sh tests.sh | tail -f", "sh test-none.sh | tail -1", "sh tests.sh || true", "sh tests.sh; echo done"} {
 		if res, _ := stallAfter(t, shellCall("c1", cmd, "")); res.ExitCode != 5 || strings.Contains(res.Reason, "last check") {
 			t.Errorf("%s: exit %d, reason %q", cmd, res.ExitCode, res.Reason)
 		}

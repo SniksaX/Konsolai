@@ -11,7 +11,7 @@ line or the schema 9 -> 11 pin:
   internal/store/report_test.go
 No other testdata or recording file may be modified except the re-recorded
 files listed below with their reason. The base has 9 migrations: 0001-0009
-must be untouched, and the 16 later ones (0010-0025, 25 in all) may only be
+must be untouched, and the 18 later ones (0010-0027, 27 in all) may only be
 added, each pinned in allowed_added with what it changes. v0.8.0 also pins the
 agents.* setting lines in the same files.
 """
@@ -43,6 +43,11 @@ MEMORY_LINE = '  memory_limit: ""   # most memory for all commands and apps toge
 FLOW_LINE = "  flow: auto   # show a plan for bigger work and ask at the end: auto | try_first | plan_first"
 # The look at a changed page adds agent.look, pinned the same way.
 LOOK_LINE = "  look: auto   # look at the page that a turn changed, in a browser in the sandbox: auto | off"
+# Teams add two, agent.team and agent.team_runs.
+TEAM_LINES = [
+    "  team: true   # offer teams: a lead and workers share one job",
+    "  team_runs: 2   # teams that may work at the same time, 1 to 4; one more waits",
+]
 # The price of cached tokens adds one optional model key. Only a written config
 # lists it while it is not set, so /config show stays the same.
 PRICE_CACHED_LINE = "      price_cached: null   # USD per million cached input tokens; null: they cost price_in"
@@ -81,6 +86,7 @@ ADDED_ONLY = {
         "  " + MEMORY_LINE,
         "  " + FLOW_LINE,
         "  " + LOOK_LINE,
+        *("  " + line for line in TEAM_LINES),
     ] + ["  " + line for line in SEARCH_LINES] + ["  " + line for line in AGENTS_LINES],
     "internal/commands/testdata/config_show.golden": [
         "  extra_sensitive_paths: []   # extra write globs that need confirmation",
@@ -89,6 +95,7 @@ ADDED_ONLY = {
         MEMORY_LINE,
         FLOW_LINE,
         LOOK_LINE,
+        *TEAM_LINES,
     ] + SEARCH_LINES + AGENTS_LINES,
     "internal/commands/testdata/set_menu.golden": [
         "  safety.extra_sensitive_paths []",
@@ -104,6 +111,8 @@ ADDED_ONLY = {
         '  safety.memory_limit          ""',
         "  agent.flow                   auto",
         "  agent.look                   auto",
+        "  agent.team                   true",
+        "  agent.team_runs              2",
         "  tools.web.search             exa",
         '  tools.web.searxng_url        ""',
     ],
@@ -135,6 +144,10 @@ FLOW_INSERT = re.compile(
     r" *flow: auto   # show a plan for bigger work and ask at the end: auto \| try_first \| plan_first\\n"
 )
 LOOK_INSERT = re.compile(r" *look: auto   # look at the page that a turn changed, in a browser in the sandbox: auto \| off\\n")
+TEAM_INSERT = re.compile(
+    r" *team: true   # offer teams: a lead and workers share one job\\n"
+    r" *team_runs: 2   # teams that may work at the same time, 1 to 4; one more waits\\n"
+)
 STICKY_INSERT = re.compile(
     r" *sticky_slots: auto   # give each agent its own server slot: auto \(when /slots answers\), on or off\\n"
 )
@@ -156,6 +169,15 @@ EXTRA_SETUP_ADDED = {
     ],
 }
 
+
+# v1.2.0: /doctor says what helps when the main endpoint does not answer and when
+# there is no browser. The old and the new recorded line are pinned by exact text.
+DOCTOR_RECORDED_OLD = [
+    "\t\"doctor.offline\":       {Out: \"✓  config file       <tmp>/config.yaml\\n✓  config mode       0600\\n✗  main endpoint     unreachable\\n   fix: roles.main\\n✓  thinking kwargs   off\\n!  database          not configured\\n   fix: database.url\\n!  embed dims        not configured\\n✓  pgpass            absent\\n✓  chromium          chromium\\n✓  clipboard         osc52\\n✓  git               git\\n✓  terminal          color=none width=80 height=24 NO_COLOR=on\\n\", Err: \"\", Code: 1},",
+]
+DOCTOR_RECORDED_NEW = [
+    "\t\"doctor.offline\":       {Out: \"✓  config file       <tmp>/config.yaml\\n✓  config mode       0600\\n✗  main endpoint     unreachable\\n   fix: start the server of the model, or choose another one with /set model main <name>\\n✓  thinking kwargs   off\\n!  database          not configured, so sessions are gone when Konsolai ends\\n   fix: /set database <url>\\n!  embed dims        not configured\\n✓  pgpass            absent\\n✓  chromium          chromium\\n✓  clipboard         osc52\\n✓  git               git\\n✓  terminal          color=none width=80 height=24 NO_COLOR=on\\n\", Err: \"\", Code: 1},",
+]
 
 # The /mcp tools table, its read-only hint and the add/test output changed on
 # purpose (MCP usability). Both the old and the new recorded lines are pinned by
@@ -259,12 +281,12 @@ def main() -> int:
             errors.append(f"{path}: unexpected setup additions {extras}")
             continue
         if path == "internal/commands/step0_recordings_test.go":
-            for line in MCP_RECORDED_NEW + MODELS_RECORDED_NEW:
+            for line in MCP_RECORDED_NEW + MODELS_RECORDED_NEW + DOCTOR_RECORDED_NEW:
                 if line in got:
                     got.remove(line)
                 else:
                     errors.append(f"{path}: pinned recorded line is missing: {line[:60]}")
-            for line in MCP_RECORDED_OLD + MODELS_RECORDED_OLD:
+            for line in MCP_RECORDED_OLD + MODELS_RECORDED_OLD + DOCTOR_RECORDED_OLD:
                 if line in removed:
                     removed.remove(line)
                 else:
@@ -281,6 +303,7 @@ def main() -> int:
             stripped = SANDBOX_INSERT.sub("", STICKY_INSERT.sub("", stripped, count=1), count=1)
             stripped = FLOW_INSERT.sub("", stripped, count=1)
             stripped = LOOK_INSERT.sub("", stripped, count=1)
+            stripped = TEAM_INSERT.sub("", stripped, count=1)
             stripped = PRICE_CACHED_INSERT.sub("", stripped, count=1)
             stripped = VISION_INSERT.sub("", stripped, count=1)
             stripped = SEARCH_INSERT.sub("", stripped, count=1)
@@ -353,6 +376,14 @@ def main() -> int:
             # (sessions.shared_project_id, llm_calls.shared_tokens) and one
             # project for each folder of today; no existing row changes.
             "internal/store/migrations/0025_shared_projects.sql",
+            # Notes of a project: one additive migration is explicitly pinned
+            # here. It adds shared_projects.notes, empty for every row from
+            # before.
+            "internal/store/migrations/0026_project_notes.sql",
+            # Teams: one additive migration is explicitly pinned here. It
+            # creates teams and team_runs and adds one nullable column
+            # (sessions.team_id); no existing row changes.
+            "internal/store/migrations/0027_teams.sql",
         }
         if path not in allowed_added:
             errors.append(f"unexpected migration change: {status} {path}")

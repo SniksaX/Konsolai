@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -109,13 +110,43 @@ func MaskFileChange(c FileChangeIn) FileChangeRow {
 	return row
 }
 
+// storable leaves out what PostgreSQL refuses in a text: NUL and broken UTF-8. It comes
+// before the mask, because a NUL can hide a secret from it.
+func storable(s string) string {
+	return strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "?")
+}
+
+// storableJSON leaves out the escaped NUL, which jsonb refuses.
+func storableJSON(raw []byte) []byte {
+	const nul = `\u0000`
+	if !bytes.Contains(raw, []byte(nul)) {
+		return raw
+	}
+	out := make([]byte, 0, len(raw))
+	for i := 0; i < len(raw); i++ {
+		switch {
+		case raw[i] != '\\' || i+1 == len(raw):
+			out = append(out, raw[i])
+		case bytes.HasPrefix(raw[i:], []byte(nul)):
+			i += len(nul) - 1
+		default: // an escaped backslash can stand before the text u0000
+			out = append(out, raw[i], raw[i+1])
+			i++
+		}
+	}
+	return out
+}
+
 // MaskAgentRun masks the texts of one scout run. The transcript is masked by
 // the caller that builds it.
 func MaskAgentRun(run AgentRun) AgentRun {
-	run.Task = redact.String(run.Task)
-	run.Summary = redact.String(run.Summary)
-	run.Error = redact.String(run.Error)
-	run.Name = redact.String(run.Name)
+	run.Task = redact.String(storable(run.Task))
+	run.Summary = redact.String(storable(run.Summary))
+	run.Error = redact.String(storable(run.Error))
+	run.Name = redact.String(storable(run.Name))
+	if clean := storableJSON(run.Transcript); len(clean) != len(run.Transcript) {
+		run.Transcript = redact.JSON(clean) // a secret can show only without the NUL
+	}
 	return run
 }
 

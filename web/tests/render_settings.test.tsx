@@ -387,11 +387,33 @@ test("P4 models: delete confirmation is an explicit second step", () => {
   assert.match(html, />Cancel</);
 });
 
+test("models: only a model with a key asks about its key, and the box is empty", () => {
+  const html = render({ section: "models" as SettingsSection, initialDeleteModel: "openai_api" });
+  assert.match(html, /<input type="checkbox"\/> (?:<!-- -->)?Delete its key too/);
+  assert.equal(render({ section: "models" as SettingsSection, initialDeleteModel: "local" }).includes("Delete its key too"), false);
+});
+
+test("API keys: a key without a model stands in its own list, an older server shows none", () => {
+  const secrets = [{ name: "openai_api", set: true }, { name: "old", set: true }];
+  const html = render({ section: "secrets" as SettingsSection, secrets: { secrets, unused: ["old"] } });
+  assert.match(html, /Keys without a model[\s\S]*aria-label="Delete key old"/);
+  assert.equal(html.includes('aria-label="Replace key old"'), false);
+  assert.equal(html.includes('aria-label="Delete key openai_api"'), false);
+  for (const older of [{ secrets }, { secrets, unused: [] }]) {
+    assert.equal(render({ section: "secrets" as SettingsSection, secrets: older }).includes("Keys without a model"), false);
+  }
+});
+
+test("models: an error stays in sight when its model is gone", () => {
+  assert.match(render({ section: "models" as SettingsSection, configError: "The key is used by another model." }), /The key is used by another model\./);
+});
+
 test("P4 API keys: set chips, replace form and add provider key", () => {
   const html = render({ section: "secrets" as SettingsSection });
   assert.match(html, />set</);
   assert.match(html, />not set</);
   assert.match(html, /aria-label="Replace key openai_api"/);
+  assert.match(html, /aria-label="Set key [^"]+"[^>]*>Set key</);
   assert.match(html, /aria-label="Add a provider key"/);
   assert.match(html, /type="password"/);
   assert.equal(html.includes("sk-"), false);
