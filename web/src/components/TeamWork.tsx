@@ -21,13 +21,14 @@ import type { MembersNow } from "../memberNow";
 import type { Picked } from "../pick";
 import type { Message } from "../types";
 import { MemberNowView } from "./MemberNow";
+import { MemberPageView } from "./MemberPage";
 import { ModelName } from "./ModelName";
 import { TeamMember } from "./TeamMember";
 import { TellBox } from "./TellBox";
 import { StepRows } from "./TurnView";
 
 export interface TeamWorkProps {
-  readonly client: Pick<WebClient, "teamTalk">;
+  readonly client: Pick<WebClient, "teamTalk" | "teamPageParts">;
   readonly sessionId: string;
   /** What the user asked for. */
   readonly job: string;
@@ -175,6 +176,7 @@ function MemberPanel({ props, run, member, live, onOpen }: { readonly props: Tea
   const own = member.name === LEAD ? stepsOf(props.turns ?? NO_TURNS, run) : [];
   const rows = talk === null ? [] : storedAgentAnswerView(talk, props.now).rows;
   const line = memberLine(board, member);
+  const page = member.page ?? null;
   const works = live && member.state === "working";
   const doesNow = works ? props.membersNow?.[member.name] : undefined;
   const now = doesNow === undefined ? null : <MemberNowView now={doesNow} title={member.title} />;
@@ -204,6 +206,9 @@ function MemberPanel({ props, run, member, live, onOpen }: { readonly props: Tea
       ) : (
         <>
           <p className="team-talk__job">{line.text}</p>
+          {page !== null ? (
+            <MemberPageView client={props.client} sessionId={props.sessionId} page={page} title={member.title} box={`${props.sessionId} ${member.name} page`} hears={live && props.asks === "" && member.state !== "gone"} onTell={(text, pick) => props.onTellWorker(member, text, pick ?? undefined)} />
+          ) : null}
           {now}
           {rows.length > 0 ? <StepRows rows={rows} noSandbox={props.noSandbox} /> : doesNow !== undefined ? null : <p className="team-talk__none">{missing ? "What it did could not be loaded." : member.state === "working" ? "It begins." : "It did nothing yet."}</p>}
         </>
