@@ -3845,6 +3845,7 @@ export function App(): React.ReactElement {
                 job={session?.title ?? ""}
                 run={workRuns.at(-1) ?? null}
                 now={clock}
+                membersNow={live.membersNow}
                 live={turnActive}
                 stopping={selectedStopping || live.stopping}
                 noSandbox={false}
