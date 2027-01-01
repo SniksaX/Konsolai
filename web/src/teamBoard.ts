@@ -316,10 +316,10 @@ export function needsOf(board: Board, task: BoardTask): readonly string[] {
   return [...new Set(open.map((other) => memberTitle(board, other.worker)))];
 }
 
-/** waitsFor says for whom the lead waits. Before the run begins that is another team. */
+/** waitsFor says for whom the lead waits. Before the run begins that is a free place. */
 function waitsFor(board: Board): string {
   const busy = workersOf(board).filter((worker) => worker.state === "working").map((worker) => worker.title);
-  return busy.length > 0 ? `Waits for ${busy.join(", ")}` : board.tasks.length > 0 ? "Waits for its workers" : "Waits for another team";
+  return busy.length > 0 ? `Waits for ${busy.join(", ")}` : board.tasks.length > 0 ? "Waits for its workers" : "Waits for a free place";
 }
 
 /** memberState is what a member of the team does now, in a few words. */
@@ -470,7 +470,7 @@ export function planState(row: PlanRow): { readonly mark: GlyphName; readonly to
     case "waits":
       return say("sleep", "muted", row.why || (row.after.length > 0 ? `Waits for the files of ${row.after.join(" and ")}` : "Waits"));
     case "queued":
-      return say("sleep", "muted", "Waits for another team to end");
+      return say("sleep", "muted", "Waits for a free place, until another team ends");
     case "works":
       return say("work", "accent", row.backs > 0 ? "Works again, it was sent back" : "Works");
     case "asks":
@@ -497,7 +497,7 @@ export function planFoot(board: Board, plan: TeamPlan): string {
 export function boardTitle(board: Board): string {
   const { line } = board;
   if (line.state === "queued") {
-    return "Waits for another team";
+    return "Waits for a free place";
   }
   if (line.state === "over") {
     return "The team is done";
