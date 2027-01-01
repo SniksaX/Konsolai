@@ -166,6 +166,11 @@ type Team struct {
 	warned bool
 	// noBuilder says that the user wants no worker that changes files.
 	noBuilder bool
+	// seen are the pictures of the last look of each designer, and forLead those that the lead
+	// gets with its next step. leadSees says that its model may get pictures.
+	seen     map[string][]llm.Picture
+	forLead  []llm.Message
+	leadSees bool
 	// newCard says that this turn goes on with a card that the user changed.
 	newCard bool
 	// halt ends the turn of the lead when the run is paused, and is nil without one.
