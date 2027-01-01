@@ -183,7 +183,7 @@ export function TeamPlanCard({ board, plan, live, stopping, onStop, onOpen }: { 
 }
 
 /** GeneralChoices are the ways that a general lead offers. A click writes a message, and never sends it. */
-export function GeneralChoices({ board, onWrite, onOpenReport }: { readonly board: Board; readonly onWrite: (teamId: number, message: string) => void; readonly onOpenReport: (sessionId: string) => void }): React.ReactElement | null {
+export function GeneralChoices({ board, onWrite, onNewTeam, onOpenReport }: { readonly board: Board; readonly onWrite: (teamId: number, message: string) => void; readonly onNewTeam: (words: string) => void; readonly onOpenReport: (sessionId: string) => void }): React.ReactElement | null {
   const { choices, reports } = board;
   if (choices.length === 0 && reports.length === 0) {
     return null;
@@ -198,9 +198,15 @@ export function GeneralChoices({ board, onWrite, onOpenReport }: { readonly boar
                 <p className="team-choices__title">{choice.title}</p>
                 <p className="team-choices__line">{choice.line}</p>
               </div>
-              <button type="button" className="button button--ghost team-choices__button" title="Opens its conversation with a message to check. Nothing is sent." onClick={() => onWrite(choice.teamId, choice.message)}>
-                Write to {choice.team}
-              </button>
+              {choice.team.length > 0 ? (
+                <button type="button" className="button button--ghost team-choices__button" title="Opens its conversation with a message to check. Nothing is sent." onClick={() => onWrite(choice.teamId, choice.message)}>
+                  Write to {choice.team}
+                </button>
+              ) : (
+                <button type="button" className="button button--ghost team-choices__button" title="Opens New team with these words to check. Nothing is saved." onClick={() => onNewTeam(choice.message)}>
+                  Make this team
+                </button>
+              )}
             </li>
           ))}
         </ul>
