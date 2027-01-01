@@ -1242,6 +1242,7 @@ export function ClarifyCard({
         </div>
       }
     >
+      {safeText(safe.detail).trim().length > 0 ? <p className="clarify-plan">{safeText(safe.detail).trim()}</p> : null}
       <ol className="clarify-options">
         {options.map((option, index) => (
           <li key={`${index}-${option}`}>
