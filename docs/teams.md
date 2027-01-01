@@ -74,14 +74,14 @@ You see the same page while it works, beside the chat: the newest picture for th
 - A new page comes to you first. The team writes no tests of its looks until you say that it is good. What computes, saves or sends something is tested as always.
 - A page that you closed stands in the list behind the button at the right of the bar.
 - A picture is how the page looked at the last look, not the running app. Nobody can click through it.
-- The pictures are in memory only. They go when the run is over or Konsolai stops; what was found stays. The one that you look at stays until you leave the page.
+- The pictures are in memory only. A pause keeps the newest. They go when the run is over or Konsolai stops; what was found stays. The one that you look at stays until you leave the page.
 - A page behind a sign-in is opened with the test account that the app makes itself.
 - The worker can click, type and press keys on its page, and measure it. This is the only browser that a team has: nobody installs another one. A worker that only reads can open the page too.
 - While the question at the end is open, write the change there.
 
 The lead gets the last pictures of the page with the work of this worker, or what was found as text.
 
-At the end the lead looks at a changed page in a browser, like a normal session. The pictures stand next to the question, and when it could not look, the reason stands in the card. Then you get a report of at most 150 words and one question about the files: keep all, some, or nothing. When somebody changed the same files in the meantime, for example another team, you are told, and "Put both together" lets the team join both versions. Nothing is overwritten without a question. After your yes, the line says where the files are, such as "Kept in ~/shop". With "Keep nothing" the run is over, and its report says so.
+At the end the lead looks at a changed page in a browser, like a normal session. The pictures stand next to the question, and when it could not look, the reason stands in the card. Then you get a report of at most 150 words and one question about the files: keep all, some, or nothing. When somebody changed the same files in the meantime, you are told, and "Put both together" lets the team join both versions. Nothing is overwritten without a question. After your yes, the line says where the files are, such as "Kept in ~/shop". With "Keep nothing" the run is over, and its report says so.
 
 ![The question at the end: the check, the pictures of the page, and the files of each worker](assets/screens/team-question.png)
 
@@ -97,6 +97,8 @@ At the end the lead looks at a changed page in a browser, like a normal session.
 
 **Limits.** At a limit the run pauses, and a button leads to that limit: the money of the team, or the daily limit of a model in the settings. Then press "Go on". At most two teams work at the same time (`agent.team_runs`, 1 to 4); one more waits in a line.
 
+**One file, one team.** The first team that writes a file holds it. Other teams in the project can read it and are refused when they write it, with the name of the team that has it. The file is free again when you kept or refused the work, or one hour after a pause. Files that every team needs, such as `package.json`, are never held.
+
 **Waiting for you.** The start screen of Teams lists what waits for you in all projects. A run that you stopped yourself is not in it.
 
 **A command that hangs.** After one minute the card shows it with its time, and you can stop that worker. A command that only tries a page ends after two minutes.
@@ -107,12 +109,16 @@ At the end the lead looks at a changed page in a browser, like a normal session.
 
 Each project can have one general lead. It reads the reports of the teams that report to it, compares them and advises. It has no folder, no files, no shell, no network and no MCP server, and it starts no team by itself. It can offer up to three choices, each with a message for one team. A choice shows the message first: change it, send it from there, or open the conversation of that team with it. When no team fits the work, it can offer a new one: "Make this team" opens New team with its words, and you check the card before anything is saved.
 
-**It follows what you began from its conversation.**
+**Ask it where the work is.** It sees each team that reports to it at that moment: who works on what and since when, the last step, what is done, what waits, why a team paused, and what it costs.
+
+**It follows all teams that report to it**, also those that you started elsewhere. What you began from one of its conversations comes back there, the rest in its newest one.
 
 - One line for each team says how it stands and what it costs.
 - A question of the team stands there too. You answer it in place, and only you do.
 - When the team is over, the general lead reads the report and writes what came out. That is one more short answer of its model, with its cost.
-- After your Stop or a pause it writes nothing.
+- After your Stop or a pause it writes nothing. Ask it, and it says why the team stands still.
+
+**In the sidebar** its teams stand inside it. An arrow folds a team; what works or waits for you stays visible. A right click or the three dots on a team give New conversation, Edit and Delete. "General lead" at the top of every team page leads back to its conversation.
 
 **Work** shows all its teams with who does what. A click opens the work of a team or of one worker.
 
