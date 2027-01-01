@@ -480,6 +480,7 @@ func (t *Team) give(s *State, orders []Order) error {
 // for something that will never come: a task that sleeps is woken by a join, and only
 // the lead can join.
 func (t *Team) Wait(ctx context.Context) (string, error) {
+	defer t.leadWaits(false)
 	for {
 		if ctx.Err() != nil {
 			return "", ctx.Err() // the news stay for the next turn
@@ -516,11 +517,22 @@ func (t *Team) Wait(ctx context.Context) (string, error) {
 			return b.String() + t.table(), err
 		}
 		t.mu.Unlock()
+		t.leadWaits(true) // the first time it wakes changed too, so nothing is missed
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
 		case <-changed:
 		}
+	}
+}
+
+// leadWaits shows on the board whether the lead waits for its workers.
+func (t *Team) leadWaits(yes bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.waits != yes {
+		t.waits = yes
+		t.wake()
 	}
 }
 
