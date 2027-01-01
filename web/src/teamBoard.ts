@@ -338,7 +338,7 @@ export function memberState(board: Board, member: BoardMember): MemberState {
     case "done":
       return { mark: "ok", tone: "ok", text: "Done" };
     default:
-      return { mark: "dot", tone: "muted", text: "No job yet" };
+      return { mark: "dot", tone: "muted", text: board.line.state === "over" ? "Had no job" : "No job yet" };
   }
 }
 
@@ -356,6 +356,11 @@ export const WAITS_FOR_USER: MemberState = { mark: "warn", tone: "warn", text: "
 /** busyWorkers are the workers that had something to do in this run. */
 export function busyWorkers(board: Board): readonly BoardMember[] {
   return workersOf(board).filter((worker) => board.tasks.some((task) => task.worker === worker.name));
+}
+
+/** hasJob is false for a worker that did nothing in this run. */
+export function hasJob(board: Board, member: BoardMember): boolean {
+  return member.name === LEAD || member.spent > 0 || (member.state !== "idle" && member.state !== "") || board.tasks.some((task) => task.worker === member.name);
 }
 
 /** leadLine is what the lead does now: it waits for its workers, or its own newest step. */
