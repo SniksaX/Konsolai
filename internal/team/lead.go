@@ -158,6 +158,9 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 	if held {
 		text += "\n\n" + afterStopNote
 	}
+	if others := t.heldByOthers(); others != "" {
+		text += "\n\n" + others
+	}
 	if len(changed) > 0 {
 		text += "\n\nThe user changed the team card. It counts from now on:\n- " + strings.Join(changed, "\n- ")
 	}
