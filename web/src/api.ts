@@ -290,7 +290,9 @@ export interface WebClient {
   teamRuns?(sessionId: string): Promise<unknown>;
   /** What one member said and did in a turn, or with 0 in the whole conversation. */
   teamTalk?(sessionId: string, worker: string, turn: number): Promise<unknown>;
-  tellLead?(sessionId: string, text: string): Promise<void>;
+  tellLead?(sessionId: string, text: string, fromGeneral?: string): Promise<void>;
+  /** The questions of the teams that this general lead follows. */
+  teamAsks?(sessionId: string): Promise<unknown>;
   /** The answer is the message as it stands in the conversation of the team. */
   tellWorker?(sessionId: string, worker: string, text: string, pick?: Picked): Promise<string>;
   /** What a picture of the page of a designer shows. */
@@ -1010,8 +1012,12 @@ export class ApiClient implements WebClient {
     return this.request<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/team/talk?${query.toString()}`);
   }
 
-  async tellLead(sessionId: string, text: string): Promise<void> {
-    await this.requestEmpty(`/api/sessions/${encodeURIComponent(sessionId)}/team/message`, { method: "POST", body: JSON.stringify({ text }) });
+  async tellLead(sessionId: string, text: string, fromGeneral = ""): Promise<void> {
+    await this.requestEmpty(`/api/sessions/${encodeURIComponent(sessionId)}/team/message`, { method: "POST", body: JSON.stringify({ text, ...(fromGeneral.length > 0 ? { from_general: fromGeneral } : {}) }) });
+  }
+
+  async teamAsks(sessionId: string): Promise<unknown> {
+    return this.request<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/team/asks`);
   }
 
   async teamPageParts(sessionId: string, hash: string): Promise<unknown> {
