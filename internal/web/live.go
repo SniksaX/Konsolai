@@ -1591,6 +1591,9 @@ func (s *Server) turnSessionID(w http.ResponseWriter, r *http.Request, req *Turn
 		return req.SessionID, sess.CWD, 0, "", ""
 	}
 	title := session.AutoTitle(said(req.Text))
+	if short, err := session.CleanSessionTitle(req.Title); err == nil && req.FromGeneral != "" && req.Team != 0 {
+		title = short
+	}
 	// The intent and serving model are only known after the turn's router runs,
 	// so the pre-created row carries schema-valid placeholders; the turn writes
 	// the routed values back (turn.Request.UpdateRouting).
