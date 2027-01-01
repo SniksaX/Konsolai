@@ -65,6 +65,9 @@ const (
 	MayRead May = "reads"
 	// MayChange sees the project and changes files in its own copy.
 	MayChange May = "changes"
+	// MayDesign changes files like MayChange, chooses how the pages look, and opens them in a
+	// browser in the sandbox while it works.
+	MayDesign May = "designs"
 	// MayWeb reads the web and never sees the project.
 	MayWeb May = "web"
 )
@@ -72,6 +75,7 @@ const (
 var mayTools = map[May][]string{
 	MayRead:   {"read_file", "list_dir", "find_files", "search", "outline"},
 	MayChange: workerTools,
+	MayDesign: workerTools,
 	MayWeb:    {"web_fetch", tools.WebSearchName},
 }
 
