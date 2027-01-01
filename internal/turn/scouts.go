@@ -19,6 +19,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/scout"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/trace"
 )
 
 // Read-only scouts (v0.8) in the turn runner. Everything here is inert while
@@ -410,7 +411,7 @@ func (r *Runner) ResumeStoredAgent(ctx context.Context, sessionID, cwd string, r
 		cfg.Budget = 0
 	}
 	cfg.Client = client
-	res := scout.Run(ctx, cfg)
+	res := scout.Run(trace.ByCaller(ctx, sessionID, ""), cfg)
 
 	// The follow-up adds to the stored run: merge transcript and tokens, keep
 	// the row's original start, then update the existing row (best-effort).
@@ -532,7 +533,7 @@ func (r *Runner) beginTaskBoard(ctx context.Context, base scout.Config, mem *mem
 		Base: base, NewClient: r.scoutClientFactory(r.Client),
 		MaxPerTurn: maxPerTurn, MaxParallel: parallel,
 		Budget: base.Budget, Turn: turnNo, SessionID: sessionID,
-		LeadDigest: leadDigest,
+		LeadDigest: leadDigest, Ctx: trace.ByCaller(context.Background(), sessionID, ""),
 		Persist: func(task scout.Task) int64 {
 			if tasks == nil {
 				return 0
