@@ -1,5 +1,5 @@
 // The card of a team: who is in it, on which model, with which tools, and its
-// limits. A saved card has no Save button: every change saves by itself.
+// limits. Nothing counts before Save, also in a card that is saved already.
 import * as React from "react";
 
 import "../styles/teams.css";
@@ -9,8 +9,8 @@ import { ENTRY_PREFIX, modelChoices } from "../composer";
 import { EFFORT_PRESETS, effortLabel, effortNote, readEffort } from "../effort";
 import { cx, shortModel } from "../format";
 import { IconClose } from "../icons";
-import { ACCESS, NAME_MAX, NEEDS_FOLDER, NO_PLACE, WORDS_MAX, cardGap, cardHosts, cardSaves, changesFiles, dollars, mayStart, placeName, readTeam, sentence, serverNote, teamsAt, withWorker } from "../teams";
-import type { Access, CardLead, CardWorker, Team, TeamCard, TeamPlace, TeamsState } from "../teams";
+import { ACCESS, NAME_MAX, NEEDS_FOLDER, NO_PLACE, WORDS_MAX, cardGap, cardHosts, cardSaves, changesFiles, dollars, keepTeamEdit, mayStart, placeName, readTeam, readTeamEdit, sameCard, sentence, serverNote, teamsAt, withWorker } from "../teams";
+import type { Access, CardLead, CardWorker, KeptStorage, Team, TeamCard, TeamPlace, TeamsState } from "../teams";
 import { newName, readSharedProject } from "../shared";
 import type { SharedProject } from "../shared";
 import type { ModelInfo } from "../types";
@@ -48,12 +48,16 @@ export interface TeamCardPageProps {
   /** Each change of a card that is not saved yet. */
   readonly onDraft?: ((card: TeamCard) => void) | undefined;
   readonly onChanged: () => void;
-  /** The last change was not saved, and the card is closed already. */
+  /** The card was closed with changes that are not saved. They stay for the tab. why: what the server said, or "". */
   readonly onLost: (team: Team, why: string) => void;
   readonly onDeleted: (team: Team, conversations: number) => void;
   readonly onCopied: (team: Team) => void;
   /** The card stands in this project now. */
   readonly onPlace: (place: TeamPlace) => void;
+  /** A project was made for a folder that the user chose. */
+  readonly onProjects: () => void;
+  /** Keeps the changes of a card that are not saved, for this tab. */
+  readonly storage?: KeptStorage;
   /** Lets the user choose a folder on this machine. */
   readonly onPickFolder: (pick: (path: string) => void) => void;
   readonly onStart: (team: Team) => void;
@@ -62,7 +66,8 @@ export interface TeamCardPageProps {
   readonly onClose: () => void;
 }
 
-const PAUSE_MS = 600;
+const ELSEWHERE = "The card was changed somewhere else meanwhile. Save puts yours in its place, Discard shows that one.";
+const NO_TURNS: ReadonlyMap<number, boolean> = new Map();
 const MONEY = [0.25, 0.5, 1, 2, 3, 5, 8, 10, 15, 20, 30, 50, 100, 200, 500, 1000];
 
 function reason(error: unknown): string {
@@ -181,11 +186,15 @@ function Member({
 }
 
 export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
-  const { client, state, projects, models, place, team, draft, onOpenServers } = props;
+  const { client, state, projects, models, team, draft, onOpenServers } = props;
   const latest = React.useRef(props);
   latest.current = props;
   const general = team?.general ?? draft?.general ?? false;
-  const folder = projects.find((project) => project.id === place)?.folder ?? "";
+  const [edit] = React.useState(() => (team === null ? null : readTeamEdit(props.storage ?? null, team.id)));
+  // The project that was chosen for a saved team, until the server has it.
+  const [moved, setMoved] = React.useState(edit?.moved ?? null);
+  const place = team === null ? props.place : (moved?.id ?? props.place);
+  const folder = projects.find((project) => project.id === place)?.folder ?? moved?.folder ?? "";
   const paper = place === NO_PLACE || folder.length === 0;
   const started = (team?.conversations ?? 0) > 0;
   const [choosing, setChoosing] = React.useState(false);
@@ -194,22 +203,28 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
   const others = teamsAt(state.teams, place).filter((one) => !one.general);
   const hasLead = state.teams.some((one) => one.general && (one.projectId ?? NO_PLACE) === place);
 
-  const [card, setCard] = React.useState<TeamCard>(team?.card ?? (draft as CardDraft).card);
-  const [reports, setReports] = React.useState(team?.toGeneral ?? hasLead);
-  // The teams that a new general lead is over.
-  const [under, setUnder] = React.useState<ReadonlySet<number>>(() => new Set(others.map((one) => one.id)));
-  const [note, setNote] = React.useState(sentence(draft?.why ?? ""));
-  // What a change took away. It stands there until the next change is saved.
-  const told = React.useRef("");
+  const [card, setCard] = React.useState<TeamCard>(edit?.card ?? team?.card ?? (draft as CardDraft).card);
+  const [reports, setReports] = React.useState(edit?.reports ?? team?.toGeneral ?? hasLead);
+  // The teams that the user put under this general lead, or took out.
+  const [turned, setTurned] = React.useState<ReadonlyMap<number, boolean>>(edit?.turned ?? NO_TURNS);
+  const isUnder = (one: Team): boolean => turned.get(one.id) ?? (team === null || one.toGeneral);
+  const [note, setNote] = React.useState(edit !== null && team !== null && !sameCard(edit.base, team.card) ? ELSEWHERE : sentence(draft?.why ?? ""));
   const [busy, setBusy] = React.useState(false);
+  const [done, setDone] = React.useState(false);
   const [asksDelete, setAsksDelete] = React.useState(false);
   const typed = React.useRef(card);
-  // The card as the server has it, and the time it says with that.
-  const saved = React.useRef({ card, at: team?.updatedAt ?? "" });
-  const timer = React.useRef(0);
+  // What the server has, and the time it says with that.
+  const [base, setBase] = React.useState({ card: team?.card ?? card, reports: team?.toGeneral ?? false, place: props.place, at: team?.updatedAt ?? "" });
+  const saved = React.useRef(base);
+  saved.current = base;
+  const turns = general ? others.filter((one) => isUnder(one) !== one.toGeneral) : [];
+  const dirty = team !== null && (!sameCard(card, base.card) || (!general && reports !== base.reports) || place !== base.place || turns.length > 0);
+  const unsaved = React.useRef(dirty);
+  unsaved.current = dirty;
   const queue = React.useRef<Promise<void>>(Promise.resolve());
   const waits = React.useRef(0);
-  const gone = React.useRef(false);
+  // The server refused a change, because the card is another one now.
+  const refused = React.useRef(false);
   const closed = React.useRef(false);
   const say = (text: string): void => {
     if (closed.current && latest.current.team !== null) {
@@ -234,97 +249,134 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
   const show = (next: TeamCard): void => {
     typed.current = next;
     setCard(next);
+    setDone(false);
     if (latest.current.team === null) {
       latest.current.onDraft?.(next);
     }
   };
-  const take = (next: Team): void => {
-    saved.current = { card: next.card, at: next.updatedAt };
-    setReports(next.toGeneral);
-    show(next.card);
-  };
-  /** caughtUp takes over what the server made of a card that was sent. What was typed since stays. */
-  const caughtUp = (sent: TeamCard, next: Team): void => {
-    // The server gives the short names.
-    const named = typed.current.workers.length === next.card.workers.length ? { ...typed.current, workers: typed.current.workers.map((worker, index) => ({ ...worker, name: next.card.workers[index]?.name ?? "" })) } : typed.current;
-    const same = typed.current === sent;
-    show(named);
-    saved.current = { card: same ? named : next.card, at: next.updatedAt };
-  };
-  /** change sends one change; the card of somebody else wins over it. */
-  const change = async (what: { readonly card?: TeamCard; readonly to_general?: boolean; readonly project_id?: number }, last = false): Promise<Team | null> => {
-    const id = latest.current.team?.id;
-    if (id === undefined || client.changeTeam === undefined || gone.current) {
-      return null;
-    }
+  /** change sends one change of this team. */
+  const change = async (what: { readonly card?: TeamCard; readonly to_general?: boolean; readonly project_id?: number }): Promise<Team> => {
+    const id = latest.current.team?.id ?? 0;
     try {
-      const next = readTeam(await client.changeTeam(id, { updated_at: saved.current.at, ...what }, last));
-      latest.current.onChanged();
+      const next = readTeam(await client.changeTeam?.(id, { updated_at: saved.current.at, ...what }));
+      if (next === null) {
+        throw new Error("The answer of the server could not be read.");
+      }
       return next;
     } catch (error) {
-      if (error instanceof ApiError && error.code === "changed") {
-        // The newest card comes with the list; see the effect below.
-        saved.current = { ...saved.current, at: "" };
-        latest.current.onChanged();
-      }
+      // The newest card comes with the list; see the effect below.
+      refused.current = error instanceof ApiError && error.code === "changed";
       throw error;
+    } finally {
+      latest.current.onChanged();
     }
   };
-  const save = (last = false): void => {
-    window.clearTimeout(timer.current);
-    if (latest.current.team === null || typed.current === saved.current.card) {
+  /** turn tells the other teams whether they report to this lead, and gives those that could not be changed. */
+  const turn = async (all: readonly Team[], to: (one: Team) => boolean): Promise<readonly string[]> => {
+    const missed: string[] = [];
+    for (const one of all) {
+      try {
+        await client.changeTeam?.(one.id, { updated_at: one.updatedAt, to_general: to(one) });
+      } catch {
+        missed.push(one.name);
+      }
+    }
+    return missed;
+  };
+  const save = (): void => {
+    if (team === null || busy || !dirty) {
       return;
     }
+    const sent = typed.current;
+    const gap = cardGap(sent, general, paper);
+    if (gap.length > 0) {
+      setNote(gap);
+      return;
+    }
+    const what = {
+      ...(sameCard(sent, base.card) ? {} : { card: sent }),
+      ...(general || reports === base.reports ? {} : { to_general: reports }),
+      ...(place === base.place ? {} : { project_id: place }),
+    };
+    setBusy(true);
     void inTurn(async () => {
-      const now = typed.current;
-      if (now === saved.current.card) {
-        return;
+      try {
+        if (Object.keys(what).length > 0) {
+          const next = await change(what);
+          // The server gives the short names. What was typed since stays.
+          const since = typed.current;
+          show(since === sent ? next.card : since.workers.length === next.card.workers.length ? { ...since, workers: since.workers.map((worker, index) => ({ ...worker, name: next.card.workers[index]?.name ?? "" })) } : since);
+          setBase({ card: next.card, reports: next.toGeneral, place: next.projectId ?? NO_PLACE, at: next.updatedAt });
+          if (what.project_id !== undefined) {
+            latest.current.onPlace(next.projectId ?? NO_PLACE);
+          }
+        }
+        const missed = await turn(turns, isUnder);
+        if (turns.length > 0) {
+          latest.current.onChanged();
+        }
+        if (missed.length > 0) {
+          say(`${missed.join(" and ")} could not be changed. Look at its card who reports to it.`);
+        } else {
+          setNote("");
+          setDone(typed.current === sent || sameCard(typed.current, sent));
+        }
+        if (closed.current) {
+          keepTeamEdit(latest.current.storage ?? null, team.id, null);
+        }
+      } finally {
+        setBusy(false);
       }
-      const gap = cardGap(now, general, paper);
-      if (gap.length > 0) {
-        say(closed.current ? gap : `${gap} It is not saved yet.`);
-        return;
-      }
-      const next = await change({ card: now }, last);
-      if (next === null) {
-        return;
-      }
-      setNote(told.current);
-      told.current = "";
-      caughtUp(now, next);
     });
   };
-  const type = (next: TeamCard): void => {
-    show(next);
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => save(), PAUSE_MS);
+  const discard = (): void => {
+    wants.current = null;
+    show(base.card);
+    setReports(base.reports);
+    setMoved(null);
+    setTurned(NO_TURNS);
+    setNote("");
   };
-  const pick = (next: TeamCard): void => {
-    show(next);
-    save();
-  };
-  const saveRef = React.useRef(save);
-  saveRef.current = save;
   React.useEffect(() => {
-    const now = (): void => saveRef.current(true);
+    if (team !== null) {
+      keepTeamEdit(latest.current.storage ?? null, team.id, dirty ? { base: base.card, card, reports, moved, turned } : null);
+    }
+  }, [team?.id, dirty, base, card, reports, moved, turned]);
+  React.useEffect(() => {
+    // The tab keeps the changes over a reload, and not when it is closed.
+    const asks = (event: BeforeUnloadEvent): void => {
+      if (unsaved.current) {
+        event.preventDefault();
+      }
+    };
     closed.current = false;
-    window.addEventListener("pagehide", now);
+    window.addEventListener("beforeunload", asks);
     return () => {
-      window.removeEventListener("pagehide", now);
+      window.removeEventListener("beforeunload", asks);
       closed.current = true;
-      now();
+      if (unsaved.current && waits.current === 0 && latest.current.team !== null) {
+        latest.current.onLost(latest.current.team, "");
+      }
     };
   }, []);
+  React.useEffect(() => {
+    if (moved !== null && moved.id === props.place) {
+      setMoved(null);
+    }
+  }, [moved, props.place]);
   React.useEffect(() => {
     if (team === null || team.updatedAt === saved.current.at || waits.current > 0) {
       return;
     }
-    if (saved.current.at === "") {
-      setNote("The card was changed somewhere else meanwhile. This is the newest one.");
-      take(team);
-    } else if (typed.current === saved.current.card) {
-      take(team);
+    const before = saved.current;
+    setBase({ card: team.card, reports: team.toGeneral, place: team.projectId ?? NO_PLACE, at: team.updatedAt });
+    if (sameCard(typed.current, before.card)) {
+      show(team.card);
+    } else if (refused.current || !sameCard(team.card, before.card)) {
+      setNote(ELSEWHERE);
     }
+    setReports((now) => (now === before.reports ? team.toGeneral : now));
+    refused.current = false;
   }, [team]);
   useEscape(props.onClose, props.sidebarOpen);
 
@@ -337,50 +389,36 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
     }
     // A server that this access cannot have goes away with it.
     const mcp = before.mcp.filter((name) => state.servers.some((server) => server.name === name && !serverNote(server, may).blocked));
-    pick(worker(at, { may, mcp }));
+    show(worker(at, { may, mcp }));
     const lost = before.mcp.filter((name) => !mcp.includes(name));
     if (lost.length > 0) {
-      told.current = `${before.title} cannot have ${lost.join(" and ")} any more.`;
-      setNote(told.current);
+      setNote(`${before.title} cannot have ${lost.join(" and ")} any more.`);
     }
   };
-  const setLimit = (part: Partial<TeamCard["limits"]>): void => pick({ ...typed.current, limits: { ...typed.current.limits, ...part } });
+  const setLimit = (part: Partial<TeamCard["limits"]>): void => show({ ...typed.current, limits: { ...typed.current.limits, ...part } });
 
   /** settle puts the team into a project, with what a worker waited for. */
-  const settle = async (to: TeamPlace, hasFolder: boolean): Promise<void> => {
+  const settle = (to: TeamPlace, its: string): void => {
     const at = wants.current;
     wants.current = null;
-    const next = at !== null && hasFolder ? worker(at.row, { may: at.may }) : typed.current;
-    if (latest.current.team === null) {
-      show(next);
-      setNote("");
-    } else {
-      const before = typed.current;
-      const gap = cardGap(next, false);
-      const moved = await change({ project_id: to, ...(gap.length === 0 ? { card: next } : {}) });
-      if (moved === null) {
-        return;
-      }
-      setNote(gap.length === 0 ? "" : `${gap} It is not saved yet.`);
-      setReports(moved.toGeneral);
-      if (gap.length === 0 && typed.current === before) {
-        show(next);
-        caughtUp(next, moved);
-      } else {
-        // What was typed meanwhile, or cannot be saved yet, stays and is saved later.
-        show(at !== null && hasFolder ? worker(at.row, { may: at.may }) : typed.current);
-        saved.current = { card: moved.card, at: moved.updatedAt };
-      }
+    if (at !== null && its.length > 0) {
+      show(worker(at.row, { may: at.may }));
     }
-    latest.current.onPlace(to);
+    setNote("");
+    setDone(false);
+    if (latest.current.team === null) {
+      latest.current.onPlace(to);
+    } else {
+      setMoved(to === latest.current.place ? null : { id: to, folder: its });
+    }
   };
-  const choose = (to: TeamPlace): void => {
-    window.clearTimeout(timer.current);
-    void inTurn(() => settle(to, (projects.find((project) => project.id === to)?.folder ?? "").length > 0));
-  };
+  const choose = (to: TeamPlace): void => settle(to, projects.find((project) => project.id === to)?.folder ?? "");
   const chooseFolder = (path: string): void => {
-    window.clearTimeout(timer.current);
-    void inTurn(async () => settle(await projectWith(client, path, latest.current.projects), true));
+    void inTurn(async () => {
+      const id = await projectWith(client, path, latest.current.projects);
+      latest.current.onProjects();
+      settle(id, path);
+    });
   };
 
   const create = (): void => {
@@ -402,46 +440,16 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
           throw new Error("The answer of the server could not be read.");
         }
         // The general lead is there now, also when one of the teams could not be changed.
-        const missed: string[] = [];
-        for (const one of general ? others.filter((other) => other.toGeneral !== under.has(other.id)) : []) {
-          try {
-            await client.changeTeam?.(one.id, { updated_at: one.updatedAt, to_general: under.has(one.id) });
-          } catch {
-            missed.push(one.name);
-          }
-        }
+        const missed = await turn(turns, isUnder);
         latest.current.onSaved(made, missed.length === 0 ? "" : `The general lead is saved, but ${missed.join(" and ")} could not be changed. Look at its card who reports to it.`);
       } finally {
         setBusy(false);
       }
     });
   };
-  const report = (to: boolean): void => {
-    setReports(to);
-    if (team !== null) {
-      void inTurn(async () => {
-        const next = await change({ to_general: to });
-        if (next !== null) {
-          saved.current = { ...saved.current, at: next.updatedAt };
-        }
-      });
-    }
-  };
   const setUnderLead = (one: Team, to: boolean): void => {
-    if (team === null) {
-      const next = new Set(under);
-      if (to) {
-        next.add(one.id);
-      } else {
-        next.delete(one.id);
-      }
-      setUnder(next);
-      return;
-    }
-    void inTurn(async () => {
-      await client.changeTeam?.(one.id, { updated_at: one.updatedAt, to_general: to });
-      latest.current.onChanged();
-    });
+    setDone(false);
+    setTurned((now) => new Map(now).set(one.id, to));
   };
   const copy = (to: number): void => {
     if (team !== null) {
@@ -458,15 +466,12 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
       return;
     }
     setBusy(true);
-    gone.current = true;
-    typed.current = saved.current.card;
     void inTurn(async () => {
       try {
         await client.deleteTeam?.(team.id);
+        unsaved.current = false;
+        keepTeamEdit(latest.current.storage ?? null, team.id, null);
         latest.current.onDeleted(team, team.conversations);
-      } catch (error) {
-        gone.current = false;
-        throw error;
       } finally {
         setBusy(false);
         setAsksDelete(false);
@@ -499,7 +504,7 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
     const next = card.limits[key] + to;
     return next < low || next > high ? null : () => setLimit({ [key]: next });
   };
-  const shownTeams = others.filter((one) => (team === null ? under.has(one.id) : one.toGeneral));
+  const shownTeams = others.filter(isUnder);
   const outside = others.filter((one) => !shownTeams.includes(one));
   const full = card.workers.length >= state.maxWorkers;
   const firstModel = card.lead.model;
@@ -519,17 +524,17 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
                 placeholder="Name of the team"
                 autoFocus={team === null}
                 value={card.title}
-                onChange={(event: React.ChangeEvent<HTMLInputElement>) => type({ ...typed.current, title: event.target.value })}
+                onChange={(event: React.ChangeEvent<HTMLInputElement>) => show({ ...typed.current, title: event.target.value })}
               />
             </label>
             <label>
               <span className="sr-only">Goal</span>
-              <textarea className="team-field team-card__goal" rows={2} placeholder={general ? "What should it tell you?" : "What is done when the team is done?"} value={card.goal} onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => type({ ...typed.current, goal: event.target.value })} />
+              <textarea className="team-field team-card__goal" rows={2} placeholder={general ? "What should it tell you?" : "What is done when the team is done?"} value={card.goal} onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => show({ ...typed.current, goal: event.target.value })} />
             </label>
             {general ? null : (
               <label className="team-card__words">
                 <span className="team-card__label">Your words, only for the lead</span>
-                <textarea className="team-field team-card__goal" rows={2} maxLength={WORDS_MAX} placeholder="What you want, in your own words" value={card.words} onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => type({ ...typed.current, words: event.target.value })} />
+                <textarea className="team-field team-card__goal" rows={2} maxLength={WORDS_MAX} placeholder="What you want, in your own words" value={card.words} onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => show({ ...typed.current, words: event.target.value })} />
               </label>
             )}
           </div>
@@ -537,11 +542,9 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
             <button
               type="button"
               className="button button--primary"
-              disabled={state.why.length > 0 && !general}
-              onClick={() => {
-                save();
-                void queue.current.then(() => props.onStart(team));
-              }}
+              disabled={dirty || (state.why.length > 0 && !general)}
+              title={dirty ? "Save or discard the changes first" : undefined}
+              onClick={() => props.onStart(team)}
             >
               New conversation
             </button>
@@ -613,8 +616,8 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
             lead
             models={models}
             job={general ? "Reads the reports, talks to you" : "Agrees the plan with the workers, joins the work"}
-            onType={(part) => type(lead(part))}
-            onPick={(part) => pick(lead(part))}
+            onType={(part) => show(lead(part))}
+            onPick={(part) => show(lead(part))}
           >
             <span className="team-member__may team-member__said">{general ? "" : "Joins the work"}</span>
             <span className="team-member__tools team-member__said">{general || !card.workers.some((one) => one.mcp.length > 0) ? "" : "All tools below that show your own things"}</span>
@@ -644,10 +647,10 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
                     title={title}
                     models={models}
                     job="What is its job?"
-                    onType={(part) => type(worker(at, part))}
-                    onPick={(part) => pick(worker(at, part))}
+                    onType={(part) => show(worker(at, part))}
+                    onPick={(part) => show(worker(at, part))}
                     end={
-                      <button type="button" className="icon-button team-remove" aria-label={`Remove ${title}`} title={`Remove ${title}`} onClick={() => pick({ ...typed.current, workers: typed.current.workers.filter((_, index) => index !== at) })}>
+                      <button type="button" className="icon-button team-remove" aria-label={`Remove ${title}`} title={`Remove ${title}`} onClick={() => show({ ...typed.current, workers: typed.current.workers.filter((_, index) => index !== at) })}>
                         <IconClose size={12} />
                       </button>
                     }
@@ -687,7 +690,7 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
                               note={said.note}
                               on={on}
                               disabled={said.blocked && !on}
-                              onChange={(next) => pick(worker(at, { mcp: next ? [...one.mcp, server.name] : one.mcp.filter((name) => name !== server.name) }))}
+                              onChange={(next) => show(worker(at, { mcp: next ? [...one.mcp, server.name] : one.mcp.filter((name) => name !== server.name) }))}
                             />
                           );
                         })}
@@ -712,7 +715,7 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
                 type="button"
                 className="button button--ghost"
                 disabled={full}
-                onClick={() => pick(withWorker(typed.current, state.maxWorkers, firstModel))}
+                onClick={() => show(withWorker(typed.current, state.maxWorkers, firstModel))}
               >
                 {full ? `A team has up to ${state.maxWorkers} workers` : "Add a worker"}
               </button>
@@ -734,7 +737,7 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
           )}
         </div>
         {general ? (
-          <button type="button" role="switch" className="team-switch" aria-checked={card.starts === true} onClick={() => pick(mayStart(typed.current, typed.current.starts !== true))}>
+          <button type="button" role="switch" className="team-switch" aria-checked={card.starts === true} onClick={() => show(mayStart(typed.current, typed.current.starts !== true))}>
             <span>
               <span className="team-switch__name">May start teams</span>
               <span className="team-switch__note">It shows you a plan and asks once. Each team still asks you about its files.</span>
@@ -742,7 +745,7 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
             <span className={cx("menu__switch", card.starts === true && "menu__switch--on")} aria-hidden="true" />
           </button>
         ) : (
-          <button type="button" role="switch" className="team-switch" aria-checked={!card.fixed} onClick={() => pick({ ...typed.current, fixed: !typed.current.fixed })}>
+          <button type="button" role="switch" className="team-switch" aria-checked={!card.fixed} onClick={() => show({ ...typed.current, fixed: !typed.current.fixed })}>
             <span>
               <span className="team-switch__name">The lead may change the team</span>
               <span className="team-switch__note">Only inside your limits. A new provider, more access or more money asks you.</span>
@@ -763,7 +766,10 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
                 { value: "you", name: "You", note: "The report stands in the conversation" },
                 { value: "general", name: "General lead", note: hasLead ? "It reads the reports too, and compares them" : "This project has none yet" },
               ]}
-              onPick={(to) => report(to === "general")}
+              onPick={(to) => {
+                setDone(false);
+                setReports(to === "general");
+              }}
             />
           )}
           {team !== null ? (
@@ -784,6 +790,21 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
             </span>
           ) : null}
         </div>
+        {dirty || done ? (
+          <div className="team-card__save">
+            <p role="status">{dirty ? "Not saved yet." : "Saved. It counts from your next message to the team on."}</p>
+            {dirty ? (
+              <>
+                <button type="button" className="button button--ghost" disabled={busy} onClick={discard}>
+                  Discard
+                </button>
+                <button type="button" className="button button--primary" disabled={busy} aria-busy={busy} onClick={save}>
+                  {busy ? "Saving\u2026" : "Save"}
+                </button>
+              </>
+            ) : null}
+          </div>
+        ) : null}
       </section>
       {asksDelete && team !== null ? (
         <Dialog
