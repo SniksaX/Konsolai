@@ -17,7 +17,9 @@ import { dollars, keepWorkScope, readWorkScope } from "../teams";
 import type { WorkScope } from "../teams";
 import { stepsOf } from "../teamTurns";
 import type { TeamTurn } from "../teamTurns";
+import type { MembersNow } from "../memberNow";
 import type { Message } from "../types";
+import { MemberNowView } from "./MemberNow";
 import { ModelName } from "./ModelName";
 import { TeamMember, TellBox } from "./TeamMember";
 import { StepRows } from "./TurnView";
@@ -45,6 +47,8 @@ export interface TeamWorkProps {
   /** That question is about the work, so words to a worker are a change to it. */
   readonly asksForWork?: boolean;
   readonly now: number;
+  /** What each worker does between two steps, by its name. */
+  readonly membersNow?: MembersNow;
   /** Its turn works in this page. */
   readonly live: boolean;
   readonly stopping: boolean;
@@ -170,6 +174,7 @@ function MemberPanel({ props, run, member, live, onOpen }: { readonly props: Tea
   const rows = talk === null ? [] : storedAgentAnswerView(talk, props.now).rows;
   const line = memberLine(board, member);
   const works = live && member.state === "working";
+  const doesNow = works ? props.membersNow?.[member.name] : undefined;
   return (
     <section className="team-talk" aria-label={`The work of ${member.title}`}>
       <div className="team-talk__head">
@@ -195,6 +200,7 @@ function MemberPanel({ props, run, member, live, onOpen }: { readonly props: Tea
       ) : (
         <>
           <p className="team-talk__job">{line.text}</p>
+          {doesNow !== undefined ? <MemberNowView now={doesNow} title={member.title} /> : null}
           {rows.length > 0 ? <StepRows rows={rows} noSandbox={props.noSandbox} /> : <p className="team-talk__none">{missing ? "What it did could not be loaded." : member.state === "working" ? "It begins." : "It did nothing yet."}</p>}
         </>
       )}
@@ -311,6 +317,7 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
         messages={props.messages}
         said={props.said}
         now={now}
+        doesNow={props.membersNow?.[talksTo.name] ?? null}
         live={live}
         noSandbox={props.noSandbox}
         asks={props.asks !== ""}
