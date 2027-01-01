@@ -1,4 +1,4 @@
-// The page that a designer makes, beside the chat: how it looks now, what the designer does,
+// The page that a worker makes, beside the chat: how it looks now, what the worker does,
 // and a box to ask for a change of what was clicked.
 import * as React from "react";
 
@@ -162,7 +162,7 @@ export function DesignView(props: DesignViewProps): React.ReactElement {
       </header>
       <div className="design-view__stage">
         {look === null ? (
-          <p className="team-talk__none">{works ? "The page comes here as soon as the designer opens it." : "There is no picture of the page any more."}</p>
+          <p className="team-talk__none">{works ? `The page comes here as soon as ${member.title} opens it.` : "There is no picture of the page any more."}</p>
         ) : (
           <div
             className={cx("page-shot__frame", canPick && "page-shot__frame--pick")}
