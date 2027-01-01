@@ -41,9 +41,8 @@ export interface TeamWorkProps {
   readonly messages: readonly Message[];
   /** The turns of the conversation, with the steps of the lead in each. */
   readonly turns?: readonly TeamTurn[];
-  /** The worker whose conversation is open at first, or null. */
-  readonly opens?: string | null;
-  readonly onOpened?: () => void;
+  /** Whose conversation to open, null for the whole team. A new number is a new wish. */
+  readonly goes?: { readonly to: string | null; readonly number: number };
   /** Opens the page of a worker beside the chat. */
   readonly onOpenPage?: (member: string, size: string) => void;
   /** Says whose conversation is open, or null for the whole team. */
@@ -313,9 +312,13 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
   // The older messages whose work is open.
   const [older, setOlder] = React.useState<ReadonlySet<number>>(new Set());
   // The worker whose conversation is open.
-  const [opened, setOpened] = React.useState<string | null>(props.opens ?? null);
-  const { onOpened, onMember } = props;
-  React.useEffect(() => onOpened?.(), []);
+  const [opened, setOpened] = React.useState<string | null>(props.goes?.to ?? null);
+  const { onMember, goes } = props;
+  React.useEffect(() => {
+    if (goes !== undefined) {
+      setOpened(goes.to);
+    }
+  }, [goes?.number]);
   React.useEffect(() => onMember?.(opened), [opened]);
   const board = run?.board ?? null;
   if (run === null || board === null || board.members.length === 0) {
