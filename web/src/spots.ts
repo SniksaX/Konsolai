@@ -91,6 +91,72 @@ export function stepOf(last: Spot | null, next: Spot, quiet: boolean): "none" | 
   return last === null || quiet ? "replace" : "push";
 }
 
+// ---- the address of each place
+
+const SIDES: readonly (readonly [Side, string])[] = [["chat", "chat"], ["code", "code"], ["team", "teams"]];
+
+/**
+ * addressOf is the path that the browser shows for a place. It names conversations,
+ * projects and teams by their id, and never a folder, a file or a title.
+ */
+export function addressOf(spot: Spot): string {
+  const { page } = spot;
+  switch (page?.kind) {
+    case "usage":
+      return "/usage";
+    case "project":
+      return page.id === null ? "/project" : `/project/${page.id}`;
+    case "team":
+      return `/team/${page.id}`;
+    case "new-team":
+      return "/team/new";
+    default:
+  }
+  const side = SIDES.find(([name]) => name === spot.side)?.[1] ?? "code";
+  const parts = spot.session === null ? [] : [spot.session, ...(spot.tab === "chat" ? [] : [spot.tab]), ...(spot.tab === "work" && spot.member !== null ? [spot.member] : [])];
+  return ["", side, ...parts.map(encodeURIComponent)].join("/");
+}
+
+/** What an address names. session undefined: none, so the page keeps the one it chose. */
+export interface Address extends Pick<Spot, "tab" | "page" | "member"> {
+  readonly side: Side | null;
+  readonly session: string | null | undefined;
+}
+
+/** readAddress reads a path that addressOf wrote; null: the start of the page, or something else. */
+export function readAddress(path: string): Address | null {
+  let parts: readonly string[];
+  try {
+    parts = path.split("/").slice(1).map(decodeURIComponent);
+  } catch {
+    return null;
+  }
+  const [first = "", second = "", third = "", fourth = ""] = parts;
+  const over = (page: SpotPage): Address => ({ side: null, session: undefined, tab: "chat", page, member: null });
+  const id = /^[1-9]\d{0,14}$/.test(second) ? Number(second) : null;
+  if (first === "usage" && parts.length === 1) {
+    return over({ kind: "usage" });
+  }
+  if ((first === "project" || first === "team") && parts.length === 2 && id !== null) {
+    return over(first === "team" ? { kind: "team", id } : { kind: "project", id, folder: "" });
+  }
+  if (first === "team" && second === "new" && parts.length === 2) {
+    return over({ kind: "new-team" });
+  }
+  const side = SIDES.find(([, name]) => name === first)?.[0];
+  const tab = third === "" ? "chat" : (["trajectory", "changes", "work"] as const).find((name) => name === third);
+  if (side === undefined || tab === undefined || parts.length > (tab === "work" ? 4 : 3)) {
+    return null;
+  }
+  return { side, session: second === "" ? null : second, tab, page: null, member: fourth === "" ? null : fourth };
+}
+
+/** placeAt is the place that an address names, when the page has its conversation open; else null. */
+export function placeAt(path: string, spot: Spot): Spot | null {
+  const there = readAddress(path);
+  return there === null || (there.session !== undefined && there.session !== spot.session) ? null : { ...spot, tab: there.tab, page: there.page, member: there.member };
+}
+
 // ---- what a conversation looked like
 
 /** The message at the upper edge, and how far the view is below its beginning. */
