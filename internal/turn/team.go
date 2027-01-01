@@ -394,6 +394,9 @@ func (r *Runner) teamOptions(ctx context.Context, req Request, tt teamTurn, dir 
 			}
 			return g, err
 		},
+		Context: func(ctx context.Context, member string) context.Context {
+			return trace.ByCaller(ctx, tt.sessionID, member)
+		},
 		Sink: sink, Say: r.sayWorker(), Recorder: tt.rec,
 		Configure: func(m team.Member, cfg *agent.Config) {
 			r.configureMember(m, cfg, tt.dec)
