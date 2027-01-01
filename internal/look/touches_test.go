@@ -34,6 +34,14 @@ func TestTouches(t *testing.T) {
 	}
 }
 
+// Code of a server can write a page. Tests, documents and data never do.
+func TestWrites(t *testing.T) {
+	yes := strings.Fields("server.mjs src/views.mjs main.go app/views.py")
+	if got := Writes(append(slices.Clone(yes), strings.Fields("README.md package.json tests/http.test.mjs docs/build.js src/card.stories.ts data.json main_test.go")...)); !slices.Equal(got, yes) {
+		t.Errorf("%v\nwant %v", got, yes)
+	}
+}
+
 func TestWithout(t *testing.T) {
 	for name, c := range map[string]struct {
 		in   map[string]string
