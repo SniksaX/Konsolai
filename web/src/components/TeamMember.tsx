@@ -7,6 +7,7 @@ import type { WebClient } from "../api";
 import { storedAgentAnswerView } from "../conversation";
 import { effortLabel, readEffort } from "../effort";
 import { IconChevron } from "../icons";
+import { hasPicture } from "../memberPage";
 import { isRecord, readArray } from "../read";
 import type { BoardMember, TeamRun } from "../teamBoard";
 import { sentence } from "../teams";
@@ -60,7 +61,7 @@ export function MemberPartView({ part, title, noSandbox, now }: { readonly part:
   }
   return (
     <>
-      {part.steps !== null ? <WorkCard view={storedAgentAnswerView(part.steps, now)} live={part.running} tryFirst={true} noSandbox={noSandbox} /> : null}
+      {part.steps !== null ? <WorkCard view={storedAgentAnswerView(part.steps, now)} live={part.running} tryFirst={true} noSandbox={noSandbox} inParts /> : null}
       {part.answer.length > 0 ? <TeamWords text={part.answer} label={`The answer of ${title}`} /> : null}
     </>
   );
@@ -120,8 +121,10 @@ export interface TeamMemberProps {
   readonly question?: React.ReactNode;
   readonly asksForWork?: boolean;
   readonly onBack: () => void;
-  /** Opens its page beside the chat. */
-  readonly onOpenPage?: ((member: string, size: string) => void) | undefined;
+  /** Its page stands beside this conversation. */
+  readonly pageShown?: boolean;
+  /** Puts its page there. */
+  readonly onShowPage?: ((member: string) => void) | undefined;
   readonly onOpenQuestion: () => void;
   readonly onStopWorker: (name: string) => void;
   /** pick is what the words are about, in the picture of its page. */
@@ -166,9 +169,14 @@ export function TeamMember(props: TeamMemberProps): React.ReactElement {
                 <ModelName name={member.model} />, {effortLabel(readEffort(member.effort)).toLowerCase()} effort
               </span>
             </div>
+            {hasPicture(page) && props.pageShown !== true ? (
+              <button type="button" className="button" onClick={() => props.onShowPage?.(member.name)}>
+                Show the page
+              </button>
+            ) : null}
             {works ? (
-              <button type="button" className="button button--ghost" onClick={() => props.onStopWorker(member.name)}>
-                Stop only this one
+              <button type="button" className="button button--ghost" title={`Stop only ${member.title}`} onClick={() => props.onStopWorker(member.name)}>
+                Stop
               </button>
             ) : null}
           </header>
@@ -177,9 +185,7 @@ export function TeamMember(props: TeamMemberProps): React.ReactElement {
               <MemberPartView part={part} title={member.title} noSandbox={props.noSandbox} now={props.now} />
             </div>
           ))}
-          {page !== null ? (
-            <MemberPageView sessionId={props.sessionId} page={page} title={member.title} onOpen={(size) => props.onOpenPage?.(member.name, size)} />
-          ) : null}
+          {page !== null && !hasPicture(page) && props.pageShown !== true ? <MemberPageView sessionId={props.sessionId} page={page} title={member.title} /> : null}
           {doesNow !== null ? <MemberNowView now={doesNow} title={member.title} unread={last?.by === "you"} /> : null}
           {member.state === "stopped" && last?.by !== "you" ? <p className="team-talk__none">It is stopped. Write what it should do, and it gets that as new work.</p> : null}
           {parts.length === 0 ? <p className="team-talk__none">{missing ? "What it did could not be loaded." : rows === null ? "Loading what it did" : "It did nothing yet."}</p> : null}
