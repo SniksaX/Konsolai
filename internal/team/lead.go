@@ -247,10 +247,31 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 		}
 		s.UserStop = stopped && !over && s.Halted == ""
 		if !s.Closed {
-			s.Look = "" // the work goes on, so this was not its end
+			s.Look = s.lastLook() // the look at the end did not come yet
 		}
 		s.Report = redact.String(report)
 	}))
+}
+
+// lastLook says who of the workers saw a page last, and what came of it, or "".
+func (s *State) lastLook() string {
+	who := ""
+	for name, p := range s.Pages {
+		if p.Why == "" && (who == "" || p.At.After(s.Pages[who].At)) {
+			who = name
+		}
+	}
+	if who == "" {
+		return ""
+	}
+	m, _ := s.Card.member(who)
+	result := "nothing wrong was found"
+	if n := len(s.Pages[who].Found); n == 1 {
+		result = "one thing can be wrong"
+	} else if n > 1 {
+		result = fmt.Sprintf("%d things can be wrong", n)
+	}
+	return fmt.Sprintf("%s looked at the page last: %s.", cmp.Or(m.Shown(), who), result)
 }
 
 // forgetLook takes the last look at the end away once the lead works again: what it says is
