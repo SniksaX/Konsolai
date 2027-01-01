@@ -39,6 +39,8 @@ export interface TopBarProps {
   readonly team?: BarTeam | undefined;
   /** What waits on the hidden sides of the sidebar, such as "Code: 1 session waits for you". */
   readonly waiting?: string;
+  /** The button with the pages and files of the conversation. */
+  readonly shelf?: React.ReactNode;
 }
 
 export interface BarTeam {
@@ -101,6 +103,7 @@ export function TopBar({
   project,
   team,
   waiting = "",
+  shelf = null,
 }: TopBarProps): React.ReactElement | null {
   const title = barTitle(session, titleOverride);
   if (title.length === 0 && sidebarOpen && connection === null && project === undefined) {
@@ -202,6 +205,7 @@ export function TopBar({
             ))}
           </div>
         ) : null}
+        {shelf}
       </div>
     </header>
   );
