@@ -18,6 +18,7 @@ import type { TeamTurn } from "../teamTurns";
 import type { MembersNow } from "../memberNow";
 import type { Picked } from "../pick";
 import type { Message } from "../types";
+import { LimitButton } from "./TeamRun";
 import { MemberNowView } from "./MemberNow";
 import { MemberPageView } from "./MemberPage";
 import { ModelName } from "./ModelName";
@@ -68,6 +69,8 @@ export interface TeamWorkProps {
   readonly onEdit: () => void;
   readonly onStop: () => void;
   readonly onGoOn: () => void;
+  /** Opens the daily limits of the models. */
+  readonly onLimits: () => void;
   readonly onStopWorker: (name: string) => void;
   readonly onTell: (text: string) => void;
   readonly onTellWorker: (member: BoardMember, text: string, pick?: Picked) => Promise<void>;
@@ -369,6 +372,7 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
                 {props.stopping ? "Stopping…" : "Stop all"}
               </button>
             ) : null}
+            {!live && board.line.state === "paused" && board.line.limit === "day" ? <LimitButton line={board.line} onLimits={props.onLimits} /> : null}
             {!live && board.line.state === "paused" ? (
               <button type="button" className="button button--primary" onClick={props.onGoOn}>
                 Go on
