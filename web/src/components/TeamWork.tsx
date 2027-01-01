@@ -1,4 +1,5 @@
 // The work of a team: who does what on a time line, and the talk of one member.
+import { CircleStop, LayoutTemplate, MessagesSquare } from "lucide-react";
 import * as React from "react";
 
 import "../styles/teams.css";
@@ -10,6 +11,7 @@ import { Glyph } from "../glyphs";
 import { IconChevron } from "../icons";
 import { LEAD, ROW, WAITS_FOR_USER, boardTitle, busyWorkers, hasJob, leadLine, memberLine, memberState, runFoot, timeLine } from "../teamBoard";
 import type { Bar, Board, BoardMember, BoardSpan, Join, TeamRun, TimeLine } from "../teamBoard";
+import { hasPicture } from "../memberPage";
 import { typedTo } from "../teamMember";
 import { dollars } from "../teams";
 import { stepsOf, thinksOf } from "../teamTurns";
@@ -18,6 +20,7 @@ import type { TeamTurn } from "../teamTurns";
 import type { MembersNow } from "../memberNow";
 import type { Picked } from "../pick";
 import type { Message } from "../types";
+import { openMenu } from "./ContextMenu";
 import { LimitButton } from "./TeamRun";
 import { MemberNowView } from "./MemberNow";
 import { MemberPageView } from "./MemberPage";
@@ -233,7 +236,21 @@ function RunWork({ props, run, live, picked, onPick, onOpen }: { readonly props:
               const state = waits ? WAITS_FOR_USER : one.name === LEAD ? { ...memberState(board, one), text: leadLine(board, steps) } : memberState(board, one);
               const line = waits || one.name === LEAD ? state : memberLine(board, one);
               return (
-                <li key={one.name} className="team-board__row">
+                <li
+                  key={one.name}
+                  className="team-board__row"
+                  onContextMenu={(event: React.MouseEvent<HTMLElement>) =>
+                    openMenu(event, {
+                      label: `Menu of ${one.title}`,
+                      things: [
+                        { value: "talk", name: "Open the conversation", Icon: MessagesSquare },
+                        ...(hasPicture(one.page) && props.onOpenPage !== undefined ? [{ value: "page", name: "Show the page", Icon: LayoutTemplate }] : []),
+                        ...(live && one.name !== LEAD && one.state === "working" ? [{ value: "stop", name: "Stop only this one", Icon: CircleStop, danger: true }] : []),
+                      ],
+                      onPick: (value) => (value === "stop" ? props.onStopWorker(one.name) : value === "page" ? props.onOpenPage?.(one.name, "desktop") : onOpen(one.name)),
+                    })
+                  }
+                >
                   <button type="button" className="team-board__member" autoFocus={one.name === picked} aria-pressed={one === member} title="Double click opens the conversation" onClick={() => onPick(one.name)} onDoubleClick={() => onOpen(one.name)}>
                     <Glyph name={state.mark} className={`tone--${state.tone}`} />
                     <span className="team-board__who">
