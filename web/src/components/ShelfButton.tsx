@@ -1,6 +1,8 @@
-// The small button at the right of the bar, and its list (shelf.ts). A click opens
-// the thing beside the chat; closing it there takes nothing away.
-import { FileCode, FileText, LayoutTemplate, PanelRight } from "lucide-react";
+// The list of what was made in a conversation and what the user opened (shelf.ts):
+// behind a small button, or in place of a tab while none is open. A click opens the
+// thing beside the chat.
+import { FileCode, FileText, LayoutTemplate } from "lucide-react";
+import type { Copy } from "lucide-react";
 import * as React from "react";
 import { createPortal } from "react-dom";
 
@@ -10,27 +12,24 @@ import { MenuList } from "./Menu";
 import { copyOut } from "./Toast";
 
 const LABEL = "Pages and files of this conversation";
+const NOTHING = "Nothing here yet. Pages and documents that are made here, and files that you open, stand in this list.";
 
-export function ShelfButton({ shelf, onOpen }: { readonly shelf: Shelf; readonly onOpen: (thing: ShelfThing) => void }): React.ReactElement {
-  const [open, setOpen] = React.useState(false);
-  const button = React.useRef<HTMLButtonElement | null>(null);
-  const close = (): void => {
-    button.current?.focus();
-    setOpen(false);
-  };
+interface RowsProps {
+  readonly shelf: Shelf;
+  readonly inMenu: boolean;
+  readonly onOpen: (thing: ShelfThing) => void;
+}
+
+function ShelfRows({ shelf, inMenu, onOpen }: RowsProps): React.ReactElement {
   const row = (thing: ShelfThing, made: boolean): React.ReactElement => {
     const Icon = thing.kind === "page" ? LayoutTemplate : made ? FileText : FileCode;
     return (
       <button
         key={thing.kind === "page" ? `page ${thing.member}` : `${thing.file.project ?? ""} ${thing.file.path}`}
         type="button"
-        role="menuitem"
-        tabIndex={-1}
         className="menu__item menu__item--plain"
-        onClick={() => {
-          close();
-          onOpen(thing);
-        }}
+        {...(inMenu ? { role: "menuitem", tabIndex: -1 } : {})}
+        onClick={() => onOpen(thing)}
         onContextMenu={(event: React.MouseEvent<HTMLElement>) => {
           if (thing.kind === "file") {
             openMenu(event, { label: `Menu of ${thing.name}`, things: [{ value: "path", name: "Copy the path" }], onPick: () => copyOut(thing.file.path) });
@@ -46,17 +45,47 @@ export function ShelfButton({ shelf, onOpen }: { readonly shelf: Shelf; readonly
   };
   return (
     <>
-      <button ref={button} type="button" className="icon-button" aria-haspopup="menu" aria-expanded={open} aria-label={LABEL} title={LABEL} onClick={() => setOpen(true)}>
-        <PanelRight size={17} strokeWidth={1.7} aria-hidden="true" />
+      {shelf.made.length + shelf.opened.length === 0 ? <p className="menu__title menu__title--none">{NOTHING}</p> : null}
+      {shelf.made.length > 0 ? <p className="menu__title">Made here</p> : null}
+      {shelf.made.map((thing) => row(thing, true))}
+      {shelf.opened.length > 0 ? <p className="menu__title">Opened by you</p> : null}
+      {shelf.opened.map((thing) => row(thing, false))}
+    </>
+  );
+}
+
+/** ShelfPanel is the list in place of a tab. */
+export function ShelfPanel({ shelf, onOpen }: Pick<RowsProps, "shelf" | "onOpen">): React.ReactElement {
+  return (
+    <aside className="right-panel side-list" aria-label={LABEL}>
+      <ShelfRows shelf={shelf} inMenu={false} onOpen={onOpen} />
+    </aside>
+  );
+}
+
+export function ShelfButton({ shelf, Icon, label = LABEL, onOpen }: Pick<RowsProps, "shelf" | "onOpen"> & { readonly Icon: typeof Copy; readonly label?: string }): React.ReactElement {
+  const [open, setOpen] = React.useState(false);
+  const button = React.useRef<HTMLButtonElement | null>(null);
+  const close = (): void => {
+    button.current?.focus();
+    setOpen(false);
+  };
+  return (
+    <>
+      <button ref={button} type="button" className="icon-button" aria-haspopup="menu" aria-expanded={open} aria-label={label} title={label} onClick={() => setOpen(true)}>
+        <Icon size={17} strokeWidth={1.7} aria-hidden="true" />
       </button>
       {open
         ? createPortal(
             <MenuList label={LABEL} plain value={null} choices={[]} onPick={() => undefined} onClose={close} place={() => button.current?.getBoundingClientRect() ?? null} align="right">
-              {shelf.made.length + shelf.opened.length === 0 ? <p className="menu__title menu__title--none">Nothing here yet. Pages and documents that are made here, and files that you open, stand in this list.</p> : null}
-              {shelf.made.length > 0 ? <p className="menu__title">Made here</p> : null}
-              {shelf.made.map((thing) => row(thing, true))}
-              {shelf.opened.length > 0 ? <p className="menu__title">Opened by you</p> : null}
-              {shelf.opened.map((thing) => row(thing, false))}
+              <ShelfRows
+                shelf={shelf}
+                inMenu
+                onOpen={(thing) => {
+                  close();
+                  onOpen(thing);
+                }}
+              />
             </MenuList>,
             document.body,
           )
