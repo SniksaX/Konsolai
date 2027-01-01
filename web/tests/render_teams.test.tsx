@@ -51,7 +51,7 @@ const SHOP = { id: 7, name: "Shop", named: true, folder: "/work/shop", rules: ""
 test("switch: three sides, the name of a hidden one and what waits are read out", () => {
   const html = draw(SideSwitch, { side: "code", waiting: { chat: 0, code: 0, team: 2 }, teams: true, onSide: nothing });
   assert.equal((html.match(/role="radio"/g) ?? []).length, 3);
-  assert.match(html, /aria-label="Teams, 2 questions for you"/);
+  assert.match(html, /aria-label="Teams (beta), 2 questions for you"/);
   assert.equal((html.match(/side-switch__wait/g) ?? []).length, 1);
   const off = draw(SideSwitch, { side: "code", waiting: { chat: 0, code: 0, team: 2 }, onSide: nothing });
   assert.doesNotMatch(off, /Teams/);
@@ -129,7 +129,7 @@ test("run: a worker that asks, a pause with its reason, and the end", () => {
   assert.doesNotMatch(paused, /Stop all/);
   // It goes on and asks for the new provider: the old reason is over.
   assert.doesNotMatch(words(runCard({ asks: "lead", run: run({ state: "paused", why: "the daily limit of m is reached" }) })), /daily limit/);
-  assert.match(words(runCard({ run: run({ state: "queued" }) })), /It waits for another team/);
+  assert.match(words(runCard({ run: run({ state: "queued" }) })), /It starts by itself when another one ends/);
   assert.doesNotMatch(words(runCard({ run: run({ state: "over" }, false), live: false })), /Stop all|Go on/);
 });
 
