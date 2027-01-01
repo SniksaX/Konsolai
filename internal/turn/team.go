@@ -23,7 +23,6 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/safety"
-	"github.com/SniksaX/Konsolai/internal/scout"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/team"
@@ -359,7 +358,7 @@ func (r *Runner) teamOptions(ctx context.Context, req Request, tt teamTurn, dir 
 		if r.Sink == nil || member == team.LeadName {
 			return r.Sink
 		}
-		return scout.Sink(r.Sink, member)
+		return newWorkerSink(r.Sink, member)
 	}
 	hide := append(r.hidden(), teamsDir())
 	project := ""
