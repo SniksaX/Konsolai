@@ -235,7 +235,7 @@ Many remote models think before they answer, and that text counts as output. Dee
 
 It is sent only to a model that is known to think: at DeepSeek always, otherwise when `reasoning_effort` is set or after the first reply with reasoning. An unknown server gets the DeepSeek field when `thinking_mode` is set. A model that refuses the word, or thinks all the same, is remembered until Konsolai ends and is not told again.
 
-A model that thinks gets `llm.thinking_max_tokens` (4096) of room on top of its answer. When the reasoning still leaves no room, Konsolai tries once with much more (at least 32,768 tokens, inside the context window), then once without thinking. A model that cannot be told not to think is asked to answer now. Each try is shown, and what the cut reply had written does not count. If all of it fails the turn says so, the work stays, and `continue` goes on.
+A model that thinks gets `llm.thinking_max_tokens` (4096) of room on top of its answer. When the reasoning still leaves no room, Konsolai tries once with much more (at least 32,768 tokens, inside the context window), then once without thinking. A model that cannot be told not to think is asked to answer now. The next call thinks again: when a provider asks for the reasoning of every earlier answer, as DeepSeek does, an answer without reasoning goes back with an empty `reasoning_content`. Each try is shown, and what the cut reply had written does not count. If all of it fails the turn says so, the work stays, and `continue` goes on.
 
 ```sh
 konsolai /set model add gpt --provider openai
