@@ -51,6 +51,7 @@ import { markAgentRenamed, markAgentStopping, mergeAgents, readAgentRuns } from 
 import { workspaceFetchFile } from "./components/FileView";
 import { SettingsPage } from "./components/SettingsPage";
 import { SetupScreen } from "./components/SetupScreen";
+import type { Mention } from "./quote";
 import type { Look, SettingsSection } from "./components/SettingsPage";
 import { WorkspacePicker } from "./components/WorkspacePicker";
 import { fileResolveInputs } from "./markdown";
@@ -496,6 +497,8 @@ export function App(): React.ReactElement {
   );
   React.useEffect(() => keepBeside(safeLocalStorage(), "design", design), [design]);
   // The element picked in it. It waits above the message box of its session.
+  // Marked parts of answers that wait for the next message, by conversation.
+  const [mentions, setMentions] = React.useState<Readonly<Record<string, readonly Mention[]>>>({});
   const [pick, setPick] = React.useState<{
     readonly session: string;
     readonly picked: Picked;
@@ -3423,6 +3426,7 @@ export function App(): React.ReactElement {
     events: visibleTrajectory(storedEvents, [...live.trajectory, ...liveAgentTrajectory(live)], live.turn !== null),
   };
   const agentScope = scope.kind === "agent";
+  const mentionsOf = `${selectedKey} ${scope.kind === "agent" ? scope.id : ""}`;
   // WEB-33 group 3e: one chat page, scoped to the lead or one agent. The pure
   // selector returns the exact data for the ChatView, Trajectory, Changes,
   // composer and status bar below; no agent page is rendered anywhere.
@@ -3774,6 +3778,7 @@ export function App(): React.ReactElement {
                 projects: teamProjects,
                 place: shownPlace,
                 onPlace: openPlace,
+                onEditProject: (id: number) => openProject({ id, folder: "" }),
                 openCard: cardOpen === null ? null : cardOpen.kind === "card" ? cardOpen.id : 0,
                 onOpenCard: (id: number) => openTeamPage({ kind: "card", id }),
                 onNewTeam: () => openTeamPage({ kind: "new" }),
@@ -3868,6 +3873,9 @@ export function App(): React.ReactElement {
                 setAppShown((previous) => (previous === null ? null : { ...previous, hidden: true }));
               }
               setFocusPath(null);
+              if (next === "work" && tab === "work") {
+                openMember(null); // from the conversation with a worker back to the whole team
+              }
               setTab(next);
             }}
             changeCount={changeCount}
@@ -4234,13 +4242,8 @@ export function App(): React.ReactElement {
                     }
                     sendTurnRef.current(text, model, pictures, sent);
                   }}
-                  onMention={(text, model) => {
-                    if (agentScope) {
-                      scopeData.composer.send(text);
-                      return;
-                    }
-                    sendTurnRef.current(text, model);
-                  }}
+                  mentions={mentions[mentionsOf] ?? []}
+                  onMentions={(next) => setMentions((previous) => ({ ...previous, [mentionsOf]: next }))}
                   now={clock}
                   {...(composerDraft !== undefined && composerDraft.session === selectedKey ? { draft: composerDraft } : {})}
                   {...(agentScope
