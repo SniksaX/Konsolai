@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { boardTitle, caughtLine, filesLine, memberLine, memberState, needsOf, readBoard, readRuns, runFoot, timeLine, withLive, withModelNames, workersOf } from "../src/teamBoard.ts";
+import { boardTitle, caughtLine, filesLine, memberLine, memberState, needsOf, pageNow, pathOf, readBoard, readRuns, runFoot, timeLine, withLive, withModelNames, workersOf } from "../src/teamBoard.ts";
 import type { Board, TeamRun } from "../src/teamBoard.ts";
 
 const at = (minute: number): string => new Date(Date.UTC(2026, 11, 1, 10) + minute * 60_000).toISOString();
@@ -51,6 +51,22 @@ test("board: each worker in a few words", () => {
   for (const [state, title] of [["queued", "Waits for another team"], ["paused", "The team is paused"], ["over", "The team is done"]] as const) {
     assert.equal(boardTitle(board({ line: { ...RAW.line, state } })), title);
   }
+});
+
+test("board: the way through a team has who has a job, and who is open", () => {
+  const now = board({ members: [...RAW.members, member("seo", "idle"), member("ads", "idle")] });
+  assert.deepEqual(pathOf(now, "lead").map((one) => one.name), ["lead", "data", "api", "page"]);
+  assert.deepEqual(pathOf(now, "ads").map((one) => one.name), ["lead", "data", "api", "page", "ads"]);
+});
+
+test("board: the page beside the chat is that of who works on one now", () => {
+  const page = { path: "/", views: [{ name: "desktop", width: 1280, hash: "h", picture_width: 1280, picture_height: 800 }] };
+  const now = (design: string, front: string, drew: boolean): Board => board({ members: [member("lead", "working"), member("design", design, "screen", { page }), member("front", front, "routes", drew ? { page } : {})] });
+  assert.equal(pageNow(now("working", "waiting", false), "design"), "design");
+  assert.equal(pageNow(now("done", "working", false), "design"), "design", "the next one has no picture yet");
+  assert.equal(pageNow(now("done", "working", true), "design"), "front");
+  assert.equal(pageNow(now("working", "working", true), "design"), "design", "both work");
+  assert.equal(pageNow(now("done", "done", true), "front"), "front");
 });
 
 test("board: the lead of a paused run does not work", () => {
