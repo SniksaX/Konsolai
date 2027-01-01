@@ -1218,6 +1218,10 @@ button.team-from__report:hover {
   min-width: 0;
 }
 
+.member-page .check__pictures {
+  padding-left: 0;
+}
+
 .member-page__found,
 .member-page__note {
   margin: 0;
