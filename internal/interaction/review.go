@@ -6,6 +6,9 @@ package interaction
 type Review struct {
 	// Stopped says why the turn stopped early, or is "".
 	Stopped string `json:"stopped,omitempty"`
+	// Part says what is ready while the turn still works on the rest, or is "". Then no
+	// answer throws work away.
+	Part string `json:"part,omitempty"`
 	// SameAgain says that it stopped the same way as before the last "go on", so
 	// that going on again is no good answer.
 	SameAgain bool `json:"same_again,omitempty"`
