@@ -18,10 +18,12 @@ import type { WorkScope } from "../teams";
 import { stepsOf } from "../teamTurns";
 import type { TeamTurn } from "../teamTurns";
 import type { MembersNow } from "../memberNow";
+import type { Picked } from "../pick";
 import type { Message } from "../types";
 import { MemberNowView } from "./MemberNow";
 import { ModelName } from "./ModelName";
-import { TeamMember, TellBox } from "./TeamMember";
+import { TeamMember } from "./TeamMember";
+import { TellBox } from "./TellBox";
 import { StepRows } from "./TurnView";
 
 export interface TeamWorkProps {
@@ -60,7 +62,7 @@ export interface TeamWorkProps {
   readonly onGoOn: () => void;
   readonly onStopWorker: (name: string) => void;
   readonly onTell: (text: string) => void;
-  readonly onTellWorker: (member: BoardMember, text: string) => Promise<void>;
+  readonly onTellWorker: (member: BoardMember, text: string, pick?: Picked) => Promise<void>;
   /** Opens the conversation, which is that of the lead. */
   readonly onChat: () => void;
 }
