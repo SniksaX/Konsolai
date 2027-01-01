@@ -515,10 +515,10 @@ export interface KeptCard {
   readonly job?: string;
 }
 
-type Kept = Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
+export type KeptStorage = Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
 const CARD_KEY = "konsolai.web.team.card";
 
-export function readKeptCard(storage: Kept): KeptCard | null {
+export function readKeptCard(storage: KeptStorage): KeptCard | null {
   try {
     const value: unknown = JSON.parse(storage?.getItem(CARD_KEY) ?? "null");
     if (!isRecord(value) || !isRecord(value["card"])) {
@@ -532,7 +532,7 @@ export function readKeptCard(storage: Kept): KeptCard | null {
 }
 
 /** keepText keeps a text for this tab, and forgets an empty one. */
-function keepText(storage: Kept, key: string, text: string): void {
+function keepText(storage: KeptStorage, key: string, text: string): void {
   try {
     if (text.length === 0) {
       storage?.removeItem(key);
@@ -544,14 +544,61 @@ function keepText(storage: Kept, key: string, text: string): void {
   }
 }
 
-export function keepCard(storage: Kept, kept: KeptCard | null): void {
+export function keepCard(storage: KeptStorage, kept: KeptCard | null): void {
   keepText(storage, CARD_KEY, kept === null ? "" : JSON.stringify(kept));
+}
+
+/** sameCard reports that two cards say the same. */
+export function sameCard(one: TeamCard, other: TeamCard): boolean {
+  return one === other || JSON.stringify(one) === JSON.stringify(other);
+}
+
+/** The changes of a saved card that are not saved yet. */
+export interface TeamEdit {
+  /** The card that was changed, to see whether it is another one meanwhile. */
+  readonly base: TeamCard;
+  readonly card: TeamCard;
+  readonly reports: boolean;
+  readonly moved: { readonly id: TeamPlace; readonly folder: string } | null;
+  /** The teams that a general lead gets, or loses. */
+  readonly turned: ReadonlyMap<number, boolean>;
+}
+
+const editKey = (team: number): string => `konsolai.web.team.edit.${team}`;
+
+export function readTeamEdit(storage: KeptStorage, team: number): TeamEdit | null {
+  try {
+    const value: unknown = JSON.parse(storage?.getItem(editKey(team)) ?? "null");
+    if (!isRecord(value) || !isRecord(value["base"]) || !isRecord(value["card"])) {
+      return null;
+    }
+    const moved = isRecord(value["moved"]) ? value["moved"] : null;
+    const id = moved === null ? null : readNumber(moved["id"]);
+    return {
+      base: readCard(value["base"]),
+      card: readCard(value["card"]),
+      reports: value["reports"] === true,
+      moved: moved === null || id === null ? null : { id, folder: readTrimmed(moved["folder"]) },
+      turned: new Map(
+        readArray(value["turned"]).flatMap((row): readonly (readonly [number, boolean])[] => {
+          const at = Array.isArray(row) ? readNumber(row[0]) : null;
+          return Array.isArray(row) && at !== null ? [[at, row[1] === true]] : [];
+        }),
+      ),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function keepTeamEdit(storage: KeptStorage, team: number, edit: TeamEdit | null): void {
+  keepText(storage, editKey(team), edit === null ? "" : JSON.stringify({ ...edit, turned: [...edit.turned] }));
 }
 
 const wordsKey = (place: TeamPlace): string => `konsolai.web.team.new.${place}`;
 
 /** readTeamWords is what was typed for a new team in this project. */
-export function readTeamWords(storage: Kept, place: TeamPlace): string {
+export function readTeamWords(storage: KeptStorage, place: TeamPlace): string {
   try {
     return storage?.getItem(wordsKey(place)) ?? "";
   } catch {
@@ -559,12 +606,12 @@ export function readTeamWords(storage: Kept, place: TeamPlace): string {
   }
 }
 
-export function keepTeamWords(storage: Kept, place: TeamPlace, text: string): void {
+export function keepTeamWords(storage: KeptStorage, place: TeamPlace, text: string): void {
   keepText(storage, wordsKey(place), text);
 }
 
 /** dropTeamWords forgets the words of a team that is saved now, in whichever project they were typed. */
-export function dropTeamWords(storage: Kept, places: readonly TeamPlace[], job: string): void {
+export function dropTeamWords(storage: KeptStorage, places: readonly TeamPlace[], job: string): void {
   for (const place of places) {
     if (readTeamWords(storage, place).trim() === job.trim()) {
       keepTeamWords(storage, place, "");
@@ -572,26 +619,10 @@ export function dropTeamWords(storage: Kept, places: readonly TeamPlace[], job: 
   }
 }
 
-/** How much of the work of a team its page shows: that of the last message, or all. */
-export type WorkScope = "last" | "all";
-const SCOPE_KEY = "konsolai.web.team.work";
-
-export function readWorkScope(storage: Kept): WorkScope {
-  try {
-    return storage?.getItem(SCOPE_KEY) === "all" ? "all" : "last";
-  } catch {
-    return "last";
-  }
-}
-
-export function keepWorkScope(storage: Kept, scope: WorkScope): void {
-  keepText(storage, SCOPE_KEY, scope === "all" ? scope : "");
-}
-
 const BOX_KEY = "konsolai.web.box";
 
 /** readBoxText is what was typed in the message box and not sent, also after a reload of this tab. */
-export function readBoxText(storage: Kept): string {
+export function readBoxText(storage: KeptStorage): string {
   try {
     return storage?.getItem(BOX_KEY) ?? "";
   } catch {
@@ -599,7 +630,7 @@ export function readBoxText(storage: Kept): string {
   }
 }
 
-export function keepBoxText(storage: Kept, text: string): void {
+export function keepBoxText(storage: KeptStorage, text: string): void {
   keepText(storage, BOX_KEY, text);
 }
 
