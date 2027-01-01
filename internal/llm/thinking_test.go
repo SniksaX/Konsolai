@@ -308,6 +308,53 @@ func TestMissingReasoningOfEarlierCalls(t *testing.T) {
 	}
 }
 
+// After one call without thinking the next ones think again: an answer without reasoning
+// goes back with an empty field. The provider says it once, and the next call knows it.
+func TestThinkingGoesOnAfterACallWithoutIt(t *testing.T) {
+	for _, picky := range []bool{false, true} {
+		c, got := thinkServer(t, func(w http.ResponseWriter, r thinkRequest) {
+			for _, raw := range r.Messages {
+				var m map[string]any
+				_ = json.Unmarshal(raw, &m)
+				field, has := m["reasoning_content"]
+				if m["role"] == "user" && has {
+					t.Errorf("a message of the user has the field: %s", raw)
+				}
+				if !r.off() && m["role"] == "assistant" && (!has || picky && field == "") {
+					http.Error(w, `{"error":{"message":"The `+"`reasoning_content`"+` in the thinking mode must be passed back to the API."}}`, http.StatusBadRequest)
+					return
+				}
+			}
+			if r.off() {
+				sseReply(w, "", "quick", "stop", 0, 3)
+				return
+			}
+			sseReply(w, "hmm", "thorough", "stop", 5, 9)
+		})
+		c.SetThinkingOff(ThinkingOffToggle)
+		c.SetReasoningHeadroom(4096, true)
+		msgs := []Message{{Role: RoleUser, Content: "go"},
+			{Role: RoleAssistant, ReasoningContent: "why", ToolCalls: []ToolCall{testCall("a")}}, {Role: RoleTool, ToolCallID: "a", Content: "1"},
+			{Role: RoleAssistant, ToolCalls: []ToolCall{testCall("b")}}, {Role: RoleTool, ToolCallID: "b", Content: "2"}}
+		tools := []ToolSpec{{Type: "function", Function: FunctionSpec{Name: "x", Parameters: json.RawMessage(`{}`)}}}
+		want, calls := "thorough", 3
+		if picky {
+			want, calls = "quick", 5 // it thinks no more, as before
+		}
+		for range 2 {
+			if msg, _, err := c.Complete(context.Background(), msgs, tools, ChatOptions{Thinking: true}); err != nil || msg.Content != want {
+				t.Errorf("picky %v: %q %v", picky, msg.Content, err)
+			}
+		}
+		if len(*got) != calls {
+			t.Errorf("picky %v: %d calls, want %d", picky, len(*got), calls)
+		}
+		if last := (*got)[1].Messages; !strings.Contains(string(last[1]), `"reasoning_content":"why"`) || !strings.Contains(string(last[3]), `"reasoning_content":""`) {
+			t.Errorf("picky %v: sent %s", picky, last)
+		}
+	}
+}
+
 // A provider that takes less output than asked for gets what it takes, once: the
 // next calls know it.
 func TestRefusedOutputCapIsLowered(t *testing.T) {
