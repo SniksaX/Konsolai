@@ -657,6 +657,8 @@ export interface Review {
   readonly not_whole?: string;
   /** The user stopped the turn, and this asks about the work so far. */
   readonly by_user?: boolean;
+  /** What is ready while the turn still works on the rest. Then no answer throws work away. */
+  readonly part?: string;
   readonly problem?: string;
   readonly check?: ReviewCheck;
   readonly not_tested?: string;
