@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/session"
@@ -14,8 +15,9 @@ import (
 	"github.com/SniksaX/Konsolai/internal/turn"
 )
 
-// A general lead follows the conversations that the user began from its own: it shows their
-// questions, which only the user answers, and it writes what came out when a run is over.
+// A general lead follows the teams that report to it: it shows their questions, which only
+// the user answers, and it writes what came out when a run is over. What the user began from
+// one of its conversations comes back there, and everything else in its newest one.
 
 func init() {
 	extraRoutes = append(extraRoutes, func(s *Server, mux *http.ServeMux) {
@@ -113,21 +115,34 @@ func (s *Server) sendNews(ctx context.Context) {
 	}
 }
 
-// teamsNow are the teams that work in this process.
+// teamsNow are the teams that work in this process, with what everybody does.
 func (s *Server) teamsNow() []turn.TeamNow {
-	s.turnMu.Lock()
-	defer s.turnMu.Unlock()
 	var out []turn.TeamNow
-	for _, lt := range s.activeTurnsLocked() {
-		if lt.team != nil {
-			now := turn.TeamNow{TeamID: lt.team.id, SessionID: lt.session, Since: lt.startedAt}
-			if q, _, ok := lt.openQuestion(); ok {
-				now.Asks = q.Title
-			}
-			out = append(out, now)
+	for _, lt := range s.activeTurns() {
+		if lt.team == nil {
+			continue
 		}
+		line := lt.team.lineNow()
+		now := turn.TeamNow{TeamID: lt.team.id, SessionID: lt.session, Since: lt.startedAt, Spent: line.Spent, Money: line.Money}
+		if q, _, ok := lt.openQuestion(); ok {
+			now.Asks = q.Title
+		}
+		if t := lt.team.team(); t != nil {
+			board, doing, strangers := t.Now()
+			now.Stands, now.Strangers = board.Standing(time.Now(), doing, team.Held(turn.TeamSessionDir(lt.session))), strangers
+		} else if line.State == team.RunQueued {
+			now.Stands = "It waits for another team to end."
+		}
+		out = append(out, now)
 	}
 	return out
+}
+
+// activeTurns are the turns that run now. What is asked of them must not hold turnMu.
+func (s *Server) activeTurns() []*liveTurn {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	return s.activeTurnsLocked()
 }
 
 // openQuestion is the question that the turn cannot go on without, and its fields for the page.
@@ -192,23 +207,19 @@ func (s *Server) teamAsks(svc session.TeamsService, w http.ResponseWriter, r *ht
 		writeJSON(w, http.StatusOK, map[string]any{"asks": out})
 		return nil
 	}
-	runs, err := svc.TeamRuns(r.Context(), sess.ID)
-	if err != nil {
-		return err
-	}
-	seen := map[string]bool{}
-	for _, run := range runs {
-		sent, _ := turn.SentOf(run.State)
-		for _, one := range append(sent, turn.PlannedOf(run.State)...) {
-			lt := s.runningTurnForSession(one.SessionID)
-			if seen[one.SessionID] || lt == nil {
-				continue
-			}
-			seen[one.SessionID] = true
-			if _, fields, ok := lt.openQuestion(); ok {
-				out = append(out, teamAskJSON{Team: one.Team, SessionID: one.SessionID, TurnID: lt.id, Question: fields, Board: lastBoard(r.Context(), svc, one.SessionID)})
-			}
+	for _, lt := range s.activeTurns() {
+		_, fields, ok := lt.openQuestion()
+		if lt.team == nil || !ok {
+			continue
 		}
+		of, err := svc.Team(r.Context(), s.opts.Profile, lt.team.id)
+		if err != nil || of.General || !of.ToGeneral {
+			continue
+		}
+		if id, err := svc.GeneralOf(r.Context(), s.opts.Profile, lt.session); err != nil || id != sess.ID {
+			continue
+		}
+		out = append(out, teamAskJSON{Team: of.Name, SessionID: lt.session, TurnID: lt.id, Question: fields, Board: lastBoard(r.Context(), svc, lt.session)})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"asks": out})
 	return nil
