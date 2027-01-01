@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAsks(t *testing.T) {
@@ -37,5 +38,21 @@ func TestCompare(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q is not in %s", want, got)
 		}
+	}
+}
+
+func TestLastLook(t *testing.T) {
+	now := time.Now()
+	s := &State{Card: Card{Workers: []Member{{Name: "ada", Title: "Design"}, {Name: "check"}}}}
+	if got := s.lastLook(); got != "" {
+		t.Errorf("nobody looked, and it says %q", got)
+	}
+	s.Pages = map[string]*Page{"ada": {At: now}, "check": {At: now.Add(-time.Minute), Found: []string{"a", "b"}}}
+	if got := s.lastLook(); got != "Design looked at the page last: nothing wrong was found." {
+		t.Error(got)
+	}
+	s.Pages["ada"].Why = "the browser does not start"
+	if got := s.lastLook(); got != "check looked at the page last: 2 things can be wrong." {
+		t.Error(got)
 	}
 }
