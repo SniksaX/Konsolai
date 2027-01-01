@@ -1387,7 +1387,7 @@ export function App(): React.ReactElement {
   );
 
   const addModelHandler = React.useCallback(
-    (input: { readonly name: string; readonly model: string; readonly endpoint: string }): void => {
+    (input: { readonly name: string; readonly model: string; readonly endpoint: string }, apiKey: string): void => {
       if (client === null || client.addModel === undefined) {
         setConfigError("This server does not expose model adds.");
         return;
@@ -1395,6 +1395,9 @@ export function App(): React.ReactElement {
       void client
         .addModel(input)
         .then(() => {
+          if (apiKey.trim().length > 0) {
+            saveSecretHandler(input.name, apiKey);
+          }
           loadSettings();
           return refreshModels();
         })
@@ -1402,7 +1405,7 @@ export function App(): React.ReactElement {
           setConfigError(describeError(error));
         });
     },
-    [client, loadSettings, refreshModels],
+    [client, loadSettings, refreshModels, saveSecretHandler],
   );
 
   // Bootstrap: the production client is ApiClient; the dev-only mock module is
