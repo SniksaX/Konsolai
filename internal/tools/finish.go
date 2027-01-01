@@ -39,7 +39,7 @@ const tryFirstFinish = `,"check":{"type":"string","description":"The one command
 const startFinish = `,"start_command":{"type":"string","description":"Only for an app or a server that the user can start: the command that keeps it running, from the current directory, such as cd web && npm start, or python3 -m http.server 8000 --bind 127.0.0.1 for a folder with only an HTML page. The user starts it with one click, so the summary does not repeat it."},"start_port":{"type":"integer","description":"The port that start_command answers on, when you know it."}`
 
 // lookFinish names the page that Konsolai looks at.
-const lookFinish = `,"page":{"type":"string","description":"Only when you changed how a page looks or works: its address in the app, such as /cart. Leave it out for the start page. Konsolai opens it in a browser in the sandbox before the user decides."}`
+const lookFinish = `,"page":{"type":"string","description":"Only when you changed how a page looks or works, also one that the server writes: its address in the app, such as /cart, or / for the start page. When a server shows it, name start_command too. Konsolai opens it in a browser in the sandbox before the user decides."}`
 
 // lookStart is startFinish for a turn that cannot start an app for the user.
 const lookStart = `,"start_command":{"type":"string","description":"Only when you changed a page that a server of the project shows: the command that keeps this server running, from the current directory, such as npm start or cd web && npm start. Konsolai runs it in the sandbox to look at the page."},"start_port":{"type":"integer","description":"The port that start_command answers on, when you know it."}`
