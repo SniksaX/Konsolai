@@ -120,6 +120,9 @@ type Client struct {
 	sendThinkKwargs bool
 	windowPinned    bool
 	retries         int
+	// dial and offlineEvery take the place of the real look at the connection in tests.
+	dial         func(context.Context) bool
+	offlineEvery time.Duration
 	// fast is the optional small model, whose step the main model takes over.
 	fast               bool
 	onCall             func(CallInfo)
@@ -234,12 +237,21 @@ func (c *Client) llmPolicy() *corestate.LLMPolicy {
 	return c.own
 }
 
+// A connection of HTTP/2 that is silent for pingAfter is asked whether it still
+// lives, and closed without an answer after pingWait. After a change of the
+// network the next try would otherwise go to the same dead connection.
+const (
+	pingAfter = 30 * time.Second
+	pingWait  = 10 * time.Second
+)
+
 // newHTTPClient is the HTTP client of one endpoint: its own transport with a
 // 5 s dial timeout, and a redirect to another host drops the bearer key.
 // idlePerHost 0 keeps the Go default of idle connections per host.
 func newHTTPClient(idlePerHost int) *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.DialContext = (&net.Dialer{Timeout: 5 * time.Second}).DialContext
+	tr.HTTP2 = &http.HTTP2Config{SendPingTimeout: pingAfter, PingTimeout: pingWait}
 	if idlePerHost > 0 {
 		tr.MaxIdleConnsPerHost = idlePerHost
 	}
@@ -1324,6 +1336,7 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 	roomTry := 0
 	asked := opts
 	deadRetries := 0
+	gone := offline{left: offlineWait}
 	skipWait := false
 	// lim is nil unless agents are enabled: then every attempt holds one slot
 	// of the endpoint limiter and a 429 takes its own backoff retries. The
@@ -1392,6 +1405,23 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 		trace.Log(providerLevel, "provider", "call end", "profile", profile, "model", model, "host", traceHost(c.baseURL), "attempt", attempt,
 			"ms", time.Since(t0).Milliseconds(), "tokens_prompt", usage.PromptTokens, "tokens_completion", usage.CompletionTokens,
 			"error", traceErrorClass(err), "message", traceErrorMessage(err))
+		if err == nil {
+			c.answeredBefore().Store(true)
+		} else {
+			again, werr := c.waitOnline(ctx, &gone, err, opts.OnRetry)
+			if werr != nil {
+				return Message{}, Usage{}, werr
+			}
+			if again {
+				attempt--
+				skipWait = true
+				continue
+			}
+			if gone.left <= 0 {
+				c.observePrompt(msgs, usage)
+				return Message{}, Usage{}, err
+			}
+		}
 		if err != nil && isDeadHostError(err) {
 			// A dead host (connection refused / no such host) gets at most ONE
 			// immediate retry: a dead endpoint must not cost two 2s waits.
