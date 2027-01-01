@@ -7,12 +7,18 @@ It only reads. The database is KONSOLAI_DATABASE_URL, or a container with --cont
   scripts/session-trace.py --list               the last sessions
   scripts/session-trace.py --session 883395da   this one, by the start of its id
   scripts/session-trace.py --turn 2 --full      one message, with whole arguments and outputs
+  scripts/session-trace.py --calls              each model call too, when Konsolai ran with --trace-full
+  scripts/session-trace.py --calls --who writer --full    what one member sent and got, whole
+
+Model calls that failed or were cut off are always shown when they were kept.
 """
 import argparse
 import json
 import os
 import subprocess
 import sys
+from datetime import datetime, timezone
+from pathlib import Path
 
 READ_ONLY = "-c default_transaction_read_only=on"
 
@@ -62,12 +68,60 @@ def step(action, full):
         print(f"            out: {line(action['output'], 300)}")
 
 
+def moment(stamp):
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+
+
+def kept_calls(state, sid):
+    """The calls that --trace-full wrote for this session, oldest first."""
+    path = Path(state) / "calls" / f"{sid}.jsonl"
+    if not path.is_file():
+        return None
+    calls = []
+    with path.open(encoding="utf-8") as lines:
+        for text in lines:
+            try:
+                calls.append(json.loads(text))
+            except ValueError:
+                continue  # Konsolai ended in the middle of this line
+    return sorted(calls, key=lambda one: moment(one["at"]))
+
+
+def block(name, text):
+    print(f"            {name}: " + str(text).replace("\n", "\n                 "))
+
+
+def show_call(one, full):
+    marks = [f"try {one['attempt'] + 1}"] if one["attempt"] else []
+    marks.append(f"finish {one['finish']}" if one.get("finish") else "no finish reason")
+    about = f"{one.get('sent', 0)} sent, {one.get('written', 0)} written, room for {one.get('max_tokens') or 'any'}"
+    at = moment(one["at"]).astimezone(timezone.utc).strftime("%H:%M:%S")
+    print(f"  {at}  call {one['who']:<12} {one['ms'] / 1000:7.1f}s  {one['model']}, {about}  [{', '.join(marks)}]")
+    if one.get("error"):
+        print(f"            error: {one['error'] if full else line(one['error'], 400)}")
+    if not full:
+        if one.get("content"):
+            print(f"            answer: {line(one['content'], 200)}")
+        return
+    print(f"            sent: {one['same']} messages as before, and {len(one.get('messages') or [])} new")
+    for message in one.get("messages") or []:
+        block(message.get("role", "?"), message.get("content") or json.dumps(message.get("tool_calls"), ensure_ascii=False))
+    for name in ("reasoning", "content"):
+        if one.get(name):
+            block(name, one[name])
+    for call in one.get("tool_calls") or []:
+        block("tool", f"{call['function']['name']} {call['function']['arguments']}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--session", default="", help="the start of its id; without it the newest")
     parser.add_argument("--turn", type=int, help="only this message, counted from 1")
     parser.add_argument("--list", action="store_true", help="the last sessions")
     parser.add_argument("--full", action="store_true", help="whole arguments and outputs")
+    parser.add_argument("--calls", action="store_true", help="each model call that --trace-full kept")
+    parser.add_argument("--who", help="only the model calls of this member, such as lead or main")
+    parser.add_argument("--state", default=str(Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "konsolai"), help="the state folder of Konsolai")
     parser.add_argument("--container", help="the container of the database")
     parser.add_argument("--database", default="konsolai")
     parser.add_argument("--user", default="postgres")
@@ -91,7 +145,13 @@ def main():
     workers = query(args, "select turn_id, name, agent, status, task, error from agent_runs where session_id = :'id' order by id", id=sid)
     runs = {run["turn_id"]: run for run in query(args, "select turn_id, status from team_runs where session_id = :'id' order by id", id=sid)}
 
+    kept = kept_calls(args.state, sid)
+    if kept is None and (args.calls or args.who):
+        print("No model calls were kept for this session. Start Konsolai with --trace-full, or give its state folder with --state.")
+    kept = [one for one in kept or [] if (args.calls or args.who or one.get("error")) and args.who in (None, one["who"])]
+
     starts = [message["seq"] for message in messages if message["role"] == "user"]
+    times = [moment(message["created_at"]) for message in messages if message["role"] == "user"]
     for index, start in enumerate(starts):
         turn = index + 1
         if args.turn is not None and args.turn != turn:
@@ -104,6 +164,10 @@ def main():
                 step(row, args.full)
             elif (row["content"] or "").strip():
                 print(f"  {clock(row['created_at'])}  {row['role']}: {row['content'] if args.full else line(row['content'], 400)}")
+        for one in kept:
+            at = moment(one["at"])
+            if (index == 0 or times[index] <= at) and (turn == len(starts) or at < times[turn]):
+                show_call(one, args.full)
         for one in (w for w in workers if w["turn_id"] == turn):
             print(f"  worker {one['name'] or one['agent']}: {one['status']}, {line(one['task'], 120)}" + (f"  ERROR {line(one['error'], 200)}" if one["error"] else ""))
         for one in (c for c in calls if c["turn"] == turn):
