@@ -297,7 +297,7 @@ test("06 kept: the end says it with Undo, and the answer has only Copy and Regen
   hasNone(html, ["Commit", "Open changes", "View trajectory", "Install vitest", "prompt", "Files"]);
   assert.match(html, /aria-label="Copy answer"/);
   assert.match(html, /aria-label="Copy message"/);
-  assert.equal(html.match(/<button/g)?.length, 6, "the steps, Undo, and Copy and Regenerate twice");
+  assert.equal(html.match(/<button/g)?.length, 7, "the steps, Undo, Copy and Regenerate twice, and the menu of the answer");
   const live = turnEnd({ kept: { size: ["2 files"], commit: true, undo: true }, changes: 2 });
   hasAll(render(turnProps(stored(), undefined, T0, { end: live })), ["Undo\nCommit"]);
 });
