@@ -327,3 +327,16 @@
     transform: translateY(8px);
   }
 }
+
+.menu__title {
+  margin: 0;
+  padding: 8px 10px 2px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.menu__title--none {
+  max-width: 260px;
+  padding: 10px;
+}
