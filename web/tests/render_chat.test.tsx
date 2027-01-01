@@ -134,7 +134,7 @@ const TEXT_ONLY: readonly { readonly kind: string; readonly fields: Fields; read
   { kind: "run_written_file", fields: { title: "this runs a file written earlier in this turn: tool.sh", detail: "sh tool.sh run" }, decisions: CONFIRM, want: ["Quit", "No", "Yes for all", "Yes*"] },
   { kind: "host_command", fields: { title: "This command gets all network, also localhost.", detail: "curl example.test" }, decisions: NEVER_AUTO, want: ["Stop the turn", "Refuse", "Allow once*"] },
   { kind: "keep_files", fields: { title: "Keep these changes? 1 file", detail: "Check, run again on exactly these files:\n  npm test: passed\nChanged:\n  slug.js  +1 -1" }, decisions: ["approve", "change", "continue", "reject"], want: ["Keep nothing", "Change something", "Go on", "Keep all*"] },
-  { kind: "keep_files", fields: { title: "Commands changed these files. Keep them?", detail: "1. dist/\n   added    dist/a.js", options: ["dist/ (1 file)", "out/ (new folder, 9 files)"] }, decisions: ["approve", "keep_some", "reject"], want: ["Keep nothing", "Keep all", "Keep selected*"] },
+  { kind: "keep_files", fields: { title: "Commands changed these files. Keep them?", detail: "1. dist/\n   added    dist/a.js", options: ["dist/ (1 file)", "out/ (new folder, 9 files)"] }, decisions: ["approve", "keep_some", "reject"], want: ["None of these", "All of these", "Keep selected*"] },
   { kind: "check_running", fields: { title: "Checking the result again", detail: "npm test\n  in web/" }, decisions: ["skip"], want: ["Skip the check"] },
   { kind: "clarify", fields: { title: "Which rename do you mean?", options: ["the file", "the function", "both"] }, decisions: ["option_1", "option_2", "option_3", "option_4", "skip"], want: ["c Cancel", "s Skip"] },
   { kind: "a_new_kind", fields: { title: "Something new?", detail: "with a text" }, decisions: ["approve", "reject"], want: ["No", "Yes*"] },
@@ -144,8 +144,8 @@ for (const { kind, fields, decisions, want } of TEXT_ONLY) {
   test(`text alone, ${kind}${fields["options"] !== undefined ? " with options" : ""}: all its text and all its answers are there`, () => {
     const card = cardOf(question(kind, fields, decisions));
     const lines = [fields["title"], fields["detail"], ...((fields["options"] as string[] | undefined) ?? [])].flatMap((part) => (typeof part === "string" ? part.split("\n") : []));
-    // The sign of a changed line has a column of its own.
-    hasAll(card, lines.map((line) => line.trim()).filter((line) => line.length > 0 && !/^(?:---|\+\+\+|@@)/.test(line)));
+    // The sign of a changed line has a column of its own, and the group itself says the name after its number.
+    hasAll(card, lines.map((line) => line.trim().replace(/^\d+\. /, "")).filter((line) => line.length > 0 && !/^(?:---|\+\+\+|@@)/.test(line)));
     assert.deepEqual(answers(card), want);
     if (kind === "clarify") {
       assert.deepEqual(buttonsOf(card).map((button) => button.label), ["1 the file", "2 the function", "3 both", "4 Something else", "c Cancel", "s Skip"]);
