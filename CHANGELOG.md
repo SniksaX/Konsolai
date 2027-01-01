@@ -18,6 +18,7 @@
 - Web page: Work of a team shows the work of the last message, or with "All" that of every message in the conversation.
 - A team without a worker that changes files can get one: when the job needs files, the lead asks "Add a builder?". After a yes the builder stays in the team card. Before, the lead did all the work alone without a word.
 - `scripts/session-trace.py` prints what happened in one session. It only reads the database.
+- `konsolai web --trace-full` keeps every model call whole on this machine, also failed and cut ones, for finding a bug. It is off by default, secrets are masked, and the files go with their session. `scripts/session-trace.py --calls` shows them.
 - The card of a team keeps your own words, and the lead gets them with every message. What stands in the files of the project does not replace them.
 - A model that is added without a price gets the known one of its provider. Today that is only `deepseek-flash`.
 - When you delete a model, you can delete its stored key too, on the page and with `/set model remove`. Settings, API keys lists the keys that no model uses, by name. `/set key` lists them in the terminal, and `/set key remove <name>` deletes one.
