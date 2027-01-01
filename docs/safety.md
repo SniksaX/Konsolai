@@ -95,6 +95,8 @@ macOS has no sandbox, `safety.sandbox: off` turns it off, and inside a container
 
 **Commands outside the sandbox**
 
+In the page the yes to such a command is held for one second, and one sentence says what the command changes. A command that only gets the network needs that too when it is a database program.
+
 A command that runs on your machine, because you allowed it or because there is no sandbox, writes to the project itself. Konsolai compares the project before and after it. Each file that it changed, made or deleted is recorded with its diff like an `edit_file` change, so Changes shows it and `/undo` takes it back, also when the command failed or was stopped.
 
 - Left out are `.git`, what git ignores, folders of installed packages and other repositories inside the project. Without git, the usual folders of tools and builds are left out (`node_modules`, `dist`, `build`, `target`, `vendor` and similar). `/undo` does not cover changes there, and nothing names them.
