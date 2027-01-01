@@ -11,6 +11,7 @@ import type { TurnAnswerView, WorkRow } from "../answerView";
 import { stepsLine, turnTime, workingLine } from "../workSummary";
 import { shouldRenderPlanCard } from "../approval";
 import { mentionSegments } from "../mention";
+import { newsOf, newsText } from "../generalLead";
 import { splitQuote } from "../quote";
 import type { LiveAgent } from "../agents";
 import { subAgentsWhy } from "../subAgents";
@@ -783,6 +784,8 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
   const own = turn.live
     ? liveTurnCards?.leading ?? null
     : storedLeading(turn.plan !== null && shouldRenderPlanCard(approvalMode) ? turn.plan : null, turn.clarify ?? null);
+  // What Konsolai tells a general lead is no message of the user.
+  const news = newsOf(turn.userText);
   const hasAnswer = turn.answerText.trim().length > 0 || turn.answerHtml !== null;
   const actions = {
     onCopy: props.copyValue,
@@ -808,7 +811,11 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
           {props.agent.why !== undefined ? <li className="work__note">Why sub-agents: {subAgentsWhy(props.agent.why)}</li> : null}
         </ul>
       ) : null}
-      {turn.userSeq !== null || turn.userText.length > 0 ? (
+      {news !== null ? (
+        <p className="team-news" role="note">
+          {newsText(news)}
+        </p>
+      ) : turn.userSeq !== null || turn.userText.length > 0 ? (
         <UserBubble text={turn.userText} pictures={turn.pictures ?? []} picked={turn.picked ?? null} onOpenFile={turn.live ? undefined : props.onOpenFile} onOpenPicture={props.onOpenPicture} {...(onOpenMention !== undefined ? { onOpenMention } : {})}>
           <MessageActions of="message" text={turn.userText} at={turn.sentAt} {...actions} />
         </UserBubble>
