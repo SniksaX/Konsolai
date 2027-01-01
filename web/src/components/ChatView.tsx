@@ -40,7 +40,8 @@ import { GeneralChoices, LeadWords, TeamPlanCard, TeamRunCard, TeamTalk } from "
 import { teamTurns } from "../teamTurns";
 import type { TeamTurn } from "../teamTurns";
 import { LEAD, whoAsks } from "../teamBoard";
-import type { TeamRun } from "../teamBoard";
+import type { Board, TeamRun } from "../teamBoard";
+import type { FollowedTeam } from "../generalLead";
 import { Home } from "./Home";
 import { MentionBox } from "./MentionBox";
 import { PictureDialog } from "./Pictures";
@@ -112,7 +113,14 @@ export interface TeamChat {
   readonly onOpenMember: (name: string) => void;
   /** Opens the page of a worker beside the chat; undefined when it is there, or nowhere. */
   readonly onOpenPage?: ((name?: string) => void) | undefined;
+  /** Sends the message of a choice, and the user stays here. */
+  readonly onSendTo: (teamId: number, message: string) => Promise<void>;
+  /** Opens that conversation with the message in its box. */
   readonly onWrite: (teamId: number, message: string) => void;
+  /** How the teams stand that the user wrote to from this answer. */
+  readonly follow: (board: Board) => readonly FollowedTeam[];
+  /** The question of a team that a general lead shows. */
+  readonly ask: React.ReactNode;
   /** Opens New team with these words in the box. */
   readonly onNewTeam: (words: string) => void;
   readonly onOpenReport: (sessionId: string) => void;
@@ -662,7 +670,7 @@ export function ChatView({
             <TeamTalk words={part.then} />
           </>
         ),
-        after: run === null ? null : <GeneralChoices board={run.board} onWrite={team.onWrite} onNewTeam={team.onNewTeam} onOpenReport={team.onOpenReport} />,
+        after: run === null ? null : <GeneralChoices board={run.board} name={`${sessionId} ${run.turn}`} busy={turnActive} follow={team.follow(run.board)} onSend={team.onSendTo} onWrite={team.onWrite} onNewTeam={team.onNewTeam} onOpenReport={team.onOpenReport} />,
       },
     };
   };
@@ -803,6 +811,7 @@ export function ChatView({
           <QuestionCard key={pendingQuestion.question_id} question={pendingQuestion} plan={plan} answering={answering} onAnswer={onAnswer} onCancel={onStop} {...(team !== null ? { board: teamParts?.at(-1)?.run?.board ?? null } : {})} {...(onOpenChange !== undefined ? { onOpenFile: onOpenChange } : {})} />
         </div>
       ) : null}
+      {pendingQuestion === null ? (team?.ask ?? null) : null}
       {/* The box stays mounted, so a draft in it is not lost. */}
       <div className="composer-dock" ref={composerDock} hidden={asking && turnActive}>
         {pendingQuestion === null ? jump : null}
