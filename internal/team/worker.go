@@ -689,14 +689,19 @@ func (v voice) ConfirmRunWritten(string, string) (interaction.Decision, string, 
 func (v voice) CanAnswer() bool { return v.t.o.Ask != nil }
 
 func (v voice) AskQuestion(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
-	if v.who == leadName && q.Kind == interaction.KeepFiles {
+	part := q.Review != nil && q.Review.Part != ""
+	if v.who == leadName && q.Kind == interaction.KeepFiles && !part {
 		v.t.Pause() // no worker spends money while the user reads
 	}
 	if q.Kind == interaction.HostCommand && v.t.mayNotAct(v.who) != "" {
 		// Nothing asks for this any more. If something does, the answer is no.
 		return interaction.Answer{Choice: interaction.ChoiceReject}, nil
 	}
-	return v.t.ask(ctx, v.who, q)
+	a, err := v.t.ask(ctx, v.who, q)
+	if part && v.who == leadName && err == nil && a.Choice == interaction.ChoiceApprove {
+		v.t.Pause() // the project is below their copies, and it changes now
+	}
+	return a, err
 }
 
 // answerSink keeps the last answer of a round.
@@ -739,9 +744,11 @@ type keeper struct {
 	// drops is Box.Drops at the start: with another one the copy is a new empty
 	// one, and what it shows is not the work.
 	drops int
-	mark  string
-	head  string
-	left  []string
+	// lent says that the packages in the box are the shared ones already.
+	lent bool
+	mark string
+	head string
+	left []string
 }
 
 func (k *keeper) Message(ctx context.Context, m llm.Message) error {
@@ -768,7 +775,7 @@ func (k *keeper) Action(ctx context.Context, a agent.ActionRecord) error {
 		return err
 	}
 	_, _, saveErr := k.save(ctx)
-	if saveErr == nil && k.member == leadName {
+	if saveErr == nil && k.member == leadName && !k.lent {
 		saveErr = k.t.sharePackages(ctx, k.box)
 	}
 	return errors.Join(err, saveErr)
