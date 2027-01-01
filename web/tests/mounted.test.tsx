@@ -13,12 +13,14 @@ import { DesignView } from "../src/components/DesignView";
 import { HOLD_MS, HoldButton } from "../src/components/HoldButton";
 import { ProjectPage } from "../src/components/ProjectPage";
 import { SettingsPage } from "../src/components/SettingsPage";
+import { SideTabs } from "../src/components/SideTabs";
 import { TeamCardPage } from "../src/components/TeamCard";
 import { TeamNew } from "../src/components/TeamNew";
 import { TeamWork } from "../src/components/TeamWork";
 import { TeamRunCard } from "../src/components/TeamRun";
 import { readBoard } from "../src/teamBoard";
 import { ToastHost, toast } from "../src/components/Toast";
+import { tabsOf } from "../src/sideTabs";
 import { newCard, readTeams } from "../src/teams";
 import { useTeams } from "../src/useTeams";
 
@@ -682,4 +684,17 @@ test("notifications ask the browser on Save, and a refusal is said at the switch
   const said = has("p", "Blocked here.");
   await view.end();
   assert.deepEqual({ before, refused, said, asked }, { before: 0, refused: true, said: false, asked: [true, true] });
+});
+
+test("a tab at the right opens with a click, and its cross and Delete close it", async () => {
+  const file = (path: string) => ({ path, lineStart: null, lineEnd: null, project: null });
+  const tabs = tabsOf("npm run dev", null, [file("plan.md"), file("prices.csv")]);
+  const calls: string[] = [];
+  const view = await mount(React.createElement(SideTabs, { tabs, front: "app", onPick: (tab) => calls.push(`open ${tab.name}`), onClose: (ids) => calls.push(`close ${ids.join(" and ")}`), more: null }));
+  const front = find('[aria-selected="true"]').textContent;
+  await click(find("button", "plan.md"));
+  await click(find('[aria-label^="Close prices"]'));
+  on(find("button", "App")).onKeyDown({ key: "Delete", preventDefault: () => undefined });
+  await view.end();
+  assert.deepEqual({ front, calls }, { front: "App", calls: ["open plan.md", "close file  prices.csv", "close app"] });
 });
