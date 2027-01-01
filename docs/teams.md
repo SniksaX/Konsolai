@@ -17,7 +17,7 @@ Teams are new. A team is a lead and up to eight workers that share one job: the 
 Open Teams, the third tab next to Chat and Code. A team belongs to one project, or to "No project".
 
 1. Say in your own words what the team should do. One call to your main model makes a card from it. A remote model gets these words, the names and prices of your models and the names of your MCP servers. You are asked first, unless you chose "Always for this host". This call belongs to no session, so it is not in Consumption.
-2. Check the card. Nothing is saved and nothing starts before you say so. "Fill in the card myself" skips the call. A card that is not saved, and your words, stay in this browser tab. After "Save the team" the words stand in the message box, so you can send them as the first job. When your words ask for files and there is no project yet, the workers still get "Changes files", and the card asks you to choose a project first.
+2. Check the card. Nothing is saved and nothing starts before you say so. "Fill in the card myself" skips the call. A card that is not saved, and your words, stay in this browser tab. After "Save the team" the words stand in the message box, so you can send them as the first job. When your words ask for files and there is no project yet, the workers still get "Builds and designs", and the card asks you to choose a project first.
 
 ![The card of a team: the lead, three workers, what each may do, and the limits](assets/screens/team-card.png)
 
@@ -38,8 +38,7 @@ The card has:
 What a worker may do is one of four:
 
 - **Reads only**: it sees the project and writes notes.
-- **Changes files**: in a sealed copy of its own. Nothing reaches your project before your yes.
-- **Designs pages**: the same, and it decides how the pages look. It opens its pages in a browser while it works, and so do you. See [the designer](#the-designer).
+- **Builds and designs**: it changes files in a sealed copy of its own. Nothing reaches your project before your yes. It decides how the pages it makes look, and opens them in a browser while it works, and so do you. See [the pages of a worker](#the-pages-of-a-worker).
 - **Reads the web**: it never sees the project. Its notes count as text of strangers, and whoever reads them has no way out any more.
 
 A team without a folder has only workers that write notes. Its result is the report.
@@ -65,18 +64,18 @@ Each message is one run of the team. The card in the conversation shows who does
 
 **One worker.** On "Work", a double click on a worker, or "Open conversation" below, shows all that it did in this conversation. While it works, you see what it thinks as it comes, or that it writes its next step. In the box there you write to this worker. While it works, it reads the message before its next step, and the lead gets the message too. When it has nothing to do while the team works, only the lead gets the message. While the question at the end is open, the message counts as a change to the work. When the team is done, it starts a new run: the lead gives the task to this worker, joins and checks it, and you get one question at the end. Your message can change the task, but not the rights, the tools or the limits of the worker.
 
-### The designer
+### The pages of a worker
 
-A worker that "Designs pages" chooses one style and makes the pages with it. After each page it opens it in a browser in the sandbox, on a phone and on a desktop, repairs what is wrong and looks again. A model that cannot read pictures gets what is wrong as text. Chromium or Chrome must be on this machine, and [the look](safety.md#looking-at-the-page) must be on.
+A worker that "Builds and designs" chooses one style for the pages of its task and makes them with it, unless you, the project or the agreement said how they look. When more than one worker builds, the lead gives all pages to one of them, so that they look like one app. After each page it opens it in a browser in the sandbox, on a phone and on a desktop, repairs what is wrong and looks again. A model that cannot read pictures gets what is wrong as text. Chromium or Chrome must be on this machine, and [the look](safety.md#looking-at-the-page) must be on.
 
-You see the same page while it works, beside the chat: the newest picture for the desktop or the phone, what it did last and what it thinks. It opens by itself with the first picture; on a small screen press "Show the page". Click what should change and write how. While something is chosen the picture stays, and a line says when there is a newer one. The designer gets your words with the element before its next step. Without a click your words are about the whole page. A click on the worker opens its conversation: the page stands beside it there too, and its older steps are one line each below what it said. To stop it, press "Stop" there.
+You see the same page while it works, beside the chat: the newest picture for the desktop or the phone, what it did last and what it thinks. It opens by itself with the first picture; on a small screen press "Show the page". Click what should change and write how. While something is chosen the picture stays, and a line says when there is a newer one. The worker gets your words with the element before its next step. Without a click your words are about the whole page. A click on the worker opens its conversation: the page stands beside it there too, and its older steps are one line each below what it said. To stop it, press "Stop" there.
 
 - A picture is how the page looked at the last look, not the running app. Nobody can click through it.
 - The pictures are in memory only. They go when the run is over or Konsolai stops; what was found stays. The one that you look at stays until you leave the page.
 - A page behind a sign-in is opened with the test account that the app makes itself.
 - While the question at the end is open, write the change there.
 
-The lead gets the last pictures of the page with the work of the designer, or what was found as text.
+The lead gets the last pictures of the page with the work of this worker, or what was found as text.
 
 At the end the lead looks at a changed page in a browser, like a normal session. The pictures stand next to the question, and when it could not look, the reason stands in the card. Then you get a report of at most 150 words and one question about the files: keep all, some, or nothing. When somebody changed the same files in the meantime, for example another team, you are told, and "Put both together" lets the team join both versions. Nothing is overwritten without a question. After your yes, the line says where the files are, such as "Kept in ~/shop". With "Keep nothing" the run is over, and its report says so.
 
@@ -120,7 +119,7 @@ The notes and shared files of the project go to the lead and to every worker tha
 
 ## Going back
 
-v1.2.1 does not know "Designs pages". Give such a worker "Changes files" before you go back, or the team does not start there. A run that is open must be over before.
+A run that is open must be over before you go back to v1.2.1.
 
 v1.2.0 does not know "May start teams". Switch it off before you go back. Otherwise the general lead does not start there and says "invalid team card", until you change something on its card once.
 
