@@ -1053,7 +1053,7 @@ export type WireEventType =
   | "model_retry"
   | "plan_progress";
 
-export type StreamEventType = WireEventType | "turn_flow" | "team_run" | "question" | "question_ended" | "context_reset" | "stream_closed";
+export type StreamEventType = WireEventType | "turn_flow" | "team_run" | "agent_now" | "question" | "question_ended" | "context_reset" | "stream_closed";
 
 export interface StreamEventMap {
   readonly turn_started: TurnStartedData;
@@ -1082,6 +1082,7 @@ export interface StreamEventMap {
   readonly model_retry: ModelRetryData;
   readonly plan_progress: PlanProgressData;
   readonly team_run: TeamRunData;
+  readonly agent_now: AgentNowData;
   readonly question: QuestionData;
   readonly question_ended: { readonly question_id: string };
   readonly context_reset: ContextResetData;
@@ -1092,6 +1093,14 @@ export interface StreamEventMap {
 export interface TeamRunData {
   readonly board: unknown;
   readonly report: string;
+}
+
+/** What a worker of a team does between two steps, see memberNow.ts. */
+export interface AgentNowData {
+  readonly agent: string;
+  readonly phase: string;
+  readonly tokens: number;
+  readonly text: string;
 }
 
 /** A model call failed on its way and is made again. What came of it is void. */
