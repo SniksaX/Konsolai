@@ -181,15 +181,15 @@ test("talk: a message to the lead stands as one of the user", () => {
 
 test("general lead: a choice writes and never sends, and the reports it read are links", () => {
   const board = readBoard({ ...RAW, general: true, reports: [{ team: "App", session_id: "s1", title: "Search" }, { team: "Gone", session_id: "" }, { team: "App", session_id: "s1", title: "Search" }], choices: [{ title: "Write about the search", line: "Costs one run", team: "Texts", team_id: 2, message: "Write" }] });
-  const html = draw(GeneralChoices, { board, onWrite: nothing, onNewTeam: nothing, onOpenReport: nothing });
+  const html = draw(GeneralChoices, { board, onSend: async () => undefined, onWrite: nothing, onNewTeam: nothing, onOpenReport: nothing });
   const text = words(html);
   const missing = readBoard({ ...RAW, general: true, choices: [{ title: "A team for mail", line: "Nobody answers mail yet", team_id: 0, message: "A team that answers mail." }] });
-  assert.match(words(draw(GeneralChoices, { board: missing, onWrite: nothing, onNewTeam: nothing, onOpenReport: nothing })), /\|A team for mail\|Nobody answers mail yet\|Make this team\|/);
+  assert.match(words(draw(GeneralChoices, { board: missing, onSend: async () => undefined, onWrite: nothing, onNewTeam: nothing, onOpenReport: nothing })), /\|A team for mail\|Nobody answers mail yet\|Make this team\|/);
   assert.match(text, /\|Write about the search\|Costs one run\|Write to Texts\|/);
-  assert.match(html, /Nothing is sent\./);
+  assert.match(html, /Nothing is sent yet\./);
   assert.match(text, /From the reports of\|App\|Gone\|/);
   assert.equal((html.match(/<button[^>]*team-from__report/g) ?? []).length, 1, "a deleted conversation is no link");
-  assert.equal(draw(GeneralChoices, { board: readBoard(RAW), onWrite: nothing, onOpenReport: nothing }), "");
+  assert.equal(draw(GeneralChoices, { board: readBoard(RAW), onSend: async () => undefined, onWrite: nothing, onOpenReport: nothing }), "");
 });
 
 test("waiting: one row for each question, with its project", () => {
