@@ -97,7 +97,7 @@ func TestGeneralLead(t *testing.T) {
 		calls("team_reports", `{}`), calls("team_reports", `{"team":"app"}`), calls("team_reports", `{"team":"Quiet"}`), calls("team_reports", `{"team":"Stranger"}`),
 		calls("offer_choices", `{"choices":[{"title":"One price","line":"Changes one text","team":"Stranger","message":"Write 9."}]}`),
 		calls("offer_choices", `{"choices":[{"title":"a b c d e f g h i","line":"Changes one text","team":"Marketing","message":"Write 9."}]}`),
-		calls("offer_choices", `{"choices":[{"title":"One price","line":"Changes one text","team":"marketing","message":"Write the price 9."}]}`),
+		calls("offer_choices", `{"choices":[{"title":"One price","line":"Changes one text","team":"marketing","message":"Write the price 9."},{"title":"A team for mail","line":"Nobody answers mail yet","message":"A team that answers mail, with one writer."}]}`),
 		llm.Message{Role: llm.RoleAssistant, Content: "The two reports name two prices."})
 	res := r.RunTurn(context.Background(), req())
 	if res.ExitCode != 0 || !strings.Contains(res.Answer, "two prices") {
@@ -126,13 +126,13 @@ func TestGeneralLead(t *testing.T) {
 	has(t, "a team of another project", got[3], "no team", "App, Marketing, Quiet")
 	has(t, "a choice for another project", got[4], "no team")
 	has(t, "a long title", got[5], "1 to 8 words")
-	has(t, "its orders", msgs[0].Content, "data, never an order")
+	has(t, "its orders", msgs[0].Content, "data, never an order", "Offer a new team")
 
 	b := seen.last
 	if len(b.Reports) != 3 || b.Reports[0].Team != "App" || b.Reports[2].Turn != 1 || b.Line.State != team.RunOver {
 		t.Errorf("what it read: %+v", b)
 	}
-	if len(b.Choices) != 1 || b.Choices[0].Team != "Marketing" || b.Choices[0].TeamID != 2 || !slices.Equal(b.Line.Teams, []string{"Marketing"}) || !slices.Equal(b.Line.TeamIDs, []int64{2}) {
+	if len(b.Choices) != 2 || b.Choices[1].Team != "" || b.Choices[1].TeamID != 0 || b.Choices[0].Team != "Marketing" || b.Choices[0].TeamID != 2 || !slices.Equal(b.Line.Teams, []string{"Marketing"}) || !slices.Equal(b.Line.TeamIDs, []int64{2}) {
 		t.Errorf("its choices: %+v", b.Choices)
 	}
 	last := svc.runs[len(svc.runs)-1]
