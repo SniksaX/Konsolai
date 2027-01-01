@@ -1046,8 +1046,13 @@ type ChatOptions struct {
 	// ReasoningRetryTokens is the smallest total cap of the try with much more
 	// room after a reply that was cut off during its reasoning.
 	ReasoningRetryTokens int
-	// moreRoom marks that try, and lastTry the one without thinking.
-	moreRoom, lastTry bool
+	// SmallSteps is for a call in the middle of long work: when its reasoning leaves
+	// no room for a word, the next try is told to take one small step. Much more room
+	// would only let it plan the whole work again.
+	SmallSteps bool
+	// moreRoom marks the try with much more room, stepTold the one that was told to
+	// take a small step, and lastTry the one without thinking.
+	moreRoom, stepTold, lastTry bool
 	// got is filled for the trace of whole calls, and nil without it.
 	got *arrived
 	// Trace observes one completed model call (F9 deeper trajectory). It is
