@@ -1,6 +1,7 @@
 package team
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -108,7 +109,7 @@ func TestDesignerSeesItsPage(t *testing.T) {
 			if most != want {
 				t.Errorf("the lead got %d pictures, want %d", most, want)
 			}
-			if after := team.Board().Members[1].Page; after == nil || after.Views[0].Hash != "" {
+			if after := team.Board().Members[1].Page; after == nil || after.Views[0].Hash == "" {
 				t.Errorf("after the run the board shows %+v", after)
 			}
 			if readFile(t, b.project, "index.html") != shopPage {
@@ -136,7 +137,7 @@ func TestPagePictures(t *testing.T) {
 	if p := team.Board().Members[1].Page; p == nil || p.Views[0].Hash != "h4" {
 		t.Errorf("the board has %+v", p)
 	}
-	// A pause keeps the newest look and gives it back, and the end of the run drops it.
+	// A pause keeps the newest look and gives it back, and the end of the run keeps it too.
 	team.keepShots()
 	if got, parts := PausedPicture(team.o.Dir, "h4"); string(got) != "of h4" || len(parts) != 1 {
 		t.Errorf("the pause kept %q with %v", got, parts)
@@ -149,13 +150,50 @@ func TestPagePictures(t *testing.T) {
 	}
 	team.st.Closed = true
 	team.keepShots()
-	if got, _ := PausedPicture(team.o.Dir, "h4"); got != nil {
-		t.Error("a run that is over keeps pictures")
+	if got, _ := PausedPicture(team.o.Dir, "h4"); string(got) != "of h4" {
+		t.Error("a run that is over lost its picture")
 	}
 	team.st.Closed = false
 	team.shots = nil // a new start of Konsolai
 	if p := team.Board().Members[1].Page; p == nil || p.Views[0].Hash != "" || p.Path != "/" {
 		t.Errorf("after a new start the board has %+v", p)
+	}
+}
+
+// A look at one width, or one that failed, does not take the other screen away.
+func TestOtherScreenStays(t *testing.T) {
+	team := &Team{o: Options{Dir: t.TempDir()}, st: &State{Card: card("ada")}, news: make(chan struct{})}
+	looks := func(page, why string, shown ...string) string {
+		t.Helper()
+		l := &interaction.ReviewLook{Page: page, Why: why}
+		for i := 0; i < len(shown); i += 2 {
+			l.Views = append(l.Views, interaction.ReviewView{Name: shown[i], Hash: shown[i+1], Picture: []byte(shown[i+1])})
+		}
+		if err := team.showPage("ada", agent.PageSeen{Look: l, Parts: make([][]look.Part, len(l.Views))}); err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, v := range team.Board().Members[1].Page.Views {
+			if got, _ := team.PagePicture(v.Hash); string(got) != v.Hash {
+				t.Errorf("no picture of %s", v.Hash)
+			}
+			out = append(out, fmt.Sprint(v.Name, " ", v.Hash, " ", v.Old))
+		}
+		return strings.Join(out, ", ")
+	}
+	for _, c := range [][2]string{
+		{looks("/", "", "phone", "p1", "desktop", "d1"), "phone p1 false, desktop d1 false"},
+		{looks("/", "", "desktop", "d2"), "desktop d2 false, phone p1 true"},
+		{looks("/", "", "desktop", "d3"), "desktop d3 false, phone p1 true"},
+		{looks("/", "", "desktop", "d4"), "desktop d4 false, phone p1 true"},
+		{looks("/", "", "desktop", "d5"), "desktop d5 false, phone p1 true"},
+		{looks("/", "it did not start"), "desktop d5 true, phone p1 true"},
+		{looks("/", "", "phone", "p2"), "phone p2 false, desktop d5 true"},
+		{looks("/more", "", "phone", "p3"), "phone p3 false"},
+	} {
+		if c[0] != c[1] {
+			t.Errorf("the board has %q, want %q", c[0], c[1])
+		}
 	}
 }
 
