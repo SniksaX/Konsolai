@@ -103,6 +103,8 @@ export interface TeamChat {
   readonly onEdit: () => void;
   readonly onWatch: () => void;
   readonly onWrite: (teamId: number, message: string) => void;
+  /** Opens New team with these words in the box. */
+  readonly onNewTeam: (words: string) => void;
   readonly onOpenReport: (sessionId: string) => void;
 }
 
@@ -627,7 +629,7 @@ export function ChatView({
             <TeamTalk words={part.then} />
           </>
         ),
-        after: run === null ? null : <GeneralChoices board={run.board} onWrite={team.onWrite} onOpenReport={team.onOpenReport} />,
+        after: run === null ? null : <GeneralChoices board={run.board} onWrite={team.onWrite} onNewTeam={team.onNewTeam} onOpenReport={team.onOpenReport} />,
       },
     };
   };
