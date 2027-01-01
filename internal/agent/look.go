@@ -143,26 +143,12 @@ func (cfg Config) lookAt(ctx context.Context, rec Recorder, c *carry, p sandbox.
 	if !ok {
 		return not("nobody knows how to start the app; the model named no command, and the project has no start script")
 	}
-	secrets, err := cfg.secrets(ctx, read)
-	if err != nil {
-		return false, err
-	}
 
 	c.looks++
 	seen, output := pr.withBuilt(pr.recheck())
-	open := cfg.Look.Look
-	if open == nil {
-		open = look.Look
-	}
 	busy := startBusy(cfg, "look", "looking at the page")
 	start := time.Now()
-	report, err := open(ctx, cfg.Look.Tools, job, func(ctx context.Context, line string, programs map[string]string, out *look.Output) error {
-		check := seen
-		check.Line, check.Dir = "cd "+quoteWord(dir)+" && "+line, cfg.Guard.Root()
-		check.Programs, check.Memory, check.Out = programs, look.MaxMemory, out
-		_, _, err := cfg.Box.Recheck(ctx, check)
-		return err
-	})
+	report, secret, err := cfg.openPage(ctx, job, dir, seen, read)
 	busy.Stop()
 	if err != nil {
 		return false, err
@@ -174,7 +160,6 @@ func (cfg Config) lookAt(ctx context.Context, rec Recorder, c *carry, p sandbox.
 	if output != "" {
 		l.notes = append(l.notes, "It also saw the build output in "+output+", which is not kept unless you name it.")
 	}
-	secret := report.Hide(secrets)
 	l.report, l.why = report, report.Failed
 	c.st.Looks, c.st.LookTime = c.st.Looks+1, c.st.LookTime+l.took
 	first := c.look
@@ -242,20 +227,7 @@ func (cfg Config) again(c *carry, p sandbox.Preview) {
 func (cfg Config) tellLook(ctx context.Context, rec Recorder, c *carry, pics []llm.Picture, without string) {
 	l := c.look
 	l.told = true
-	text := lookOpen + strings.TrimSpace(l.report.Text()) + lookClose
-	switch {
-	case len(pics) > 0:
-		text += "\nThe pictures show the page on "
-		for i, p := range pics {
-			if i > 0 {
-				text += " and on "
-			}
-			text += strings.TrimSuffix(p.Name, ".jpg")
-		}
-		text += "."
-	case len(l.report.Views) > 0 && without != "":
-		text += "\n" + without
-	}
+	text := lookSaid(l.report, pics, without)
 	rule := lookRule
 	if cfg.Look.Tell {
 		rule += lookTold
@@ -266,14 +238,7 @@ func (cfg Config) tellLook(ctx context.Context, rec Recorder, c *carry, pics []l
 
 // dropLookPictures takes the pictures of a look out of the conversation: the
 // model saw them, and work that comes back can go on with another model.
-func (c *carry) dropLookPictures() {
-	for i, m := range c.msgs {
-		if m.Role == llm.RoleUser && len(m.Pictures) > 0 && strings.HasPrefix(m.Content, lookOpen) {
-			c.msgs[i].Pictures = nil
-			c.msgs[i].Content += "\n[the pictures are no longer attached]"
-		}
-	}
-}
+func (c *carry) dropLookPictures() { dropPagePictures(c.msgs) }
 
 // answerStands returns the answer from before a look when the model changed
 // nothing after it. The user has read it. text is the new answer: with Tell it counts
