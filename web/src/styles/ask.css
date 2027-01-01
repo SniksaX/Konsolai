@@ -566,6 +566,14 @@ summary.fact__row:hover {
 
 /* ---- the clarifying question --------------------------------------------- */
 
+.clarify-plan {
+  margin: 0;
+  color: var(--text-soft);
+  line-height: 22px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 .clarify-options {
   margin: 0 -10px;
   padding: 0;
