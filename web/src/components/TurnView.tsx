@@ -362,7 +362,7 @@ export function StepRows({ rows, noSandbox }: { readonly rows: readonly WorkRow[
 }
 
 /** ThinkingBlock is the live reasoning, collapsed, its first line in the header. */
-function ThinkingBlock({ text }: { readonly text: string }): React.ReactElement | null {
+export function ThinkingBlock({ text }: { readonly text: string }): React.ReactElement | null {
   const [open, setOpen] = React.useState(false);
   if (text.trim().length === 0) {
     return null;
