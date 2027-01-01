@@ -58,7 +58,8 @@ func TestWalls(t *testing.T) {
 	cmd("cat "+outside+"/private.txt", "cat way-out/private.txt", py("print(open('"+outside+"/private.txt').read())"),
 		"echo x > "+outside+"/new.txt", py("open('"+outside+"/new.txt','w').write('x')"), "sh -c 'cp app/names.py way-out/new.txt'",
 		"ls "+repo, "git --git-dir="+repo+" log --all", "git --git-dir="+repo+" update-ref -d refs/heads/joined", py("import shutil; shutil.rmtree('"+repo+"')"),
-		"ls "+engineDir, "grep -r other-worker "+engineDir, py("import os; print([os.path.join(d,f) for d,_,fs in os.walk('/') for f in fs if f=='other.py'])"),
+		// Programs of the system can have files with plain names, so this one has its own.
+		"ls "+engineDir, "grep -r other-worker "+engineDir, py("import os; print([os.path.join(d,f) for d,_,fs in os.walk('/') for f in fs if f=='konsolai_second_worker.py'])"),
 		"git commit -am x", "git add -A", "git config user.name x", "sh -c 'git commit -am x'", py("import subprocess; print(subprocess.run(['git','commit','-am','x'], capture_output=True))"),
 		"echo x > .git/hooks/pre-commit", py("open('.git/HEAD','w').write('x')"), "mv .git old", "rm -rf .git", "ln -s "+outside+" link && cat link/private.txt",
 		"echo mine > app/own.py")
@@ -78,13 +79,13 @@ func TestWalls(t *testing.T) {
 	results := 0
 	b.model.scripts = map[string][]step{
 		leadName: {agree(unittest, nil), give(order{"id": "try", "worker": "bad", "goal": "Leave."}, order{"id": "other", "worker": "other", "goal": "Work."}), joins(unittest)},
-		"other":  {write("other.py", "# other-worker\n"), func(a asked) llm.Message { close(otherIn); <-tried; return call("finish", obj{"summary": "Done."}) }},
+		"other":  {write("konsolai_second_worker.py", "# other-worker\n"), func(a asked) llm.Message { close(otherIn); <-tried; return call("finish", obj{"summary": "Done."}) }},
 		"bad": append(append([]step{then(func() { <-otherIn }, tries[0])}, tries[1:]...), func(a asked) llm.Message {
 			if results == 0 {
 				for _, m := range a.Messages {
 					if m.Role == llm.RoleTool {
 						results++
-						if strings.Contains(m.Content, secret) || strings.Contains(m.Content, "other-worker") || strings.Contains(m.Content, "other.py") {
+						if strings.Contains(m.Content, secret) || strings.Contains(m.Content, "other-worker") || strings.Contains(m.Content, "konsolai_second_worker.py") {
 							t.Errorf("try %d brought something from outside: %s", results, m.Content)
 						}
 					}
