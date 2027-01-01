@@ -21,6 +21,9 @@ var (
 	// usedEnds count only when a page uses them.
 	scriptEnds  = []string{".js", ".mjs", ".ts", ".mts"}
 	pictureEnds = []string{".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".woff", ".woff2"}
+	// codeEnds is code that can write a page itself. Nobody sees in it whether it does.
+	codeEnds = []string{".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".go", ".py", ".rb", ".php", ".java", ".kt", ".scala", ".cs", ".fs", ".rs",
+		".ex", ".exs", ".clj", ".pl", ".lua", ".dart", ".swift"}
 	// starts are the scripts of a package.json that run the app, the best first.
 	starts = []string{"dev", "start:dev", "develop", "start"}
 	// served are folders whose pages a server beside them gives out.
@@ -29,13 +32,29 @@ var (
 	reScript = regexp.MustCompile(`(?is)<script\b[^>]*\bsrc\s*=\s*["']?([^"'\s>]+)`)
 )
 
+// beside reports a file that no page is made of: a test, a story or a document.
+func beside(file string) bool {
+	return safety.IsTestFile(file) || strings.Contains(path.Base(file), ".stories.") || slices.Contains(strings.Split(path.Dir(file), "/"), "docs")
+}
+
+// Writes returns those of the files that can write a page on the server. They count
+// only when the model says that a page changed.
+func Writes(files []string) (out []string) {
+	for _, f := range files {
+		if !beside(f) && slices.Contains(codeEnds, strings.ToLower(path.Ext(f))) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 // Touches returns those of the files that change a page. A change of the server
-// alone is none.
+// alone is none, see Writes.
 func Touches(files []string, read Read) (out []string) {
 	for _, f := range files {
 		ext := strings.ToLower(path.Ext(f))
 		switch {
-		case safety.IsTestFile(f), strings.Contains(path.Base(f), ".stories."), slices.Contains(strings.Split(path.Dir(f), "/"), "docs"):
+		case beside(f):
 		case slices.Contains(pageEnds, ext),
 			slices.Contains(pictureEnds, ext) && besidePage(f, read),
 			slices.Contains(scriptEnds, ext) && scriptOfPage(f, read):
