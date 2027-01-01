@@ -129,7 +129,7 @@ func agentSteps(raw []byte, workspace string) []agentStepJSON {
 			if !ok {
 				continue
 			}
-			text := redact.String(strings.TrimSpace(m.Content))
+			text := strings.TrimSpace(masked(m.Content))
 			steps[i].OK = !strings.HasPrefix(text, "error: ")
 			if line, _, _ := strings.Cut(text, "\n"); line != "" {
 				steps[i].Result = truncateRunes(line, agentResultPreview)
@@ -157,10 +157,10 @@ func agentTranscriptJSON(raw []byte) json.RawMessage {
 		messages = messages[len(messages)-DefaultMessagePage:]
 	}
 	for i := range messages {
-		content, _, _ := capText("content", redact.String(messages[i].Content), ToolContentCap)
+		content, _, _ := capText("content", masked(messages[i].Content), ToolContentCap)
 		messages[i].Content = content
 		if messages[i].ReasoningContent != "" {
-			reasoning, _, _ := capText("reasoning", redact.String(messages[i].ReasoningContent), ToolContentCap)
+			reasoning, _, _ := capText("reasoning", masked(messages[i].ReasoningContent), ToolContentCap)
 			messages[i].ReasoningContent = reasoning
 		}
 		for j := range messages[i].ToolCalls {
