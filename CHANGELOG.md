@@ -22,6 +22,10 @@
 - A command that runs outside the sandbox, or that can change a database, says in one plain sentence what it changes, and its yes is held for one second.
 - Undo after a picture is removed, "Settings saved", "2 new messages", and a word when the connection is gone.
 - A right click on a project in the list of the Teams side offers "Edit project".
+- The general lead stays with you: send a choice from its conversation, see there how the team stands, answer its question there, and read what came out when it is over.
+- Work of the general lead: all its teams, who does what, and one click to each of them.
+- Each page has its own address, without a reload between them.
+- Nothing that you type gets lost: answers, messages to a worker, cards and settings wait in the browser. A setting that is not saved has a mark. Keys and passwords are never kept.
 - Notifications, off until you switch them on in Settings: your system tells you when a conversation needs you or its work is over while you look at another window. In the page a short message with "Open" says the same about the other conversations.
 - Undo after a conversation is moved to another project.
 - New dependency of the page: `lucide-react` (ISC), for the icons.
@@ -30,7 +34,7 @@
 ### Changed
 - Mention sends nothing any more: the marked part waits over the message box with your comment and goes with your next message, up to five at once.
 - A click on Work in the conversation with a worker leads back to the whole team. What can be wrong on a page stands behind a button, so the page has the room.
-- A change in the card of a team counts only after Save. Changes that are not saved are kept for the tab. The same counts for the name of a project and for the settings: Configuration, the role of a model, the theme, the sound and the MCP servers. A theme is shown at once and stays when you save it.
+- A change in the card of a team counts only after Save. Changes that are not saved are kept in this browser. The same counts for the name of a project and for the settings: Configuration, the role of a model, the theme, the sound and the MCP servers. A theme is shown at once and stays when you save it.
 - Work shows the newest message whole and each older one as one line. Workers without a job share one line.
 - The conversation with a worker shows what it said, and below that one line for the steps that are over. The newest steps stay open while it works. The page that it makes stands beside it, large, in place of small pictures at the end.
 - A lead that waits for its workers sleeps on the page, and the line says for whom it waits. Its mark turned before, as if it worked.
