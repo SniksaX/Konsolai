@@ -17,7 +17,8 @@ import { SideTabs } from "../src/components/SideTabs";
 import { TeamCardPage } from "../src/components/TeamCard";
 import { TeamNew } from "../src/components/TeamNew";
 import { TeamWork } from "../src/components/TeamWork";
-import { TeamRunCard } from "../src/components/TeamRun";
+import { GeneralChoices, TeamRunCard } from "../src/components/TeamRun";
+import { keep, readKept } from "../src/kept";
 import { readBoard } from "../src/teamBoard";
 import { ToastHost, toast } from "../src/components/Toast";
 import { tabsOf } from "../src/sideTabs";
@@ -660,12 +661,13 @@ test("a right click on a project of the Teams side offers to edit it, and a clic
     await tick();
   };
   await right(await row("Shop"));
-  const closed = page.querySelector('[role="menuitemradio"]') === null;
+  const stays = page.querySelector('[role="menuitemradio"]') !== null;
   await click(find("button", "Edit project"));
+  const closed = page.querySelector('[role="menuitemradio"]') === null;
   await right(await row("No project"));
   const none = !has("button", "Edit project");
   await view.end();
-  assert.deepEqual({ closed, edited, none, placed }, { closed: true, edited: [7], none: true, placed: [] });
+  assert.deepEqual({ stays, closed, edited, none, placed }, { stays: true, closed: true, edited: [7], none: true, placed: [] });
 });
 
 test("notifications ask the browser on Save, and a refusal is said at the switch", async () => {
@@ -697,4 +699,48 @@ test("a tab at the right opens with a click, and its cross and Delete close it",
   on(find("button", "App")).onKeyDown({ key: "Delete", preventDefault: () => undefined });
   await view.end();
   assert.deepEqual({ front, calls }, { front: "App", calls: ["open plan.md", "close file  prices.csv", "close app"] });
+});
+
+test("a choice opens its message in place, keeps what was changed, and sends it", async () => {
+  const sent: any[] = [];
+  let go: () => void = nothing;
+  const board = { choices: [{ title: "Dark mode", line: "The site has none.", team: "App", teamId: 1, message: "Add a dark mode." }], reports: [] };
+  const props = { board, name: "g1 1", onSend: (team: number, text: string) => { sent.push([team, text]); return new Promise<void>((done) => { go = done; }); }, onWrite: nothing, onNewTeam: nothing, onOpenReport: nothing };
+  const view = await mount(React.createElement(GeneralChoices as never, props as never));
+  await click(find("button", "Write to App"));
+  const first = on(find("textarea")).value as string;
+  await type(find("textarea"), "Add a dark mode, and a switch.");
+  await view.end();
+  const again = await mount(React.createElement(GeneralChoices as never, props as never));
+  const back = on(find("textarea")).value as string;
+  const before = sent.length;
+  await on(find("form")).onSubmit({ preventDefault: nothing });
+  await tick();
+  const waits = has("button", "Sending");
+  go();
+  await tick(20);
+  const closed = has("button", "Write to App");
+  await again.end();
+  assert.deepEqual({ first, back, before, waits, closed }, { first: "Add a dark mode.", back: "Add a dark mode, and a switch.", before: 0, waits: true, closed: true });
+  assert.deepEqual(sent, [[1, "Add a dark mode, and a switch."]]);
+});
+
+test("a setting that is not saved is there again, and the list marks it", async () => {
+  keep("settings notifications", null);
+  const props = { section: "notifications", dingEnabled: true, noticesOn: false, onToggleDing: nothing };
+  const box = (): any => find('[aria-label^="Play a short sound"]');
+  const mark = (): boolean => page.querySelector('[aria-label^="Notifications: changed"]') !== null;
+  const view = await mount(settings(props));
+  const clean = mark();
+  on(box()).onChange({ target: { checked: false } });
+  await tick();
+  const marked = mark();
+  await view.end();
+  const again = await mount(settings(props));
+  const back = on(box()).checked as boolean;
+  const still = mark();
+  await click(find("button", "Discard"));
+  const gone = mark();
+  await again.end();
+  assert.deepEqual({ clean, marked, back, still, gone, left: readKept("settings notifications") }, { clean: false, marked: true, back: false, still: true, gone: false, left: null });
 });
