@@ -872,7 +872,18 @@ export function Sidebar({
           </>
         )}
         {side !== "team" ? teamList : null}
-        {nothing ? <p className="sb-empty">{looking ? `No sessions match ${search.trim()}` : side === "team" ? "No team here yet" : side === "chat" ? "No chats yet" : "No sessions yet"}</p> : null}
+        {nothing ? (
+          <div className="sb-empty">
+            <p>{looking ? `No sessions match ${search.trim()}` : side === "team" ? "No team here yet" : side === "chat" ? "No chats yet" : "No sessions yet"}</p>
+            {looking ? (
+              <button type="button" className="team-link" onClick={() => onSearch("")}>
+                Clear the search
+              </button>
+            ) : (
+              <p className="sb-empty__hint">{side === "team" ? "A team splits a big job. New team makes one." : side === "chat" ? "Ask anything. Your chats stay here." : "Say what to build or fix. Your sessions stay here."}</p>
+            )}
+          </div>
+        ) : null}
       </nav>
 
       <footer className="sb-foot">
