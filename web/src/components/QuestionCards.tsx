@@ -735,6 +735,24 @@ function ProviderCard({ question, answering, onAnswer }: { readonly question: Qu
   );
 }
 
+const BUILDER = /^The team (.+) has no worker that may change files\. Add a builder\?$/;
+const BUILDER_LABEL: Partial<Record<Decision, string>> = { approve: "Add the builder", reject: "No, the lead builds", quit: "Stop the team" };
+
+/** BuilderCard asks whether a team without one gets a worker that changes files. */
+function BuilderCard({ question, answering, onAnswer }: { readonly question: Question; readonly answering: boolean; readonly onAnswer: OnAnswer }): React.ReactElement {
+  const title = `Add a builder to ${BUILDER.exec(question.title)?.[1] ?? "the team"}?`;
+  return (
+    <AskCard label={title} title={title} tone="ask" busy={answering} actions={<AnswerButtons answering={answering} buttons={choiceButtons(question, onAnswer, BUILDER_LABEL)} />}>
+      <p>No worker of this team may change files, and this job needs files.</p>
+      {question.detail.split("\n").map((line) => (
+        <p key={line} className="card__quiet">
+          {line}
+        </p>
+      ))}
+    </AskCard>
+  );
+}
+
 const OUTSIDE = "it acts outside the sandbox";
 const SEND_LABEL: Partial<Record<Decision, string>> = { approve: "Send", reject: "Do not send", quit: "Stop the team" };
 const PAGE_LABEL: Partial<Record<Decision, string>> = { approve: "Open it", reject: "Do not open", quit: "Stop the team" };
@@ -771,6 +789,9 @@ function AccessCard({ question, answering, onAnswer }: { readonly question: Ques
   if (access === undefined) {
     if (PAGE.test(question.title)) {
       return <PageCard question={question} answering={answering} onAnswer={onAnswer} />;
+    }
+    if (BUILDER.test(question.title)) {
+      return <BuilderCard question={question} answering={answering} onAnswer={onAnswer} />;
     }
     return PROVIDER.test(question.title) ? <ProviderCard question={question} answering={answering} onAnswer={onAnswer} /> : <GenericCard question={question} answering={answering} onAnswer={onAnswer} />;
   }
