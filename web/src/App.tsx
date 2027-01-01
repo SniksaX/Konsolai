@@ -18,9 +18,10 @@ import { TeamCardPage } from "./components/TeamCard";
 import type { CardDraft, TeamsClient } from "./components/TeamCard";
 import { MissingLine, TeamNew } from "./components/TeamNew";
 import { WaitingList } from "./components/TeamRun";
+import { TeamPath } from "./components/TeamPath";
 import { TeamWork } from "./components/TeamWork";
 import { buildConversation } from "./conversation";
-import { whoAsks, withLive, withModelNames } from "./teamBoard";
+import { LEAD, pageNow, whoAsks, withLive, withModelNames } from "./teamBoard";
 import type { BoardMember, TeamRun } from "./teamBoard";
 import { teamTurns } from "./teamTurns";
 import { toMember } from "./teamMember";
@@ -485,7 +486,7 @@ export function App(): React.ReactElement {
   React.useEffect(() => keepBeside(safeLocalStorage(), "app", appShown), [appShown]);
   // The page of a designer beside the chat. It opens by itself with its first picture, and a
   // close counts for the whole conversation.
-  const [design, setDesign] = React.useState<{ readonly session: string; readonly member: string; readonly size: string; readonly open: boolean } | null>(() =>
+  const [design, setDesign] = React.useState<{ readonly session: string; readonly member: string; readonly size: string; readonly open: boolean; readonly chosen?: boolean } | null>(() =>
     readBeside(safeLocalStorage(), "design", ({ session: of, member, size, open }) =>
       typeof of === "string" && typeof member === "string" && typeof size === "string" ? { session: of, member, size, open: open === true && !isOverlayLayout(window.innerWidth) } : null,
     ),
@@ -579,7 +580,8 @@ export function App(): React.ReactElement {
   const keptCardRef = React.useRef<KeptCard | null>(firstKept);
   const [, setKeptChanges] = React.useState(0);
   // The worker whose conversation the Work page opens with.
-  const [workMember, setWorkMember] = React.useState<string | null>(null);
+  const [workGoes, setWorkGoes] = React.useState<{ readonly to: string | null; readonly number: number }>({ to: null, number: 0 });
+  const openMember = React.useCallback((to: string | null): void => setWorkGoes((previous) => ({ to, number: previous.number + 1 })), []);
   // The worker whose conversation is open there, or null.
   const [talksWith, setTalksWith] = React.useState<string | null>(null);
   const keepTeamCard = (kept: KeptCard | null): void => {
@@ -3496,10 +3498,12 @@ export function App(): React.ReactElement {
   const designShown = design?.session === selectedKey && design.open ? design : null;
   // On Work it is the page of the worker whose conversation is open.
   const besideTalk = tab === "work" && talksWith !== null;
-  const designer = designShown === null ? null : (designRun?.board.members.find((member) => member.name === (besideTalk ? talksWith : designShown.member)) ?? null);
-  const designVisible = designer !== null && (tab === "chat" || (besideTalk && (hasPicture(designer.page) || designer.name === designShown?.member))) && !pageOpen && !fileOpen && !appVisible;
+  // It follows who works, until the user opens the page of one worker.
+  const pageOf = designShown === null ? "" : designShown.chosen === true || !turnActive || designRun === null ? designShown.member : pageNow(designRun.board, designShown.member);
+  const designer = designShown === null ? null : (designRun?.board.members.find((member) => member.name === (besideTalk ? talksWith : pageOf)) ?? null);
+  const designVisible = designer !== null && (tab === "chat" || (besideTalk && (hasPicture(designer.page) || designer.name === pageOf))) && !pageOpen && !fileOpen && !appVisible;
   const openDesign = (member: string, size: string): void => {
-    setDesign({ session: selectedKey, member, size, open: true });
+    setDesign({ session: selectedKey, member, size, open: true, chosen: true });
     setTab("chat");
   };
   const sideOpen = fileOpen || appVisible || designVisible;
@@ -3643,9 +3647,12 @@ export function App(): React.ReactElement {
           onGoOn: goOnWithTeam,
           onEdit: editTeam,
           onLimits: openLimits,
-          onWatch: () => setTab("work"),
+          onWatch: () => {
+            openMember(null);
+            setTab("work");
+          },
           onOpenMember: (name: string) => {
-            setWorkMember(name);
+            openMember(name);
             setTab("work");
           },
           onOpenPage: painted !== null && designShown === null ? (name?: string) => openDesign(name ?? painted.name, narrow ? "phone" : "desktop") : undefined,
@@ -3676,6 +3683,7 @@ export function App(): React.ReactElement {
       setSelectedId(id);
     }
     setTab(there.tab);
+    openMember(there.tab === "work" ? there.member : null);
     setUsageOpen(there.page?.kind === "usage");
     const project = there.page?.kind === "project" ? there.page : null;
     setProjectPage((previous) => (project === null ? null : previous !== null && previous.id === project.id && previous.folder === project.folder ? previous : { id: project.id, folder: project.folder, visit: (previous?.visit ?? 0) + 1 }));
@@ -3721,6 +3729,7 @@ export function App(): React.ReactElement {
               : cardOpen.kind === "card"
                 ? { kind: "team", id: cardOpen.id }
                 : { kind: "new-team" },
+        member: shownTab === "work" ? talksWith : null,
         // Until the conversation is there the file is still that of the last one.
         file: openFileSessionRef.current === (selectedId ?? DRAFT_ID) ? openFile : null,
       };
@@ -3884,6 +3893,18 @@ export function App(): React.ReactElement {
             </span>
           </div>
         ) : null}
+        {isTeam && !generalLead && !pageOpen && !agentScope && workBoard !== undefined && (shownTab === "chat" || shownTab === "work") ? (
+          <TeamPath
+            board={workBoard}
+            open={shownTab === "chat" ? LEAD : (talksWith ?? "")}
+            onOpen={(name) => {
+              if (name !== LEAD) {
+                openMember(name);
+              }
+              setTab(name === LEAD ? "chat" : "work");
+            }}
+          />
+        ) : null}
         <div className={cx("main__body", sideOpen && "main__body--side")}>
           <div className="main__page">
           <ErrorBoundary
@@ -4016,12 +4037,11 @@ export function App(): React.ReactElement {
                 client={client as WebClient}
                 sessionId={selectedId}
                 job={session?.title ?? ""}
-                opens={workMember}
-                onOpened={() => setWorkMember(null)}
+                goes={workGoes}
                 onOpenPage={openDesign}
                 onMember={setTalksWith}
                 pageOf={designVisible && besideTalk ? designer.name : ""}
-                onShowPage={(name) => setDesign({ session: selectedKey, member: name, size: narrow ? "phone" : "desktop", open: true })}
+                onShowPage={(name) => setDesign({ session: selectedKey, member: name, size: narrow ? "phone" : "desktop", open: true, chosen: true })}
                 run={workRuns.at(-1) ?? null}
                 now={clock}
                 membersNow={live.membersNow}
