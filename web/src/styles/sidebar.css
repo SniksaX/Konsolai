@@ -754,3 +754,81 @@
     opacity: 1;
   }
 }
+
+/* ---- teams: those that report to the general lead stand inside it ---------- */
+
+.team-group__fold {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 28px;
+  color: var(--muted);
+}
+
+.team-group__fold svg {
+  transform: rotate(90deg);
+  transition: transform 120ms ease;
+}
+
+.team-group__fold--folded svg {
+  transform: none;
+}
+
+.team-group .project__open {
+  padding-left: 2px;
+}
+
+.team-group .project__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-group .sb-rows {
+  padding-left: 12px;
+}
+
+.team-group__under {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 0 9px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
+}
+
+.team-group__dots {
+  flex: none;
+  opacity: 0;
+}
+
+.team-group__dots .menu-dots {
+  width: 28px;
+  height: 28px;
+  color: var(--muted);
+}
+
+.project__title:hover .team-group__dots,
+.project__title:focus-within .team-group__dots {
+  opacity: 1;
+}
+
+.team-group__dot {
+  width: 6px;
+  height: 6px;
+  background: var(--accent);
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .team-group__fold svg {
+    transition: none;
+  }
+}
+
+@media (hover: none) {
+  .team-group__dots {
+    opacity: 1;
+  }
+}
