@@ -8,6 +8,8 @@ import { humanKind, reveal } from "./format.ts";
 import { rateLimitTotalMs, readTrajectoryRateLimits } from "./trajectory.ts";
 import { frameAgent, isAgentFrame, reduceAgents } from "./agents.ts";
 import type { LiveAgent } from "./agents.ts";
+import { withMemberNow } from "./memberNow.ts";
+import type { MembersNow } from "./memberNow.ts";
 import { readBoard } from "./teamBoard.ts";
 import type { Board } from "./teamBoard.ts";
 import { displayCommandText, isWorkRowTool } from "./answerView.ts";
@@ -228,6 +230,8 @@ export interface LiveState {
   readonly agentLive: Readonly<Record<string, LiveState>>;
   /** What the team does, when a team works on the turn. */
   readonly teamBoard: Board | null;
+  /** What each worker of the team does between two steps, by its name. */
+  readonly membersNow: MembersNow;
 }
 
 export interface ReduceOptions {
@@ -265,6 +269,7 @@ export const KNOWN_FRAME_TYPES: readonly StreamEventType[] = [
   "model_retry",
   "plan_progress",
   "team_run",
+  "agent_now",
   "question",
   "question_ended",
   "context_reset",
@@ -348,6 +353,7 @@ export function createLiveState(now = Date.now()): LiveState {
     agents: [],
     agentLive: {},
     teamBoard: null,
+    membersNow: {},
   };
 }
 
@@ -1718,6 +1724,7 @@ function applyFrame(
         planProgress: [],
         planEnded: false,
         teamBoard: null,
+        membersNow: {},
         trajectory: upsertTrajectory(state.trajectory, startEvent),
       };
     }
@@ -1725,6 +1732,8 @@ function applyFrame(
       const board = data === null ? null : readBoard(data["board"]);
       return board === null ? state : { ...state, teamBoard: board };
     }
+    case "agent_now":
+      return { ...state, membersNow: withMemberNow(state.membersNow, data) };
     case "turn_flow":
       return data !== null && typeof data["try_first"] === "boolean" ? { ...state, tryFirst: data["try_first"] } : state;
     case "busy": {
