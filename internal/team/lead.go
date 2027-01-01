@@ -75,6 +75,8 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 	}
 	t.mu.Lock()
 	t.st.Halted, t.st.Trouble, t.st.Details, t.st.Look = "", false, "", ""
+	held := t.st.UserStop && len(t.st.Tasks) > 0 // nobody goes on before the lead read the answer
+	t.st.UserStop = false
 	card, closed := t.st.Card, t.st.Closed
 	again, packages, changed := len(t.st.Tasks) > 0, t.st.Packages != "", t.st.NewCard
 	t.mu.Unlock()
@@ -93,7 +95,15 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 		Client: model.Client, Out: io.Discard, Err: io.Discard, Plain: true, HideStats: true, Stats: &agent.Stats{}, Pricing: model.Price,
 		MaxSteps: cmp.Or(t.o.MaxSteps, 80), Clarify: true, PendingMessages: t.heard, Unfinished: t.anyOpen,
 		// Each step of the lead lets the team go on, also after a stop and "Go on".
-		StepHandoff: func() string { stopped = false; t.listen(true); _ = t.Go(); return "" },
+		StepHandoff: func() string {
+			stopped = false
+			t.listen(true)
+			if !held {
+				_ = t.Go()
+			}
+			held = false
+			return ""
+		},
 	}
 	shared := t.share(ctx, m, model.Client, text)
 	talk := readTalk(t.o.Dir, leadName)
@@ -144,13 +154,17 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 			text += "\nThe packages that you installed are not in your copy any more. Install them again before the end; the workers still have them."
 		}
 	}
+	if held {
+		text += "\n\n" + afterStopNote
+	}
 	if len(changed) > 0 {
 		text += "\n\nThe user changed the team card. It counts from now on:\n- " + strings.Join(changed, "\n- ")
 	}
+	wrote, asked := text, false // asked says that the stop was seen in the turn
 	ctx = t.mayHalt(ctx)
 	defer t.mayHalt(nil)
 	cfg.AfterStop = func(atQuestion bool) (context.Context, bool) {
-		stopped = true
+		stopped, asked = true, true
 		t.listen(false)
 		t.Pause()
 		if afterStop == nil || t.Snapshot().Halted != "" {
@@ -159,6 +173,10 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 		next, ok := afterStop(atQuestion)
 		if ok {
 			next = t.mayHalt(next)
+			if !atQuestion {
+				t.propose(next, cfg, wrote)
+				ok = next.Err() == nil // another stop ends the turn
+			}
 		}
 		return next, ok
 	}
@@ -187,6 +205,13 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 	}
 	err = agent.Run(ctx, cfg, about, text)
 	t.listen(false)
+	if ctx.Err() != nil && !asked && err != nil && afterStop != nil && t.Snapshot().Halted == "" {
+		stopped = true
+		t.Pause()
+		if next, ok := afterStop(false); ok {
+			t.propose(t.mayHalt(next), cfg, wrote)
+		}
+	}
 	for _, w := range t.heard() {
 		// The turn ended before the lead could read it. The next one has it in the talk.
 		_ = cfg.Recorder.Message(context.WithoutCancel(ctx), llm.Message{Role: llm.RoleUser, Content: w})
@@ -218,6 +243,7 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 		case over:
 			s.Closed, s.Halted = true, ""
 		}
+		s.UserStop = stopped && !over && s.Halted == ""
 		s.Report = redact.String(report)
 	}))
 }
