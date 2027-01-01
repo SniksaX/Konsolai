@@ -24,7 +24,7 @@ import { whoAsks, withLive, withModelNames } from "./teamBoard";
 import type { BoardMember, TeamRun } from "./teamBoard";
 import { teamTurns } from "./teamTurns";
 import { toMember } from "./teamMember";
-import { NO_PLACE, cardsSaved, dollars, dropTeamWords, keepCard, newCard, newWorker, placeName, questionsOf, readKeptCard, readPlace, readTeams, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
+import { NO_PLACE, cardsSaved, dollars, dropTeamWords, keepCard, keepTeamWords, newCard, newWorker, placeName, questionsOf, readKeptCard, readPlace, readTeams, readTeamWords, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
 import type { KeptCard, Team, TeamPlace } from "./teams";
 import { useTeamRuns, useTeams } from "./useTeams";
 import { apiFetch } from "./key";
@@ -2388,6 +2388,13 @@ export function App(): React.ReactElement {
     },
     [selectSession, startWithTeam],
   );
+  /** A team that a general lead misses: its words stand in New team, below those that are there. */
+  const describeTeam = (words: string): void => {
+    const storage = safeSessionStorage();
+    const typed = readTeamWords(storage, shownPlace).trim();
+    keepTeamWords(storage, shownPlace, typed.includes(words.trim()) ? typed : [typed, words.trim()].filter((part) => part.length > 0).join("\n\n"));
+    openTeamPage({ kind: "new" });
+  };
   const openUsage = React.useCallback((): void => {
     setProjectPage(null);
     setTeamPage(null);
@@ -3552,6 +3559,7 @@ export function App(): React.ReactElement {
           onEdit: editTeam,
           onWatch: () => setTab("work"),
           onWrite: writeToTeam,
+          onNewTeam: describeTeam,
           onOpenReport: selectSession,
         }
       : null;
