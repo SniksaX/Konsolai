@@ -41,6 +41,8 @@ type frame struct {
 	id   uint64
 	typ  string
 	data []byte
+	// of names whose state this is. A newer one of the same takes its place.
+	of string
 }
 
 type liveTurn struct {
@@ -724,16 +726,29 @@ func (lt *liveTurn) publish(typ string, data []byte) {
 	notifySubs(subs)
 }
 
+// publishState publishes the newest state of one owner.
+func (lt *liveTurn) publishState(typ, of string, data []byte) {
+	lt.mu.Lock()
+	subs := lt.appendStateLocked(typ, of, data)
+	lt.mu.Unlock()
+	notifySubs(subs)
+}
+
 // appendLocked appends one frame to the ring and returns the subscribers to
 // wake. The id is monotonic: after the ring evicts the oldest frames the ids
 // never repeat, so a reconnecting page can dedupe and resume by Last-Event-ID.
 func (lt *liveTurn) appendLocked(typ string, data []byte) []chan struct{} {
+	return lt.appendStateLocked(typ, "", data)
+}
+
+// appendStateLocked is appendLocked for a frame that can be a state. A new state says all
+// that the one before of the same owner said, so the ring keeps only the newest.
+func (lt *liveTurn) appendStateLocked(typ, of string, data []byte) []chan struct{} {
 	lt.nextID++
-	if typ == teamRunFrame {
-		// The new state says all that the one before said.
-		lt.frames = slices.DeleteFunc(lt.frames, func(f frame) bool { return f.typ == teamRunFrame })
+	if typ == teamRunFrame || of != "" {
+		lt.frames = slices.DeleteFunc(lt.frames, func(f frame) bool { return f.typ == typ && f.of == of })
 	}
-	lt.frames = append(lt.frames, frame{id: lt.nextID, typ: typ, data: data})
+	lt.frames = append(lt.frames, frame{id: lt.nextID, typ: typ, data: data, of: of})
 	if !quietFrame(typ) {
 		trace.Info("sse", "frame", "turn", lt.id, "type", typ, "seq", lt.nextID)
 	}
@@ -753,7 +768,7 @@ func (lt *liveTurn) appendLocked(typ string, data []byte) []chan struct{} {
 // the tool, provider and turn lines (0.7.1 A17).
 func quietFrame(typ string) bool {
 	switch typ {
-	case "busy", "model_status", "text_delta", "reasoning_delta", "tool_output", teamRunFrame:
+	case "busy", "model_status", "text_delta", "reasoning_delta", "tool_output", "agent_now", teamRunFrame:
 		return true
 	}
 	return false
@@ -1194,6 +1209,9 @@ func (w *webSink) emit(e event.Event) {
 		return
 	}
 	switch typed := e.(type) {
+	case event.AgentNow:
+		w.turn.publishState(event.Type(e), typed.Agent, data)
+		return
 	case event.TurnStarted:
 		// The server's own start time lets a reloaded or reattached page keep
 		// the running clock (0.7.1 A8).
