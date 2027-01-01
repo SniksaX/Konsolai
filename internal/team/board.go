@@ -46,6 +46,8 @@ type Line struct {
 	Money   float64  `json:"money"`
 	// Why says which limit paused the run, or is "".
 	Why string `json:"why,omitempty"`
+	// Limit says which money that was, so the page can lead to it.
+	Limit string `json:"limit,omitempty"`
 	// Trouble says that a model does not answer, so another one can help. Details is the
 	// error of the program.
 	Trouble bool   `json:"trouble,omitempty"`
@@ -57,6 +59,14 @@ type Line struct {
 	// TeamIDs are the same teams. A team can get another name later.
 	TeamIDs []int64 `json:"team_ids,omitempty"`
 }
+
+// What can pause a run is the money of the run, that of the lead, or the daily limit of a
+// model, which stands in the settings.
+const (
+	LimitTeam = "team"
+	LimitLead = "lead"
+	LimitDay  = "day"
+)
 
 // RunState is where a run stands.
 type RunState string
@@ -138,7 +148,7 @@ func EmptyBoard(c Card, noFolder bool) Board {
 func (s *State) board(paper bool, tight map[string]bool, reach map[string]Reach) Board {
 	b := Board{Team: s.Card.Shown(), Goal: clip(s.Card.Goal, boardText), Paper: paper, Tasks: []BoardTask{}, Lead: append([]Span{}, s.Lead...), Waits: slices.Clone(s.Waits),
 		Check: s.Agreement.Check, Limits: s.Card.Limits, Outside: len(s.Outside), Look: s.Look, Began: s.Began, Strangers: s.Strangers[leadName],
-		Line: Line{State: RunWorks, Workers: len(s.Card.Workers), Money: s.Card.Limits.Money, Why: s.Halted, Trouble: s.Trouble, Details: s.Details}}
+		Line: Line{State: RunWorks, Workers: len(s.Card.Workers), Money: s.Card.Limits.Money, Why: s.Halted, Limit: s.Limit, Trouble: s.Trouble, Details: s.Details}}
 	switch {
 	case s.Closed:
 		b.Line.State = RunOver
