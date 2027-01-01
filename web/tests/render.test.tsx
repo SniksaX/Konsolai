@@ -3007,7 +3007,7 @@ test("WEB-33 3d: the lead turn DOM structure is pinned across the TurnView extra
     "Changed in your project",
   ]);
   // The section wrapper and the landmark labels stay identical.
-  assert.match(workTurn, /^<section class="turn" aria-label="Turn 1">/);
+  assert.match(workTurn, /^<section class="turn" data-seq="1" aria-label="Turn 1">/);
   assert.match(workTurn, /<article class="message message--user">/);
   assert.match(workTurn, /<section class="work" aria-label="Steps">/);
   assert.match(workTurn, /<section class="answer" aria-label="Answer">/);
