@@ -21,6 +21,8 @@ export interface BoardMember {
   readonly effort: string;
   readonly spent: number;
   readonly state: string;
+  /** Why the lead took it out. */
+  readonly why?: string;
   readonly task: string;
   readonly files: readonly string[];
   readonly added: number;
@@ -162,6 +164,7 @@ export function readBoard(value: unknown): Board | null {
         effort: readText(row["effort"]),
         spent: readNumber(row["spent"]) ?? 0,
         state: readText(row["state"]),
+        why: readText(row["why"]),
         task: readText(row["task"]),
         files: readStringList(row["files"]),
         added: readNumber(row["added"]) ?? 0,
@@ -324,6 +327,8 @@ export function memberState(board: Board, member: BoardMember): MemberState {
       return { mark: "bad", tone: "bad", text: task?.status === "blocked" ? "Did not start" : "Failed" };
     case "stopped":
       return { mark: "bad", tone: "muted", text: "Stopped" };
+    case "gone":
+      return { mark: "dot", tone: "muted", text: "Not in the team any more" };
     case "done":
       return { mark: "ok", tone: "ok", text: "Done" };
     default:
@@ -374,6 +379,8 @@ export function memberLine(board: Board, member: BoardMember): { readonly text: 
     case "paused":
     case "stopped":
       return { text: task === null ? state.text : `${state.text}: ${task.title}`, quiet: true };
+    case "gone":
+      return { text: [state.text, sentence(member.why ?? "")].filter((part) => part.length > 0).join(". "), quiet: true };
     default:
       return { text: state.text, quiet: true };
   }
