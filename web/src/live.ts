@@ -1769,13 +1769,18 @@ function applyFrame(
       };
     }
     case "model_retry": {
+      // Without a connection everybody waits, so this is said whoever noticed it.
+      const offline = data !== null && data["offline"] === true ? "There is no connection to the provider. The work goes on by itself as soon as it is back. After a minute it stops." : "";
+      if (offline.length > 0 && str(data?.["agent"]).trim().length > 0) {
+        return withNotice(withoutRetry(state), { level: "warn", text: offline, retry: true });
+      }
       // A sub-agent tries again by itself; its row stays as it is.
       const reason = data !== null && str(data["agent"]).trim().length === 0 ? str(data["reason"]).trim() : "";
       if (data === null || reason.length === 0) {
         return state;
       }
       const before = state.reasoningBreak ? state.reasoning.length : state.reasoningBefore;
-      const text = `${reason.charAt(0).toUpperCase()}${reason.slice(1)}. Trying again (${num(data["attempt"]) ?? 1} of ${num(data["of"]) ?? 1}).`;
+      const text = offline.length > 0 ? offline : `${reason.charAt(0).toUpperCase()}${reason.slice(1)}. Trying again (${num(data["attempt"]) ?? 1} of ${num(data["of"]) ?? 1}).`;
       return withNotice(
         {
           ...withoutRetry(state),
