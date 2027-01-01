@@ -1398,6 +1398,89 @@ button.team-from__report:hover {
   height: auto;
 }
 
+.page-shot__frame--zoomed {
+  max-width: none;
+}
+
+.page-shot__frame--zoomed .page-shot__image {
+  width: 100%;
+}
+
+.design-view__stage--moves,
+.design-view__stage--moves .page-shot__frame {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.design-view__stage--moves:active,
+.design-view__stage--moves:active .page-shot__frame {
+  cursor: grabbing;
+}
+
+/* The tools over the page (components/DesignBar.tsx). */
+.design-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-self: center;
+  padding: 4px;
+  background: var(--panel-2);
+  border-radius: 10px;
+}
+
+.design-bar__group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.design-bar__group + .design-bar__group {
+  padding-left: 6px;
+  border-left: 1px solid var(--border-soft);
+}
+
+.design-bar__tool,
+.design-bar__zoom {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  min-width: 32px;
+  padding: 0 7px;
+  color: var(--text-soft);
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.design-bar__zoom {
+  min-width: 50px;
+}
+
+.design-bar__tool:hover:not(:disabled),
+.design-bar__zoom:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--panel-3);
+}
+
+.design-bar__tool:disabled,
+.design-bar__zoom:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.design-bar__tool--on,
+.design-bar__tool--on:hover:not(:disabled) {
+  color: var(--accent-contrast);
+  background: var(--accent);
+}
+
 .page-shot__part {
   position: absolute;
   box-sizing: border-box;
