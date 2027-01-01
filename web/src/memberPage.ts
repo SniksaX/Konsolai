@@ -1,6 +1,7 @@
 // The page of a designer as its last look saw it: the readers of the API and where the
 // elements lie in a picture. Every text here is of the page.
 
+import { reveal } from "./format.ts";
 import type { Picked } from "./pick.ts";
 import { isRecord, readArray, readNumber, readStringList, readText } from "./read.ts";
 
@@ -102,4 +103,15 @@ export function placeOf(part: PagePart, view: PageView): { readonly left: string
 /** pickOf is the element as it goes with a message. */
 export function pickOf(part: PagePart): Picked {
   return { element: part.element, ...(part.text.length > 0 ? { text: part.text } : {}), ...(part.name.length > 0 ? { selector: `${part.element}${part.name}` } : {}) };
+}
+
+/** pageSource is where the picture of a look is. */
+export function pageSource(sessionId: string, view: PageView): string {
+  return `/api/sessions/${encodeURIComponent(sessionId)}/team/pages/${view.hash}`;
+}
+
+/** partWords names an element for the user. */
+export function partWords(part: PagePart): string {
+  const text = reveal(part.text);
+  return text.length > 0 ? `${text} (${reveal(part.element)})` : reveal(`${part.element}${part.name}`);
 }
