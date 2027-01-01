@@ -170,8 +170,8 @@ export function TopBar({
 
       <div className="topbar__trailing">
         {connection !== null ? (
-          <span className={cx("badge", connection === "offline" ? "badge--failed" : "badge--warn")} title={`event stream ${connection}`}>
-            {connection}
+          <span className={cx("badge", connection === "offline" ? "badge--failed" : "badge--warn")} role="status" title="The page lost its connection. What runs goes on, and the page shows it as soon as it is back.">
+            {connection === "offline" ? "No connection, the work goes on" : "Connecting again"}
           </span>
         ) : null}
         {title.length > 0 && team?.general !== true ? (
