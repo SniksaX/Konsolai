@@ -193,7 +193,7 @@ func (l *teamLog) over(t *team.Team, dir, why string) {
 	}
 	l.end()
 	l.finish(b, report)
-	l.storeTalks(b, dir)
+	l.storeTalks(b, dir, t.Snapshot().Used)
 }
 
 // end closes the row of a run that did not start.
@@ -257,7 +257,7 @@ func (l *teamLog) store(b team.Board, report string, ended *time.Time) {
 
 // storeTalks keeps what each worker said and did with the session, as for a sub-agent.
 // The files of the run go when it is over.
-func (l *teamLog) storeTalks(b team.Board, dir string) {
+func (l *teamLog) storeTalks(b team.Board, dir string, used map[string]team.Tokens) {
 	svc := l.r.mem().Service()
 	if !l.req.Team.Stored || svc == nil || l.turn == 0 {
 		return
@@ -271,7 +271,7 @@ func (l *teamLog) storeTalks(b team.Board, dir string) {
 		now := time.Now()
 		ctx, cancel := l.r.mem().Isolated(l.ctx)
 		_, err = svc.RecordAgentRun(ctx, l.tt.sessionID, store.AgentRun{Turn: l.turn, Agent: m.Name, Name: m.Title, Effort: m.Effort, Task: m.Role, Status: "done",
-			Model: m.Model, StartedAt: l.began, EndedAt: &now, Transcript: raw})
+			Model: m.Model, TokensIn: used[m.Name].In, TokensOut: used[m.Name].Out, StartedAt: l.began, EndedAt: &now, Transcript: raw})
 		cancel()
 		if err != nil {
 			l.r.mem().Fail(err)
