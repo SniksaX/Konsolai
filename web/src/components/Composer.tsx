@@ -33,7 +33,7 @@ import type { Picked } from "../pick";
 import { MAX_PICTURES, PICTURE_TYPES, TEXT_NEEDED, TOO_MANY, pastesFiles, readPicture } from "../pictures";
 import type { Picture } from "../pictures";
 import type { ApprovalPolicy, Bootstrap, CommandInfo, ModelInfo } from "../types";
-import { keepBoxText, readBoxText } from "../teams";
+import { isNewOwner, keepUnsent, keepUnsentPictures, readUnsent, readUnsentPictures } from "../unsent";
 import { SUB_AGENTS_MODES, subAgentsNote } from "../subAgents";
 import type { SubAgentsMode } from "../subAgents";
 import { MenuButton, MenuOptions, MenuSwitch } from "./Menu";
@@ -259,19 +259,21 @@ export function Composer({
   readonly pickLevels?: PickLevels | null;
   readonly onRemovePick?: () => void;
   readonly team?: ComposerTeam | null;
-  /** Keeps the text that is not sent, for this tab. */
+  /** Keeps what is not sent, apart for each owner. */
   readonly storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
 }): React.ReactElement {
   const listed = models ?? bootstrap.models;
   const displayModels = (Array.isArray(listed) ? listed : []).filter(
     (option): option is ModelInfo => option !== null && typeof option === "object",
   );
-  const [text, setText] = React.useState(() => (initialText.length > 0 ? initialText : readBoxText(storage)));
-  React.useEffect(() => keepBoxText(storage, text), [storage, text]);
-  // The first message can replace this box at once, before the effect above runs.
+  const [text, setText] = React.useState(() => (initialText.length > 0 ? initialText : readUnsent(storage, owner)));
+  // The first message makes the conversation: what is typed right after it goes along.
+  const sentHere = React.useRef(false);
+  // The first message can replace this box at once, before an effect runs.
   const emptyBox = (): void => {
+    sentHere.current = true;
     setText("");
-    keepBoxText(storage, "");
+    keepUnsent(storage, owner, "");
   };
   const [pictures, setPictures] = React.useState<readonly Picture[]>(initialPictures);
   /** So many files are being read. */
@@ -280,13 +282,44 @@ export function Composer({
   const [dropping, setDropping] = React.useState(false);
   const fileInput = React.useRef<HTMLInputElement | null>(null);
   const ownerRef = React.useRef(owner);
-  React.useEffect(() => {
-    if (ownerRef.current !== owner) {
-      ownerRef.current = owner;
-      setPictures([]);
-      setPictureNote("");
+  const picturesRef = React.useRef(pictures);
+  picturesRef.current = pictures;
+  const readBack = (): void => {
+    if (storage === null) {
+      return;
     }
-  }, [owner]);
+    void readUnsentPictures(owner).then((kept) => {
+      if (kept.length > 0 && ownerRef.current === owner && picturesRef.current.length === 0) {
+        setPictures(kept);
+      }
+    });
+  };
+  React.useEffect(() => {
+    if (ownerRef.current === owner) {
+      keepUnsent(storage, owner, text);
+      return;
+    }
+    const begun = sentHere.current && isNewOwner(ownerRef.current);
+    if (begun) {
+      keepUnsent(storage, ownerRef.current, "");
+      keepUnsent(storage, owner, text);
+      sentHere.current = isNewOwner(owner);
+    } else {
+      sentHere.current = false;
+      setText(readUnsent(storage, owner));
+    }
+    ownerRef.current = owner;
+    setPictures([]);
+    setPictureNote("");
+    readBack();
+  }, [storage, owner, text]);
+  React.useEffect(readBack, []);
+  const changePictures = (next: readonly Picture[]): void => {
+    setPictures(next);
+    if (storage !== null) {
+      void keepUnsentPictures(owner, next);
+    }
+  };
   const restoredPictures = React.useRef<readonly Picture[] | null>(null);
   const draftNonce = draft?.nonce ?? 0;
   const draftText = draft?.text ?? "";
@@ -343,7 +376,9 @@ export function Composer({
         return;
       }
       const read = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
-      setPictures((current) => [...current, ...read].slice(0, MAX_PICTURES));
+      if (read.length > 0) {
+        changePictures([...picturesRef.current, ...read].slice(0, MAX_PICTURES));
+      }
       const failed = results.find((result) => result.status === "rejected");
       if (failed !== undefined) {
         setPictureNote(failed.reason instanceof Error ? failed.reason.message : String(failed.reason));
@@ -500,7 +535,7 @@ export function Composer({
     }
     if (shownPictures.length > 0) {
       onSend(trimmed, model, shownPictures);
-      setPictures([]);
+      changePictures([]);
     } else {
       onSend(trimmed, model);
     }
@@ -666,7 +701,7 @@ export function Composer({
                   aria-label={`Remove ${picture.name}`}
                   title="Remove"
                   onClick={() => {
-                    setPictures(pictures.filter((other) => other !== picture));
+                    changePictures(pictures.filter((other) => other !== picture));
                     setPictureNote("");
                     textareaRef.current?.focus();
                   }}
