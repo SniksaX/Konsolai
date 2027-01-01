@@ -167,6 +167,8 @@ type Team struct {
 	hosts    map[string]bool
 	// warned says that the lead was told once what is still open.
 	warned bool
+	// asked are the pairs of tasks for which the lead was asked once about a need.
+	asked map[string]bool
 	// noBuilder says that the user wants no worker that changes files.
 	noBuilder bool
 	// seen are the pictures of the last look of each designer, and forLead those that the lead
