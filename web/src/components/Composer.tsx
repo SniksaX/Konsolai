@@ -32,11 +32,14 @@ import { PICK_TEXT_NEEDED } from "../pick";
 import type { Picked } from "../pick";
 import { MAX_PICTURES, PICTURE_TYPES, TEXT_NEEDED, TOO_MANY, pastesFiles, readPicture } from "../pictures";
 import type { Picture } from "../pictures";
+import { MENTION_TEXT_NEEDED, mentionMessage } from "../quote";
+import type { Mention } from "../quote";
 import type { ApprovalPolicy, Bootstrap, CommandInfo, ModelInfo } from "../types";
 import { isNewOwner, keepUnsent, keepUnsentPictures, readUnsent, readUnsentPictures } from "../unsent";
 import { SUB_AGENTS_MODES, subAgentsNote } from "../subAgents";
 import type { SubAgentsMode } from "../subAgents";
 import { MenuButton, MenuOptions, MenuSwitch } from "./Menu";
+import { MentionCard } from "./MentionCard";
 import { PickCard } from "./PickCard";
 import type { PickLevels } from "./PickCard";
 import { PictureImage } from "./Pictures";
@@ -194,6 +197,8 @@ export function Composer({
   picked = null,
   pickLevels = null,
   onRemovePick,
+  mentions = [],
+  onMentions,
   team = null,
   storage = null,
 }: {
@@ -259,6 +264,9 @@ export function Composer({
   /** What is around it, while the app is shown. */
   readonly pickLevels?: PickLevels | null;
   readonly onRemovePick?: () => void;
+  /** Marked parts of answers that go with the next message. */
+  readonly mentions?: readonly Mention[];
+  readonly onMentions?: (next: readonly Mention[]) => void;
   readonly team?: ComposerTeam | null;
   /** Keeps what is not sent, apart for each owner. */
   readonly storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
@@ -473,6 +481,14 @@ export function Composer({
       textareaRef.current?.focus();
     }
   }, [picked]);
+  const mentioned = React.useRef(mentions.length);
+  React.useEffect(() => {
+    if (mentions.length > mentioned.current) {
+      setPictureNote("");
+      textareaRef.current?.focus();
+    }
+    mentioned.current = mentions.length;
+  }, [mentions.length]);
   const pickMention = (entry: MentionEntry): void => {
     if (token === null) {
       return;
@@ -501,8 +517,9 @@ export function Composer({
     if (disabled || blocked !== null || reading > 0) {
       return;
     }
-    if (trimmed.length === 0) {
-      setPictureNote(shownPictures.length > 0 ? TEXT_NEEDED : picked !== null ? PICK_TEXT_NEEDED : "");
+    const whole = mentionMessage(mentions, trimmed);
+    if (whole.length === 0) {
+      setPictureNote(shownPictures.length > 0 ? TEXT_NEEDED : picked !== null ? PICK_TEXT_NEEDED : mentions.length > 0 ? MENTION_TEXT_NEEDED : "");
       textareaRef.current?.focus();
       return;
     }
@@ -535,10 +552,13 @@ export function Composer({
       return;
     }
     if (shownPictures.length > 0) {
-      onSend(trimmed, model, shownPictures);
+      onSend(whole, model, shownPictures);
       changePictures([]);
     } else {
-      onSend(trimmed, model);
+      onSend(whole, model);
+    }
+    if (mentions.length > 0) {
+      onMentions?.([]);
     }
     setPictureNote("");
     emptyBox();
@@ -696,6 +716,17 @@ export function Composer({
             }}
           />
         ) : null}
+        {mentions.map((mention, at) => (
+          <MentionCard
+            key={`${at} ${mention.quote}`}
+            mention={mention}
+            onRemove={() => {
+              setPictureNote("");
+              onMentions?.(mentions.filter((_, index) => index !== at));
+              textareaRef.current?.focus();
+            }}
+          />
+        ))}
         {shownPictures.length > 0 ? (
           <ul className="composer__pictures" aria-label="Pictures">
             {shownPictures.map((picture, index) => (
