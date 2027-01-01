@@ -53,9 +53,13 @@ func TestBuildOutput(t *testing.T) {
 		b.run("rm -r kept/dist")
 		b.stage("own/build/mine.js", "mine\n")
 		build := `mkdir -p client/dist/assets; echo h > client/dist/index.html; seq 5000 > client/dist/assets/index-1.js; echo c > client/dist/assets/index-1.css`
+		// Each command needs a time of its own, or its files count for the next one.
 		b.runCmd(Command{Line: "true && " + build, Shown: "npm run build"})
+		b.nextTick()
 		b.run(`cd client/dist; echo '{"scripts":{"postinstall":"x"}}' > package.json; printf 'a\342\200\256b\n' > hidden.js; ln -s index.html link; echo r > run.sh; chmod +x run.sh; echo t > tsconfig.json; mkfifo pipe`)
+		b.nextTick()
 		b.run("mkdir -p api/out; echo 1 > api/out/main.js; echo 2 > own/build/theirs.js; echo 2 > old/dist/y.js; mkdir kept/dist; echo 2 > kept/dist/y.js")
+		b.nextTick()
 		b.run("cat client/dist/index.html")
 
 		p := b.preview()

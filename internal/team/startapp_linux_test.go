@@ -42,11 +42,20 @@ func TestAppWaitsForTheTeam(t *testing.T) {
 	}
 }
 
-// Text of a stranger closes the start like every other way out.
+// Text of a stranger closes the start like every other way out. The user still gets the
+// button for the command that finish names.
 func TestNoAppAfterStrangers(t *testing.T) {
 	b := startBench(t, map[string][]step{
-		leadName: {agree("", nil), do(tools.StartAppName, obj{"command": "sleep 60"}), done("Done.")},
+		leadName: {agree("", nil), do(tools.StartAppName, obj{"command": "sleep 60"}), do("finish", obj{"summary": "Done.", "start_command": "sleep 60"})},
 	})
+	var stats *agent.Stats
+	before := b.opts.Configure
+	b.opts.Configure = func(m Member, cfg *agent.Config) {
+		before(m, cfg)
+		if m.Name == leadName {
+			stats = cfg.Stats
+		}
+	}
 	team := b.start(card("a"))
 	team.sawStranger(leadName)
 	if err := team.Run(context.Background(), "Run the app.", nil); err != nil {
@@ -54,6 +63,9 @@ func TestNoAppAfterStrangers(t *testing.T) {
 	}
 	if text := strings.Join(b.model.results(leadName), "\n"); !strings.Contains(text, "It cannot act outside in this run") {
 		t.Errorf("the lead saw %s", text)
+	}
+	if stats.Start == nil || stats.Start.Command != "sleep 60" {
+		t.Errorf("the button starts %+v", stats.Start)
 	}
 	for _, q := range b.user.asked {
 		if q.Kind == interaction.StartApp {

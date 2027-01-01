@@ -282,6 +282,9 @@ func (cfg Config) offeredStart(start *tools.StartCommand) *tools.StartCommand {
 	if !ok {
 		return nil
 	}
+	if own, ok := tool.(interface{ ForUser() tools.Tool }); ok {
+		tool = own.ForUser()
+	}
 	if _, err := tool.Prepare(tools.StartAppCall(*start)); err != nil {
 		return nil
 	}
