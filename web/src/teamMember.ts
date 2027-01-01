@@ -3,6 +3,7 @@
 
 import { readAgentRuns } from "./agents.ts";
 import type { LiveAgent } from "./agents.ts";
+import { keep, readKeptText } from "./kept.ts";
 import { isRecord, readArray, readNumber, readText, readTrimmed } from "./read.ts";
 import type { BoardMember, TeamRun } from "./teamBoard.ts";
 import type { Message } from "./types.ts";
@@ -44,19 +45,13 @@ export function wordsFor(title: string, text: string): { readonly text: string; 
   return null;
 }
 
-/** What was typed to a member and not sent, while another view hides its box. */
-const typed = new Map<string, string>();
-
+/** typedTo is what was typed to a member and not sent. */
 export function typedTo(id: string): string {
-  return typed.get(id) ?? "";
+  return readKeptText(`tell ${id}`);
 }
 
 export function keepTyped(id: string, text: string): void {
-  if (text.length > 0) {
-    typed.set(id, text);
-  } else {
-    typed.delete(id);
-  }
+  keep(`tell ${id}`, text);
 }
 
 interface Task {
