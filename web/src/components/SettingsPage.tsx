@@ -101,11 +101,13 @@ export interface SettingsPageProps {
   readonly onSection: (section: SettingsSection) => void;
   readonly onClose: () => void;
   readonly onSaveConfig: (key: string, value: unknown) => void;
-  readonly onApplyTheme: (name: string) => void;
+  /** Saves the theme and the appearance, those of them that changed. */
+  readonly onSaveLook: (look: Partial<Look>) => void;
+  /** Shows a look that is not saved; null goes back to the saved one. */
+  readonly onTryLook?: (look: Look | null) => void;
   /** WEB-24 F11: question ding on/off (page storage, no config key). */
   readonly dingEnabled?: boolean;
   readonly onToggleDing?: (enabled: boolean) => void;
-  readonly onApplyAppearance: (mode: string) => void;
   readonly onSaveSecret: (name: string, value: string) => void;
   readonly onDeleteSecret?: (name: string) => void;
   readonly onSwitchProfile: (name: string) => void;
@@ -127,6 +129,12 @@ export interface SettingsPageProps {
   readonly rowErrors?: Readonly<Record<string, string>>;
   readonly initialDeleteModel?: string | null;
   readonly initialRevealSecret?: string | null;
+}
+
+/** Look is how the page looks. */
+export interface Look {
+  readonly theme: string;
+  readonly appearance: string;
 }
 
 export type ServersClient = Pick<WebClient, "mcpServers" | "changeServer">;
@@ -1155,19 +1163,32 @@ function SecretForm({ name, onCancel, onSave }: { readonly name: string; readonl
   );
 }
 
+/** SaveRow ends a setting: nothing counts before a click on Save. */
+function SaveRow({ busy, onSave, onDiscard }: { readonly busy: boolean; readonly onSave: () => void; readonly onDiscard: () => void }): React.ReactElement {
+  return (
+    <div className="sx-row-actions sx-row-actions--block" data-unsaved="true">
+      <button type="button" className="button button--primary" disabled={busy} onClick={onSave}>
+        {busy ? "Saving…" : "Save"}
+      </button>
+      <button type="button" className="button button--ghost" disabled={busy} onClick={onDiscard}>
+        Discard
+      </button>
+    </div>
+  );
+}
+
 /** ServersView asks of each MCP server the one thing that decides who in a team can have it. */
 function ServersView({ client }: { readonly client: ServersClient }): React.ReactElement {
   const [servers, setServers] = React.useState<readonly McpServer[] | null>(null);
   const [note, setNote] = React.useState("");
   const [busy, setBusy] = React.useState("");
+  const [drafts, setDrafts] = React.useState<Readonly<Record<string, boolean>>>({});
   const read = (raw: unknown): void => setServers(readServers(isRecord(raw) ? raw["servers"] : null));
   React.useEffect(() => {
     client.mcpServers?.().then(read, (error: unknown) => setNote(readErrorMessage(describeApiError(error))));
   }, [client]);
-  const change = (server: McpServer, strangers: boolean): void => {
-    if (server.strangers === strangers || busy.length > 0) {
-      return;
-    }
+  const pick = (server: McpServer, strangers: boolean): void => setDrafts((previous) => ({ ...previous, [server.name]: strangers }));
+  const save = (server: McpServer, strangers: boolean): void => {
     setBusy(server.name);
     setNote("");
     client
@@ -1188,34 +1209,38 @@ function ServersView({ client }: { readonly client: ServersClient }): React.Reac
         </p>
       ) : null}
       {servers !== null && servers.length === 0 ? <p className="sx-empty">No MCP servers configured.</p> : null}
-      {(servers ?? []).map((server) => (
-        <section key={server.name} className="sx-block" aria-label={server.name}>
-          <h3 className="sx-block__title">
-            {server.name} {server.on ? null : <StatusChip tone="muted">off</StatusChip>}
-          </h3>
-          <p id={`strangers-${domId(server.name)}`} className="sx-note">
-            Can people you don't know write what this shows you?
-          </p>
-          <div className="sx-segmented" role="radiogroup" aria-labelledby={`strangers-${domId(server.name)}`}>
-            {[
-              { value: true, text: "Yes" },
-              { value: false, text: "No, only me or my team" },
-            ].map((option) => (
-              <button
-                key={option.text}
-                type="button"
-                role="radio"
-                aria-checked={server.strangers === option.value}
-                className={cx("sx-segment", server.strangers === option.value && "sx-segment--active")}
-                disabled={busy.length > 0}
-                onClick={() => change(server, option.value)}
-              >
-                {option.text}
-              </button>
-            ))}
-          </div>
-        </section>
-      ))}
+      {(servers ?? []).map((server) => {
+        const strangers = drafts[server.name] ?? server.strangers;
+        return (
+          <section key={server.name} className="sx-block" aria-label={server.name}>
+            <h3 className="sx-block__title">
+              {server.name} {server.on ? null : <StatusChip tone="muted">off</StatusChip>}
+            </h3>
+            <p id={`strangers-${domId(server.name)}`} className="sx-note">
+              Can people you don't know write what this shows you?
+            </p>
+            <div className="sx-segmented" role="radiogroup" aria-labelledby={`strangers-${domId(server.name)}`}>
+              {[
+                { value: true, text: "Yes" },
+                { value: false, text: "No, only me or my team" },
+              ].map((option) => (
+                <button
+                  key={option.text}
+                  type="button"
+                  role="radio"
+                  aria-checked={strangers === option.value}
+                  className={cx("sx-segment", strangers === option.value && "sx-segment--active")}
+                  disabled={busy.length > 0}
+                  onClick={() => pick(server, option.value)}
+                >
+                  {option.text}
+                </button>
+              ))}
+            </div>
+            {strangers !== server.strangers ? <SaveRow busy={busy.length > 0} onSave={() => save(server, strangers)} onDiscard={() => pick(server, server.strangers)} /> : null}
+          </section>
+        );
+      })}
     </div>
   );
 }
@@ -1262,25 +1287,36 @@ function ProfilesView({ props }: { readonly props: SettingsPageProps }): React.R
 function AppearanceView({ props }: { readonly props: SettingsPageProps }): React.ReactElement {
   const themes = props.themes;
   const options = props.appearanceOptions.length > 0 ? props.appearanceOptions : ["auto", "dark", "light"];
+  const [picked, setPicked] = React.useState<Partial<Look>>({});
+  const theme = picked.theme ?? props.themeName;
+  const appearance = picked.appearance ?? props.appearance;
+  const changed: Partial<Look> = { ...(theme !== props.themeName ? { theme } : {}), ...(appearance !== props.appearance ? { appearance } : {}) };
+  const unsaved = Object.keys(changed).length > 0;
+  const tryRef = React.useRef(props.onTryLook);
+  tryRef.current = props.onTryLook;
+  React.useEffect(() => {
+    tryRef.current?.(unsaved ? { theme, appearance } : null);
+  }, [theme, appearance, unsaved]);
+  React.useEffect(() => () => tryRef.current?.(null), []);
   return (
     <div className="sx-view sx-view--appearance">
       <section className="sx-block" aria-label="Theme">
         <h3 className="sx-block__title">Theme</h3>
         {themes.length === 0 ? <p className="sx-empty">No themes exported by this server.</p> : null}
         <div className="sx-swatches" role="radiogroup" aria-label="Theme">
-          {themes.map((theme) => {
-            const selected = theme.name === props.themeName;
+          {themes.map((one) => {
+            const selected = one.name === theme;
             return (
               <button
-                key={theme.name}
+                key={one.name}
                 type="button"
                 role="radio"
                 aria-checked={selected}
-                aria-label={themeOptionLabel(theme)}
+                aria-label={themeOptionLabel(one)}
                 className={cx("sx-swatch", selected && "sx-swatch--active")}
-                style={themeSwatchStyle(theme)}
+                style={themeSwatchStyle(one)}
                 onClick={() => {
-                  props.onApplyTheme(theme.name);
+                  setPicked((previous) => ({ ...previous, theme: one.name }));
                 }}
               >
                 <span className="sx-swatch__preview" aria-hidden="true">
@@ -1289,8 +1325,8 @@ function AppearanceView({ props }: { readonly props: SettingsPageProps }): React
                   <span className="sx-swatch__bar sx-swatch__bar--accent" />
                   <span className="sx-swatch__bar sx-swatch__bar--text" />
                 </span>
-                <span className="sx-swatch__label">{themeOptionLabel(theme)}</span>
-                {selected ? <StatusChip tone="ok">current</StatusChip> : null}
+                <span className="sx-swatch__label">{themeOptionLabel(one)}</span>
+                {one.name === props.themeName ? <StatusChip tone="ok">current</StatusChip> : null}
               </button>
             );
           })}
@@ -1304,24 +1340,31 @@ function AppearanceView({ props }: { readonly props: SettingsPageProps }): React
               key={option}
               type="button"
               role="radio"
-              aria-checked={props.appearance === option}
-              className={cx("sx-segment", props.appearance === option && "sx-segment--active")}
+              aria-checked={appearance === option}
+              className={cx("sx-segment", appearance === option && "sx-segment--active")}
               onClick={() => {
-                props.onApplyAppearance(option);
+                setPicked((previous) => ({ ...previous, appearance: option }));
               }}
             >
               {option.charAt(0).toUpperCase() + option.slice(1)}
             </button>
           ))}
         </div>
-        <p className="sx-note sx-note--muted">Theme and appearance apply immediately through the config route.</p>
+        <p className="sx-note sx-note--muted">You see a choice at once, and it stays when you save it.</p>
       </section>
+      {props.configError !== null ? (
+        <p className="sx-view-error" role="alert">
+          {readErrorMessage(props.configError)}
+        </p>
+      ) : null}
+      {unsaved ? <SaveRow busy={props.savingKey !== null} onSave={() => props.onSaveLook(changed)} onDiscard={() => setPicked({})} /> : null}
     </div>
   );
 }
 
 function NotificationsView({ props }: { readonly props: SettingsPageProps }): React.ReactElement {
-  const enabled = props.dingEnabled !== false;
+  const saved = props.dingEnabled !== false;
+  const [enabled, setEnabled] = React.useState(saved);
   return (
     <div className="sx-view sx-view--notifications">
       <section className="sx-block" aria-label="Notifications">
@@ -1334,13 +1377,14 @@ function NotificationsView({ props }: { readonly props: SettingsPageProps }): Re
             checked={enabled}
             aria-label="Play a short sound when a question needs you"
             onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
-              props.onToggleDing?.(event.target.checked);
+              setEnabled(event.target.checked);
             }}
           />
           <span className="sx-switch__track" aria-hidden="true" />
           <span className="sx-switch__label">Play a short sound when a question needs you</span>
         </label>
-        <p className="sx-note sx-note--muted">This preference is stored in this browser only; there is no config key.</p>
+        <p className="sx-note sx-note--muted">It counts for this browser only.</p>
+        {enabled !== saved ? <SaveRow busy={false} onSave={() => props.onToggleDing?.(enabled)} onDiscard={() => setEnabled(saved)} /> : null}
       </section>
     </div>
   );
@@ -1638,11 +1682,7 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
     props.onSaveConfig(key, value);
   };
   const resetKey = (configKey: ConfigKey): void => {
-    const next = draftFromDefault(configKey);
-    updateDraft(configKey.key, next);
-    if (configKey.type === "switch" || configKey.type === "select") {
-      saveKey(configKey.key, fieldPayload(configKey, next));
-    }
+    updateDraft(configKey.key, draftFromDefault(configKey));
   };
 
   // A saved chip appears when the in-flight write of the last attempt finished
