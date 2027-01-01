@@ -20,6 +20,10 @@ const seePageName = "see_page"
 const designRules = `
 When your task has pages that people see, you are their designer too: how they look is your decision, unless the user, the project or the agreement said how. Before the first page decide the style and write it into one file that every page uses: the colours, the sizes of text, the space, the corners, the icons. Then make the pages with it, one after the other. Data that is not there yet you write as a few real looking examples in one place, easy to take out, and you say so in finish.`
 
+// shotRules are about a page that shows a product.
+const shotRules = `
+A page about a product shows the real product. Look first whether the project has pictures of it, such as in docs or assets, and use them. When its app can start here, open it with see_page and save a picture of its best screen. Never draw an imitation of the app with boxes and text. When there is no real picture, leave the place out and say in finish which one is missing.`
+
 // seeRules are for a worker that can open its page.
 const seeRules = ` After each page, and after each change that one can see, call see_page and look at the phone and the desktop like a strict customer: what is too narrow, cut off, uneven, hard to read or unfinished, you repair, and you look again. The user sees the same pictures while you work.`
 
@@ -47,7 +51,7 @@ func (t *Team) pagesRule(c Card) string {
 	if len(who) == 0 {
 		return ""
 	}
-	said := "\nPages that people see go to a worker that builds: it also chooses their style. Give it the pages and their content, and no colours or sizes unless the user asked for them. Give a page early, so the user sees something soon."
+	said := "\nPages that people see go to a worker that builds: it also chooses their style. Give it the pages and their content, and no colours or sizes unless the user asked for them. Give a page early, so the user sees something soon. When the user gave pictures or a link as an example, say in the goal what to take from them; only a worker with the web can read a link, and the designer gets its notes."
 	if len(who) > 1 {
 		said += " All pages go to one worker, the one of " + strings.Join(who, ", ") + " whose job fits best; the others do not change them."
 	}
@@ -77,15 +81,16 @@ type PageView struct {
 	Down   int    `json:"picture_height,omitempty"`
 }
 
-// pageTool opens the page of a worker. Its pictures wait in pics for the next step of the
+// pageTool opens the page of a worker. pics gets its pictures for the next step of the
 // model.
-func (t *Team) pageTool(m Member, cfg agent.Config, pics *[]llm.Picture) tools.Tool {
+func (t *Team) pageTool(m Member, cfg agent.Config, pics func([]llm.Picture)) tools.Tool {
 	start := `"start_command":{"type":"string","description":"The one command that starts the app, with what it needs first, such as node seed.js && node server.js. Leave it out for plain HTML files and when package.json has a start script."},"start_port":{"type":"integer","description":"The port where the app answers."},`
+	save := `"save":{"type":"string","description":"Keep the picture as this file of the project, such as img/app.jpg, to show a real product on a page. It is the top of the widest screen."},`
 	if m.May != MayChange {
-		start = "" // it runs no command of its own
+		start, save = "", "" // it runs no command of its own and changes no file
 	}
 	return tool(seePageName, "Open a page of your app in a browser in the sandbox, as it is now, on a phone and on a desktop. steps does on it what a user does, and measure reads from it what you want to know. You get what is wrong with it and, when you can read pictures, how it looks. Nothing that the app writes meanwhile stays.",
-		strings.Replace(`{"type":"object","properties":{"page":{"type":"string","description":"The address in the app, such as /orders. Empty is the first page."},START"steps":{"type":"array","maxItems":12,"description":"What a user does on the page before you see it, in this order.","items":{"type":"object","properties":{"do":{"type":"string","enum":["click","hover","type","press"]},"on":{"type":"string","description":"The element: a CSS selector, or the words on it. press works without it."},"text":{"type":"string","description":"For type the new text of the field, for press the key: Tab, Shift+Tab, Enter, Escape, Space, Backspace, an arrow such as ArrowDown, or one character."}},"required":["do"],"additionalProperties":false}},"measure":{"type":"string","description":"One JavaScript expression or function that runs in the page after the steps. You get what it gives as JSON, for each screen. Ask for all you want to know at once, as an object."},"width":{"type":"integer","description":"One width of the screen from 240 to 1920, in place of the phone and the desktop."},"login":{"type":"object","description":"Only for a page behind a sign-in: the test account that the app makes itself, never a real one.","properties":{"page":{"type":"string","description":"The address of the sign-in form, such as /login."},"user":{"type":"string"},"password":{"type":"string"}},"required":["user","password"],"additionalProperties":false}},"additionalProperties":false}`, "START", start, 1),
+		strings.NewReplacer("START", start, "SAVE", save).Replace(`{"type":"object","properties":{"page":{"type":"string","description":"The address in the app, such as /orders. Empty is the first page."},STARTSAVE"steps":{"type":"array","maxItems":12,"description":"What a user does on the page before you see it, in this order.","items":{"type":"object","properties":{"do":{"type":"string","enum":["click","hover","type","press"]},"on":{"type":"string","description":"The element: a CSS selector, or the words on it. press works without it."},"text":{"type":"string","description":"For type the new text of the field, for press the key: Tab, Shift+Tab, Enter, Escape, Space, Backspace, an arrow such as ArrowDown, or one character."}},"required":["do"],"additionalProperties":false}},"measure":{"type":"string","description":"One JavaScript expression or function that runs in the page after the steps. You get what it gives as JSON, for each screen. Ask for all you want to know at once, as an object."},"width":{"type":"integer","description":"One width of the screen from 240 to 1920, in place of the phone and the desktop."},"login":{"type":"object","description":"Only for a page behind a sign-in: the test account that the app makes itself, never a real one.","properties":{"page":{"type":"string","description":"The address of the sign-in form, such as /login."},"user":{"type":"string"},"password":{"type":"string"}},"required":["user","password"],"additionalProperties":false}},"additionalProperties":false}`),
 		func(ctx context.Context, a struct {
 			Page    string      `json:"page"`
 			Start   string      `json:"start_command"`
@@ -93,6 +98,7 @@ func (t *Team) pageTool(m Member, cfg agent.Config, pics *[]llm.Picture) tools.T
 			Steps   []look.Step `json:"steps"`
 			Measure string      `json:"measure"`
 			Width   int         `json:"width"`
+			Save    string      `json:"save"`
 			Login   *struct {
 				Page     string `json:"page"`
 				User     string `json:"user"`
@@ -107,7 +113,10 @@ func (t *Team) pageTool(m Member, cfg agent.Config, pics *[]llm.Picture) tools.T
 			if err != nil {
 				return "", err
 			}
-			*pics = seen.Pictures
+			pics(seen.Pictures)
+			if a.Save != "" {
+				seen.Text += "\n" + saveShot(ctx, cfg.Box, a.Save, seen)
+			}
 			return seen.Text, t.showPage(m.Name, seen)
 		})
 }
