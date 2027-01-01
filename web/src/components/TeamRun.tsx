@@ -260,7 +260,7 @@ export function TeamPlanCard({ board, plan, live, stopping, onStop, onOpen }: { 
 }
 
 /** One way that a general lead offers. Its message opens in place, and the user sends it. */
-function ChoiceRow({ choice, name, busy, onSend, onWrite, onNewTeam }: { readonly choice: TeamChoice; readonly name: string; readonly busy: boolean; readonly onSend: (teamId: number, message: string) => Promise<void>; readonly onWrite: (teamId: number, message: string) => void; readonly onNewTeam: (words: string) => void }): React.ReactElement {
+function ChoiceRow({ choice, name, busy, onSend, onWrite, onNewTeam }: { readonly choice: TeamChoice; readonly name: string; readonly busy: boolean; readonly onSend: (teamId: number, message: string, title: string) => Promise<void>; readonly onWrite: (teamId: number, message: string) => void; readonly onNewTeam: (words: string, title: string) => void }): React.ReactElement {
   const [draft, setDraft] = React.useState<string | null>(() => readKeptText(name) || null);
   const [sending, setSending] = React.useState(false);
   const [failed, setFailed] = React.useState("");
@@ -285,7 +285,7 @@ function ChoiceRow({ choice, name, busy, onSend, onWrite, onNewTeam }: { readonl
     }
     setSending(true);
     setFailed("");
-    onSend(choice.teamId, text)
+    onSend(choice.teamId, text, choice.title)
       .then(() => write(null))
       .catch((error: unknown) => setFailed(error instanceof Error ? error.message : String(error)))
       .finally(() => setSending(false));
@@ -297,7 +297,7 @@ function ChoiceRow({ choice, name, busy, onSend, onWrite, onNewTeam }: { readonl
         <p className="team-choices__line">{choice.line}</p>
       </div>
       {choice.team.length === 0 ? (
-        <button type="button" className="button button--ghost team-choices__button" title="Opens New team with these words to check. Nothing is saved." onClick={() => onNewTeam(choice.message)}>
+        <button type="button" className="button button--ghost team-choices__button" title="Opens New team with these words to check. Nothing is saved." onClick={() => onNewTeam(choice.message, choice.title)}>
           Make this team
         </button>
       ) : draft === null ? (
@@ -355,7 +355,7 @@ function ChoiceRow({ choice, name, busy, onSend, onWrite, onNewTeam }: { readonl
 export function FollowedTeams({ rows, onOpen }: { readonly rows: readonly FollowedTeam[]; readonly onOpen: (sessionId: string) => void }): React.ReactElement | null {
   const waits = rows.some((row) => row.tone === "accent" || row.tone === "warn");
   return rows.length === 0 ? null : (
-    <section className="team-run team-follow" aria-label="The teams that you wrote to from here">
+    <section className="team-run team-follow" aria-label="The teams of this general lead">
       <ul className="team-run__rows">
         {rows.map((row) => (
           <li key={row.sessionId} className="team-run__row team-run__row--plan">
@@ -384,9 +384,9 @@ export function GeneralChoices({ board, name = "", busy = false, follow = [], on
   /** The general lead still writes. */
   readonly busy?: boolean;
   readonly follow?: readonly FollowedTeam[];
-  readonly onSend: (teamId: number, message: string) => Promise<void>;
+  readonly onSend: (teamId: number, message: string, title: string) => Promise<void>;
   readonly onWrite: (teamId: number, message: string) => void;
-  readonly onNewTeam: (words: string) => void;
+  readonly onNewTeam: (words: string, title: string) => void;
   readonly onOpenReport: (sessionId: string) => void;
 }): React.ReactElement | null {
   const { choices, reports } = board;
