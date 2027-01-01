@@ -144,7 +144,17 @@ not reached, wrong key, no money, unknown model) pauses the run. It is nobody's 
 **Stop, restart, "Go on".** After every step that can change a file, a member's files
 go to its line and its messages to a file. A stop or a crash loses at most the step
 that ran. The state is one JSON file, replaced in one step, with a lock against a
-second Konsolai.
+second Konsolai. The files that a worker puts into `scratch` have a line of their own
+(`tries/<worker>`), which is never joined.
+
+After Stop the lead gets one call without tools: the state of each task and the last
+words of each worker, but none of a worker that read strangers. It answers with a
+proposal. Until the first step of the next turn is over, or until it calls `team_wait`,
+no worker runs.
+
+**What the lead reads again.** A call with a key that stands twice is refused, because Go
+joins the two values and the model sees only the last. When nothing is open any more, the
+lead gets all that the user wrote in this run and compares it with the result.
 
 ## Tools
 
@@ -344,8 +354,8 @@ together do not, and only a command is stopped, not the team.
 - The disk limit counts per copy, not per team.
 - A new `.gitignore` counts only when it is in the project.
 - A question of one worker holds the questions of the others back until it is answered.
-- When the user stops the lead before anything waits in its copy, the turn ends without
-  a question. `/team <name> <job>` goes on.
+- When the user stops the lead before anything waits in its copy, there is a proposal and
+  no question. `/team <name> <job>` goes on.
 - A regenerated answer of a team is not possible.
 - A run in the terminal is not in `team_runs`.
 
