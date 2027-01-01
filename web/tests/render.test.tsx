@@ -2628,7 +2628,7 @@ test("WEB-32 A1 the answer has Copy and Regenerate, and no model, tokens or time
   const footer = /<div class="message-actions message-actions--answer">.*?<\/div>/s.exec(html)?.[0] ?? "";
   assert.match(footer, /aria-label="Copy answer"/);
   assert.match(footer, /Regenerate/);
-  assert.equal((footer.match(/<button/g) ?? []).length, 2);
+  assert.equal((footer.match(/<button/g) ?? []).length, 3, "and the three dots");
   assert.doesNotMatch(html, /1\.2k|completion|View trajectory/);
 });
 
@@ -2968,6 +2968,8 @@ test("WEB-33 3d: the lead turn DOM structure is pinned across the TurnView extra
     "button.message-action",
     "button.message-action",
     "svg.regenerate-icon",
+    "span.menu-button",
+    "button.icon-button.menu-dots",
   ]);
   // The same turn with recorded work adds the line of its steps, before the answer, and its end.
   const workTurn = turnSection(renderChat({ session: workSession }));
@@ -2992,6 +2994,8 @@ test("WEB-33 3d: the lead turn DOM structure is pinned across the TurnView extra
     "button.message-action",
     "button.message-action",
     "svg.regenerate-icon",
+    "span.menu-button",
+    "button.icon-button.menu-dots",
     "div.turn-end.turn-end--changed",
     "svg.glyph.glyph--dot",
     "p.turn-end__text",
