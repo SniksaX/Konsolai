@@ -6,6 +6,7 @@
 // ../styles/settings.css. This file only sets palette colours from server data
 // as inline CSSOM properties on the appearance swatches.
 
+import { Bell, Boxes, Info, KeyRound, Palette, Plug, SlidersHorizontal } from "lucide-react";
 import * as React from "react";
 import "../styles/settings.css";
 import type {
@@ -139,14 +140,14 @@ export interface Look {
 
 export type ServersClient = Pick<WebClient, "mcpServers" | "changeServer">;
 
-const SECTIONS: readonly { readonly id: SettingsSection; readonly label: string }[] = [
-  { id: "config", label: "Configuration" },
-  { id: "models", label: "Models and keys" },
-  { id: "servers", label: "MCP servers" },
-  { id: "profiles", label: "Profiles" },
-  { id: "appearance", label: "Appearance" },
-  { id: "notifications", label: "Notifications" },
-  { id: "about", label: "About" },
+const SECTIONS: readonly { readonly id: SettingsSection; readonly label: string; readonly Icon: typeof Info }[] = [
+  { id: "config", label: "Configuration", Icon: SlidersHorizontal },
+  { id: "models", label: "Models and keys", Icon: KeyRound },
+  { id: "servers", label: "MCP servers", Icon: Plug },
+  { id: "profiles", label: "Profiles", Icon: Boxes },
+  { id: "appearance", label: "Appearance", Icon: Palette },
+  { id: "notifications", label: "Notifications", Icon: Bell },
+  { id: "about", label: "About", Icon: Info },
 ];
 
 const VIEW_LABELS: Readonly<Record<SettingsSection, string>> = {
@@ -1765,6 +1766,7 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
                     }}
                   >
                     {item.id === "config" ? <IconChevron size={12} className="sx-nav__chevron" /> : null}
+                    <item.Icon size={16} strokeWidth={1.7} className="sx-nav__icon" aria-hidden="true" />
                     {item.label}
                   </button>
                 </li>
