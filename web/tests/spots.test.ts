@@ -8,13 +8,13 @@ const memory = (): { getItem: (name: string) => string | null; setItem: (name: s
   const stored = new Map<string, string>();
   return { getItem: (name) => stored.get(name) ?? null, setItem: (name, text) => void stored.set(name, text), removeItem: (name) => void stored.delete(name) };
 };
-const HOME: Spot = { session: null, side: "code", tab: "chat", page: null, file: null };
+const HOME: Spot = { session: null, side: "code", tab: "chat", page: null, member: null, file: null };
 const FILE = { path: "src/a.ts", lineStart: 3, lineEnd: null, project: null };
 
 test("a place goes through the history of the browser and back", () => {
   for (const spot of [
     HOME,
-    { ...HOME, session: "s1", tab: "work", side: "team", file: FILE },
+    { ...HOME, session: "s1", tab: "work", side: "team", member: "ada", file: FILE },
     { ...HOME, page: { kind: "project", id: 4, folder: "/w" } },
     { ...HOME, page: { kind: "team", id: 2 } },
     { ...HOME, page: { kind: "usage" } },
