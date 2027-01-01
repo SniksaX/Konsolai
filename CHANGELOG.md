@@ -14,6 +14,14 @@
 - After Stop the lead says where each worker is and proposes what comes next. Nobody goes on before the answer.
 - A pause has a button for the limit that caused it, and a command that runs for more than a minute stands in the card.
 - When all tasks are over, the lead compares the result with all that the user asked for.
+- Each conversation keeps its own unsent message and pictures, also when you close the tab. When you come back you find the place where you read, the open file or page beside it, and Back in the browser goes to the page before.
+- A right click opens the menu of a conversation, an answer, a file, a worker or a part of a page. Three dots open the same menu. Text fields and selected text keep the menu of the browser.
+- The lead and the workers stand in a row at the top of a team: one click goes to any of them and back. A line over the message box says who works on what.
+- Tools over the page of a worker: desktop or phone, point or move, and the zoom.
+- A button at the right of the bar lists the pages and documents that were made in a conversation and the files that you opened. A click opens one beside the chat.
+- A command that runs outside the sandbox, or that can change a database, says in one plain sentence what it changes, and its yes is held for one second.
+- Undo after a picture is removed, "Settings saved", "2 new messages", and a word when the connection is gone.
+- New dependency of the page: `lucide-react` (ISC), for the icons.
 - New: `page` in the board of a member, `pick` in the message to a worker, and the routes `/api/sessions/{id}/team/pages/{hash}`. Details in docs/web-api.md. There is no migration.
 
 ### Changed
@@ -21,11 +29,17 @@
 - Work shows the newest message whole and each older one as one line. Workers without a job share one line.
 - The conversation with a worker shows what it said, and below that one line for the steps that are over. The newest steps stay open while it works. The page that it makes stands beside it, large, in place of small pictures at the end.
 - A lead that waits for its workers sleeps on the page, and the line says for whom it waits. Its mark turned before, as if it worked.
+- A new page is shown first. Until you say that it is good, the team writes no tests of its looks and gives out no task to polish or audit it. What computes, saves or sends something is tested as always.
+- The page beside the chat follows who works on one.
+- The question about files that are not text says what they are, such as fonts or pictures, and what they are for.
+- Windows open over a blurred page, and buttons answer a press.
 - The lead knows that its workers check their pages in a browser, so it gives out no tool for that.
 - A new folder `scratch` in the project, where models put their own tries, is not kept unless you select it, and the workers of a team do not share it.
 - A project is made with a click on "Create the project". Before, the first letters of a name made it, and an empty name deleted it.
 
 ### Fixed
+- A worker could take the same look at a page again and again until its steps were used up. The third look in the same way is not taken while nothing changed, and a worker that goes on asking ends its try early.
+- A question about a sentence that you selected could not be sent while the team worked.
 - A question of the lead of a team never reached the user: it was skipped without a word.
 - "continue" could change the language of the answers. They stay in the first language of the user, until the user asks for another one in the chat.
 - An order of the lead with the same key twice was read in two ways, so the lead stopped good work. It is refused now.
