@@ -21,7 +21,7 @@ Nobody in this team may change files yet. When the job makes more than one small
 
 // aloneRules are for a lead without such a worker that cannot ask.
 const aloneRules = `
-Nobody in this team may change files, so you write all files yourself.`
+Nobody in this team may change files, so you write all files yourself. ` + stepRules
 
 // builds reports whether a worker of the card changes files.
 func (t *Team) builds(c Card) bool {
