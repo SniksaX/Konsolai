@@ -116,6 +116,15 @@ export interface Board {
   readonly choices: readonly TeamChoice[];
   /** What a general lead started, or null. */
   readonly plan: TeamPlan | null;
+  /** The conversations that the user began from here. */
+  readonly sent?: readonly SentTeam[];
+}
+
+/** A conversation of a team that a general lead follows. */
+export interface SentTeam {
+  readonly team: string;
+  readonly teamId: number;
+  readonly sessionId: string;
 }
 
 export interface TeamRun {
@@ -211,6 +220,10 @@ export function readBoard(value: unknown): Board | null {
         : [];
     }),
     plan: readPlan(value["plan"]),
+    sent: readArray(value["sent"]).flatMap((row): readonly SentTeam[] => {
+      const sessionId = isRecord(row) ? readTrimmed(row["session_id"]) : "";
+      return isRecord(row) && sessionId.length > 0 ? [{ team: readTrimmed(row["team"]), teamId: readNumber(row["team_id"]) ?? 0, sessionId }] : [];
+    }),
   };
 }
 
