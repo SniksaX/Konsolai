@@ -23,6 +23,10 @@
 - Undo after a picture is removed, "Settings saved", "2 new messages", and a word when the connection is gone.
 - A right click on a project in the list of the Teams side offers "Edit project".
 - The general lead stays with you: send a choice from its conversation, see there how the team stands, answer its question there, and read what came out when it is over.
+- Ask the general lead where the work is: it sees who does what now, the last step, what is done, what waits, why a team paused and what it costs. It follows all teams that report to it, also those that you started elsewhere.
+- One file, one team: a file that a team writes is refused to the other teams of the project until you kept or refused the work.
+- In the sidebar the teams stand inside the general lead and fold. A right click or the three dots on a team give New conversation, Edit and Delete.
+- "General lead" at the top of every team page leads back to its conversation.
 - Work of the general lead: all its teams, who does what, and one click to each of them.
 - Each page has its own address, without a reload between them.
 - Nothing that you type gets lost: answers, messages to a worker, cards and settings wait in the browser. A setting that is not saved has a mark. Keys and passwords are never kept.
@@ -48,6 +52,9 @@
 - A project is made with a click on "Create the project". Before, the first letters of a name made it, and an empty name deleted it.
 
 ### Fixed
+- A team conversation opened slowly after some pauses, up to a minute. It opens at once now.
+- The picture of a page was gone after a pause. The newest one stays.
+- A conversation that the general lead began had the first words of a long order as its name. It has the short name of the work now.
 - A worker could take the same look at a page again and again until its steps were used up. The third look in the same way is not taken while nothing changed, and a worker that goes on asking ends its try early.
 - A question about a sentence that you selected could not be sent while the team worked.
 - Esc closed the open file and stopped the running turn with the same press. It does one thing now.
