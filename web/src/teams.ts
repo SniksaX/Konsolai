@@ -8,13 +8,19 @@ import type { SharedProject } from "./shared.ts";
 import type { TeamsPlan } from "./types.ts";
 
 /** What a worker may do. A web worker never sees the project. */
-export type Access = "reads" | "changes" | "web";
+export type Access = "reads" | "changes" | "designs" | "web";
 
 export const ACCESS: readonly { readonly value: Access; readonly name: string; readonly note: string }[] = [
   { value: "reads", name: "Reads only", note: "Sees your project and writes notes for the team" },
   { value: "changes", name: "Changes files", note: "Works in its own copy of your project" },
+  { value: "designs", name: "Designs pages", note: "Changes files too, chooses the style and looks at its pages in a browser" },
   { value: "web", name: "Reads the web", note: "Never sees your project, only the job that the lead gives it" },
 ];
+
+/** changesFiles reports an access that needs a folder. */
+export function changesFiles(may: Access): boolean {
+  return may === "changes" || may === "designs";
+}
 
 export const NAME_MAX = 40;
 /** The longest text about a job, as the server takes it. */
@@ -319,7 +325,7 @@ export function cardGap(card: TeamCard, general: boolean, noFolder = false): str
   if (twice !== undefined) {
     return `Two workers have the name ${twice.title.trim()}.`;
   }
-  return noFolder && card.workers.some((worker) => worker.may === "changes") ? NEEDS_FOLDER : "";
+  return noFolder && card.workers.some((worker) => changesFiles(worker.may)) ? NEEDS_FOLDER : "";
 }
 
 /** serverNote says whether a worker can have a server, in plain words. */
