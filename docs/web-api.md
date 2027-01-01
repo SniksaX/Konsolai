@@ -214,7 +214,7 @@ What they are is in [teams.md](teams.md). They need a database: without one ever
 | `GET /api/sessions/{id}/team` | the runs of a conversation, see below |
 | `GET /api/sessions/{id}/team/talk?worker=api&turn=2` | `200 {"talk":row}`: what one member said and did, as a row of `agent_runs` in `GET /api/sessions/{id}`, or `null` |
 | `GET /api/sessions/{id}/team/talk?worker=api` | `200 {"talks":[row]}`: the same for all runs of the conversation, the oldest first |
-| `GET /api/sessions/{id}/team/pages/{hash}` | `200`, a JPEG of the page of a worker, `no-store`; `404` when it is gone, `409 idle` when nobody works and no pause kept it |
+| `GET /api/sessions/{id}/team/pages/{hash}` | `200`, a JPEG of the page of a worker, `no-store`; `404` when it is gone, `409 idle` when nobody works and nothing kept it. A pause and the end of a run keep the newest. In the board a view with `"old": true` is from an earlier look than the other one |
 | `GET /api/sessions/{id}/team/pages/{hash}/parts` | `200 {"parts":[{"element","name","text","x","y","width","height"}]}`: what the picture shows, in pixels of the page |
 | `POST /api/sessions/{id}/team/message` `{"text","from_general"?}` | `204`; the lead reads it before its next step |
 | `GET /api/sessions/{id}/team/asks` | for a general lead: `{"asks":[{"team","session_id","turn_id","question","board"}]}`, the open questions of the teams that it follows. Answer with the `turn_id` as for any question |
@@ -225,7 +225,7 @@ What they are is in [teams.md](teams.md). They need a database: without one ever
 
 ```json
 {"on": true, "defaults": {"money": 5, "workers": 4, "tries": 3}, "max_workers": 8,
- "servers": [{"name": "testdb", "on": true, "strangers": false}], "hosts": {"big": "models.example"},
+ "servers": [{"name": "testdb", "on": true, "strangers": false}], "hosts": {"big": "models.example"}, "day_limits": {"big": {"limit": 1, "spent": 0.9}},
  "teams": [{"id": 4, "project_id": 3, "general": false, "to_general": true, "name": "App", "card": {}, "updated_at": "RFC3339", "conversations": 1,
    "sessions": [{"id": "…", "title": "…", "updated_at": "RFC3339", "needs": "keep",
      "line": {"state": "works", "working": 2, "workers": 3, "spent": 1.13, "money": 5, "asks": "keep_files"}}]}]}
@@ -233,6 +233,7 @@ What they are is in [teams.md](teams.md). They need a database: without one ever
 
 - With `agent.team` off the list is `{"on":false,"teams":[]}`. `why` and `fix` say why no team can start here and what helps.
 - `hosts` has the host of each model that is remote, by its name in the settings.
+- `day_limits` has the models with a daily limit: USD a day, and USD spent today. It is missing when no model has one. Each call is checked in any case.
 - `state` of a run is `queued` (waits for another team), `works`, `paused` or `over`. `why` in `line` says which limit paused it. A run that no Konsolai does any more is `paused`, with "Konsolai was closed."
 - `needs` is what waits for the user: `keep` (the question about the work), `yes` (another question), `decision` (the general lead offers choices, and nothing stands still without an answer) or `go_on`. It is missing when nothing waits, also after the user's own stop.
 - `asks_for` on a conversation of a general lead are the conversations of its teams whose question it shows.
@@ -310,7 +311,7 @@ The pending question is `data` of the SSE `question` frame: `{"question_id","kin
 `review` and `access` say the same as the text, field by field. The text stays complete: a frontend without them shows `detail`. Like `detail` they are the real text and are gone from the frame after the answer. They are never logged, and they are never stored as they are: only the kind, the title and the sentences of a question are, masked and without diffs and file contents, with the answer (see [safety.md](safety.md#work-first-ask-at-the-end)). A field that is empty, `0` or `false` is absent, unless the list below says "always".
 
 `review` (the end of a try-first turn):
-- `by_user`: the user stopped the turn; the question asks about the work so far. `stopped`: why the turn stopped early. `same_again`: it stopped the same way as before the last `continue`, so `change` is a better main answer than `continue`; the order of `choices` stays the same. `not_whole`: a sentence that nobody checked the whole, for a turn that stopped early. `problem`: why the last yes copied nothing. `conflicts`: files that changed in the project too, so nothing can be copied.
+- `by_user`: the user stopped the turn; the question asks about the work so far. `stopped`: why the turn stopped early. `same_again`: it stopped the same way as before the last `continue`, so `change` is a better main answer than `continue`; the order of `choices` stays the same. `not_whole`: a sentence that nobody checked the whole, for a turn that stopped early. `problem`: why the last yes copied nothing. `conflicts`: files that changed in the project too, so nothing can be copied. `part`: what is ready, in a sentence, while a team goes on; `choices` are then `approve`, `change` and `continue` (decide later), and the turn goes on after the answer.
 - `check`: `command`, `folder`, `again` (always; it ran again on exactly these files), `why` (why it did not), `result` (`passed`, `failed`, `unclear`), `text` (how it ended, in words), `exit` (always), `failed_before` (it passed now, and the same command failed earlier in this turn), `millis`, `output` (the last lines) and `notes` (sentences that weaken the result). Without a check, `not_tested` says why.
 - `look`: what Konsolai saw when it opened the page of the changes in a browser. `page` (the address in the app), `views` (one for each width: `name`, `width` and, with a picture, `hash`, `picture_width`, `picture_height`), `found` (what can be wrong), `notes` (what was not checked, and what the model got), `millis`. When nobody looked it has only `why`, `notes`, and `output` with the last lines of an app that did not start. It is absent when no page changed. The pictures come from `GET /api/questions/{question}/pictures/{hash}`.
 - `files`: `path`, `kind` (`changed`, `new`, `deleted`, `link`), `added` and `removed` (always), `files` (above zero for a folder, which has no diff), `test`, `approved` (the user already said yes to this file alone), `runs_later`, `matters` (why to look at it first, in words: `can run code later`, `808 lines`, or both with a comma; these files come first), `why` (why it needs a yes of its own) and `hidden` (why its diff is not shown).
