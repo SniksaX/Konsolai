@@ -409,7 +409,7 @@ export function conversationState(session: Pick<TeamConversation, "line" | "need
     case "yes":
       return say("warn", "warn", "Waits for your yes");
     case "decision":
-      return say("warn", "warn", "Needs a decision");
+      return say("dot", "accent", "Offers next steps");
     case "go_on":
       return say("warn", "warn", "Paused, can go on");
     default:
@@ -440,8 +440,13 @@ export function teamWorks(team: Team): boolean {
   return team.sessions.some((session) => session.line !== null && (session.line.state === "works" || session.line.state === "queued") && session.needs === null);
 }
 
+/** asksUser: something stands still until the user answers. What a general lead offers waits for nobody. */
+export function asksUser(session: Pick<TeamConversation, "needs">): boolean {
+  return session.needs !== null && session.needs !== "decision";
+}
+
 export function questionsOf(teams: readonly Team[]): number {
-  return teams.reduce((sum, team) => sum + team.sessions.filter((session) => session.needs !== null).length, 0);
+  return teams.reduce((sum, team) => sum + team.sessions.filter(asksUser).length, 0);
 }
 
 /** projectLine is "2 teams work, 1 question for you". */
@@ -480,7 +485,14 @@ export function inTree(teams: readonly Team[]): readonly TeamNode[] {
 
 /** isLive is a conversation that works or waits for the user. */
 export function isLive(session: TeamConversation): boolean {
-  return session.needs !== null || session.line?.state === "works" || session.line?.state === "queued";
+  return asksUser(session) || session.line?.state === "works" || session.line?.state === "queued";
+}
+
+/** foldedState is what the title of a folded team says: first what waits for the user, then what works. */
+export function foldedState(teams: readonly Team[]): ConversationState | null {
+  const inside = teams.flatMap((team) => team.sessions.map((session) => ({ session, general: team.general })));
+  const first = inside.find(({ session }) => asksUser(session)) ?? inside.find(({ session }) => isLive(session));
+  return first === undefined ? null : conversationState(first.session, first.general);
 }
 
 /** generalOver is the general lead of the project of a team; null for itself and without one. */
@@ -668,7 +680,7 @@ export function waitingRows(teams: readonly Team[], projects: readonly SharedPro
   return teams
     .flatMap((team) =>
       team.sessions
-        .filter((session) => session.needs !== null && !through.has(session.id))
+        .filter((session) => asksUser(session) && !through.has(session.id))
         .map((session) => {
           const why = session.needs === "go_on" ? sentence(session.line?.why ?? "") : "";
           return {
