@@ -234,6 +234,18 @@ test("board: a worker opens its conversation, with a way back and a box", () => 
   assert.match(words(shown), /The lead gave it this\|[\s\S]*What came with it\|The agreement\|[\s\S]*The report of the lead\|/);
 });
 
+test("board: what a worker does now is there only while it works", () => {
+  const doing = { phase: "thinks", tokens: 300, text: "First the routes." };
+  assert.match(words(work({ membersNow: { api: doing } })), /\|Thinks, 300 tokens so far\|[\s\S]*First the routes\./);
+  const talk = (at: number, props: Record<string, unknown>): string =>
+    words(draw(TeamMember, { client: {}, sessionId: "s1", member: readBoard(RAW)!.members[at], runs: [run()], messages: [], said: [], now: START, live: true, noSandbox: false, asks: false, onBack: nothing, onOpenQuestion: nothing, onStopWorker: nothing, onTell: nothing, doesNow: doing, ...props }));
+  assert.match(talk(1, {}), /First the routes\./);
+  assert.doesNotMatch(talk(1, {}), /reads your message/);
+  assert.match(talk(1, { said: ["To API: Make it blue."] }), /It reads your message right after this\./);
+  assert.doesNotMatch(talk(1, { live: false }), /First the routes/);
+  assert.doesNotMatch(talk(2, {}), /First the routes/);
+});
+
 const cardPage = (props: Record<string, unknown> = {}): string =>
   draw(TeamCardPage, {
     client: {}, state: STATE, projects: [SHOP], models: [], place: 7, team: STATE.teams[0], draft: null, sidebarOpen: true, onSaved: nothing, onChanged: nothing, onDeleted: nothing, onCopied: nothing, onStart: nothing, onOpenServers: nothing, onPlace: nothing, onPickFolder: nothing, onClose: nothing,
