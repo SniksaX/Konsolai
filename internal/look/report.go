@@ -19,6 +19,8 @@ type Job struct {
 	Port  int    `json:"port,omitempty"`
 	// Path is the address of the page in the app.
 	Path string `json:"path,omitempty"`
+	// Login is the test account of the app to sign in with first, or nil.
+	Login *Login `json:"login,omitempty"`
 	// Browser is the program in the box.
 	Browser string `json:"browser"`
 	// Seconds and Memory (in bytes) end the look.
@@ -29,6 +31,13 @@ type Job struct {
 	// and the page can. 0 is 1.
 	Slow     int `json:"slow,omitempty"`
 	SlowPage int `json:"slow_page,omitempty"`
+}
+
+// Login is a test account of the app. Path is the page with its form, "" for the first one.
+type Login struct {
+	Path     string `json:"path,omitempty"`
+	User     string `json:"user"`
+	Password string `json:"password"`
 }
 
 // Report is what a look found.
@@ -77,11 +86,25 @@ type View struct {
 	Login   bool `json:"login,omitempty"`
 
 	Findings []Finding `json:"findings,omitempty"`
+	// Parts are what one can see in the picture, the outer ones first.
+	Parts []Part `json:"parts,omitempty"`
 	// Outside are the other computers that the page asked. The box has no
 	// network, so nobody knows whether they answer.
 	Outside []string `json:"outside,omitempty"`
 	More    int      `json:"more,omitempty"`
 	Millis  int64    `json:"ms"`
+}
+
+// Part is an element that lies at this place of the page, in its own pixels.
+type Part struct {
+	Element string `json:"element"`
+	// Name is its id or its first class, as a selector, and Text what it says.
+	Name   string `json:"name,omitempty"`
+	Text   string `json:"text,omitempty"`
+	X      int    `json:"x"`
+	Y      int    `json:"y"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
 }
 
 // Finding is one thing that can be wrong.
@@ -104,6 +127,7 @@ var screens = []struct {
 }
 
 const (
+	maxParts    = 600 // of one view
 	maxFindings = 12  // of one kind and view
 	maxSaid     = 300 // characters
 	maxLines    = 30  // for the model
@@ -127,6 +151,7 @@ var kinds = []struct{ kind, says string }{
 	{"left", "The page tried to leave the app"},
 	{"popup", "The page opened a window"},
 	{"download", "The page started a download"},
+	{"signin", "The sign-in with the test account did not work"},
 	{"reload", "The page loads itself again and again"},
 	{"crash", "The page crashed"},
 }
