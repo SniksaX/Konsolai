@@ -400,6 +400,9 @@ func (r *Runner) teamOptions(ctx context.Context, req Request, tt teamTurn, dir 
 		Configure: func(m team.Member, cfg *agent.Config) {
 			r.configureMember(m, cfg, tt.dec)
 			if m.Name != team.LeadName {
+				if m.May == team.MayDesign && project != "" && prof.Looks() {
+					cfg.Look = r.teamLook(cfg.Client, m.Model)
+				}
 				out := sink(m.Name)
 				cfg.CallTrace = func(call llm.CallTrace) {
 					if out != nil {
