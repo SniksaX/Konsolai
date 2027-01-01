@@ -105,6 +105,11 @@ export function pickOf(part: PagePart): Picked {
   return { element: part.element, ...(part.text.length > 0 ? { text: part.text } : {}), ...(part.name.length > 0 ? { selector: `${part.element}${part.name}` } : {}) };
 }
 
+/** hasPicture says whether a picture of the page can still be shown. */
+export function hasPicture(page: MemberPage | null | undefined): boolean {
+  return page?.views.some((view) => view.hash.length > 0) === true;
+}
+
 /** pageSource is where the picture of a look is. */
 export function pageSource(sessionId: string, view: PageView): string {
   return `/api/sessions/${encodeURIComponent(sessionId)}/team/pages/${view.hash}`;
