@@ -246,6 +246,9 @@ test("board: what a worker does now is there only while it works", () => {
   assert.doesNotMatch(talk(2, {}), /First the routes/);
   assert.doesNotMatch(talk(1, {}), /It is stopped/);
   const stopped = readBoard({ ...RAW, members: [member("lead", "Lead", "working"), member("api", "API", "stopped", "routes")] })!.members[1];
+  const gone = readBoard({ ...RAW, members: [member("lead", "Lead", "working"), { ...(member("api", "API", "gone") as object), why: "this job has no server" }] })!.members[1];
+  assert.match(talk(1, { member: gone }), /API is not in the team any more\. This job has no server\./);
+  assert.doesNotMatch(talk(1, { member: gone }), /Message to API/);
   assert.match(talk(1, { member: stopped }), /It is stopped\. Write what it should do/);
 });
 
