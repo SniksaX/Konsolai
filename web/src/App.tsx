@@ -31,6 +31,8 @@ import { useTeamRuns, useTeams } from "./useTeams";
 import { apiFetch } from "./key";
 import { changedFileCount } from "./changeCount";
 import { ChatView } from "./components/ChatView";
+import { ContextMenuHost } from "./components/ContextMenu";
+import { ToastHost } from "./components/Toast";
 import type { ComposerDraft } from "./components/Composer";
 import { AppBar, AppOutputDialog } from "./components/AppBar";
 import { AppView } from "./components/AppView";
@@ -3646,7 +3648,7 @@ export function App(): React.ReactElement {
             setWorkMember(name);
             setTab("work");
           },
-          onOpenPage: painted !== null && designShown === null ? () => openDesign(painted.name, narrow ? "phone" : "desktop") : undefined,
+          onOpenPage: painted !== null && designShown === null ? (name?: string) => openDesign(name ?? painted.name, narrow ? "phone" : "desktop") : undefined,
           onWrite: writeToTeam,
           onNewTeam: describeTeam,
           onOpenReport: selectSession,
@@ -3729,6 +3731,8 @@ export function App(): React.ReactElement {
   // the strict CSP needs no inline style exception).
   return (
     <div className={shellClass(sidebarOpen, sideOpen, sideMoves)} style={{ "--layout-sidebar-w": `${panelWidths.sidebar}px`, "--layout-panel-w": `${sideWidth}px` }}>
+      <ContextMenuHost />
+      <ToastHost />
       <a className="skip-link" href="#main">
         Skip to content
       </a>
