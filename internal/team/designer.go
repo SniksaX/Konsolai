@@ -24,6 +24,10 @@ You are the designer: how the pages look is your decision, unless the user or th
 // seeRules are for a designer that can open its page.
 const seeRules = ` After each page, and after each change that one can see, call see_page and look at the phone and the desktop like a strict customer: what is too narrow, cut off, uneven, hard to read or unfinished, you repair, and you look again. The user sees the same pictures while you work.`
 
+// eyesRule tells the lead that its designer checks the pages itself, so that nobody writes
+// a tool for that first.
+const eyesRule = ` It opens its pages in a real browser itself, on a phone and on a desktop, and repairs what is wrong there. So give no task for a tool, a script or a check of how the pages look.`
+
 // designRule is for a lead with a designer in the team.
 func (t *Team) designRule(c Card) string {
 	for _, w := range c.Workers {
