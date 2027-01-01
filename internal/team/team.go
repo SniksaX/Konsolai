@@ -74,6 +74,11 @@ type Options struct {
 	Agree  func(provider string)
 	// Ask puts a question to the user. who is the member it is about.
 	Ask func(ctx context.Context, who string, q interaction.Question) (interaction.Answer, error)
+	// NoBuilder says that the user said no to a worker that changes files in this
+	// conversation. Builder hears the answer: the new worker, which it keeps in the card
+	// of the team, or nil for a no. Without it a yes counts for this run.
+	NoBuilder bool
+	Builder   func(m *Member)
 	// NoEnds says that "Keep nothing" ends the run. Without it the run stays for later.
 	NoEnds bool
 	// Quit ends the turn after the user stopped the team in a question, or is nil.
@@ -157,6 +162,8 @@ type Team struct {
 	hosts    map[string]bool
 	// warned says that the lead was told once what is still open.
 	warned bool
+	// noBuilder says that the user wants no worker that changes files.
+	noBuilder bool
 	// newCard says that this turn goes on with a card that the user changed.
 	newCard bool
 	// halt ends the turn of the lead when the run is paused, and is nil without one.
