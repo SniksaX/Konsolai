@@ -29,6 +29,8 @@ export interface MenuButtonProps<T extends string> {
   readonly choices: readonly (MenuChoice<T> & Pick<MenuThing, "Icon" | "danger">)[];
   /** Another choice than the current one. The focus is on the button again by then. */
   readonly onPick: (value: T) => void;
+  /** The menu of a right click on a choice. This menu is closed by then. */
+  readonly onChoiceMenu?: ((event: React.MouseEvent<HTMLElement>, value: T) => void) | undefined;
   readonly disabled?: boolean;
   /** The text in the accent color: something is still to choose. */
   readonly accent?: boolean;
@@ -68,6 +70,7 @@ export function MenuButton<T extends string>({
   value,
   choices,
   onPick,
+  onChoiceMenu,
   disabled = false,
   accent = false,
   warn = false,
@@ -134,7 +137,7 @@ export function MenuButton<T extends string>({
       </button>
       {shown ? (
         <Over apart={apart}>
-          <MenuList label={label} plain={dots} value={value} choices={choices} onPick={onPick} onClose={close} place={() => button.current?.getBoundingClientRect() ?? null} align={align}>
+          <MenuList label={label} plain={dots} value={value} choices={choices} onPick={onPick} onChoiceMenu={onChoiceMenu} onClose={close} place={() => button.current?.getBoundingClientRect() ?? null} align={align}>
             {children}
           </MenuList>
         </Over>
@@ -150,6 +153,8 @@ export interface MenuListProps<T extends string> {
   readonly value: T | null;
   readonly choices: readonly (MenuChoice<T> & Pick<MenuThing, "Icon" | "danger">)[];
   readonly onPick: (value: T) => void;
+  /** The menu of a right click on a choice. This menu is closed by then. */
+  readonly onChoiceMenu?: ((event: React.MouseEvent<HTMLElement>, value: T) => void) | undefined;
   readonly onClose: () => void;
   /** What the menu stands next to. */
   readonly place: () => Parameters<typeof menuPlace>[0] | null;
@@ -158,7 +163,7 @@ export interface MenuListProps<T extends string> {
 }
 
 /** MenuList is an open menu: its place, its keys and its entries. */
-export function MenuList<T extends string>({ label, plain, value, choices, onPick, onClose, place: placeOfButton, align, children }: MenuListProps<T>): React.ReactElement {
+export function MenuList<T extends string>({ label, plain, value, choices, onPick, onChoiceMenu, onClose, place: placeOfButton, align, children }: MenuListProps<T>): React.ReactElement {
   const menu = React.useRef<HTMLDivElement | null>(null);
   const placeRef = React.useRef(placeOfButton);
   placeRef.current = placeOfButton;
@@ -234,6 +239,12 @@ export function MenuList<T extends string>({ label, plain, value, choices, onPic
               className={cx("menu__item", plain && "menu__item--plain", choice.quiet === true && "menu__item--quiet", choice.danger === true && "menu__item--danger")}
               aria-checked={plain ? undefined : choice.value === value}
               aria-disabled={choice.disabled === true ? true : undefined}
+              onContextMenu={(event: React.MouseEvent<HTMLElement>) => {
+                if (onChoiceMenu !== undefined) {
+                  onClose();
+                  onChoiceMenu(event, choice.value);
+                }
+              }}
               onClick={() => {
                 if (choice.disabled === true) {
                   return;
