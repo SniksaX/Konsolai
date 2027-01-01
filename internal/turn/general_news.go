@@ -1,6 +1,7 @@
 package turn
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,11 @@ type TeamNow struct {
 	Since     time.Time
 	// Asks is the title of the question that waits for the user, or "".
 	Asks string
+	// Spent and Money are dollars. Stands says who does what, see team.Board.Standing, and
+	// Strangers that somebody in the run read text of a stranger.
+	Spent, Money float64
+	Stands       string
+	Strangers    bool
 }
 
 // TeamsOver is the message that begins a turn of the general lead when teams ended a run.
@@ -77,44 +83,84 @@ func SentOf(state []byte) ([]GeneralSent, error) {
 	return board.Sent, json.Unmarshal(state, &board)
 }
 
-// PlannedOf are the conversations of the plan in the state of a general lead.
-func PlannedOf(state []byte) []GeneralSent {
-	var board struct {
-		Plan *GeneralPlan `json:"plan"`
+// now says where each team stands at this moment: who does what, what is done and what
+// waits. A team that paused is in it too, because its last report is from before.
+func (g *general) now(ctx context.Context, only string) []string {
+	wanted := func(id int64) (store.Team, bool) {
+		t, ok := g.byID(id)
+		return t, ok && t.ToGeneral && (only == "" || t.Name == only)
 	}
-	if json.Unmarshal(state, &board) != nil || board.Plan == nil {
-		return nil
-	}
-	var out []GeneralSent
-	for _, r := range board.Plan.Rows {
-		if r.SessionID != "" {
-			out = append(out, GeneralSent{Team: r.Team, TeamID: r.TeamID, SessionID: r.SessionID})
+	var out []string
+	live := map[string]bool{}
+	if g.run.Now != nil {
+		for _, n := range g.run.Now() {
+			live[n.SessionID] = true
+			t, ok := wanted(n.TeamID)
+			if !ok {
+				continue
+			}
+			line := fmt.Sprintf("%s works now, since %s, and used $%.2f of $%.2f. A report of it below is from before.", t.Name, n.Since.Local().Format("15:04"), n.Spent, n.Money)
+			if n.Asks != "" {
+				line += " It waits for an answer of the user, who sees its question here."
+			}
+			// Its lead and its workers wrote much of this, so it is data like a report.
+			if text := strings.TrimSpace(n.Stands + "\n" + asked(n.Asks)); text != "" {
+				g.board.Strangers = g.board.Strangers || n.Strangers || storedStrangers(ctx, g.svc, n.SessionID)
+				line += "\n" + team.Fence(t.Name+", where it stands now", text)
+			}
+			out = append(out, line)
 		}
+	}
+	rows, err := g.svc.TeamSessions(ctx, g.r.Profile.Name, pausedLooked)
+	if err != nil {
+		return out
+	}
+	seen := map[int64]bool{}
+	for _, row := range rows { // the last used first
+		if row.TeamID == nil || seen[*row.TeamID] {
+			continue
+		}
+		t, ok := wanted(*row.TeamID)
+		seen[*row.TeamID] = true
+		if !ok || live[row.ID] || row.Run.Turn == 0 || row.Run.Status == string(team.RunOver) {
+			continue
+		}
+		runs, err := g.svc.TeamRuns(ctx, row.ID)
+		if err != nil || len(runs) == 0 {
+			continue
+		}
+		var b team.Board
+		last := runs[len(runs)-1]
+		if json.Unmarshal(last.State, &b) != nil {
+			continue
+		}
+		b.Line.State = team.RunPaused
+		line := fmt.Sprintf("%s is paused and does nothing now. It used $%.2f of $%.2f. The user opens its conversation and presses \"Go on\". A report of it below is from before.", t.Name, b.Line.Spent, b.Line.Money)
+		text := b.Standing(cmp.Or(deref(last.EndedAt), time.Now()), nil, nil)
+		if b.Line.Why != "" {
+			text = "Why it paused: " + b.Line.Why + "\n" + text
+		}
+		g.board.Strangers = g.board.Strangers || storedStrangers(ctx, g.svc, row.ID)
+		out = append(out, line+"\n"+team.Fence(t.Name+", where it stands", text))
 	}
 	return out
 }
 
-// now says which teams work at this moment, so that an old report is not taken for the
-// last word.
-func (g *general) now(ctx context.Context, only string) []string {
-	if g.run.Now == nil {
-		return nil
+// pausedLooked is how many conversations are looked at for teams that paused.
+const pausedLooked = 200
+
+func asked(question string) string {
+	if question == "" {
+		return ""
 	}
-	var out []string
-	for _, n := range g.run.Now() {
-		t, ok := g.byID(n.TeamID)
-		if !ok || !t.ToGeneral || only != "" && t.Name != only {
-			continue
-		}
-		line := fmt.Sprintf("%s works now, since %s. A report of it below is from before.", t.Name, n.Since.Local().Format("15:04"))
-		if n.Asks != "" {
-			// The lead of the team wrote it, so it is data like a report.
-			g.board.Strangers = g.board.Strangers || storedStrangers(ctx, g.svc, n.SessionID)
-			line += " It waits for an answer of the user, who sees this question here:\n" + team.Fence(t.Name+", a question to the user", n.Asks)
-		}
-		out = append(out, line)
+	return "Its question to the user: " + question
+}
+
+func deref(at *time.Time) time.Time {
+	if at == nil {
+		return time.Time{}
 	}
-	return out
+	return *at
 }
 
 func (g *general) byID(id int64) (store.Team, bool) {
