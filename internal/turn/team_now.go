@@ -7,6 +7,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/scout"
+	"github.com/SniksaX/Konsolai/internal/team"
 )
 
 const (
@@ -16,31 +17,37 @@ const (
 	nowText = 6000
 )
 
-// workerSink is the stream of one worker. Its steps go out as they are. What it thinks
-// and writes goes out as event.AgentNow, one small state again and again, because many
-// workers with every piece of text would push the steps out of the stream.
-type workerSink struct {
+// memberSink is the stream of one member of a team. Its steps go out as they are. What it
+// thinks and writes goes out as event.AgentNow, one small state again and again, because
+// many workers with every piece of text would push the steps out of the stream.
+type memberSink struct {
 	event.Sink // the steps
 	page       event.Sink
-	clock      func() time.Time
+	// lead says that the page also gets each piece, as in a turn without a team.
+	lead  bool
+	clock func() time.Time
 
 	mu   sync.Mutex
 	now  event.AgentNow
 	last time.Time
 }
 
-// newWorkerSink is the plain stream of a child agent when nobody looks live.
-func newWorkerSink(page event.Sink, worker string) event.Sink {
-	steps := scout.Sink(page, worker)
+// newMemberSink is the plain stream of a turn or a child agent when nobody looks live.
+func newMemberSink(page event.Sink, member string) event.Sink {
+	lead := member == team.LeadName
+	steps := page
+	if !lead {
+		steps = scout.Sink(page, member)
+	}
 	if !event.WantsLiveEvents(page) {
 		return steps
 	}
-	return &workerSink{Sink: steps, page: page, clock: time.Now, now: event.AgentNow{Agent: worker}}
+	return &memberSink{Sink: steps, page: page, lead: lead, clock: time.Now, now: event.AgentNow{Agent: member}}
 }
 
-func (*workerSink) WantsLiveEvents() bool { return true }
+func (*memberSink) WantsLiveEvents() bool { return true }
 
-func (s *workerSink) Emit(e event.Event) {
+func (s *memberSink) Emit(e event.Event) {
 	switch typed := e.(type) {
 	case event.ModelStatus:
 		s.change(func(now *event.AgentNow) {
@@ -49,12 +56,18 @@ func (s *workerSink) Emit(e event.Event) {
 			}
 			now.Phase, now.Tokens = typed.Phase, typed.Tokens
 		})
-		return
+		if !s.lead {
+			return
+		}
 	case event.ReasoningDelta:
 		s.change(func(now *event.AgentNow) { now.Text = lastText(now.Text + typed.Delta) })
-		return
+		if !s.lead {
+			return
+		}
 	case event.ToolOutput:
-		return // it comes with the step, when that ends
+		if !s.lead {
+			return // it comes with the step, when that ends
+		}
 	case event.ToolStarted, event.ToolRejected, event.AnswerEnded:
 		s.change(func(now *event.AgentNow) { now.Phase, now.Tokens, now.Text = "", 0, "" })
 	}
@@ -63,7 +76,7 @@ func (s *workerSink) Emit(e event.Event) {
 
 // change sends the new state when its phase is another one, or when the last one is old
 // enough. What waits goes out with the next one.
-func (s *workerSink) change(f func(now *event.AgentNow)) {
+func (s *memberSink) change(f func(now *event.AgentNow)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	phase := s.now.Phase
