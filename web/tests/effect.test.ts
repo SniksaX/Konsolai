@@ -8,15 +8,15 @@ const net = (command: string): string => effectOf({ command, network: true } as 
 const host = (command: string): string => effectOf({ command, host: true } as never);
 
 test("a known command says what it changes", () => {
-  assert.match(net("npm install -g playwright"), /installs or removes a program/);
-  assert.match(net("sudo apt install ffmpeg"), /installs or removes a program/);
+  assert.match(host("npm install -g playwright"), /installs or removes a program/);
+  assert.match(host("sudo apt install ffmpeg"), /installs or removes a program/);
   assert.match(net("psql -h localhost shop"), /database/);
   assert.match(host("docker compose down"), /containers/);
   assert.match(host("rm -r build"), /deletes files/);
 });
 
 test("a command that stays in its sandbox needs no long press", () => {
-  for (const command of ["npm install", "git push", "curl example.test", "npm test", "constructor", "toString"]) {
+  for (const command of ["npm install", "npm install -g left-pad", "docker ps", "git push", "curl example.test", "npm test", "constructor", "toString"]) {
     assert.equal(net(command), "", command);
   }
 });
