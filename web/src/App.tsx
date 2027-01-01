@@ -533,6 +533,8 @@ export function App(): React.ReactElement {
   const [firstKept] = React.useState(() => readKeptCard(safeSessionStorage()));
   const keptCardRef = React.useRef<KeptCard | null>(firstKept);
   const [, setKeptChanges] = React.useState(0);
+  // The worker whose conversation the Work page opens with.
+  const [workMember, setWorkMember] = React.useState<string | null>(null);
   const keepTeamCard = (kept: KeptCard | null): void => {
     keptCardRef.current = kept;
     keepCard(safeSessionStorage(), kept);
@@ -3561,6 +3563,10 @@ export function App(): React.ReactElement {
           onGoOn: goOnWithTeam,
           onEdit: editTeam,
           onWatch: () => setTab("work"),
+          onOpenMember: (name: string) => {
+            setWorkMember(name);
+            setTab("work");
+          },
           onWrite: writeToTeam,
           onNewTeam: describeTeam,
           onOpenReport: selectSession,
@@ -3814,7 +3820,7 @@ export function App(): React.ReactElement {
                 }}
                 onDraft={(card) => keepTeamCard({ place: shownPlace, general: cardOpen.kind === "draft" && cardOpen.draft.general, card, job: keptCardRef.current?.job ?? "" })}
                 onChanged={teamsList.refresh}
-                onLost={(team, why) => setBanner({ message: `The last change in the card of ${team.name} was not saved. ${why}`, actions: [] })}
+                onLost={(team, why) => setBanner({ message: `The changes in the card of ${team.name} are not saved. ${why.length > 0 ? why : "They are still there when you open the card."}`, actions: [] })}
                 onDeleted={(team, conversations) => {
                   openPlace(team.projectId ?? NO_PLACE);
                   refreshWorkspacesRef.current();
@@ -3826,6 +3832,8 @@ export function App(): React.ReactElement {
                   openPlace(team.projectId ?? NO_PLACE);
                   openTeamPage({ kind: "card", id: team.id });
                 }}
+                onProjects={() => refreshWorkspacesRef.current()}
+                storage={safeSessionStorage()}
                 onPlace={(place) => {
                   if (cardOpen.kind === "draft" && keptCardRef.current !== null) {
                     keepTeamCard({ ...keptCardRef.current, place });
@@ -3854,6 +3862,8 @@ export function App(): React.ReactElement {
                 client={client as WebClient}
                 sessionId={selectedId}
                 job={session?.title ?? ""}
+                opens={workMember}
+                onOpened={() => setWorkMember(null)}
                 run={workRuns.at(-1) ?? null}
                 now={clock}
                 membersNow={live.membersNow}
@@ -3873,7 +3883,6 @@ export function App(): React.ReactElement {
                 }}
                 runs={workRuns}
                 turns={session === null ? [] : teamTurns(buildConversation({ session, live, turnActive, now: clock }), workRuns, [], session.messages)}
-                storage={safeSessionStorage()}
                 messages={session?.messages ?? NO_MESSAGES}
                 said={[...(saidToLead[selectedId] ?? []), ...(live.optimisticUser === null ? [] : [live.optimisticUser])]}
                 asks={asksOnWork}
