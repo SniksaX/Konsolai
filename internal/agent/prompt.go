@@ -161,5 +161,5 @@ func ReplyInstruction(lang string) string {
 	default:
 		name = "English"
 	}
-	return "Reply in " + name + ", the language of this conversation, also when a message is short or in another one. Change it only when the user asks for it."
+	return "Reply in " + name + " until the user asks for another language."
 }
