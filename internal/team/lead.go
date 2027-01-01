@@ -38,7 +38,7 @@ const leadRules = `You lead a team. %s
 The team: %s
 What the user writes and the goal of the team say what the job is. Look at the project first, but its files do not make another job of it: when the job is not about them, as with research for something new, do not let a README or data in the folder decide the subject. ` + planRule + ` Then:
 1. team_agree: write a short agreement with names, API, data and who owns which files, and the command that must pass after each join. Every worker gets it.
-2. team_give: give each worker a task that it can finish alone. Two workers must not own the same file. Workers start together: when the agreement fixes the names and the data, nobody waits. Name a task in needs only when this one must read or run its real files; its worker sleeps until that one is joined. Who builds on a file that another worker writes first, such as a design, must read it: that is a need. What the user says about the order counts first.
+2. team_give: give each worker a task that it can finish alone. Two workers must not own the same file, and only a worker that changes files can make one. Workers start together: when the agreement fixes the names and the data, nobody waits. Name a task in needs only when this one must read or run its real files; its worker sleeps until that one is joined. Who builds on a file that another worker writes first, such as a design, must read it: that is a need. What the user says about the order counts first.
 3. team_wait until something is finished, then team_join one task at a time. A conflict or a red check goes back to the worker by itself.
 4. When all is joined, run the check yourself in your copy, and finish with one report for the user. Your copy has everything that is joined.
 ` + reportRules + `
@@ -113,6 +113,13 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 	}
 	cfg.History = shared.around(talk)
 	own := append(shared.Tools, t.leadTools(card)...)
+	// A lead that read text of strangers has no network, so it cannot install again what it
+	// installed before a pause. It gets the copy that its workers have.
+	lent, back := "", func() {}
+	if packages && t.mayNotAct(leadName) != "" {
+		lent, back = t.lend()
+	}
+	defer back()
 	var guard *safety.Guard
 	rules := leadPaperRules
 	if t.o.Project == "" {
@@ -123,7 +130,7 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 			return err
 		}
 		rules = agent.TryFirstPrompt(agent.ActPrompt) + "\n" + leadRules
-		t.lead = t.box(ctx, sandbox.Turn{Shared: shared.Files}, false)
+		t.lead = t.box(ctx, sandbox.Turn{Shared: shared.Files, Packages: lent}, false)
 		defer func() { t.lead.Close(); t.lead, t.leadKeep = nil, nil }()
 		err := t.caughtUp(ctx)
 		var fs files
@@ -136,9 +143,10 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 		if err != nil {
 			return err
 		}
-		t.leadKeep = &keeper{t: t, box: t.lead, member: leadName, line: joinedLine, drops: t.lead.Drops(), also: t.o.Recorder}
+		t.leadKeep = &keeper{t: t, box: t.lead, member: leadName, line: joinedLine, drops: t.lead.Drops(), also: t.o.Recorder, lent: lent != ""}
 		cfg.Intent, cfg.TryFirst, cfg.Box, cfg.Guard, cfg.BringIn = "build", true, t.lead, guard, t.bringIn
 		cfg.Confirmer, cfg.Recorder, cfg.CheckLimit = voice{t, ctx, leadName}, t.leadKeep, t.o.CheckLimit
+		cfg.ShowNow, cfg.KeptPart = t.showReady, t.keptPart
 	}
 	if cfg.Tools, err = t.registry(guard, t.lead, m, more, own...); err != nil {
 		return err
@@ -151,7 +159,10 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 	}
 	if again {
 		text += "\n\nThe team was at work already. This is the state:\n" + t.table()
-		if packages {
+		switch {
+		case lent != "":
+			text += "\nThe packages that you installed are in your copy again, for your checks. Do not install anything: you have no network any more. They do not go into the project with the files, so say in your report which command the user runs there to install them."
+		case packages:
 			text += "\nThe packages that you installed are not in your copy any more. Install them again before the end; the workers still have them."
 		}
 	}
@@ -397,7 +408,7 @@ func (t *Team) leadTools(card Card) []tools.Tool {
 				}
 				return out, err
 			}),
-		tool("team_give", "Give tasks to workers. They start at once, or when all in needs is joined.",
+		tool("team_give", "Give tasks to workers. They start at once, or when all in needs is joined. With the id of a task that is not done yet you write that task new, as when you know more now: its worker reads it and goes on.",
 			`{"type":"object","properties":{"tasks":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"title":{"type":"string","description":"What it is in at most 5 words, for the user."},"worker":{"type":"string"},"goal":{"type":"string","description":"All the worker must know besides the agreement."},"needs":{"type":"array","items":{"type":"string"},"description":"Only tasks whose real files or notes this one must read or run. Leave it out when the agreement is enough: then both start at once."},"instead":{"type":"string","description":"A task that failed or was stopped, whose place this one takes."}},"required":["id","worker","goal"],"additionalProperties":false}}},"required":["tasks"],"additionalProperties":false}`,
 			func(_ context.Context, a struct {
 				Tasks []Order `json:"tasks"`
