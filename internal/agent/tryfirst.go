@@ -195,6 +195,8 @@ type carry struct {
 	// last wanted something changed.
 	look  *looked
 	looks int
+	// askedStart says that the model was asked how to start the app of the page.
+	askedStart bool
 }
 
 // Held is a try-first turn whose work the user did not keep. With its Box it is
