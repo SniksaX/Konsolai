@@ -7,7 +7,7 @@ import { createRoot } from "react-dom/client";
 
 import { ApiError } from "../src/api";
 import { Composer } from "../src/components/Composer";
-import { PlaceMenu } from "../src/components/TeamsSide";
+import { PlaceMenu, TeamGroups } from "../src/components/TeamsSide";
 import { ContextMenuHost, leavesToBrowser, openMenu } from "../src/components/ContextMenu";
 import { DesignView } from "../src/components/DesignView";
 import { HOLD_MS, HoldButton } from "../src/components/HoldButton";
@@ -668,6 +668,37 @@ test("a right click on a project of the Teams side offers to edit it, and a clic
   const none = !has("button", "Edit project");
   await view.end();
   assert.deepEqual({ stays, closed, edited, none, placed }, { stays: true, closed: true, edited: [7], none: true, placed: [] });
+});
+
+test("the teams stand inside the general lead, fold, and a right click edits or deletes", async () => {
+  const session = (id: string, title: string, more: Record<string, unknown> = {}): unknown => ({ id, title, updated_at: "u", ...more });
+  const { teams } = state([
+    teamRow({ id: 1, project_id: 7, name: "Lead", general: true, sessions: [session("g", "The launch")] }),
+    teamRow({ id: 2, project_id: 7, name: "App", to_general: true, sessions: [session("a1", "Old page"), session("a2", "New page", { needs: "keep" })] }),
+    teamRow({ id: 3, project_id: 7, name: "Alone", sessions: [session("b", "Notes")] }),
+  ]);
+  const did: string[] = [];
+  const list = (folded: ReadonlySet<string>): React.ReactElement =>
+    React.createElement("div", null,
+      React.createElement(TeamGroups as never, { teams, openCard: null, onOpenCard: (id: number) => void did.push(`edit ${id}`), onDelete: (team: any) => void did.push(`delete ${team.id}`), onFold: (key: string) => void did.push(`fold ${key}`), folded, row: (one: any) => React.createElement("p", null, one.title) } as never),
+      React.createElement(ContextMenuHost as never));
+  const view = await mount(list(new Set()));
+  const group = (name: string): any => find(`[aria-label="Team ${name}"]`);
+  const inside = group("Lead").textContent.includes("New page") && !group("Lead").textContent.includes("Notes");
+  const right = async (name: string): Promise<void> => {
+    const target = group(name).querySelector(".project__title");
+    on(target).onContextMenu({ target, currentTarget: target, clientX: 5, clientY: 5, shiftKey: false, defaultPrevented: false, preventDefault: nothing });
+    await tick();
+  };
+  await right("App");
+  await click(find("button", "Edit"));
+  await right("App");
+  await click(find("button", "Delete"));
+  await click(find('[aria-label="Collapse Lead"]'));
+  await view.show(list(new Set(["team:1"])));
+  const shown = group("Lead").textContent;
+  await view.end();
+  assert.deepEqual({ inside, did, waits: shown.includes("New page"), rest: shown.includes("Old page") || shown.includes("The launch") }, { inside: true, did: ["edit 2", "delete 2", "fold team:1"], waits: true, rest: false });
 });
 
 test("notifications ask the browser on Save, and a refusal is said at the switch", async () => {
