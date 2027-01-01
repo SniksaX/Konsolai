@@ -9,13 +9,13 @@ import { ENTRY_PREFIX, modelChoices } from "../composer";
 import { EFFORT_PRESETS, effortLabel, effortNote, readEffort } from "../effort";
 import { cx, shortModel } from "../format";
 import { IconClose } from "../icons";
+import { DeleteTeamDialog } from "./TeamsSide";
 import { ACCESS, NAME_MAX, NEEDS_FOLDER, NO_PLACE, WORDS_MAX, cardGap, cardHosts, cardSaves, changesFiles, dollars, keepTeamEdit, mayStart, placeName, readTeam, readTeamEdit, sameCard, sentence, serverNote, teamsAt, withWorker } from "../teams";
 import type { Access, CardLead, CardWorker, KeptStorage, Team, TeamCard, TeamPlace, TeamsState } from "../teams";
 import { newName, readSharedProject } from "../shared";
 import type { SharedProject } from "../shared";
 import type { ModelInfo } from "../types";
 import { useEscape } from "../useEscape";
-import { Dialog } from "./Dialog";
 import { MenuButton, MenuCheck } from "./Menu";
 import { MissingLine } from "./TeamNew";
 import { homePath } from "../workspace";
@@ -807,21 +807,7 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
         ) : null}
       </section>
       {asksDelete && team !== null ? (
-        <Dialog
-          title={`Delete the team ${team.name}?`}
-          description={`${team.conversations === 0 ? "It has no conversations." : team.conversations === 1 ? "Its conversation is deleted with it." : `Its ${team.conversations} conversations are deleted with it.`} The files of your project stay as they are.`}
-          onClose={() => setAsksDelete(false)}
-          footer={
-            <>
-              <button type="button" className="button button--ghost" onClick={() => setAsksDelete(false)}>
-                Cancel
-              </button>
-              <button type="button" className="button button--danger" disabled={busy} aria-busy={busy} onClick={remove}>
-                Delete
-              </button>
-            </>
-          }
-        />
+        <DeleteTeamDialog team={team} busy={busy} onConfirm={remove} onCancel={() => setAsksDelete(false)} />
       ) : null}
     </div>
   );
