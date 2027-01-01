@@ -191,18 +191,25 @@ func (t *Team) round(ctx context.Context, id string, r *round) error {
 	if t.o.Configure != nil {
 		t.o.Configure(m, &cfg)
 	}
-	if m.May == MayChange {
+	sees := cfg.Look != nil && cfg.Look.Why == ""
+	switch {
+	case m.May == MayChange && sees:
+		cfg.Prompt += designRules + seeRules + onlyBrowser
+	case m.May == MayChange:
 		cfg.Prompt += designRules
-		if cfg.Look != nil && cfg.Look.Why == "" {
-			var pics []llm.Picture
-			cfg.Prompt += seeRules
-			cfg.Tools = reg.Add(t.pageTool(m, cfg, &pics))
-			cfg.PendingPictures = func() (out []llm.Message) {
-				if len(pics) > 0 {
-					out, pics = append(out, agent.PagePictures("your page", pics)), nil
-				}
-				return out
+	case m.May == MayRead && sees:
+		cfg.Prompt += checkRules + onlyBrowser
+	default:
+		sees = false // a card with tools by name has only those
+	}
+	if sees {
+		var pics []llm.Picture
+		cfg.Tools = reg.Add(t.pageTool(m, cfg, &pics))
+		cfg.PendingPictures = func() (out []llm.Message) {
+			if len(pics) > 0 {
+				out, pics = append(out, agent.PagePictures("the page", pics)), nil
 			}
+			return out
 		}
 	}
 	cfg.Look = nil // the lead looks at the end
