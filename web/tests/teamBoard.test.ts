@@ -48,7 +48,7 @@ test("board: each worker in a few words", () => {
   assert.equal(boardTitle(failed), "The lead works");
   const blocked = board({ members: [member("page", "failed", "screen")], tasks: [{ id: "screen", title: "The page", worker: "page", status: "blocked" }] });
   assert.equal(text(blocked, "page"), "Did not start");
-  for (const [state, title] of [["queued", "Waits for another team"], ["paused", "The team is paused"], ["over", "The team is done"]] as const) {
+  for (const [state, title] of [["queued", "Waits for a free place"], ["paused", "The team is paused"], ["over", "The team is done"]] as const) {
     assert.equal(boardTitle(board({ line: { ...RAW.line, state } })), title);
   }
 });
@@ -75,7 +75,7 @@ test("board: the lead of a paused run does not work", () => {
   assert.equal(memberState(board(), board().members[0]!).text, "Watches and joins");
   const waits = { ...board().members[0]!, state: "waiting" };
   assert.deepEqual(memberState(board(), waits), { mark: "sleep", tone: "muted", text: `Waits for ${board().members[2]!.title}` });
-  assert.equal(memberState(board({ tasks: [] , members: [member("lead", "waiting")] }), waits).text, "Waits for another team");
+  assert.equal(memberState(board({ tasks: [] , members: [member("lead", "waiting")] }), waits).text, "Waits for a free place");
 });
 
 test("board: every state has its own word", () => {
