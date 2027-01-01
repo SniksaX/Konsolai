@@ -5,13 +5,17 @@ import * as React from "react";
 import "../styles/teams.css";
 import { cx } from "../format";
 import { Glyph } from "../glyphs";
+import { IconChevron } from "../icons";
+import type { MemberNow } from "../memberNow";
 import { LEAD, WAITS_FOR_USER, busyWorkers, leadLine, memberLine, memberState, planFoot, planState, runFoot } from "../teamBoard";
 import type { Board, BoardMember, TeamPlan, TeamRun } from "../teamBoard";
 import { dollars, sentence } from "../teams";
 import type { WaitingRow } from "../teams";
 import type { WorkRow } from "../answerView";
 import type { TeamWords as Said } from "../teamTurns";
+import { MemberNowView } from "./MemberNow";
 import { TeamWords } from "./TeamWords";
+import { StepRows, ThinkingBlock } from "./TurnView";
 
 /** LeadWords is what the lead says between two steps. */
 export function LeadWords({ text }: { readonly text: string }): React.ReactElement | null {
@@ -53,6 +57,13 @@ export interface TeamRunCardProps {
   readonly run: TeamRun;
   /** What the lead did itself in it. */
   readonly steps?: readonly WorkRow[];
+  /** What the lead thought in it. */
+  readonly thinks?: string;
+  /** What the lead does between two steps, or null. */
+  readonly leadNow?: MemberNow | null;
+  readonly noSandbox?: boolean;
+  /** Opens the conversation of a worker. */
+  readonly onOpenMember?: ((name: string) => void) | undefined;
   readonly now: number;
   /** Its turn works in this page. */
   readonly live: boolean;
@@ -70,8 +81,9 @@ export interface TeamRunCardProps {
  * TeamRunCard is the card in the conversation. It stays there after the run. A run in which
  * only the lead worked leaves no card, only the line with its cost and its time.
  */
-export function TeamRunCard({ run, steps = [], now, live, stopping, asks = "", onStop, onWatch, onGoOn, onEdit }: TeamRunCardProps): React.ReactElement {
+export function TeamRunCard({ run, steps = [], thinks = "", leadNow = null, noSandbox = false, onOpenMember, now, live, stopping, asks = "", onStop, onWatch, onGoOn, onEdit }: TeamRunCardProps): React.ReactElement {
   const { board } = run;
+  const [open, setOpen] = React.useState(false);
   const workers = busyWorkers(board);
   const lead = board.members.find((member) => member.name === LEAD);
   const works = live && run.live;
@@ -81,8 +93,9 @@ export function TeamRunCard({ run, steps = [], now, live, stopping, asks = "", o
     const waits = asks === member.name;
     const state = waits ? WAITS_FOR_USER : memberState(board, member);
     const line = waits ? { text: state.text, quiet: false } : does;
-    return (
-      <li key={member.name} className="team-run__row">
+    const isLead = member.name === LEAD;
+    const cells = (
+      <>
         <Glyph name={state.mark} label={state.text} className={`tone--${state.tone}`} />
         <span className="team-run__name" title={member.title}>
           {member.title}
@@ -91,6 +104,28 @@ export function TeamRunCard({ run, steps = [], now, live, stopping, asks = "", o
           {line.text}
         </span>
         <span className="team-run__cost">{dollars(member.spent)}</span>
+        <IconChevron className={cx("chevron", isLead && open && "chevron--open")} />
+      </>
+    );
+    return (
+      <li key={member.name} className="team-run__member">
+        {isLead ? (
+          <button type="button" className="team-run__row team-run__row--opens" aria-expanded={open} title="What the lead does and thinks" onClick={() => setOpen(!open)}>
+            {cells}
+          </button>
+        ) : (
+          <button type="button" className="team-run__row team-run__row--opens" disabled={onOpenMember === undefined} title={`Open the conversation of ${member.title}`} onClick={() => onOpenMember?.(member.name)}>
+            {cells}
+          </button>
+        )}
+        {isLead && open ? (
+          <div className="team-run__lead">
+            {steps.length > 0 ? <StepRows rows={steps} noSandbox={noSandbox} /> : null}
+            <ThinkingBlock text={thinks} />
+            {works && leadNow !== null ? <MemberNowView now={leadNow} title={member.title} /> : null}
+            {steps.length === 0 && thinks.trim().length === 0 && (!works || leadNow === null) ? <p className="team-talk__none">{works ? "It waits for its workers." : "Nothing more of it is stored."}</p> : null}
+          </div>
+        ) : null}
       </li>
     );
   };
