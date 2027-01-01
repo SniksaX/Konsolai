@@ -306,6 +306,10 @@
   gap: 6px;
 }
 
+.sx-row-actions--block {
+  margin-top: 12px;
+}
+
 /* The text of a button without a plane starts where the other text does. */
 .sx-key-row__control > .button--ghost {
   margin-left: -10px;
