@@ -210,6 +210,52 @@ func TestLookStoppedQuestion(t *testing.T) {
 	})
 }
 
+// After a turn that went on and stopped the same way, "change something" leads.
+func TestLookStoppedTheSameWay(t *testing.T) {
+	scr := lookAt(t, 96, 60)
+	q := vitestQuestion()
+	q.Choices = []interaction.Choice{interaction.ChoiceApprove, interaction.ChoiceChange, interaction.ChoiceContinue, interaction.ChoiceReject}
+	q.Review.Stopped, q.Review.SameAgain = "it goes round in circles", true
+	q.Review.NotWhole = "The turn stopped early, so nobody checked the whole."
+	open, _, _ := asks(t, scr, q, "n")
+	for _, want := range []string{"nobody checked the whole", "c change something", "n keep nothing"} {
+		if !strings.Contains(open, want) {
+			t.Errorf("no %q in\n%s", want, open)
+		}
+	}
+	if c, g := strings.Index(open, "c change something"), strings.Index(open, "g go on"); g >= 0 && g < c {
+		t.Errorf("going on leads:\n%s", open)
+	}
+}
+
+// flat is a screen without its frame and its line breaks.
+func flat(screen string) string {
+	return strings.Join(strings.Fields(strings.NewReplacer("│", " ").Replace(screen)), " ")
+}
+
+// Build output and what tests left stand apart, each with the number that keeps
+// it. A command of several lines keeps its line breaks.
+func TestLookExtras(t *testing.T) {
+	scr := lookAt(t, 96, 60)
+	q := vitestQuestion()
+	q.Choices = []interaction.Choice{interaction.ChoiceApprove, interaction.ChoiceChange, interaction.ChoiceKeepSome, interaction.ChoiceReject}
+	q.Review.Check = &interaction.ReviewCheck{Command: "npm test &&\n> npm run build", Again: true, Result: interaction.CheckOK, Text: "passed in the sandbox, 0.7 s"}
+	q.Review.Extras = []interaction.ReviewExtra{
+		{Folder: ".next", Files: 11791, NoDiff: 23, Left: 2, Command: "npm run build", Ignored: true},
+		{Folder: "what test commands left", Tests: true, Files: 2, Command: "sh smoke.sh", Names: []string{"cookies.txt", "server.log"}},
+	}
+	open, _, answer := asks(t, scr, q, "1,2")
+	for _, want := range []string{"Not kept, because a build makes it again.", "1 .next", "made by npm run build, git ignores it, no diff can show 23 of them", "2 more cannot be copied",
+		"Left by test commands, not kept.", "2 what test commands left", "cookies.txt, server.log", "1-2 keep all and that too", "npm test && > npm run build slug.js"} {
+		if !strings.Contains(flat(open), want) {
+			t.Errorf("no %q in\n%s", want, open)
+		}
+	}
+	if answer.Choice != interaction.ChoiceKeepSome || answer.Text != "1,2" {
+		t.Errorf("%+v", answer)
+	}
+}
+
 // The question after a stop by the user: going on comes first, and a check that
 // ran on earlier work is no proof.
 func TestLookStoppedByUser(t *testing.T) {

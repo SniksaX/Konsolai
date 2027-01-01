@@ -25,7 +25,9 @@ import (
 )
 
 const (
-	chromeFix = "install chromium or set KONSOLAI_CHROME"
+	chromeFix = "install Chrome or Chromium, not as a snap, or set KONSOLAI_CHROME"
+	modelFix  = "start the server of the model, or choose another one with /set model main <name>"
+	dbFix     = "/set database <url>"
 )
 
 var doctorChromeBins = []string{
@@ -59,9 +61,8 @@ func runDoctor(ctx context.Context, env *Env, args []string) int {
 
 func doctorChecks(ctx context.Context, env *Env) []doctorCheck {
 	timeout := env.Profile.ProbeTimeout()
-	file, mode := checkConfigFile(env)
-	out := []doctorCheck{file, mode}
-	main := checkModels(ctx, env, "main endpoint", "main", env.Profile.MainEndpoint(), "roles.main", timeout)
+	out := checkConfigFile(env)
+	main := checkModels(ctx, env, "main endpoint", "main", env.Profile.MainEndpoint(), modelFix, timeout)
 	out = append(out, main)
 	out = append(out, checkWindow(ctx, env, "main", main, timeout)...)
 	if env.Profile.FastOn() {
@@ -82,7 +83,7 @@ func doctorChecks(ctx context.Context, env *Env) []doctorCheck {
 		checkDatabase(ctx, env),
 		checkEmbedDims(ctx, env),
 		checkPgpass(),
-		checkBinary("chromium", locateChrome(), chromeFix),
+		checkChrome(),
 		doctorCheck{mark: "✓", name: "clipboard", detail: clipBackend(os.Environ())},
 		checkBinary("git", findGit(), "install git"),
 		checkTerminal(),
@@ -93,7 +94,9 @@ func doctorChecks(ctx context.Context, env *Env) []doctorCheck {
 	return out
 }
 
-func checkConfigFile(env *Env) (doctorCheck, doctorCheck) {
+// checkConfigFile looks at the config and its rights. Without a config there is only one
+// thing to say.
+func checkConfigFile(env *Env) []doctorCheck {
 	var svc *configsvc.Service
 	path := env.ConfigPath
 	if env.ConfigSvc != nil {
@@ -105,9 +108,7 @@ func checkConfigFile(env *Env) (doctorCheck, doctorCheck) {
 	}
 	fi, err := os.Stat(path)
 	if err != nil {
-		missing := doctorCheck{mark: "✗", name: "config file", detail: "missing", fix: "konsolai /config init"}
-		mode := doctorCheck{mark: "✗", name: "config mode", detail: "missing", fix: "chmod 0600 " + path}
-		return missing, mode
+		return []doctorCheck{{mark: "✗", name: "config file", detail: "missing: no model is connected yet", fix: "start konsolai web and choose a model, or konsolai /config init"}}
 	}
 	file := doctorCheck{mark: "✓", name: "config file", detail: path}
 	if svc != nil {
@@ -133,7 +134,7 @@ func checkConfigFile(env *Env) (doctorCheck, doctorCheck) {
 	if perm != 0600 {
 		mode = doctorCheck{mark: "✗", name: "config mode", detail: fmt.Sprintf("%04o", perm), fix: "chmod 0600 " + path}
 	}
-	return file, mode
+	return []doctorCheck{file, mode}
 }
 
 func checkModels(ctx context.Context, env *Env, name, role, endpoint, fix string, timeout time.Duration) doctorCheck {
@@ -317,22 +318,22 @@ func checkThinking(ctx context.Context, env *Env, timeout time.Duration) doctorC
 
 func checkDatabase(ctx context.Context, env *Env) doctorCheck {
 	if strings.TrimSpace(env.Profile.Database.URL) == "" {
-		return doctorCheck{mark: "!", name: "database", detail: "not configured", fix: "database.url"}
+		return doctorCheck{mark: "!", name: "database", detail: "not configured, so sessions are gone when Konsolai ends", fix: dbFix}
 	}
 	var st *store.Store
 	if env.Mem != nil {
 		st = env.Mem.Store()
 	}
 	if st == nil {
-		return doctorCheck{mark: "✗", name: "database", detail: "cannot connect", fix: "database.url"}
+		return doctorCheck{mark: "✗", name: "database", detail: "cannot connect", fix: dbFix}
 	}
 	ver, err := st.SchemaVersion(ctx)
 	if err != nil {
-		return doctorCheck{mark: "✗", name: "database", detail: "schema unknown", fix: "database.url"}
+		return doctorCheck{mark: "✗", name: "database", detail: "schema unknown", fix: dbFix}
 	}
 	latest, err := store.LatestVersion()
 	if err != nil {
-		return doctorCheck{mark: "✗", name: "database", detail: "schema unknown", fix: "database.url"}
+		return doctorCheck{mark: "✗", name: "database", detail: "schema unknown", fix: dbFix}
 	}
 	vec, err := st.HasVector(ctx)
 	mark := "✓"
@@ -379,6 +380,15 @@ func checkPgpass() doctorCheck {
 		return doctorCheck{mark: "✓", name: "pgpass", detail: "0600"}
 	}
 	return doctorCheck{mark: "✗", name: "pgpass", detail: fmt.Sprintf("%04o", perm), fix: "chmod 0600 ~/.pgpass"}
+}
+
+// checkChrome is no fault without a browser: only some work needs one.
+func checkChrome() doctorCheck {
+	c := checkBinary("chromium", locateChrome(), chromeFix)
+	if c.mark == "✗" {
+		c.mark, c.detail = "!", "not found; the look at a changed page and the export to PDF need it"
+	}
+	return c
 }
 
 func checkBinary(name, found, fix string) doctorCheck {

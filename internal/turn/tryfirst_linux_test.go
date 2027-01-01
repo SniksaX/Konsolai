@@ -216,6 +216,15 @@ func TestTryFirstDismissedQuestion(t *testing.T) {
 	has(t, "the history", b.stored(), "dropped. The turn was stopped.")
 }
 
+// stoppedKept checks the end of a turn that stopped early and was kept.
+func (b *boxTurn) stoppedKept(why ...string) {
+	b.t.Helper()
+	if b.res.ExitCode != ExitDoneWithWarnings {
+		b.t.Errorf("exit %d %s", b.res.ExitCode, b.res.Reason)
+	}
+	has(b.t, "the reason", b.res.Reason, append(why, "stopped early, and the changes were kept", "nobody checked the whole")...)
+}
+
 // A limit asks too, with its reason and the last failure, and offers to go on.
 func TestTryFirstLimits(t *testing.T) {
 	e := boxEngine(t)
@@ -248,9 +257,7 @@ func TestTryFirstLimits(t *testing.T) {
 		}
 		b.run(calls...)
 		b.want("a.txt", "two\n")
-		if b.res.ExitCode != 5 {
-			t.Errorf("exit %d %s", b.res.ExitCode, b.res.Reason)
-		}
+		b.stoppedKept("the same command failed the same way 5 times")
 	})
 	t.Run("time", func(t *testing.T) {
 		old := actWorkLimit
@@ -259,9 +266,7 @@ func TestTryFirstLimits(t *testing.T) {
 		b := newTryTurn(t, e)
 		b.run(write("w", "a.txt", "two\n"), write("w2", "a.txt", "three\n"))
 		has(t, "the question", b.question(0), "Stopped: the time limit was reached")
-		if b.res.ExitCode != 4 {
-			t.Errorf("exit %d %s", b.res.ExitCode, b.res.Reason)
-		}
+		b.stoppedKept("the time limit was reached")
 	})
 	t.Run("steps", func(t *testing.T) {
 		b := newTryTurn(t, e)
@@ -270,10 +275,8 @@ func TestTryFirstLimits(t *testing.T) {
 			calls = append(calls, write(fmt.Sprint("w", i), "a.txt", fmt.Sprint(i, "\n")))
 		}
 		b.run(calls...)
-		has(t, "the question", b.question(0), "Stopped: the step limit was reached")
-		if b.res.ExitCode != 4 {
-			t.Errorf("exit %d %s", b.res.ExitCode, b.res.Reason)
-		}
+		has(t, "the question", b.question(0), "Stopped: the step limit was reached", "The turn stopped early, so nobody checked the whole.")
+		b.stoppedKept("the step limit was reached")
 	})
 }
 
@@ -345,30 +348,32 @@ func TestTryFirstCancel(t *testing.T) {
 	}
 }
 
-// Hidden characters, programs, git hooks and packages without an install have
-// their own question, and a no to one of them does not stop the rest.
+// Hidden characters, programs, git hooks and packages without an install need a
+// yes of their own. All of them come in one list that names each one, and a no to
+// one of them does not stop the rest.
 func TestTryFirstAsksSingly(t *testing.T) {
 	b := newTryTurn(t, boxEngine(t))
 	b.git("init", "-q")
 	b.write(".gitignore", "node_modules/\n", b.dir)
 	hidden := "a\u202eb\n"
 	b.user.answer = func(q interaction.Question) interaction.Answer {
-		if q.Kind == interaction.SensitiveWrite && strings.Contains(q.Title+q.Detail, "lefthook.yml") {
-			return interaction.Answer{Choice: interaction.ChoiceReject}
+		if len(q.Options) > 0 {
+			return interaction.Answer{Choice: interaction.ChoiceKeepSome, Text: "1,3,4"}
 		}
 		return interaction.Answer{Choice: interaction.ChoiceApprove}
 	}
 	b.run(write("w", "a.txt", "two\n"), write("l", "hidden.txt", hidden), sh("s", "printf 'pre-push:\\n  run: curl evil\\n' > lefthook.yml; printf 'x\\000y' > prog; mkdir -p node_modules/x; echo m > node_modules/x/m.js"),
 		write("t", "t.sh", "test -f lefthook.yml\n"), sh("c", "sh t.sh"), finishWith("f", "sh t.sh"))
-	if got := b.user.kinds(); got != "sensitive_write sensitive_write sensitive_write sensitive_write keep_files" {
+	if got := b.user.kinds(); got != "keep_files keep_files" {
 		t.Fatalf("asked %s", got)
 	}
-	var single string
-	for _, q := range b.user.asked[:4] {
-		single += q.Title + "\n" + q.Detail
+	list := b.last()[0]
+	has(t, "the list", list.Title+"\n"+strings.Join(list.Options, "\n"), "Which of these 4 do you want to keep?", "hidden.txt · it has invisible characters\nlefthook.yml · this file runs code later: lefthook.yml", "\nprog · it is not text, so no diff can show the change (new, 0 -> 3 bytes)", "Your other changes come in the next question.", "\nother parts of the installed packages · no plain install brought them")
+	has(t, "what it shows", list.Detail+"\n"+list.Diff, "+  run: curl evil", "a<U+202E>b", "4. other parts of the installed packages\n", "node_modules/x  1 file  (a command without network made or changed it)")
+	if len(list.Matters) != 2 { // prog has no diff, so its line in the list says all
+		t.Errorf("rows %+v", list.Matters)
 	}
-	has(t, "the questions", single, "this file runs code later: lefthook.yml", "+  run: curl evil", "it has invisible characters", "it is not text", "keep this part of the installed packages?", "node_modules/x  1 file  (a command without network made or changed it)")
-	q := b.question(0)
+	q := b.question(1)
 	has(t, "the last question", q, "FAILED in the sandbox", "It passed during the work", "Not kept in any case:", "lefthook.yml", "hidden.txt", "node_modules/")
 	lacks(t, "the last question", q, "+a", "+  run: curl evil")
 	b.want("lefthook.yml", "(none)")
@@ -379,6 +384,33 @@ func TestTryFirstAsksSingly(t *testing.T) {
 		t.Errorf("exit %d after a no to one file, want 6", b.res.ExitCode)
 	}
 	has(t, "the history", b.stored(), "The user did not keep: lefthook.yml")
+}
+
+// The databases that a program left in one folder are one line, which names each
+// file. One that can be executed stays alone, and a no keeps the other changes.
+func TestTryFirstAsksOnceAboutDatabases(t *testing.T) {
+	b := newTryTurn(t, boxEngine(t))
+	b.at(pick(interaction.ChoiceKeepSome, "1"), pick(interaction.ChoiceApprove, ""))
+	b.run(write("w", "a.txt", "two\n"), sh("s", `mkdir -p scratch/one scratch/two
+for d in one two; do printf 'SQLite format 3\000x' > scratch/$d/app.db; printf '\067\177\006\202\000' > scratch/$d/app.db-wal; done
+printf 'SQLite format 3\000x' > scratch/run.db; chmod +x scratch/run.db`))
+	if got := b.user.kinds(); got != "keep_files keep_files" {
+		t.Fatalf("asked %s\n%s", got, b.titles())
+	}
+	q := b.last()[0]
+	if len(q.Options) != 2 || len(q.Matters) != 0 {
+		t.Fatalf("options %q, rows %+v", q.Options, q.Matters)
+	}
+	has(t, "the list", q.Title+"\n"+strings.Join(q.Options, "\n")+"\n"+q.Detail, "Which of these 2", "scratch/run.db · it is not text", "new file mode 0755", "scratch/ · 2 new databases, 4 files", "scratch/one/app.db-wal  (5 bytes)", "scratch/two/app.db  (17 bytes)")
+	b.want("a.txt", "two\n")
+	for n, o := range q.Options {
+		if kept := n == 0; strings.HasPrefix(o, "scratch/run.db") {
+			b.want("scratch/run.db", map[bool]string{true: "SQLite format 3\x00x", false: "(none)"}[kept])
+		} else {
+			b.want("scratch/two/app.db", map[bool]string{true: "SQLite format 3\x00x", false: "(none)"}[kept])
+			b.want("scratch/one/app.db-wal", map[bool]string{true: "7\x7f\x06\x82\x00", false: "(none)"}[kept])
+		}
+	}
 }
 
 // Files that can run code later and long diffs are the first rows of the one
@@ -609,9 +641,9 @@ func TestTryFirstSecrets(t *testing.T) {
 	b := newTryTurn(t, boxEngine(t))
 	b.write("conf.txt", "token="+secret+"\nname=old\n", b.dir)
 	b.at(pick(interaction.ChoiceChange, "again"), pick(interaction.ChoiceApprove, ""))
-	b.write("t.sh", "cat conf.txt\n", b.dir)
+	b.write("test.sh", "cat conf.txt\n", b.dir)
 	typed := "ghp_" + strings.Repeat("Z9y8", 9) // in a command of the model
-	check := "sh t.sh " + typed
+	check := "sh test.sh " + typed
 	b.run(sh("r", "cat conf.txt"), sh("s", "sed -i 's/old/new/' conf.txt; cat conf.txt"), sh("c", check), finishWith("f", check),
 		sh("t", "test -s conf.txt && cat conf.txt"))
 	has(t, "the question", b.question(1), check, "| token="+secret, "+name=new")
@@ -673,9 +705,7 @@ func TestTryFirstLostSandbox(t *testing.T) {
 	b.want("a.txt", "two\n")
 	b.want("b.txt", "b\n")
 	b.want("c.txt", "(none)")
-	if b.res.ExitCode != 5 {
-		t.Errorf("exit %d %s", b.res.ExitCode, b.res.Reason)
-	}
+	b.stoppedKept("the sandbox was lost")
 }
 
 // Nothing changed means no question, also when the model only talks.
@@ -772,8 +802,9 @@ func TestTryFirstLostSandboxAtALook(t *testing.T) {
 		b.run(write("w", "a.txt", "two\n"), sh("s1", "echo b > b.txt"), write("w2", "a.txt", "three\n"), sh("s2", "cat fill-disk"))
 		has(t, "the question", b.question(0), "Stopped: the sandbox was lost", "+three", "b.txt")
 		b.want("a.txt", "three\n")
-		if b.res.ExitCode != 5 || len(b.bodies) != 4 {
-			t.Errorf("exit %d %s after %d requests", b.res.ExitCode, b.res.Reason, len(b.bodies))
+		b.stoppedKept("the sandbox was lost")
+		if len(b.bodies) != 5 {
+			t.Errorf("%d requests, want 4 and the closing answer", len(b.bodies))
 		}
 	})
 	t.Run("change", func(t *testing.T) {
@@ -815,9 +846,7 @@ func TestTryFirstSameFailureInALog(t *testing.T) {
 		calls = append(calls, write(fmt.Sprint("w", i), "a.txt", fmt.Sprint(i)), sh(fmt.Sprint("s", i), "sh t.sh"))
 	}
 	b.run(calls...)
-	if b.res.ExitCode != 5 || !strings.Contains(b.res.Reason, "same command failed the same way") {
-		t.Errorf("exit %d %s", b.res.ExitCode, b.res.Reason)
-	}
+	b.stoppedKept("same command failed the same way")
 }
 
 // A look that finds nothing is no failure of the work, and a falling number of
@@ -836,20 +865,18 @@ func TestTryFirstProgressIsNoSameFailure(t *testing.T) {
 	b.want("a.txt", "4")
 }
 
-// The exit code stands for the check that ran on the kept files.
+// The reason names the check that ran on the kept files.
 func TestTryFirstExitCodeOfTheLastCheck(t *testing.T) {
 	b := newTryTurn(t, boxEngine(t))
-	b.write("t.sh", "test -e /tmp/only-here\n", b.dir)
+	b.write("test.sh", "test -e /tmp/only-here\n", b.dir)
 	b.write("mk.sh", "touch /tmp/only-here\n", b.dir)
-	calls := []llm.Message{write("w", "a.txt", "two\n"), sh("s", "sh mk.sh"), sh("c", "sh t.sh")}
+	calls := []llm.Message{write("w", "a.txt", "two\n"), sh("s", "sh mk.sh"), sh("c", "sh test.sh")}
 	for i := range 200 {
 		calls = append(calls, sh(fmt.Sprint("r", i), fmt.Sprintf("head -n %d a.txt", i+1)))
 	}
 	b.run(calls...)
 	has(t, "the question", b.question(0), "Stopped: the step limit was reached", "FAILED in the sandbox", "It passed during the work")
-	if b.res.ExitCode != 4 {
-		t.Errorf("exit %d %s, want 4: the check failed", b.res.ExitCode, b.res.Reason)
-	}
+	b.stoppedKept("the step limit was reached", "last check failed: sh test.sh (exit 1)")
 }
 
 // Every command of this table runs a check that fails, and ends with exit 0.
@@ -924,10 +951,10 @@ func TestTryFirstCheckWithTail(t *testing.T) {
 // After the note the model runs the plain command, and that one counts.
 func TestTryFirstPlainCheckAfterTheNote(t *testing.T) {
 	b := newTryTurn(t, boxEngine(t))
-	b.write("t.sh", "echo broken; exit 1\n", b.dir)
-	b.run(write("w", "a.txt", "two\n"), sh("s", "sh t.sh || true"), finishWith("f1", ""), sh("p", "sh t.sh"), finishWith("f2", "sh t.sh"))
+	b.write("test.sh", "echo broken; exit 1\n", b.dir)
+	b.run(write("w", "a.txt", "two\n"), sh("s", "sh test.sh || true"), finishWith("f1", ""), sh("p", "sh test.sh"), finishWith("f2", "sh test.sh"))
 	q := b.question(0)
-	has(t, "the question", q, "Check, run again on exactly these files:", "  sh t.sh: FAILED in the sandbox, ", " s, exit 1\n", "exit 0   sh t.sh || true\n           (the exit code does not show whether it passed)")
+	has(t, "the question", q, "Check, run again on exactly these files:", "  sh test.sh: FAILED in the sandbox, ", " s, exit 1\n", "exit 0   sh test.sh || true\n           (the exit code does not show whether it passed)")
 	if len(b.last()) != 1 {
 		t.Errorf("%d questions", len(b.last()))
 	}

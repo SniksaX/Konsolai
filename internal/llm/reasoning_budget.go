@@ -1,5 +1,13 @@
 package llm
 
+import (
+	"errors"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
 // defaultReasoningHeadroom is the reasoning budget of a client that was given
 // none, the default of llm.thinking_max_tokens.
 const defaultReasoningHeadroom = 4096
@@ -32,11 +40,54 @@ func (c *Client) reasoningBudget() (tokens int, reasons bool) {
 	return tokens, reasons || c.llmPolicy().Reasons(c.policyKey())
 }
 
-// outputTokens is the one place that computes the output cap sent for a call:
+const (
+	// leastMaxOutput is the smallest number in a refusal that can be a limit.
+	leastMaxOutput = 1024
+	// saferMaxOutput is the next cap when a refusal names no limit.
+	saferMaxOutput = 16384
+)
+
+var wholeNumber = regexp.MustCompile(`\b\d+\b`)
+
+// acceptedOutput reads from a refusal of the output cap which one the provider
+// takes: the largest number in it below sent. A prompt that does not fit the
+// context is another matter.
+func acceptedOutput(err error, sent int) (int, bool) {
+	var he *HTTPError
+	if !errors.As(err, &he) || (he.Status != http.StatusBadRequest && he.Status != http.StatusUnprocessableEntity) {
+		return 0, false
+	}
+	body := strings.ToLower(he.Body)
+	if strings.Contains(body, "context") || !strings.Contains(body, "max_tokens") && !strings.Contains(body, "max_completion_tokens") {
+		return 0, false
+	}
+	best := 0
+	for _, text := range wholeNumber.FindAllString(body, -1) {
+		if n, err := strconv.Atoi(text); err == nil && n >= leastMaxOutput && n < sent {
+			best = max(best, n)
+		}
+	}
+	if best == 0 && sent > saferMaxOutput {
+		best = saferMaxOutput
+	}
+	return best, best > 0
+}
+
+// outputTokens is the output cap sent for a call, never above what the provider
+// is known to accept.
+func (c *Client) outputTokens(msgs []Message, tools []ToolSpec, opts ChatOptions) int {
+	tokens := c.wantedOutput(msgs, tools, opts)
+	if most := c.llmPolicy().MaxOutput(c.policyKey()); most > 0 {
+		return min(tokens, most)
+	}
+	return tokens
+}
+
+// wantedOutput is the one place that computes the output cap that a call wants:
 // the caller's cap, plus one reasoning budget when the call thinks or the model
 // reasons and is not told to leave it, kept inside the context window. The try
 // after a reply that was cut off during its reasoning gets much more of it.
-func (c *Client) outputTokens(msgs []Message, tools []ToolSpec, opts ChatOptions) int {
+func (c *Client) wantedOutput(msgs []Message, tools []ToolSpec, opts ChatOptions) int {
 	headroom, reasons := c.reasoningBudget()
 	extra := 0
 	if opts.Thinking && opts.ThinkingBudget > 0 && !c.sendThinkKwargs {

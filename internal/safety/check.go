@@ -54,6 +54,10 @@ type Check struct {
 	Lists bool
 	// ToFile says that output goes to a file, where nobody sees it.
 	ToFile bool
+	// Known says that one of these commands is a test, a build, a type check or a
+	// linter. Inline says that all of them get their code in the line itself, such
+	// as node -e: nobody can run that again as a check of the project.
+	Known, Inline bool
 }
 
 // IsCheck reports a command whose exit code says whether the project's code
@@ -80,7 +84,7 @@ func readCheck(cmd string, depth int) Check {
 	// A shell that the command starts itself has no pipefail.
 	p := &shellReader{s: strings.TrimSpace(cmd), plain: true, pipefail: depth == 0}
 	p.read(0)
-	c := Check{Shown: p.plain, Lists: true, Tail: p.tail}
+	c := Check{Shown: p.plain, Lists: true, Tail: p.tail, Inline: true}
 	for i, one := range p.cmds {
 		one.piped = p.tail > 0
 		got, hides := one.check(depth, i == len(p.cmds)-1, len(p.cmds) == 1)
@@ -89,9 +93,11 @@ func readCheck(cmd string, depth int) Check {
 		if got.Runs {
 			c.Runs = true
 			c.Lists = c.Lists && got.Lists
+			c.Known = c.Known || got.Known
+			c.Inline = c.Inline && got.Inline
 		}
 	}
-	c.Lists = c.Lists && c.Runs
+	c.Lists, c.Inline = c.Lists && c.Runs, c.Inline && c.Runs
 	return c
 }
 
@@ -103,6 +109,10 @@ type shellCommand struct {
 	toFile, here, piped bool
 	// pipes: its output goes to the next command.
 	pipes bool
+	// outs are the files that output goes to, and logs those that also get the
+	// errors. Both are read only with shellReader.targets.
+	outs, logs []string
+	errs       bool
 }
 
 // shellReader splits a line into commands. plain turns false at anything that
@@ -123,6 +133,8 @@ type shellReader struct {
 	// count of a "| tail".
 	pipefail bool
 	tail     int
+	// targets says that somebody asks for shellCommand.outs and logs.
+	targets bool
 }
 
 // reTail is the one pipe that hides nothing with pipefail on: tail reads all of
@@ -191,6 +203,9 @@ func (p *shellReader) read(closing byte) {
 		case output:
 			if strings.Trim(w.text, "0123456789-") != "" && w.text != "/dev/stdout" && w.text != "/dev/stderr" {
 				cur.toFile = true
+				if p.targets {
+					cur.outs = append(cur.outs, w.text)
+				}
 			}
 			return
 		case input:
@@ -217,6 +232,9 @@ func (p *shellReader) read(closing byte) {
 	}
 	end := func() {
 		word()
+		if cur.errs {
+			cur.logs = cur.outs
+		}
 		if len(cur.words) > 0 {
 			p.cmds = append(p.cmds, cur)
 		}
@@ -347,6 +365,7 @@ func (p *shellReader) read(closing byte) {
 		case next("&>"):
 			word()
 			skip = output
+			cur.errs = true
 			p.i += 2
 			if p.i < len(s) && s[p.i] == '>' {
 				p.i++
@@ -370,6 +389,9 @@ func (p *shellReader) read(closing byte) {
 			}
 			word()
 			skip = input
+			if strings.HasPrefix(s[p.i:], ">&1") && p.i > 0 && s[p.i-1] == '2' {
+				cur.errs = true // 2>&1
+			}
 			p.i++
 			if c == '>' || p.i < len(s) && s[p.i] == '>' {
 				skip = output
@@ -677,6 +699,7 @@ func (c shellCommand) program(words []quotedWord, depth int, only bool) (got Che
 		return Check{}, false
 	}
 	got = Check{Runs: true, Shown: true, Lists: listsOnly(base, words[1:])}
+	got.Known, got.Inline = kindOf(words, c.here)
 	for i, w := range words[1:] {
 		got.Shown = got.Shown && !ignoring.MatchString(w.text)
 		// A runner such as uv run or npx can start a shell too.
@@ -684,13 +707,15 @@ func (c shellCommand) program(words []quotedWord, depth int, only bool) (got Che
 			if script, given, ok := shellScript(words[i+2:]); given {
 				inner := readCheck(script, depth+1)
 				got.Shown = got.Shown && ok && inner.Runs && inner.Shown
+				got.Known, got.Inline = inner.Known, inner.Inline
 			}
 		}
 		if flag, script, given := strings.Cut(w.text, "="); (base == "npx" || base == "npm") && (flag == "-c" || flag == "--call") {
 			if !given && i+2 < len(words) {
 				script = words[i+2].text
 			}
-			got.Shown = got.Shown && readCheck(script, depth+1).Shown
+			inner := readCheck(script, depth+1)
+			got.Shown, got.Known, got.Inline = got.Shown && inner.Shown, inner.Known, inner.Inline
 		}
 	}
 	if base == "gofmt" || base == "goimports" || base == "gofumpt" {

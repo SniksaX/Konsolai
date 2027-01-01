@@ -22,21 +22,30 @@ func (l *layer) Read(ctx context.Context, rel string) (File, error) {
 	if l.gone {
 		return File{}, ErrLayerGone
 	}
-	return l.readStaged(path.Clean(rel))
+	rel = path.Clean(rel)
+	f, err := l.readStaged(rel)
+	f.Moved = f.Staged && !f.Dir && l.conflict(rel, l.fingerprintOf(rel))
+	return f, err
 }
 
 func (l *layer) readStaged(rel string) (File, error) {
-	kind, _, err := l.look(rel)
+	kind, hiding, err := l.look(rel)
 	if err != nil {
 		return File{}, err
 	}
 	switch kind {
 	case upNone:
-		return File{}, nil
+		return l.readPackages(rel)
 	case upGone:
 		return File{Staged: true}, nil
 	case upDir:
-		return File{Staged: true, Exists: true, Dir: true}, nil
+		f := File{Staged: true, Exists: true, Dir: true}
+		if !hiding && !opaque(filepath.Join(l.dir, "up", rel)) {
+			if below, err := l.readPackages(rel); err == nil && below.Dir {
+				f.Path, f.Alone = below.Path, below.Alone
+			}
+		}
+		return f, nil
 	case upLink, upBadDir:
 		return File{}, ErrLink
 	case upSpecial:

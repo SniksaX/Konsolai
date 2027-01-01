@@ -8,9 +8,14 @@ import { Glyph } from "../glyphs";
 import "../styles/sidebar.css";
 import { BrandMark } from "../brand";
 import { chatDays, onSide } from "../side";
+import type { Side } from "../side";
 import { useSteady } from "../steady";
 import { SideIcon, SideSwitch } from "./SideSwitch";
 import { MenuButton } from "./Menu";
+import { IconTeam, PlaceMenu, TeamGroups } from "./TeamsSide";
+import type { TeamsSide } from "./TeamsSide";
+import { conversationState, findTeams, placeName, teamsAt } from "../teams";
+import type { ConversationState, Team, TeamConversation } from "../teams";
 import { TitleText } from "./TitleText";
 import { NO_PROJECT, byProject, moveChoices } from "../shared";
 import type { MoveChoice, OpenProject, SharedProject, SideGroup } from "../shared";
@@ -28,13 +33,15 @@ import {
 } from "../icons";
 
 export interface SidebarProps {
-  /** Of both sides; a search shows both. */
+  /** Of Chat and Code; a search shows all sides. */
   readonly projects: readonly ProjectGroup[];
-  /** The side that is shown: only chats, or only code sessions. */
-  readonly side: SessionKind;
+  /** The side that is shown: only chats, only code sessions, or only teams. */
+  readonly side: Side;
   /** How many sessions of each side wait for the user. */
-  readonly waiting?: Readonly<Record<SessionKind, number>>;
-  readonly onSide: (side: SessionKind) => void;
+  readonly waiting?: Readonly<Record<Side, number>>;
+  readonly onSide: (side: Side) => void;
+  /** null or absent: teams are off. */
+  readonly team?: TeamsSide | null;
   readonly selectedId: string | null;
   readonly search: string;
   readonly onSearch: (value: string) => void;
@@ -45,7 +52,7 @@ export interface SidebarProps {
   readonly onOpenUsage: () => void;
   readonly onOpenSettings: () => void;
   /** The page that is open instead of a session; its entry is marked. */
-  readonly page: "usage" | "settings" | "home" | "project" | null;
+  readonly page: "usage" | "settings" | "home" | "project" | "team" | null;
   /** The projects of the database. null: this server has none, so the groups are the folders. */
   readonly shared?: readonly SharedProject[] | null;
   /** The project whose page is open. */
@@ -87,7 +94,8 @@ const NO_TITLES: Readonly<Record<string, string>> = {};
 const NO_RUNNING: ReadonlySet<string> = new Set<string>();
 const NO_VIEWS: readonly RunningTurnView[] = [];
 const NEW_PROJECT: OpenProject = { id: null, folder: "" };
-const NONE_WAIT: Readonly<Record<SessionKind, number>> = { chat: 0, code: 0 };
+const NONE_WAIT: Readonly<Record<Side, number>> = { chat: 0, code: 0, team: 0 };
+const NO_TEAMS: readonly Team[] = [];
 
 /** Both keys work everywhere; the row names the one of this system. */
 function shortcut(key: string): string {
@@ -143,6 +151,8 @@ type RowProps = Pick<
   readonly selected: boolean;
   /** Set for a session that waits or runs. */
   readonly now?: NowRow | undefined;
+  /** What the team of the session does, in place of now. */
+  readonly state?: ConversationState | undefined;
   /** Its side, in the results of a search. */
   readonly found?: SessionKind | undefined;
   /** Where it can go. With it the row has one menu for all it can do. */
@@ -155,6 +165,7 @@ function SessionRow({
   session,
   selected,
   now,
+  state,
   found,
   moves,
   onSelect,
@@ -209,14 +220,14 @@ function SessionRow({
   const failReason = session?.status === "failed" && typeof session.last_reason === "string" ? session.last_reason.trim() : "";
   const status = statusLabel(session?.status ?? "finished");
   // What the row does not say: the project of a row under "Now", else its state and age.
-  const hint = now !== undefined && now.side === "code" ? now.folder : failReason.length > 0 ? `failed · ${failReason}` : `${status} · ${formatAge(session?.age_ms)}`;
+  const hint = state !== undefined ? state.label : now !== undefined && now.side === "code" ? now.folder : failReason.length > 0 ? `failed · ${failReason}` : `${status} · ${formatAge(session?.age_ms)}`;
   const turnId = now?.turnId ?? null;
   // The open session has its Stop in the message box.
   const canStop = turnId !== null && onStopTurn !== undefined && !selected;
   const canRename = session !== null && onRenameSession !== undefined;
   const canDelete = session !== null && onDeleteSession !== undefined;
   return (
-    <div className={cx("sb-row", now !== undefined && "sb-row--now", selected && "sb-row--active")}>
+    <div className={cx("sb-row", (now !== undefined || (state !== undefined && state.text.length > 0)) && "sb-row--now", selected && "sb-row--active")}>
       <button
         type="button"
         className="sb-row__open"
@@ -226,7 +237,9 @@ function SessionRow({
         aria-current={selected ? "page" : undefined}
         title={hint}
       >
-        {now !== undefined ? (
+        {state !== undefined ? (
+          <Glyph name={state.mark} label={state.label} size={12} className={`sb-row__mark tone--${state.tone}`} />
+        ) : now !== undefined ? (
           <Glyph name={now.mark} size={12} className="sb-row__mark" />
         ) : (
           <Glyph name={sessionMark(status)} label={status} size={12} className="sb-row__mark" />
@@ -236,6 +249,7 @@ function SessionRow({
             <TitleText text={title} room=".sb-row" />
           </span>
           {now !== undefined ? <span className={cx("sb-row__text", now.kind === "waiting" && "sb-row__text--waiting")}>{now.text}</span> : null}
+          {state !== undefined && state.text.length > 0 ? <span className={cx("sb-row__text", state.tone === "warn" ? "sb-row__text--waiting" : state.tone === "muted" && "sb-row__text--quiet")}>{state.text}</span> : null}
         </span>
         {found !== undefined ? (
           <span className="sb-row__side">
@@ -372,8 +386,8 @@ function ProjectTitle({
 }
 
 /**
- * Sidebar: the way to Home, the switch between Chat and Code, New, Search and
- * New project. Then the sessions of that side, each under its project. Without a
+ * Sidebar: the way to Home, the switch between Chat, Code and Teams, New, Search
+ * and New project or New team. Then the sessions of that side, each under its project. Without a
  * database there are no projects: then the chats stand by day, and the code
  * sessions under "Now" (those that wait or run) and under their folders. At the
  * bottom Consumption and Settings.
@@ -383,6 +397,7 @@ export function Sidebar({
   side,
   waiting = NONE_WAIT,
   onSide: changeSide,
+  team: newestTeam = null,
   selectedId,
   search,
   onSearch,
@@ -420,9 +435,9 @@ export function Sidebar({
 }: SidebarProps): React.ReactElement {
   // A turn that starts or ends moves the rows. While the mouse moves over them
   // they stay; what the user does here counts at once.
-  const [{ projects, shared, runningSessions, runningViews }, onMove] = useSteady(
-    { projects: newestProjects, shared: newestShared, runningSessions: newestRunning, runningViews: newestViews },
-    [side, search, selectedId, page, renameId, actionsBusy, [...collapsedProjects].join("\n")].join("\n"),
+  const [{ projects, shared, runningSessions, runningViews, teams }, onMove] = useSteady(
+    { projects: newestProjects, shared: newestShared, runningSessions: newestRunning, runningViews: newestViews, teams: newestTeam?.teams ?? NO_TEAMS },
+    [side, search, selectedId, page, newestTeam?.place ?? "", renameId, actionsBusy, [...collapsedProjects].join("\n")].join("\n"),
   );
   const projectList = Array.isArray(projects) ? projects.filter((project) => project !== null && typeof project === "object") : [];
   const filtered = onSide(projectList, "code").filter((project) => (sessionsOf(project).length > 0 || search.length === 0));
@@ -651,6 +666,24 @@ export function Sidebar({
       })}
     </>
   );
+  const team = newestTeam === null ? null : { ...newestTeam, teams };
+  const teamRow = (session: TeamConversation, of: Team): React.ReactElement => {
+    const summary: SessionSummary = { id: session.id, title: session.title, status: "finished", age_ms: 0, updated_at: session.updatedAt };
+    return <SessionRow {...rowProps} sessionId={session.id} title={session.title} session={summary} selected={isOpen(session.id)} state={conversationState(session, of.general)} moves={[]} />;
+  };
+  const wanted = search.trim().toLowerCase();
+  const foundTeams = team === null || !looking ? [] : findTeams(team.teams, wanted);
+  const placeTeams = team === null || looking || side !== "team" ? [] : teamsAt(team.teams, team.place);
+  const teamList =
+    team === null ? null : (
+      <TeamGroups
+        teams={looking ? foundTeams : placeTeams}
+        openCard={page === "team" ? team.openCard : null}
+        onOpenCard={team.onOpenCard}
+        {...(looking ? { project: (one: Team) => placeName(one.projectId ?? 0, team.projects) } : {})}
+        row={teamRow}
+      />
+    );
   const liveById = new Map(live.map((row) => [row.sessionId, row]));
   const groups = shared === null ? [] : byProject(projectList, shared, [...(codeShown ? (["code"] as const) : []), ...(chatsShown ? (["chat"] as const) : [])], looking);
   // What runs and is not in the list yet stands first.
@@ -710,7 +743,7 @@ export function Sidebar({
       })}
     </>
   );
-  const nothing = shared !== null ? groups.length + starting.length === 0 : (!codeShown || now.length + filtered.length === 0) && (!chatsShown || chats.length + unlisted.length === 0);
+  const nothing = foundTeams.length + placeTeams.length > 0 ? false : side === "team" && !looking ? true : shared !== null ? groups.length + starting.length === 0 : (!codeShown || now.length + filtered.length === 0) && (!chatsShown || chats.length + unlisted.length === 0);
   return (
     <aside className="sidebar" aria-label="Sessions" onPointerMove={onMove}>
       <div className="sb-brand">
@@ -737,12 +770,14 @@ export function Sidebar({
         </button>
       </div>
 
-      <SideSwitch side={side} waiting={waiting} onSide={changeSide} />
+      <SideSwitch side={side} waiting={waiting} teams={newestTeam !== null} onSide={changeSide} />
+
+      {side === "team" && team !== null ? <PlaceMenu side={team} /> : null}
 
       <div className="sb-menu">
         <button type="button" className="sb-item" aria-current={page === "home" ? "page" : undefined} onClick={onNewSession}>
           <IconPlus />
-          <span className="sb-item__name">{side === "chat" ? "New chat" : "New session"}</span>
+          <span className="sb-item__name">{side === "team" ? "New conversation" : side === "chat" ? "New chat" : "New session"}</span>
           <kbd className="sb-item__key">{shortcut("N")}</kbd>
         </button>
         <button
@@ -784,6 +819,12 @@ export function Sidebar({
             aria-label="Search sessions"
           />
         ) : null}
+        {side === "team" && team !== null ? (
+          <button type="button" className="sb-item" aria-current={page === "team" && team.openCard === 0 ? "page" : undefined} onClick={team.onNewTeam}>
+            <IconTeam />
+            <span className="sb-item__name">New team</span>
+          </button>
+        ) : null}
         {shared !== null ? (
           <button
             type="button"
@@ -800,8 +841,9 @@ export function Sidebar({
       </div>
 
       {/* The key makes the list of the other side a new one, which comes in from its side. */}
-      <nav key={looking ? "found" : side} className={`sb-list sb-list--${looking ? "found" : side}`} aria-label={looking ? "Found" : side === "chat" ? "Chats" : "Projects and sessions"}>
-        {shared !== null ? (
+      <nav key={looking ? "found" : side === "team" ? `team-${team?.place ?? 0}` : side} className={`sb-list sb-list--${looking ? "found" : side}`} aria-label={looking ? "Found" : side === "team" ? "Teams" : side === "chat" ? "Chats" : "Projects and sessions"}>
+        {side === "team" ? teamList : null}
+        {side === "team" && !looking ? null : shared !== null ? (
           byProjects
         ) : (
           <>
@@ -810,7 +852,8 @@ export function Sidebar({
             {chatsShown && !(looking && side === "chat") ? chatList : null}
           </>
         )}
-        {nothing ? <p className="sb-empty">{looking ? `No sessions match ${search.trim()}` : side === "chat" ? "No chats yet" : "No sessions yet"}</p> : null}
+        {side !== "team" ? teamList : null}
+        {nothing ? <p className="sb-empty">{looking ? `No sessions match ${search.trim()}` : side === "team" ? "No team here yet" : side === "chat" ? "No chats yet" : "No sessions yet"}</p> : null}
       </nav>
 
       <footer className="sb-foot">

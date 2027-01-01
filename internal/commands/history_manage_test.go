@@ -16,6 +16,8 @@ import (
 	"github.com/SniksaX/Konsolai/internal/result"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/team"
+	"github.com/SniksaX/Konsolai/internal/turn"
 )
 
 // historyManageEnv builds one command Env over an in-memory session service and
@@ -271,6 +273,9 @@ func TestHistoryClearCommandRejectAndUsage(t *testing.T) {
 	if !handled || res.ExitCode != 3 {
 		t.Fatalf("handled=%v exit %d items %+v", handled, res.ExitCode, res.Items)
 	}
+	if title := asker.Questions()[0].Title; !strings.Contains(title, "conversations of teams and their open runs") {
+		t.Errorf("the question does not name the teams: %q", title)
+	}
 	if _, err := svc.SessionByID(context.Background(), target); err != nil {
 		t.Fatalf("rejected clear removed the session: %v", err)
 	}
@@ -308,4 +313,50 @@ func resultText(res result.Result) string {
 		}
 	}
 	return b.String()
+}
+
+// teamHistory is a history with one conversation of a team.
+type teamHistory struct {
+	session.Service
+	id      string
+	cleared bool
+}
+
+func (h *teamHistory) SessionByID(_ context.Context, id string) (store.Session, error) {
+	if id != h.id || h.cleared {
+		return store.Session{}, session.ErrSessionNotFound
+	}
+	return store.Session{ID: id, Profile: "p1", TeamID: new(int64)}, nil
+}
+
+func (h *teamHistory) ClearSessions(context.Context, string, string, bool, bool) (session.HistoryCounts, error) {
+	h.cleared = true
+	return session.HistoryCounts{Sessions: 1}, nil
+}
+
+func TestHistoryClearWhileATeamWorks(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	svc := &teamHistory{Service: session.NewMemory(session.MemoryOptions{}), id: "s1"}
+	dir := turn.TeamSessionDir(svc.id)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := team.LockFile(filepath.Join(dir, "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	yes := interaction.Answer{Choice: interaction.ChoiceApprove}
+	env, _, _, _ := historyManageEnv(t, t.TempDir(), svc, yes, yes)
+	res, _, err := historyManageData(t.Context(), env, []string{"clear", "--all"})
+	if err != nil || res.ExitCode != 1 || svc.cleared || !strings.Contains(resultText(res), "a team works in another Konsolai") {
+		t.Errorf("while it works: %v %+v cleared %v", err, res, svc.cleared)
+	}
+	lock.Close()
+	res, _, err = historyManageData(t.Context(), env, []string{"clear", "--all"})
+	if err != nil || res.ExitCode != 0 || !svc.cleared {
+		t.Errorf("afterwards: %v %+v", err, res)
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Error("the run is still on disk")
+	}
 }

@@ -216,6 +216,28 @@ func (b *Box) Stage(ctx context.Context, rel string, seen sandbox.File, data []b
 	return l.Stage(ctx, rel, seen, data)
 }
 
+// Fill puts files that another layer staged into this one.
+func (b *Box) Fill(ctx context.Context, files map[string]sandbox.Put) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	l, err := b.open()
+	if err != nil {
+		return err
+	}
+	return l.Fill(ctx, files)
+}
+
+// SharePackages copies the installed packages that wait here for other sandboxes,
+// see sandbox.Layer. Without a layer there are none.
+func (b *Box) SharePackages(ctx context.Context, dir, last string) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.layer == nil {
+		return "", nil
+	}
+	return b.layer.SharePackages(ctx, dir, last)
+}
+
 // RunGit runs git commands. Keep copies their result.
 func (b *Box) RunGit(ctx context.Context, c sandbox.GitCommand) (sandbox.Outcome, error) {
 	b.mu.Lock()

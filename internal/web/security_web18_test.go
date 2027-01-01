@@ -2075,8 +2075,8 @@ func TestSecurityCommandAPIRunsOnlyDataClass(t *testing.T) {
 			t.Fatalf("command row %+v has no name/summary", row)
 		}
 	}
-	if classes["data"] != 20 || classes["interactive"] != 10 || classes["terminal_only"] != 11 {
-		t.Fatalf("command classes %+v, want 20/10/11", classes)
+	if classes["data"] != 20 || classes["interactive"] != 11 || classes["terminal_only"] != 11 {
+		t.Fatalf("command classes %+v, want 20/11/11", classes)
 	}
 	if !byName["history"] || byName["set"] || byName["exit"] {
 		t.Fatalf("runnable flags: history=%v set=%v exit=%v", byName["history"], byName["set"], byName["exit"])

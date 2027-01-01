@@ -1,3 +1,102 @@
+## v1.2.0
+
+### Added
+- Teams: a lead and up to eight workers share one job, each worker in a sealed copy of its own, with one question at the end. They are new, and a team costs more than one agent. A team belongs to a project or to "No project" and has a card with the models, what each worker may do, its MCP servers and the limits ($5 for one run, 4 workers and 3 tries when you do not change them). You say yes to each provider, and a run that reaches a money limit pauses and can go on. They need Linux with the sandbox. Details in docs/teams.md and docs/design/teams.md.
+- `/team` in the terminal lists and starts the teams of the project of this folder, and YAML cards in your config folder. `agent.team` is on by default. `/set team off` hides the tab; `/team` then only lists the teams and drops open runs. `agent.team_runs` (2, 1 to 4) is how many teams work at the same time.
+- Web page: Teams, a third tab next to Chat and Code. It has the teams of one project at a time, what waits for you in all projects, a card for each team that saves by itself, a new team from your own words, the live card of a run, and a board that shows who waits for whom. A double click on a worker there opens what it did, and you can write to it. A run that is paused goes on with the card of now, so another model can be chosen when one does not answer. When two teams changed the same file, "Put both together" joins them. After the files are kept, a team starts the app like a session in Code. Its conversations are not in the lists of Chat and Code; Search finds them. Details in docs/teams.md.
+- One general lead for each project reads the reports of the teams, compares them and offers choices. It never starts anything.
+- An MCP server has the key `strangers`, true when it is not set: can people you don't know write what it shows? With `false` a worker that sees the project can have the server, with `true` only one that does not see it.
+- New API routes under `/api/teams`, `/api/sessions/{id}/team` and `/api/mcp`, and the event `team_run` on the stream. Details in docs/web-api.md.
+- Migration 0027 adds the tables `teams` and `team_runs` and the column `sessions.team_id`. It changes no row. v1.1.1 still opens the database and shows the conversations of teams as normal sessions.
+- A chat in a project can look at the files in its folder. It lists, searches and reads, with the rules for secret files of every session. It reads nothing outside of the folder and changes nothing.
+- Web page: "What every session should know" is a list of notes now. Write a note, press Enter, and it is saved; its first line is the title. A click opens a note, the cross removes it. Text that is not saved is a draft that no session gets. The text of today becomes one note. Details in docs/projects.md.
+- Web page: mark a part of an answer and press Mention to ask about it. The quote and the question go out as one message.
+- `/project note <text>` adds a note. New API routes add, change and remove one note, and a project has `notes`.
+- Migration 0026 adds one column, `shared_projects.notes`. It changes no row.
+- Web page: a question of a team can be answered on its Work page and on the page of a worker, not only in the conversation.
+- Web page: the Teams side has New project, and the page of a project opened there has New team.
+- Web page: Work of a team shows the work of the last message, or with "All" that of every message in the conversation.
+- A team without a worker that changes files can get one: when the job needs files, the lead asks "Add a builder?". After a yes the builder stays in the team card. Before, the lead did all the work alone without a word.
+- Web page: you see what each member of a team does between two steps: what it thinks, as it comes, or how much it wrote so far. Before, a team showed nothing until a step was over.
+- `scripts/session-trace.py` prints what happened in one session. It only reads the database.
+- `konsolai web --trace-full` keeps every model call whole on this machine, also failed and cut ones, for finding a bug. It is off by default, secrets are masked, and the files go with their session. `scripts/session-trace.py --calls` shows them.
+- The lead and the workers that change files are told that a page for people must look finished: a design, readable dates and money, a layout that fits a phone. A page that you want plain stays plain.
+- The card of a team keeps your own words, and the lead gets them with every message. What stands in the files of the project does not replace them.
+- A model that is added without a price gets the known one of its provider. Today that is only `deepseek-flash`.
+- When you delete a model, you can delete its stored key too, on the page and with `/set model remove`. Settings, API keys lists the keys that no model uses, by name. `/set key` lists them in the terminal, and `/set key remove <name>` deletes one.
+
+### Changed
+- The question before a web search shows the words of the first search. A question of a worker has the name from its card.
+- The card that a model makes gives nobody a model that is offline, takes the most capable one for the lead, and sets the effort by how hard each part is.
+- Web page: a project with nothing in it goes when you make its name empty. With a session, note, file, host, folder or team it gets its name back.
+- Web page, Code and Teams: the header shows the path of the folder from your home folder. A click shows the whole path and "Copy path". After the files are kept, the line says where, such as "Kept in ~/shop". The project page, the folder menu and the team card write paths the same way. `GET /api/bootstrap` has `home`.
+- A worker of a team works file by file. When it thinks until its limit, it is told to take one small step, and does not plan everything again.
+- Konsolai also looks at a page that only the code of the server writes, when the model names it. When nobody knows how to start the app, the model is asked once for the command.
+- "Run the app" also works for a folder with only an HTML page: Konsolai shows the folder on this machine, after the usual question.
+- When a file changed in your project while Konsolai worked on it, the question has the button "Put both together". Before, you had to find the words for it.
+- `konsolai web` waits up to 10 seconds for a database that is still starting.
+- "Go on" is also offered when the model used all its output for thinking.
+- `/doctor` says what helps when there is no config yet, and a missing browser is a hint, not an error.
+- Web page: the chosen effort stays when you reload the tab, and Esc does not stop a turn while the message box has words.
+- Web page: of a model name that is a path, only the last part is shown, and a long one is cut before the effort. The whole name is there on hover and for a screen reader.
+- `/project rules` shows the notes one after the other. `/project rules <text>` still replaces everything, but with two notes or more it needs `--yes`.
+- `/project` says in one line when something in a note was stored as `[REDACTED]`.
+
+### Fixed
+- When a file is too long for one answer, the model hears that and writes it in parts. Before, it was told that its JSON is wrong, and sent the same file again.
+- After one try without thinking, a DeepSeek model thinks again in the next step. Before, DeepSeek refused every later call with thinking in that run, so each step cost a refused call and the work went on without thinking.
+- A model that stands in the chosen profile is changed and deleted there. Before, only the defaults changed, so it came back after each delete.
+- Deleting a model together with its key works also when another profile or config file needs the key: the model goes, the key stays, and a line says so. Before, nothing was deleted.
+- One yes to web search counts for the whole conversation of a team. Before, every search of every worker asked again.
+- The notes of a web worker reach the others up to 48,000 bytes. Before, they were cut at 12,000, in the middle.
+- Web page: models that you add, change or delete show at once in the message box and on the cards, also when you did it in another window.
+- Web page: your words for a new team stay until the team is saved, and what you typed in the message box survives a reload.
+- The look at a changed page starts the app when the page lies in a folder such as `public` next to a `package.json` with a start script. Before, it opened the bare folder and reported requests that failed only because of that.
+- Web page: a lead that works alone shows its newest step and all its steps. Before, the page said "Makes the plan" until the end.
+- The model is told to keep the databases of its tries out of the project. Before, the question at the end could list them one by one.
+- The question "Which of these do you want to keep?" shows each file once and says what happens to your other changes. New databases that a program left in one folder are one line with all their files. Before, each file stood there twice, and a database was called something that runs later.
+- An answer that was cut off is tried again with more room, but not with all the room of a large model. Before, DeepSeek refused that call and the worker lost its round. When a provider refuses the size, Konsolai asks for what it accepts and remembers it.
+- A NUL byte in what a model or a tool wrote no longer costs you the answer, the report or the card of a run.
+- Storing a key stops with an error when the file with the keys cannot be read. Before, the other keys were lost.
+- `/set mcp` and the page change an MCP server in the profile where it stands.
+- Web page: loading older messages keeps the pictures and the times, and keys of an input method send and stop nothing.
+- Web page: the ring of a message box that has the focus goes around the whole box, not only around the text.
+- Web page: the first screen tells how to use a provider with an API key, and the note about a missing database says where to set one.
+- Web page: "Jump to latest" does not cover the bar of the running app any more, and on a phone the chart of Consumption shows the last date whole.
+- Lines that begin with `> ` at the start of a message are a quote, and a quote does nothing by itself: `@path` in it attaches no file, the name of a shared picture sends no picture, and a path in it opens no folder. The title of a new session comes from the question below it.
+- A release no longer waits for a Mac of GitHub. The files for macOS are still built, and they are still run on every pull request and push to `dev` and `prod`.
+
+## v1.1.1
+
+### Added
+- Web page: under every message and every answer stands when it was sent, such as `14:32`, or `28 Dec, 14:32` when it was not today, in the language and time zone of the browser. Messages in `GET /api/sessions/{id}` have `created_at`.
+
+### Changed
+- Your own rules count more than the wish to work first. When a message asks to wait before any code is written, such as "Then wait for my confirmation before writing code", a turn with `auto` or `try_first` answers and changes nothing. A yes in the next message starts the work, without a second question about the plan. Details in docs/safety.md.
+- Errors 500 and 529 of a model provider are tried again like 502, 503 and 504, after 2, 5 and 15 seconds. When all tries fail, one sentence says that the model server is not available right now, and "Go on" goes on from there. Before, the turn stopped at once and showed the raw error. The fast model does not wait: the main model takes over at once.
+- Build output that commands made (`.next`, `.nuxt`, `.svelte-kit`, `dist`, `build`, `out`, `target`, `coverage`, `*.tsbuildinfo`) is one line in "Keep these changes?" and is not kept unless you select it, because a build makes it again. Before, a build could ask for its files one by one. The line says how many files no diff can show.
+- All other files that need a yes of their own are one list with the reason for each, not one question after the other. No file is kept without being named.
+- What test commands left, such as cookies, logs and saved responses, is a group of its own and is not kept unless you select it. The model is told to put such files into a scratch folder.
+- "Passed" stands only for a test, a build, a type check, a linter, or a script that the model names as the check. Inline code such as `node -e` never counts. A turn that stopped early says that nobody checked the whole.
+- The last check runs without build output. If it needs some, it runs a second time with it, and the question says that a build is needed first.
+- After "Keep anyway" a turn that stopped early is not "failed" any more. It ends with exit code 7 and one short answer: what works, what does not, what was not tested.
+- The `deepseek` preset has a context window of 400,000 tokens. A `context` in your config stays.
+- Web page: the box "Rules" of a project is now "What every session should know", for facts and rules. The API and `/project rules` keep their name. When a value in it is masked while it is saved, a line under the box says so.
+- When Konsolai looks at the page, the app and the browser may use up to 4 GB together, but never more than `safety.memory_limit` and the free memory leave. Before it was 1.5 GB, too little for `next dev` of a small app.
+- When the last build of a turn passed and the project has a script to start it, Konsolai looks at the built app and not at the dev server. That takes about a third of the time and half of the memory. After a later change of the source it uses the dev server again.
+- For programs that use the web API: `review.built` is now `review.extras`, and a yes does not keep it. `keep_some` with the numbers does. New are `same_again` and `not_whole` in `review` and `repeated` on a step. Details in docs/web-api.md.
+
+### Fixed
+- A long turn no longer forgets what it was doing. When the window gets full, the long texts of old `write_file`, `edit_file` and `run_shell` calls are shortened too, not only results. If older steps still have to go, a summary takes their place: the goal, what is done, what was tried with its result, and what is open.
+- A command that already ran with exit 0 is not run again while nothing changed, and its step says so. The model reads the last lines of the output again and is no longer told to finish, because exit 0 does not mean that the app works. After a file changed, the same command runs again. When the model goes round in circles, the question says that in plain words. "Go on" tells the model what it repeated and that it must try something else, and if it stops the same way again, "Change something" is the main button.
+- "The session store failed" stands only for a real error of the database. Before, any error with the word "session" in it was shown like that, such as a conversation that no longer fits the window. The terminal of `konsolai web` now prints the real reason of a failed turn, without secrets.
+- A command with several lines is shown with its line breaks, not with `<U+000A>`. Other invisible characters are still marked.
+- Web page: the ring in the message box shows how full the window of a remote model really is. Before, the first turn after a start could count with 32,768 tokens and show 100% too early.
+- A turn no longer stops with "three steps in a row brought nothing new" while its steps fail in different ways: a failure that the model has not seen yet is news. The same failure again without a change in between, and a refused call, are not. When a command would not see waiting changes, the refusal now names what to put into `files`, so the next try works.
+- A session uses what you wrote about its project. The prompt says that the text is about "the app" and is there to answer with, and when a session was moved or the text changed, the model is told that its older answers may be out of date. Before, a chat could say that it knows nothing about the project it is in.
+- "Auth: custom email/password" in a text is not masked any more. After `auth:` normal words about signing in stay readable when a sentence goes on after them. Any other word, and every value under names such as `password` or `token`, is masked as before.
+- `PWD` is not a secret. Because it counted as one, the model got no picture of a page that showed the path of its folder. Also readable now are a path under a name that ends in `FILE`, `PATH`, `DIR` or `SOCK`, such as `SSH_AUTH_SOCK`, and a number under a name that ends in a time, such as `ACCESS_TOKEN_EXPIRE_MINUTES`. Any other value under such a name is still masked.
+
 ## v1.1.0
 
 ### Added

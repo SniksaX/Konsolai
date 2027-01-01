@@ -7,6 +7,8 @@ import {
   basename,
   columnsAfterSelect,
   fsWorkspaceRefusalText,
+  homePath,
+  pathParts,
   readFsWorkspace,
   breadcrumbFor,
   listingKeys,
@@ -17,6 +19,23 @@ import {
   validateFolderName,
   workspacesToProjects,
 } from "../src/workspace.ts";
+
+test("homePath writes a path from the home folder", () => {
+  assert.equal(homePath("/work/ann/shop", "/work/ann"), "~/shop");
+  assert.equal(homePath("/work/ann/shop", "/work/ann/"), "~/shop");
+  assert.equal(homePath("/work/ann", "/work/ann"), "~");
+  assert.equal(homePath("/work/anna/shop", "/work/ann"), "/work/anna/shop", "another folder that begins the same");
+  assert.equal(homePath("/srv/shop", ""), "/srv/shop");
+  assert.equal(homePath("/srv/shop", "/"), "/srv/shop");
+  assert.equal(homePath("", "/work/ann"), "");
+});
+
+test("pathParts keeps the last name whole", () => {
+  assert.deepEqual(pathParts("~/a/b/shop"), ["~/a/b", "/shop"]);
+  assert.deepEqual(pathParts("~/shop"), ["~", "/shop"]);
+  assert.deepEqual(pathParts("~"), ["", "~"]);
+  assert.deepEqual(pathParts("/shop"), ["", "/shop"]);
+});
 
 test("readWorkspaces normalizes the grouped workspace list", () => {
   const response = readWorkspaces({

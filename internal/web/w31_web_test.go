@@ -163,7 +163,7 @@ func TestW31FailingCheckRunTrace(t *testing.T) {
 	if ended.ExitCode != 5 {
 		t.Fatalf("turn exit %d, want 5 (reason %q); trace:\n%s", ended.ExitCode, ended.Reason, buf.String())
 	}
-	wantReason := "stopped after rejected actions · last check failed: go test ./... (exit 1)"
+	wantReason := "stopped: it went round in circles · last check failed: go test ./... (exit 1)"
 	if ended.Reason != wantReason {
 		t.Fatalf("turn reason %q, want %q; trace:\n%s", ended.Reason, wantReason, buf.String())
 	}

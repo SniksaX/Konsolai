@@ -92,6 +92,26 @@ func TestProjectCommand(t *testing.T) {
 	}
 	run(0, "every session of My Shop follows them", "rules", "Always use Bun")
 	run(0, "Always use Bun", "rules")
+	run(0, "every session of My Shop knows it", "note", "Deploy", "only", "with", "--yes")
+	if got := run(0, "2. Deploy only with --yes", "rules"); !strings.Contains(got, "1. Always use Bun\n") || strings.Contains(got, "REDACTED") {
+		t.Errorf("%s", got)
+	}
+	run(2, "usage: /project", "note")
+	run(1, "this replaces all 2 notes of My Shop", "rules", "Always", "use", "Go")
+	run(1, "this replaces all 2 notes of My Shop", "rules", "none")
+	run(0, "1. Always use Bun\n", "rules")
+	if got := run(0, "every session of My Shop follows them", "rules", "Always use Bun", "--yes"); strings.Contains(got, "REDACTED") {
+		t.Errorf("%s", got)
+	}
+	run(0, "it was stored as [REDACTED]", "note", "the password: hunter2xx")
+	if got := run(0, "2. the password: [REDACTED", "rules"); strings.Contains(got, "hunter2xx") {
+		t.Errorf("%s", got)
+	}
+	run(0, "it was stored as [REDACTED]", "rules", "the password: hunter2xx", "--yes")
+	if got := run(0, "follows them", "rules", "the password: [REDACTED:env]"); strings.Contains(got, "stored as") {
+		t.Errorf("%s", got)
+	}
+	run(0, "follows them", "rules", "Always use Bun")
 	run(0, "project of its folder", "leave")
 	if env.Runner.NextProject != 0 {
 		t.Error("the runner still knows")
@@ -127,14 +147,14 @@ func TestProjectCommand(t *testing.T) {
 	run(0, "the folder of The shop is "+env.Cwd, "folder", ".", "--in", "The shop")
 	run(0, "The shop has no folder now", "folder", "none")
 	run(1, "has no shared file", "remove", "other.md", "--in", "The shop")
-	run(1, "deletes 1 shared files and the rules of The shop; its 1 sessions stay. To do it: /project delete \"The shop\" --yes", "delete", "The shop")
+	run(1, "deletes 1 shared files and the notes of The shop; its 1 sessions stay. To do it: /project delete \"The shop\" --yes", "delete", "The shop")
 	run(0, "removed notes.md", "remove", "NOTES.md", "--in", "The shop")
-	run(0, "has no rules now", "rules", "none", "--in", "The shop")
+	run(0, "has no notes now", "rules", "none", "--in", "The shop")
 	run(0, "deleted The shop", "delete", "The", "shop")
 	if _, err := svc.SessionByID(ctx, code); err != nil {
 		t.Error(err)
 	}
-	if kids := reg.Lookup("project").Tree(env); len(kids) != 10 || len(kids[0].Dynamic()) != 1 {
+	if kids := reg.Lookup("project").Tree(env); len(kids) != 11 || len(kids[0].Dynamic()) != 1 {
 		t.Errorf("completion %+v", kids)
 	}
 }

@@ -11,7 +11,8 @@ import (
 type StoredKey struct{ Name, Value string }
 
 // StoredKeys are the keys of the secrets file, those that the models take from
-// the environment, and every variable whose name says that it holds a secret.
+// the environment, and every variable whose name says that it holds a secret, as
+// long as its value is not only a path or a time.
 // ok is false when the secrets file is there and cannot be read.
 func (c Config) StoredKeys() (keys []StoredKey, ok bool) {
 	ok = true
@@ -31,7 +32,7 @@ func (c Config) StoredKeys() (keys []StoredKey, ok bool) {
 	}
 	for _, kv := range os.Environ() {
 		name, value, _ := strings.Cut(kv, "=")
-		if value = strings.TrimSpace(value); value != "" && (named[name] || redact.SecretKeyName(name)) {
+		if value = strings.TrimSpace(value); value != "" && (named[name] || redact.SecretKeyName(name) && !redact.NotSecret(name, value)) {
 			keys = append(keys, StoredKey{"the variable " + name, value})
 		}
 	}

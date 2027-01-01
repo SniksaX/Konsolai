@@ -751,6 +751,11 @@ func wireEnv(env *commands.Env, st *session, cfg Config) {
 		}
 	}
 	env.CurrentSession = func() string { return st.id }
+	env.OnSession = func(id string) {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		st.id = id
+	}
 	env.OnYes = func(on bool) { st.yes = on; env.Yes = on }
 	env.OnTrace = func(on bool) { st.trace = on }
 	env.OnNewSession = func() {

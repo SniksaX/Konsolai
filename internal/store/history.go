@@ -94,7 +94,7 @@ func (s *Store) DeleteSessionHistory(ctx context.Context, profile, id string) (H
 // the removed row counts. The scope is the same rule the session list uses:
 // all sessions of the profile when all is true; otherwise the sessions of
 // projectID when it is set, else the sessions whose cwd equals cwd. A chat is
-// only in the scope of all.
+// only in the scope of all, and so is a conversation with a team.
 //
 // Facts are kept unless includeFacts is true:
 //   - scope "project": the project_facts rows of projectID are deleted; the
@@ -121,12 +121,12 @@ func (s *Store) ClearSessionHistory(ctx context.Context, profile string, project
 	case projectID != nil:
 		rows, err = tx.Query(ctx, `
 			SELECT id::text, project_id FROM sessions
-			WHERE profile = $1 AND project_id = $2
+			WHERE profile = $1 AND project_id = $2 AND team_id IS NULL
 			FOR UPDATE`, profile, *projectID)
 	default:
 		rows, err = tx.Query(ctx, `
 			SELECT id::text, project_id FROM sessions
-			WHERE profile = $1 AND cwd = $2 AND kind <> 'chat'
+			WHERE profile = $1 AND cwd = $2 AND kind <> 'chat' AND team_id IS NULL
 			FOR UPDATE`, profile, cwd)
 	}
 	if err != nil {
@@ -208,12 +208,15 @@ func (s *Store) ClearSessionHistory(ctx context.Context, profile string, project
 	return counts, nil
 }
 
-// deletePictures removes the picture files of deleted sessions. The rows are
-// gone already, so a failure is only logged.
+// deletePictures removes the picture files and the kept model calls of deleted
+// sessions. The rows are gone already, so a failure is only logged.
 func deletePictures(ids ...string) {
 	for _, id := range ids {
 		if err := pictures.Delete(id); err != nil {
 			trace.Error("store", "delete pictures", "session", id, "error", err)
+		}
+		if err := trace.DeleteCalls(id); err != nil {
+			trace.Error("store", "delete model calls", "session", id, "error", err)
 		}
 	}
 }

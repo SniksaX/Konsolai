@@ -10,6 +10,8 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/intent"
+	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/staging"
 	"github.com/SniksaX/Konsolai/internal/store"
@@ -104,6 +106,50 @@ type flowRow struct {
 	Effort  intent.Effort `json:"effort"`
 	// Done says that the turn came to its normal end.
 	Done bool `json:"done"`
+	// Waits is a turn that only answers, because its message wants a yes first.
+	Waits bool `json:"waits"`
+}
+
+// agreedNote goes with the message that says yes to what the turn before
+// proposed.
+const agreedNote = "The user read what you proposed in your last answer and says yes to it, with what this message adds. Do the whole work now."
+
+// waitConfig turns the configuration of a turn into the one of a turn that only
+// answers, because the message wants a yes before any change.
+func waitConfig(cfg *agent.Config, lang string) {
+	cfg.Waits = true
+	cfg.Tools, cfg.AllTools = cfg.Tools.Without("run_shell"), nil
+	cfg.Prompt = agent.WaitPrompt + "\n" + lang
+	cfg.Task = string(intent.TaskOther)
+}
+
+// waitsAgain reports whether the turn that goes on had to wait for a yes. The
+// messages that only said to go on do not count.
+func waitsAgain(history []llm.Message) bool {
+	for i := len(history) - 1; i >= 0; i-- {
+		if m := history[i]; m.Role == llm.RoleUser && !IsContinue(m.Content) {
+			return intent.AsksToWait(m.Content)
+		}
+	}
+	return false
+}
+
+// agreed is the decision for a message that says yes to a turn that waited for
+// it: that of the waiting turn. Its proposal needs no second question.
+func (r *Runner) agreed(ctx context.Context, mem *memory.Guard, sessionID string, req Request) (intent.Decision, bool) {
+	if req.Intent != "" || !intent.IsYes(req.Text) && !IsContinue(req.Text) {
+		return intent.Decision{}, false
+	}
+	dec, ok := intent.Decision{}, false
+	if r.waited != nil {
+		dec, ok = *r.waited, true
+	} else if r.lastIntent == "" {
+		if row, _, found := lastFlow(ctx, mem, sessionID, req.ReuseUserMessage); found && row != nil && row.Waits && row.Done {
+			dec, ok = intent.Decision{Intent: row.Intent, Task: row.Task, Effort: row.Effort}, true
+		}
+	}
+	dec.Reason = "agreed"
+	return dec, ok
 }
 
 // recordFlow stores how an act or build turn went, so that the two flows can be
@@ -120,7 +166,9 @@ func recordFlow(ctx context.Context, cfg agent.Config, dec intent.Decision, runE
 		"work_ms": (st.ModelTime + st.ToolTime).Milliseconds(), "answer_ms": st.AnswerTime.Milliseconds(),
 		"intent": dec.Intent, "task": dec.Task, "effort": dec.Effort, "done": runErr == nil,
 	}
-	if cfg.Intent == string(intent.Act) || cfg.Intent == string(intent.Build) {
+	if cfg.Waits {
+		row["waits"] = true
+	} else if cfg.Intent == string(intent.Act) || cfg.Intent == string(intent.Build) {
 		row["flow"] = "plan_first"
 	} else if st.AnswerTime.Milliseconds() == 0 {
 		return

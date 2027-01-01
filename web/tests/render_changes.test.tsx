@@ -184,11 +184,11 @@ test("what weakens the check stands beside it, also when the command needs a lin
 
 test("a conflict names the files and offers no keep", () => {
   const html = page({ question: ask({ ...REVIEW, conflicts: ["parse.go: it changed"], problem: "the disk is full" }, {}, ["approve"]) });
-  assert.match(html, /Your project changed too, so nothing can be copied/);
+  assert.match(html, /Your project changed too, so nothing is copied yet/);
   assert.match(html, /These also changed in your project:/);
   assert.match(html, /parse\.go: it changed/);
   assert.match(dock(html), /Nothing was copied: the disk is full/);
-  assert.deepEqual(answers(html), ["Keep nothing", "Change something*"]);
+  assert.deepEqual(answers(html), ["Keep nothing", "Change something", "Put both together*"]);
 });
 
 test("a question with only text shows all of it and can be answered", () => {
@@ -287,10 +287,10 @@ test("packages come after the files, and a folder that the facts describe is one
   assert.match(kept, /35 packages/);
 });
 
-test("build output has one name at the side, and a closed row with the diff of each file", () => {
+test("build output has one name at the side, a box, and a closed row with the diff of each file", () => {
   const made = { folder: "dist", files: 3, command: "npm run build", names: ["dist/index.html", "dist/a.js"] };
   const page_ = "diff --git a/dist/index.html b/dist/index.html\nnew file mode 100644\n--- /dev/null\n+++ b/dist/index.html\n@@ -0,0 +1 @@\n+<p>made</p>\n";
-  const question = ask({ files: REVIEW.files, built: [made] }, { diff: DIFF + page_ });
+  const question = ask({ files: REVIEW.files, extras: [made] }, { diff: DIFF + page_ });
   const html = page({ question });
   assert.match(side(html), /logo\.png dist 3 files/);
   assert.equal(side(html).includes("index.html"), false);
@@ -298,11 +298,12 @@ test("build output has one name at the side, and a closed row with the diff of e
   assert.match(html, /aria-expanded="false"[^>]*><span class="chg-file__path">dist\/index\.html/);
   assert.match(html, /and 1 more/);
   assert.equal(html.includes("made&lt;"), false, "it opens on a click");
-  // The rows of the session after the yes do not say it twice.
+  assert.match(html, /type="checkbox"[^>]*\/?><span>Not kept, unless you select it here/);
+  // After the answer the files of the session say what was kept.
   const change = (seq: number, path: string): object => ({ seq, path, existed: false, diff: "@@ -0,0 +1 @@\n+x\n" });
   const kept = page({ session: { ...SESSION, file_changes: [change(2, "parse.go"), change(3, "dist/index.html"), change(4, "dist/a.js")] } as unknown as SessionDetail, reviewed: { question, decision: "approve" }, end: KEPT });
-  assert.equal(kept.split(">dist/index.html<").length, 2);
-  assert.match(side(kept), /parse\.go .*dist 3 files/);
+  assert.equal(kept.split('class="chg-file" data-file="3-dist/index.html"').length, 2, "one row, as for every file");
+  assert.equal(/checkbox|dist 3 files/.test(kept), false, kept);
 });
 
 test("after a no the diffs stay under their heading, and nothing claims to be installed", () => {

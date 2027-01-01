@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { answerLabel, answerRequest, groupNumbers, keepReviewDraft, reviewDraft } from "../src/answer.ts";
+import { answerLabel, answerRequest, groupNumbers, keepReviewDraft, onSelection, reviewDraft, selectExtra, selectedExtras } from "../src/answer.ts";
 import { changeSummary, mergeLiveFileChanges, readFileChanges, splitDiffs } from "../src/diff.ts";
 import { buildConversation } from "../src/conversation.ts";
 import type { TurnView } from "../src/conversation.ts";
@@ -44,8 +44,9 @@ test("the group numbers are sent with keep_some only", () => {
 
 test("the answered line names what was kept", () => {
   assert.equal(answerLabel(KEEP, "keep_some", "1,3"), "keep dist, src");
-  assert.equal(answerLabel(KEEP, "approve"), "keep all");
-  assert.equal(answerLabel(KEEP, "reject"), "keep nothing");
+  assert.equal(answerLabel({ ...KEEP, options: ["scratch/ · 2 new databases, 6 files"] }, "keep_some", "1"), "keep scratch/");
+  assert.equal(answerLabel(KEEP, "approve"), "keep all of these");
+  assert.equal(answerLabel(KEEP, "reject"), "keep none of these");
   assert.equal(answerLabel({ ...KEEP, kind: "host_command" } as Question, "approve"), "Yes");
 });
 
@@ -230,4 +231,21 @@ test("a folder and a deleted file read the same live and stored", () => {
   const want = ["new folder, 4312 files", "deleted"];
   assert.deepEqual(stored.map(changeSummary), want);
   assert.deepEqual(mergeLiveFileChanges([], live.liveFileChanges).map(changeSummary), want);
+});
+
+test("the selected extras of a question: every view hears it, and the answer names them", () => {
+  const heard: string[] = [];
+  const end = onSelection(() => { heard.push(selectedExtras("last")); });
+  selectExtra("last", 2, true);
+  selectExtra("last", 1, true);
+  selectExtra("last", 2, false);
+  end();
+  selectExtra("last", 2, true);
+  assert.deepEqual(heard, ["2", "1,2", "1"]);
+  assert.deepEqual([selectedExtras("last"), selectedExtras("other")], ["1,2", ""]);
+  const extras = [{ folder: ".next", files: 2, command: "", names: [] }, { folder: "out", files: 1, command: "", names: [] }];
+  const last: Question = { ...KEEP, options: [], review: { added: 0, removed: 0, packages: 0, extras } };
+  assert.deepEqual(answerRequest(last, "keep_some", "1,2"), { question_id: "q1", decision: "keep_some", text: "1,2" });
+  assert.equal(answerLabel(last, "keep_some", "1,2"), "keep all, also .next, out");
+  assert.equal(answerLabel({ ...last, choices: last.choices.filter((choice) => choice.decision !== "approve") }, "keep_some", "2"), "keep out");
 });

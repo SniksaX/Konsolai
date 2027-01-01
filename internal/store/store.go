@@ -121,6 +121,8 @@ type Session struct {
 	// LastReason is the sanitized reason of the last failed turn (migration
 	// 0017); it survives a restart and is cleared when a later turn finishes.
 	LastReason string
+	// TeamID is the team of the conversation (migration 0027), nil without one.
+	TeamID *int64
 }
 
 type NewSession struct {
@@ -137,6 +139,8 @@ type NewSession struct {
 	// its process default so a new session inherits it until the page changes
 	// it.
 	ApprovalMode string
+	// TeamID makes it a conversation with a team, 0 is none.
+	TeamID int64
 }
 
 type Message struct {
@@ -323,12 +327,14 @@ var RequiredColumns = map[string][]string{
 	"agent_runs":  {"turn_id", "parent_action_id", "transcript", "name", "effort"},
 	"agent_tasks": {"turn_id", "task_key", "title", "brief", "targets", "depends_on", "agent_run_id", "updated_at"},
 	"llm_calls":   {"started_at", "duration_ms", "rate_limits", "cached_tokens", "agent", "shared_tokens"},
-	"sessions":    {"owner_host", "owner_pid", "owner_start", "approval_mode", "last_reason", "kind", "shared_project_id"},
+	"sessions":    {"owner_host", "owner_pid", "owner_start", "approval_mode", "last_reason", "kind", "shared_project_id", "team_id"},
 	"messages":    {"cwd"},
 	"turn_stats":  {"reasoning_tokens"},
 
-	"shared_projects": {"profile", "name", "folder", "rules", "remote_hosts"},
+	"shared_projects": {"profile", "name", "folder", "rules", "remote_hosts", "notes"},
 	"shared_files":    {"project_id", "name", "kind", "content", "size", "sha256"},
+	"teams":           {"profile", "project_id", "general", "to_general", "name", "card", "updated_at"},
+	"team_runs":       {"session_id", "turn_id", "status", "state", "report", "started_at", "ended_at"},
 }
 
 // SchemaError names one missing column and the migration that adds it.
@@ -355,6 +361,10 @@ func schemaFix(table, column string) string {
 	case table == "agent_tasks", table == "llm_calls" && column == "agent",
 		table == "agent_runs" && (column == "name" || column == "effort"):
 		return "0021_agent_tasks.sql"
+	case table == "teams", table == "team_runs", column == "team_id":
+		return "0027_teams.sql"
+	case table == "shared_projects" && column == "notes":
+		return "0026_project_notes.sql"
 	case table == "shared_projects", table == "shared_files", column == "shared_project_id", column == "shared_tokens":
 		return "0025_shared_projects.sql"
 	case table == "llm_calls":
@@ -451,6 +461,7 @@ func (s *Store) FindResumableSession(ctx context.Context, profile string, projec
 		       started_at, last_activity_at, ended_at, COALESCE(approval_mode, 'ask')
 		FROM sessions
 		WHERE profile = $1
+		  AND team_id IS NULL
 		  AND status IN ('active', 'finished', 'failed')
 		  AND NOT closed
 		  AND last_activity_at >= now() - make_interval(mins => $2)
@@ -497,6 +508,7 @@ func (s *Store) RecentSessions(ctx context.Context, profile string, projectID *i
 		       ), '')
 		FROM sessions s
 		WHERE s.profile = $1
+		  AND s.team_id IS NULL
 		  AND s.status IN ('active', 'finished', 'failed')
 		  AND NOT s.closed
 		  AND s.last_activity_at >= now() - make_interval(mins => $2)
@@ -540,11 +552,11 @@ func (s *Store) CreateSession(ctx context.Context, ns NewSession) (string, error
 	defer cancel()
 	var id string
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO sessions (profile, project_id, cwd, mode, model, title, status, approval_mode, kind)
-		VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8)
+		INSERT INTO sessions (profile, project_id, cwd, mode, model, title, status, approval_mode, kind, team_id)
+		VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, NULLIF($9::bigint, 0))
 		RETURNING id::text`,
 		ns.Profile, ns.ProjectID, ns.CWD, ns.Mode, ns.Model, redact.String(ns.Title), approvalModeOrDefault(ns.ApprovalMode),
-		cmp.Or(ns.Kind, KindCode)).Scan(&id)
+		cmp.Or(ns.Kind, KindCode), ns.TeamID).Scan(&id)
 	if err != nil {
 		storeWriteError("sessions", "create", err)
 		return "", fmt.Errorf("store: create session: %w", err)
@@ -667,11 +679,11 @@ func (s *Store) SessionByID(ctx context.Context, id string) (Session, error) {
 	err := s.pool.QueryRow(ctx, `
 		SELECT id::text, profile, project_id, cwd, mode, model, title, status,
 		       started_at, last_activity_at, ended_at, compacted_upto, COALESCE(compact_summary, ''),
-		       COALESCE(approval_mode, 'ask'), owner_host, owner_pid, owner_start, COALESCE(last_reason, ''), kind
+		       COALESCE(approval_mode, 'ask'), owner_host, owner_pid, owner_start, COALESCE(last_reason, ''), kind, team_id
 		FROM sessions WHERE id = $1::uuid`, id).Scan(
 		&sess.ID, &sess.Profile, &sess.ProjectID, &sess.CWD, &sess.Mode, &sess.Model, &sess.Title, &sess.Status,
 		&sess.StartedAt, &sess.LastActivity, &sess.EndedAt, &sess.CompactedUpto, &sess.CompactSummary,
-		&sess.ApprovalMode, &sess.OwnerHost, &sess.OwnerPID, &sess.OwnerStart, &sess.LastReason, &sess.Kind)
+		&sess.ApprovalMode, &sess.OwnerHost, &sess.OwnerPID, &sess.OwnerStart, &sess.LastReason, &sess.Kind, &sess.TeamID)
 	if errors.Is(err, pgx.ErrNoRows) || isInvalidUUID(err) {
 		return Session{}, fmt.Errorf("store: session by id: %w: %w", ErrSessionNotFound, err)
 	}
@@ -775,8 +787,9 @@ func (s *Store) LoadMessagesPage(ctx context.Context, sessionID string, limit, b
 }
 
 // ListActionsPage loads the newest bounded page of a session's actions,
-// oldest→newest inside the page. The rows of questions and of the user's
-// choice are not among them, so they take no place on the page.
+// oldest→newest inside the page. The rows of questions, of the user's
+// choice and of the known project are not among them, so they take no place on
+// the page.
 func (s *Store) ListActionsPage(ctx context.Context, sessionID string, limit int) ([]ActionRow, bool, error) {
 	if limit < 1 {
 		return nil, false, fmt.Errorf("store: list actions page: limit must be positive")
@@ -786,7 +799,7 @@ func (s *Store) ListActionsPage(ctx context.Context, sessionID string, limit int
 	rows, err := s.pool.Query(ctx, `
 		SELECT seq, tool, args, kind, COALESCE(decision, 'auto'), COALESCE(reject_reason, ''), is_error,
 		       output, meta, duration_ms, started_at, COALESCE(tool_call_id, ''), exit_code
-		FROM actions WHERE session_id = $1::uuid AND tool NOT IN ('`+QuestionTool+`', '`+ChoiceTool+`')
+		FROM actions WHERE session_id = $1::uuid AND tool NOT IN ('`+QuestionTool+`', '`+ChoiceTool+`', '`+KnownTool+`')
 		ORDER BY seq DESC
 		LIMIT $2 + 1`, sessionID, limit)
 	if err != nil {
@@ -1198,7 +1211,8 @@ func Here(projectID *int64, cwd string, sess Session) bool {
 // NumberedSessions is the list for /history, /resume, /show, /diff and the
 // welcome RECENT panel. Sessions of the current project (or cwd, when there
 // is no project) come first, then every other open session, newest first
-// inside each group. hereOnly keeps the current project.
+// inside each group. hereOnly keeps the current project. The conversations of
+// teams are not in it, see TeamSessions.
 func (s *Store) NumberedSessions(ctx context.Context, profile string, projectID *int64, cwd string, limit int, hereOnly bool) ([]ListedSession, error) {
 	return s.listSessions(ctx, profile, "", projectID, cwd, limit, hereOnly)
 }
@@ -1236,6 +1250,7 @@ func (s *Store) listSessions(ctx context.Context, profile, kind string, projectI
 		       ), s.mode)
 		FROM sessions s
 		WHERE s.profile = $1
+		  AND s.team_id IS NULL
 		  AND NOT s.closed
 		  AND ($6 = '' OR s.kind = $6)
 		  AND (
@@ -1288,6 +1303,7 @@ func (s *Store) CloseSessions(ctx context.Context, profile string, projectID *in
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE sessions SET closed = true
 		WHERE profile = $1
+		  AND team_id IS NULL
 		  AND NOT closed
 		  AND (
 		    ($2::bigint IS NOT NULL AND project_id = $2)

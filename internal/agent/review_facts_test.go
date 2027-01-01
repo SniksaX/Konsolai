@@ -30,8 +30,6 @@ func fullProposal() (*carry, proposal) {
 	gone.Deleted = true
 	lock, other := held("package-lock.json", "@@ -1 +1,4 @@\n-a\n+b\n+c\n+d\n+e\n"), held("web/package-lock.json", "@@ -1 +1 @@\n-a\n+b\n")
 	lock.Install, other.Other = true, true
-	page, script := held("client/dist/index.html", "@@ -0,0 +1 @@\n+page\n"), held("client/dist/app.js", "@@ -0,0 +1 @@\n+script\n")
-	page.Existed, script.Existed = false, false
 	runs := held("Makefile", diff)
 	runs.Reason, runs.Late = "this file runs code later: makefile", true
 	pr := proposal{
@@ -43,12 +41,15 @@ func fullProposal() (*carry, proposal) {
 				Stays:      []sandbox.Stay{{Path: "api/node_modules", Files: 9, Why: "9 files of packages that were there before changed", More: true}},
 			},
 			Mark: "now",
+			Extras: []sandbox.Extra{
+				{Folder: "client/dist", Command: "npm run build", Files: 2, Names: []string{"client/dist/index.html", "client/dist/app.js"}, Diff: "diff --git a/client/dist/app.js b/client/dist/app.js\n+script\n"},
+				{Folder: "web/bad", Command: "make bad", Files: 900, Why: "more than 500 files changed"},
+				{Folder: "web/out", Command: "make web\necho done", Network: true, Ignored: true, Files: 40, NoDiff: 31, Left: 6, Names: []string{"web/out/b.js"}, Diff: "diff --git a/web/out/b.js b/web/out/b.js\n+ignored\n"},
+				{Command: "sh smoke.sh", Files: 2, Names: []string{"cookies.txt", "server.log"}},
+			},
 		},
-		offers: []sandbox.Held{held("slug.js", diff), held("slug.test.mjs", diff), held("long.txt", diff), seen, open, made, link, gone, lock, other, page, script, runs},
-		built: []sandbox.Built{{Folder: "client/dist", Files: []string{page.Path, script.Path}, Command: "npm run build"},
-			{Folder: "web/out", Files: []string{"web/out/b.js"}, Command: "make web", Ignored: true, Diff: "diff --git a/web/out/b.js b/web/out/b.js\n+ignored\n"}},
-		folders: []sandbox.Entry{{Path: "build", Files: 77}, {Path: "web/out", Files: 2, Built: &sandbox.Built{}}},
-		odd:     []sandbox.Held{held("web/out/tool", "new file mode 100755\n"+diff)},
+		offers:  []sandbox.Held{held("slug.js", diff), held("slug.test.mjs", diff), held("long.txt", diff), seen, open, made, link, gone, lock, other, runs},
+		folders: []sandbox.Entry{{Path: "deps", Files: 77}},
 		out:     []sandbox.Refusal{{Path: ".npmrc", Reason: "you did not approve it"}},
 		noOthers: []sandbox.Package{
 			{Path: "node_modules/leftpad", Files: 4, Why: "you did not approve it too"}, {Path: "node_modules/rightpad", Files: 5, Why: "you did not approve it too"},
@@ -101,7 +102,7 @@ func TestReviewHasEveryFact(t *testing.T) {
 	c, pr := fullProposal()
 	full := Config{}.lastQuestion(c, pr, fullCheck, "the step limit was reached (40 steps)", "slug.js (it changed meanwhile)", true)
 	proven := Config{}.lastQuestion(c, pr, provenCheck, "", "", false)
-	untested := Config{}.lastQuestion(c, pr, checked{text: "Not tested since the last edit: no test, build or script ran in this turn."}, "", "", false)
+	untested := Config{}.lastQuestion(c, pr, checked{text: "Not tested since the last edit: no test, build, type check or linter ran in this turn."}, "", "", false)
 	c.look = &looked{ran: true, mark: pr.p.Mark, chosen: pr.chosen(), why: "the app ended by itself", report: look.Report{Failed: "the app ended by itself", Output: "Error: no port"}}
 	broken := Config{}.lastQuestion(c, pr, provenCheck, "", "", false)
 	if !strings.Contains(broken.Detail, "Nobody looked at the page: the app ended by itself.\n  | Error: no port\n") {
@@ -115,7 +116,8 @@ func TestReviewHasEveryFact(t *testing.T) {
 		}
 	}
 	// The other way round, the parts of the text did not get lost.
-	for _, want := range []string{"Nothing was copied: ", "Files:\n", "Build output:\n  client/dist, 2 files, made by npm run build\n  web/out, 1 file, made by make web, git ignores it\n", "Installed by ", "Other parts of", "Left by another", "Not copied: ", "To get the new packages", "Left out: ",
+	for _, want := range []string{"Nothing was copied: ", "Files:\n", "Build output, not kept unless you name its number, because the build makes it again:\n  1  client/dist, 2 files, made by npm run build\n  2  web/out, 40 files, made by make web ... with network, git ignores it, no diff can show 31 of them, 6 more cannot be copied\n",
+		"What test commands left, not kept unless you name its number:\n  3  cookies.txt, server.log: 2 files, made by sh smoke.sh\n", "Build output that cannot be kept:\n  web/bad, made by make bad (more than 500 files changed)\n", "Installed by ", "Other parts of", "Left by another", "Not copied: ", "To get the new packages", "Left out: ",
 		"Among them: ", "Not kept in any case:", "Links to other packages", "Commands of this turn", "With network or outside", "and 6 more"} {
 		if !strings.Contains(full.Detail, want) {
 			t.Errorf("no %q in\n%s", want, full.Detail)
@@ -141,15 +143,18 @@ func TestReviewHasEveryFact(t *testing.T) {
 		t.Error(full.Detail)
 	}
 	for _, f := range r.Files {
-		wantYes := f.Path == "package.json" || f.Path == "long.txt" || f.Path == "run.sh" || f.Path == "latest" || f.Path == "old.txt" || f.Path == "build/" || f.Path == "web/out/tool"
+		wantYes := f.Path == "package.json" || f.Path == "long.txt" || f.Path == "run.sh" || f.Path == "latest" || f.Path == "old.txt" || f.Path == "deps/"
 		if wantYes != (f.Approved || f.Hidden != "") && f.Path != ".envrc" {
 			t.Errorf("%+v", f)
 		}
 	}
 	// The files of build output are no changed files, and each one can be opened.
-	if len(r.Built) != 2 || r.Built[0].Files != 2 || r.Built[0].Ignored || !r.Built[1].Ignored || !strings.Contains(r.BuiltDiff, "+ignored") || !slices.Contains(r.Built[0].Names, "client/dist/app.js") || !strings.Contains(r.BuiltDiff, "+script") ||
+	if len(r.Extras) != 3 || r.Extras[0].Files != 2 || r.Extras[0].Ignored || !r.Extras[1].Ignored || r.Extras[1].NoDiff != 31 || !r.Extras[2].Tests || !strings.Contains(r.ExtraDiff, "+ignored") || !slices.Contains(r.Extras[0].Names, "client/dist/app.js") || !strings.Contains(r.ExtraDiff, "+script") ||
 		strings.Contains(full.Diff+full.Title, "client/dist") || slices.ContainsFunc(r.Files, func(f interaction.ReviewFile) bool { return strings.HasPrefix(f.Path, "client/") }) {
-		t.Errorf("built %+v, files %+v\n%s", r.Built, r.Files, full.Diff)
+		t.Errorf("extras %+v, files %+v\n%s", r.Extras, r.Files, full.Diff)
+	}
+	if !full.ChoiceAllowed(interaction.ChoiceKeepSome) || conflict.ChoiceAllowed(interaction.ChoiceKeepSome) || len(conflict.Review.Extras) != 0 {
+		t.Errorf("choices %q and %q", full.Choices, conflict.Choices)
 	}
 	if r.Installs[0].Packages != 35 || r.Installs[0].Lock[0].Added != 4 || !r.Installs[0].Lock[0].Approved || r.Links == "" {
 		t.Errorf("%+v", r.Installs)

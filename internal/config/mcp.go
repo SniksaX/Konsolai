@@ -43,7 +43,15 @@ type MCPServer struct {
 	Tools     MCPTools          `yaml:"tools"`
 	TimeoutMS int               `yaml:"timeout_ms"`
 	Private   bool              `yaml:"private"`
+	// Known is strangers: false. Nobody that the user does not know can write what
+	// this server shows. Without the key anybody can. The tag is for copies of the
+	// settings; a file has strangers.
+	Known bool `yaml:"known"`
 }
+
+// Strangers says that people the user does not know can write what the server shows,
+// such as mail or public issues.
+func (s MCPServer) Strangers() bool { return !s.Known }
 
 // MCPTools is the per-server tool filter.
 type MCPTools struct {
@@ -230,6 +238,12 @@ func applyMCPServerFields(s *MCPServer, n *yaml.Node, full string) error {
 				return err
 			}
 			s.Private = b
+		case "strangers":
+			b, err := parseBool(vn, child)
+			if err != nil {
+				return err
+			}
+			s.Known = !b
 		default:
 			return fmt.Errorf("config: unknown key %q at line %d", child, kn.Line)
 		}

@@ -644,13 +644,11 @@ func applyModelOptions(c *llm.Client, prof config.Profile, name string) {
 
 // pruneHistory applies the retention at startup. A failure is only reported:
 // the prune runs again at the next start and the history stays on.
-func pruneHistory(ctx context.Context, svc interface {
-	PruneIfDue(context.Context, int) error
-}, days int, errw io.Writer) {
+func pruneHistory(ctx context.Context, svc session.Service, days int, errw io.Writer) {
 	if svc == nil {
 		return
 	}
-	if err := svc.PruneIfDue(ctx, days); err != nil && ctx.Err() == nil {
+	if err := turn.Prune(ctx, svc, days); err != nil && ctx.Err() == nil {
 		trace.Error("store", "prune failed", "error", err)
 		fmt.Fprintln(errw, "konsolai: old history was not cleaned up:", err)
 	}

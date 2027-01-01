@@ -238,6 +238,35 @@ func (c Config) remoteCallErrorNoPrompt(scope RemoteScope, role, model string) e
 	return nil
 }
 
+// RemoteCallPolicyTeam is the remote gate of a member of a team. A team asks the user
+// about each provider of its card before the first call, and that yes counts for this
+// team only. So a member can be on another host than the main model, and nothing is
+// asked or remembered here. The privacy setting, the role rules and the session token
+// cap apply as for the main model, and a host that the user declined stays refused.
+func (c Config) RemoteCallPolicyTeam(model string) func() error {
+	return func() error {
+		m, ok := c.Models[model]
+		if !ok || !m.Remote() {
+			return nil
+		}
+		host := URLHost(m.Endpoint)
+		if !c.Privacy.AllowRemote {
+			return newRemoteRefusal("config: privacy.allow_remote is false; model %q is remote (%s) and cannot be used", model, host)
+		}
+		if !c.RemoteRoleAllowed("main") {
+			return newRemoteRefusal("config: privacy.remote_roles does not allow role %q to use remote model %q (%s)", "main", model, host)
+		}
+		asked, agreed, tokens := remoteDecision().Snapshot(host)
+		if cap := c.Privacy.SessionTokenCap; cap > 0 && tokens > cap {
+			return newRemoteRefusal("config: privacy.session_token_cap reached (%d > %d remote tokens); remote calls are stopped", tokens, cap)
+		}
+		if asked && !agreed {
+			return newRemoteRefusal("config: remote use of %s was declined for this process; model %q is refused", host, model)
+		}
+		return nil
+	}
+}
+
 // StickySlotsMode is llm.sticky_slots, auto when unset.
 func (c Config) StickySlotsMode() string {
 	if c.LLM.StickySlots == "" {

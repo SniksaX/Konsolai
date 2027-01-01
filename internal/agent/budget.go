@@ -13,6 +13,10 @@ func ProfileCap(intent string) int {
 	return 4096
 }
 
+// retryOutputTokens is the output cap of the try after a cut reply. All the room of
+// a large context would be more than providers accept.
+const retryOutputTokens = 65536
+
 func MaxTokensFor(window, estimate, cap int) int {
 	room := window - estimate - contextSafety
 	if room < 1 {

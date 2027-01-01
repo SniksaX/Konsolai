@@ -8,6 +8,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/intent"
 	"github.com/SniksaX/Konsolai/internal/memory"
+	"github.com/SniksaX/Konsolai/internal/quote"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
@@ -28,6 +29,7 @@ func (r *Runner) resetContinuity() {
 	r.lastCode = 0
 	r.lastPromise = false
 	r.answerCut = false
+	r.waited = nil
 	r.stoppedPlan, r.stoppedRequest = "", ""
 }
 
@@ -51,6 +53,7 @@ func init() {
 // IsContinue reports a short message that only says to go on: at most six words,
 // in English or French. Case, accents and punctuation do not matter.
 func IsContinue(s string) bool {
+	s = quote.Without(s)
 	lower := strings.ToLower(strings.TrimSpace(s))
 	if len(strings.Fields(s)) > 6 || strings.HasPrefix(lower, "résum") {
 		return false // "résume" asks for a summary
@@ -81,48 +84,14 @@ func incompleteTurn(code int) bool {
 // message itself is stored already.
 func storedContinue(ctx context.Context, mem *memory.Guard, sessionID string, current bool) (intent.Decision, bool) {
 	none := intent.Decision{}
-	svc := mem.Service()
-	if svc == nil || sessionID == "" {
+	last, did, ok := lastFlow(ctx, mem, sessionID, current)
+	if !ok {
 		return none, false
-	}
-	msgs, err := svc.LoadMessages(ctx, sessionID)
-	if err != nil {
-		return none, false
-	}
-	acts, err := svc.ListActions(ctx, sessionID)
-	if err != nil {
-		return none, false
-	}
-	if n := len(msgs); current && n > 0 && msgs[n-1].Role == "user" {
-		msgs = msgs[:n-1]
-	}
-	from := 0
-	for _, m := range msgs {
-		if m.Role == "user" {
-			from = m.Seq
-		}
-	}
-	var did intent.Intent // what the steps say, for a turn without a row
-	var last *flowRow
-	for _, a := range acts {
-		var row flowRow
-		switch {
-		case from == 0 || a.Seq <= from || a.Tool == store.ChoiceTool || a.Tool == store.QuestionTool || a.Tool == store.SharedTool:
-		case a.Tool == store.FlowTool:
-			// Work that was brought back has a second row, and that one counts.
-			if json.Unmarshal(a.Args, &row) == nil {
-				last = &row
-			}
-		case a.Kind == tools.Mutating.String():
-			did = intent.Act
-		case did == "":
-			did = intent.Lookup
-		}
 	}
 	if last == nil || last.Intent == "" && last.Flow == "" {
 		// A lookup has a row only when it asked something, and a turn whose
 		// process died has none.
-		sess, err := svc.SessionByID(ctx, sessionID)
+		sess, err := mem.Service().SessionByID(ctx, sessionID)
 		return intent.Decision{Intent: did, Reason: "continue"}, did != "" && err == nil && sess.Status != "finished"
 	}
 	dec := intent.Decision{Intent: last.Intent, Task: last.Task, Effort: last.Effort, Reason: "continue"}
@@ -168,4 +137,47 @@ func (r *Runner) continueDecision(text string) (intent.Decision, bool) {
 		Intent: r.lastIntent, Language: r.lastLang, Reason: "continue",
 		Effort: r.lastEffort, Task: r.lastTask,
 	}, true
+}
+
+// lastFlow reads how the last turn of a session went: its flow row, or nil, and
+// for a turn without one what its steps say. current says that the message of the
+// new turn is stored already.
+func lastFlow(ctx context.Context, mem *memory.Guard, sessionID string, current bool) (last *flowRow, did intent.Intent, ok bool) {
+	svc := mem.Service()
+	if svc == nil || sessionID == "" {
+		return nil, "", false
+	}
+	msgs, err := svc.LoadMessages(ctx, sessionID)
+	if err != nil {
+		return nil, "", false
+	}
+	acts, err := svc.ListActions(ctx, sessionID)
+	if err != nil {
+		return nil, "", false
+	}
+	if n := len(msgs); current && n > 0 && msgs[n-1].Role == "user" {
+		msgs = msgs[:n-1]
+	}
+	from := 0
+	for _, m := range msgs {
+		if m.Role == "user" {
+			from = m.Seq
+		}
+	}
+	for _, a := range acts {
+		var row flowRow
+		switch {
+		case from == 0 || a.Seq <= from || a.Tool == store.ChoiceTool || a.Tool == store.QuestionTool || a.Tool == store.SharedTool || a.Tool == store.KnownTool:
+		case a.Tool == store.FlowTool:
+			// Work that was brought back has a second row, and that one counts.
+			if json.Unmarshal(a.Args, &row) == nil {
+				last = &row
+			}
+		case a.Kind == tools.Mutating.String():
+			did = intent.Act
+		case did == "":
+			did = intent.Lookup
+		}
+	}
+	return last, did, true
 }

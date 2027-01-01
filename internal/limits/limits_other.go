@@ -18,6 +18,9 @@ func (g *Group) Systemd() bool { return false }
 
 func (g *Group) Describe() string { return "none on this system" }
 
+// Room is always there.
+func (g *Group) Room() bool { return true }
+
 // Turn never waits.
 func (g *Group) Turn(context.Context, func()) error { return nil }
 

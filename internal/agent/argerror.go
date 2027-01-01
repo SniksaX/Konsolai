@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"regexp"
 	"slices"
@@ -55,7 +56,24 @@ func argumentError(spec llm.ToolSpec, raw string, err error) string {
 	if json.Valid([]byte(raw)) {
 		return "invalid arguments for " + tool + "; check the tool schema"
 	}
+	if endsEarly(raw) && len(raw) > longArguments {
+		text := fmt.Sprintf("the call of %s was cut off in the middle, because it is longer than one answer can be. Nothing of it was done, and the same call is cut off again", tool)
+		if _, writes := schema.Properties["content"]; writes {
+			text += ". Write it in parts: first a file of at most 200 lines, then add the next part with edit_file, or make several smaller files"
+		}
+		return text
+	}
 	return fmt.Sprintf("the arguments of %s are not valid JSON: send one complete JSON object with %s", tool, strings.Join(slices.Sorted(maps.Keys(schema.Properties)), ", "))
+}
+
+// longArguments is from where on arguments that end too early were cut off at the
+// output limit. Shorter ones are a mistake of the model.
+const longArguments = 4000
+
+// endsEarly reports JSON that is right so far and has no end.
+func endsEarly(raw string) bool {
+	var v any
+	return errors.Is(json.NewDecoder(strings.NewReader(raw)).Decode(&v), io.ErrUnexpectedEOF)
 }
 
 // holderOf finds the object in raw that has the unknown name, and its schema.

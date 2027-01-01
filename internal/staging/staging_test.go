@@ -34,7 +34,7 @@ type fakeLayer struct {
 func (f *fakeLayer) SetPlan(p []string) { f.plan = p }
 
 // Preview has the held files. A reason "it can run code later" is a late one.
-func (f *fakeLayer) Preview(context.Context) (p sandbox.Preview, err error) {
+func (f *fakeLayer) Preview(context.Context, bool) (p sandbox.Preview, err error) {
 	for _, path := range slices.Sorted(maps.Keys(f.held)) {
 		p.Offers = append(p.Offers, sandbox.Held{Change: sandbox.Change{Path: path, Diff: "@@ -0,0 +1 @@\n+x\n", Approval: "ok " + path}, Reason: f.held[path], Late: f.held[path] == late})
 	}

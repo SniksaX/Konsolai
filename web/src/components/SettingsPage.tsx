@@ -21,6 +21,11 @@ import type {
 } from "../types";
 import { themeOptionLabel } from "../theme";
 import { cx } from "../format";
+import { describeApiError } from "../api";
+import type { WebClient } from "../api";
+import { isRecord } from "../read";
+import { readServers } from "../teams";
+import type { McpServer } from "../teams";
 import { IconCheck, IconChevron, IconClose, IconCloud, IconCopy, IconSearch, IconTrash } from "../icons";
 import {
   ABOUT_WARNING,
@@ -95,6 +100,8 @@ export interface SettingsPageProps {
   /** The hosts with "Always for this host"; null hides them. */
   readonly remoteHosts?: readonly string[] | null;
   readonly onTakeBackHost?: (host: string) => void;
+  /** The MCP servers and who can write what they show; absent when the server cannot say it. */
+  readonly serversClient?: ServersClient | undefined;
   readonly section: SettingsSection;
   readonly onSection: (section: SettingsSection) => void;
   readonly onClose: () => void;
@@ -105,9 +112,10 @@ export interface SettingsPageProps {
   readonly onToggleDing?: (enabled: boolean) => void;
   readonly onApplyAppearance: (mode: string) => void;
   readonly onSaveSecret: (name: string, value: string) => void;
+  readonly onDeleteSecret?: (name: string) => void;
   readonly onSwitchProfile: (name: string) => void;
   readonly onProbeModel: (name: string) => void;
-  readonly onDeleteModel: (name: string) => void;
+  readonly onDeleteModel: (name: string, withKey: boolean) => void;
   readonly onSaveModel: (model: ConfigModelsResponse["models"][number]) => void;
   readonly onAddModel: (input: { readonly name: string; readonly model: string; readonly endpoint: string }) => void;
   /** Opens the dialog that asks before it deletes; absent when the server cannot. */
@@ -126,10 +134,13 @@ export interface SettingsPageProps {
   readonly initialRevealSecret?: string | null;
 }
 
+export type ServersClient = Pick<WebClient, "mcpServers" | "changeServer">;
+
 const SECTIONS: readonly { readonly id: SettingsSection; readonly label: string }[] = [
   { id: "config", label: "Configuration" },
   { id: "models", label: "Models" },
   { id: "secrets", label: "API keys" },
+  { id: "servers", label: "MCP servers" },
   { id: "profiles", label: "Profiles" },
   { id: "appearance", label: "Appearance" },
   { id: "notifications", label: "Notifications" },
@@ -140,6 +151,7 @@ const VIEW_LABELS: Readonly<Record<SettingsSection, string>> = {
   config: "Configuration",
   models: "Models",
   secrets: "API keys",
+  servers: "MCP servers",
   profiles: "Profiles",
   appearance: "Appearance",
   notifications: "Notifications",
@@ -576,11 +588,12 @@ function ModelCard({
   readonly onProbe: () => void;
   readonly onDelete: () => void;
   readonly onDeleteCancel: () => void;
-  readonly onDeleteConfirmed: () => void;
+  readonly onDeleteConfirmed: (withKey: boolean) => void;
   readonly onSave: (model: ConfigModelsResponse["models"][number]) => void;
 }): React.ReactElement {
   const name = configuredModelName(model.name);
   const [draft, setDraft] = React.useState(() => modelFieldDraft(model));
+  const [withKey, setWithKey] = React.useState(false);
   const role = roleSelection(model.roles);
   const chip = probeChip(probe);
   const next = modelFromDraft(model, draft);
@@ -773,7 +786,13 @@ function ModelCard({
             <span className="sx-note sx-note--muted" role="alert">
               Delete {name}?
             </span>
-            <button type="button" className="button button--danger" disabled={busy} onClick={onDeleteConfirmed}>
+            {model.key_set ? (
+              <label className="sx-note">
+                <input type="checkbox" checked={withKey} onChange={(event: React.ChangeEvent<HTMLInputElement>) => setWithKey(event.target.checked)} />
+                {" "}Delete its key too
+              </label>
+            ) : null}
+            <button type="button" className="button button--danger" disabled={busy} onClick={() => onDeleteConfirmed(model.key_set && withKey)}>
               Confirm delete
             </button>
             <button type="button" className="button button--ghost" onClick={onDeleteCancel}>
@@ -781,7 +800,10 @@ function ModelCard({
             </button>
           </>
         ) : (
-          <button type="button" className="button button--ghost" aria-label={`Delete model ${name}`} disabled={busy} onClick={onDelete}>
+          <button type="button" className="button button--ghost" aria-label={`Delete model ${name}`} disabled={busy} onClick={() => {
+              setWithKey(false);
+              onDelete();
+            }}>
             <IconTrash size={14} /> Delete
           </button>
         )}
@@ -810,7 +832,8 @@ function ModelsView({
       <p className="sx-note sx-note--muted">
         Main role: <code>{roles.main.length > 0 ? roles.main : "not set"}</code> · Fast role: <code>{roles.fast ?? "not set"}</code>
       </p>
-      {props.configError !== null && lastModelAttempt === null ? (
+      {/* The row can be gone, and its error still counts. */}
+      {props.configError !== null && !models.some((entry) => entry.name === lastModelAttempt) ? (
         <p className="sx-view-error" role="alert">
           {readErrorMessage(props.configError)}
         </p>
@@ -835,9 +858,9 @@ function ModelsView({
             onDeleteCancel={() => {
               setDeleting(null);
             }}
-            onDeleteConfirmed={() => {
+            onDeleteConfirmed={(withKey) => {
               setDeleting(null);
-              props.onDeleteModel(entry.name);
+              props.onDeleteModel(entry.name, withKey);
             }}
             onSave={(next) => {
               props.onSaveModel(next);
@@ -947,7 +970,8 @@ function IconPlusish(): React.ReactElement {
 }
 
 function SecretsView({ props }: { readonly props: SettingsPageProps }): React.ReactElement {
-  const rows = props.secrets?.secrets ?? [];
+  const unused = props.secrets?.unused ?? [];
+  const rows = (props.secrets?.secrets ?? []).filter((secret) => !unused.includes(secret.name));
   // Q10: one reducer keeps the Replace form and the Add-key form independent.
   // The local React shim has no useReducer, so the pure reducer is applied over
   // one state object through setState (the reducer itself is unit-tested).
@@ -978,12 +1002,12 @@ function SecretsView({ props }: { readonly props: SettingsPageProps }): React.Re
                 <button
                   type="button"
                   className="button button--small"
-                  aria-label={`Replace key ${secret.name}`}
+                  aria-label={`${secret.set ? "Replace" : "Set"} key ${secret.name}`}
                   onClick={() => {
                     dispatch({ type: "reveal", name: secret.name });
                   }}
                 >
-                  Replace key
+                  {secret.set ? "Replace key" : "Set key"}
                 </button>
               ) : null}
             </div>
@@ -1008,6 +1032,7 @@ function SecretsView({ props }: { readonly props: SettingsPageProps }): React.Re
           </li>
         ))}
       </ul>
+      {unused.length > 0 ? <UnusedKeys names={unused} onDelete={props.onDeleteSecret} /> : null}
       <form
         className="sx-add-card sx-add-card--secret"
         aria-label="Add a provider key"
@@ -1051,6 +1076,51 @@ function SecretsView({ props }: { readonly props: SettingsPageProps }): React.Re
   );
 }
 
+/** UnusedKeys lists the stored keys that no model uses. Delete asks once. */
+function UnusedKeys({ names, onDelete }: { readonly names: readonly string[]; readonly onDelete: SettingsPageProps["onDeleteSecret"] }): React.ReactElement {
+  const [asks, setAsks] = React.useState<string | null>(null);
+  return (
+    <section className="sx-hosts" aria-labelledby="sx-unused-title">
+      <h2 className="sx-add-card__title" id="sx-unused-title">
+        Keys without a model
+      </h2>
+      <ul className="sx-secret-rows">
+        {names.map((name) => (
+          <li key={name} className="sx-secret-row">
+            <div className="sx-secret-row__head">
+              <code className="sx-secret-name">{name}</code>
+              {asks === name ? (
+                <>
+                  <span className="sx-note" role="alert">
+                    Delete this key?
+                  </span>
+                  <button
+                    type="button"
+                    className="button button--small button--danger"
+                    onClick={() => {
+                      setAsks(null);
+                      onDelete?.(name);
+                    }}
+                  >
+                    Confirm delete
+                  </button>
+                  <button type="button" className="button button--small" onClick={() => setAsks(null)}>
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <button type="button" className="button button--small" aria-label={`Delete key ${name}`} onClick={() => setAsks(name)}>
+                  Delete
+                </button>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function SecretForm({
   name,
   label,
@@ -1088,6 +1158,71 @@ function SecretForm({
         Cancel
       </button>
       <span className="sr-only">{`${name} key`}</span>
+    </div>
+  );
+}
+
+/** ServersView asks of each MCP server the one thing that decides who in a team can have it. */
+function ServersView({ client }: { readonly client: ServersClient }): React.ReactElement {
+  const [servers, setServers] = React.useState<readonly McpServer[] | null>(null);
+  const [note, setNote] = React.useState("");
+  const [busy, setBusy] = React.useState("");
+  const read = (raw: unknown): void => setServers(readServers(isRecord(raw) ? raw["servers"] : null));
+  React.useEffect(() => {
+    client.mcpServers?.().then(read, (error: unknown) => setNote(readErrorMessage(describeApiError(error))));
+  }, [client]);
+  const change = (server: McpServer, strangers: boolean): void => {
+    if (server.strangers === strangers || busy.length > 0) {
+      return;
+    }
+    setBusy(server.name);
+    setNote("");
+    client
+      .changeServer?.(server.name, strangers)
+      .then(() => client.mcpServers?.())
+      .then(read)
+      .catch((error: unknown) => setNote(readErrorMessage(describeApiError(error))))
+      .finally(() => setBusy(""));
+  };
+  return (
+    <div className="sx-view">
+      <p className="sx-note sx-note--muted">
+        A worker of a team that sees your project can only have a server that shows nothing from people you don't know. Mail and public issues are &quot;Yes&quot;, your own test database is &quot;No&quot;.
+      </p>
+      {note.length > 0 ? (
+        <p className="sx-view-error" role="alert">
+          {note}
+        </p>
+      ) : null}
+      {servers !== null && servers.length === 0 ? <p className="sx-empty">No MCP servers configured.</p> : null}
+      {(servers ?? []).map((server) => (
+        <section key={server.name} className="sx-block" aria-label={server.name}>
+          <h3 className="sx-block__title">
+            {server.name} {server.on ? null : <StatusChip tone="muted">off</StatusChip>}
+          </h3>
+          <p id={`strangers-${domId(server.name)}`} className="sx-note">
+            Can people you don't know write what this shows you?
+          </p>
+          <div className="sx-segmented" role="radiogroup" aria-labelledby={`strangers-${domId(server.name)}`}>
+            {[
+              { value: true, text: "Yes" },
+              { value: false, text: "No, only me or my team" },
+            ].map((option) => (
+              <button
+                key={option.text}
+                type="button"
+                role="radio"
+                aria-checked={server.strangers === option.value}
+                className={cx("sx-segment", server.strangers === option.value && "sx-segment--active")}
+                disabled={busy.length > 0}
+                onClick={() => change(server, option.value)}
+              >
+                {option.text}
+              </button>
+            ))}
+          </div>
+        </section>
+      ))}
     </div>
   );
 }
@@ -1567,7 +1702,7 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
       <div className="sx-body">
         <nav className="sx-nav" aria-label="Settings sections">
           <ul className="sx-nav__list">
-            {SECTIONS.map((item) => (
+            {SECTIONS.filter((item) => item.id !== "servers" || props.serversClient?.mcpServers !== undefined).map((item) => (
               <li key={item.id}>
                 <button
                   type="button"
@@ -1622,6 +1757,7 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
           ) : null}
           {!searching && props.section === "models" ? <ModelsView props={props} lastModelAttempt={lastAttemptKey} /> : null}
           {!searching && props.section === "secrets" ? <SecretsView props={props} /> : null}
+          {!searching && props.section === "servers" && props.serversClient !== undefined ? <ServersView client={props.serversClient} /> : null}
           {!searching && props.section === "profiles" ? <ProfilesView props={props} /> : null}
           {!searching && props.section === "appearance" ? <AppearanceView props={props} /> : null}
           {!searching && props.section === "notifications" ? <NotificationsView props={props} /> : null}

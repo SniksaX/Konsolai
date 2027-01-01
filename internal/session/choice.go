@@ -21,7 +21,7 @@ type Choice struct {
 // LoadChoice returns the saved choice of a session.
 func LoadChoice(ctx context.Context, svc Service, id string) (Choice, error) {
 	var c Choice
-	args, err := lastArgs(ctx, svc, id, store.ChoiceTool)
+	args, err := LastArgs(ctx, svc, id, store.ChoiceTool)
 	if err != nil || len(args) == 0 {
 		return c, err
 	}
@@ -45,7 +45,9 @@ func SaveChoice(ctx context.Context, svc Service, id string, c Choice) error {
 	})
 }
 
-func lastArgs(ctx context.Context, svc Service, id, tool string) (json.RawMessage, error) {
+// LastArgs returns the arguments of the newest action row of one tool, nil when
+// the session has none.
+func LastArgs(ctx context.Context, svc Service, id, tool string) (json.RawMessage, error) {
 	if fast, ok := svc.(interface {
 		LastArgs(ctx context.Context, id, tool string) (json.RawMessage, error)
 	}); ok {

@@ -31,7 +31,8 @@ import (
 
 // ExitDoneWithWarnings is the exit code of a turn that stopped (stall rule or
 // step limit) after its most recent check passed: the work is likely done, but
-// the model never called finish.
+// the model never called finish. A turn that stopped early and whose changes the
+// user kept ends with it too.
 const ExitDoneWithWarnings = 7
 
 type ThinkMode int
@@ -63,6 +64,8 @@ type Runner struct {
 	lastStart *tools.StartCommand
 	// useModel is Result.UseModel of the running turn.
 	useModel *UseModel
+	// waited is the decision of the last turn when it waits for the user's yes.
+	waited *intent.Decision
 	// goOn is Result.GoOn of the running turn.
 	goOn bool
 	// windowSaid is the last session that sayWindowGuess spoke to.
@@ -183,6 +186,8 @@ type Runner struct {
 	scoutMu   sync.Mutex
 	scoutTurn *scout.Turn
 	scoutLast []scout.Result
+	// teamAsk lets one question about a private server of a team stand at a time.
+	teamAsk sync.Mutex
 	// scoutIssued counts the scout names each session used in this runner, for
 	// a session whose runs are not stored; scoutSession is the running turn's.
 	scoutIssued  map[string]int
@@ -270,6 +275,10 @@ type Request struct {
 	// StartDev is with StartApp the id of an app whose dev version is asked about
 	// instead.
 	StartDev string
+	// Team lets a team do the work instead of one agent, or is nil.
+	Team *TeamRun
+	// General lets the general lead of a project answer, in a chat, or is nil.
+	General *GeneralRun
 	// Pictures belong to the message. With ReuseUserMessage they may come
 	// without their bytes.
 	Pictures []llm.Picture
@@ -277,6 +286,8 @@ type Request struct {
 	// shared is the project of the session, or nil.
 	shared *sharedTurn
 	plan   planBefore
+	// waits says that the message wants a yes before any code is written.
+	waits bool
 	// pick is the block of the picked element, which Run takes off Text.
 	pick   string
 	picked *design.Picked
@@ -297,7 +308,8 @@ type Result struct {
 	// UseModel is set when the turn failed because the saved model id is not on
 	// the server and one other is.
 	UseModel *UseModel
-	// GoOn is set when the turn failed because of the connection to the model:
+	// GoOn is set when the turn failed because of the connection to the model, or
+	// because the model only thought:
 	// the work so far stays, and the same work can go on.
 	GoOn         bool
 	Answer       string

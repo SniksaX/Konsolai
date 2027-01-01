@@ -113,6 +113,24 @@ func TestProjectsService(t *testing.T) {
 	if p, err = svc.UpdateSharedProject(ctx, profile, p.ID, store.SharedProjectChange{Rules: str(" Use Bun.\r\n"), Folder: str("")}); err != nil || p.Rules != "Use Bun." || p.Folder != "" {
 		t.Fatalf("%+v %v", p, err)
 	}
+	// Notes are cleaned like the rules, and a note is never empty.
+	if p, err = svc.AddSharedNote(ctx, profile, p.ID, "  A shop.\r\nFor books. \n"); err != nil || len(p.Notes) != 2 || p.Notes[1] != "A shop.\nFor books." || p.Rules != "Use Bun.\n\nA shop.\nFor books." {
+		t.Fatalf("%+v %v", p, err)
+	}
+	for text, want := range map[string]error{" \r\n ": ErrProjectNote, strings.Repeat("é", MaxRules+1): ErrProjectRules, "a\x00": ErrProjectRules, strings.Repeat("a", MaxRules-1): store.ErrSharedNotesFull} {
+		if _, err := svc.AddSharedNote(ctx, profile, p.ID, text); !errors.Is(err, want) || ProjectErrorText(err) == "" {
+			t.Errorf("%.9q: %v", text, err)
+		}
+		if _, err := svc.ChangeSharedNote(ctx, profile, p.ID, 1, p.Notes[1], text); !errors.Is(err, want) {
+			t.Errorf("%.9q: %v", text, err)
+		}
+	}
+	if _, err := svc.RemoveSharedNote(ctx, profile, p.ID, 0, "Use Go."); !errors.Is(err, store.ErrSharedNoteChanged) || ProjectErrorText(err) == "" {
+		t.Error(err)
+	}
+	if p, err = svc.RemoveSharedNote(ctx, profile, p.ID, 0, "Use Bun."); err != nil || p.Rules != "A shop.\nFor books." {
+		t.Fatalf("%+v %v", p, err)
+	}
 	f, err := svc.SaveSharedFile(ctx, p.ID, "docs/a.md", []byte("hello"))
 	if err != nil || f.Name != "a.md" || f.Kind != store.SharedText {
 		t.Fatalf("%+v %v", f, err)
