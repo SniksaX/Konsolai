@@ -30,7 +30,10 @@ export function useStage(width: number): Stage {
   const shown = zoom ?? fit;
   const shownRef = React.useRef(shown);
   shownRef.current = shown;
-  React.useEffect(() => setZoom(null), [width]);
+  React.useEffect(() => {
+    setZoom(null);
+    stage.current?.scrollTo?.(0, 0);
+  }, [width]);
   React.useEffect(() => {
     const own = stage.current;
     if (own === null || width <= 0 || typeof ResizeObserver === "undefined") {
