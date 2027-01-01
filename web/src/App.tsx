@@ -1,3 +1,4 @@
+import { PanelRight, Plus } from "lucide-react";
 import * as React from "react";
 import { readFlow } from "./home";
 import { SIDES, onSide, readSide, sideOf, waitingBySide, waitingWords, writeSide } from "./side";
@@ -33,7 +34,8 @@ import { apiFetch } from "./key";
 import { changedFileCount } from "./changeCount";
 import { ChatView } from "./components/ChatView";
 import { ContextMenuHost } from "./components/ContextMenu";
-import { ShelfButton } from "./components/ShelfButton";
+import { ShelfButton, ShelfPanel } from "./components/ShelfButton";
+import { SideTabs } from "./components/SideTabs";
 import { ToastHost, toast } from "./components/Toast";
 import type { ComposerDraft } from "./components/Composer";
 import { AppBar, AppOutputDialog } from "./components/AppBar";
@@ -85,6 +87,8 @@ import { agentModels, boxModel, entryKey, modelKey } from "./composer";
 import type { CommandRun } from "./commands";
 import type { OptimisticSession } from "./history";
 import { shelfOf, withOpened } from "./shelf";
+import type { ShelfThing } from "./shelf";
+import { APP_TAB, PAGE_TAB, fileTab, tabAfter, tabsOf, withTab, withoutTab } from "./sideTabs";
 import { NO_LOOK, keepBeside, keepLook, readBeside, readLook } from "./spots";
 import type { OpenedFile, Spot } from "./spots";
 import { dropUnsent, isNewOwner } from "./unsent";
@@ -439,6 +443,14 @@ export function App(): React.ReactElement {
     [openFileProject],
   );
   const openFileSessionRef = React.useRef<string | null>(null);
+  // The files with a tab at the right, and whether that side is put away. of: the
+  // conversation that they belong to. list: the list stands there while no tab is open.
+  const [beside, setBeside] = React.useState<{ readonly of: string | null; readonly tabs: readonly OpenedFile[]; readonly hidden: boolean; readonly list: boolean }>({ of: null, tabs: [], hidden: false, list: false });
+  React.useEffect(() => {
+    if (beside.of !== null && !isNewOwner(beside.of)) {
+      keepLook(safeLocalStorage(), beside.of, { tabs: beside.tabs, hidden: beside.hidden });
+    }
+  }, [beside]);
   // The places for Back and Forward. What they are is known at the end of the render.
   const spotsRef = React.useRef<Spots>(NO_SPOTS);
   spotsRef.current = NO_SPOTS;
@@ -471,7 +483,15 @@ export function App(): React.ReactElement {
         quiet();
       }
       setOpenFile(kept);
-    } else if (keeps) {
+      const look = keeps ? readLook(safeLocalStorage(), current) : NO_LOOK;
+      setBeside({ of: current, tabs: kept !== null ? withTab(look.tabs, kept) : look.tabs, hidden: look.hidden, list: false });
+      return;
+    }
+    if (openFile !== null) {
+      // What is opened is also seen.
+      setBeside((previous) => ({ ...previous, tabs: withTab(previous.tabs, openFile), hidden: false, list: false }));
+    }
+    if (keeps) {
       const opened = readLook(safeLocalStorage(), current).opened;
       keepLook(safeLocalStorage(), current, { file: openFile, ...(openFile !== null ? { opened: withOpened(opened, openFile) } : {}) });
     }
@@ -2941,6 +2961,9 @@ export function App(): React.ReactElement {
           setSidebarOpen(false);
           return;
         }
+        if (event.defaultPrevented) {
+          return; // it closed something already, so it does not stop the turn too
+        }
         const action = escAction({
           settingsOpen: settingsOpenRef.current,
           pickerOpen: pickerOpenRef.current,
@@ -3522,26 +3545,87 @@ export function App(): React.ReactElement {
         }
       : undefined;
   const shownFile = !pageOpen && openFile !== null && (session !== null || openFile.project !== null) ? openFile : null;
-  const fileOpen = shownFile !== null;
+  // On a narrow window there are no tabs: one thing covers the chat, as before.
+  const away = !narrow && beside.hidden;
+  const fileOpen = shownFile !== null && !away;
   // The app beside the page. A file covers it, and it stays loaded behind that.
   const canShowApp = client?.showApp !== undefined && client.pickElement !== undefined && app !== null && app.state === "running" && app.url.length > 0;
   const appOpen = canShowApp && appShown !== null && appShown.project === app.project;
-  const appVisible = appOpen && !appShown.hidden && !pageOpen && !fileOpen;
+  const appFront = appOpen && !appShown.hidden && !pageOpen && shownFile === null;
+  const appVisible = appFront && !away;
   const designShown = design?.session === selectedKey && design.open ? design : null;
   // On Work it is the page of the worker whose conversation is open.
   const besideTalk = tab === "work" && talksWith !== null;
   // It follows who works, until the user opens the page of one worker.
   const pageOf = designShown === null ? "" : designShown.chosen === true || !turnActive || designRun === null ? designShown.member : pageNow(designRun.board, designShown.member);
   const designer = designShown === null ? null : (designRun?.board.members.find((member) => member.name === (besideTalk ? talksWith : pageOf)) ?? null);
-  const designVisible = designer !== null && (tab === "chat" || (besideTalk && (hasPicture(designer.page) || designer.name === pageOf))) && !pageOpen && !fileOpen && !appVisible;
-  const openDesign = (member: string, size: string): void => {
+  const designHere = designer !== null && (tab === "chat" || (besideTalk && (hasPicture(designer.page) || designer.name === pageOf))) && !pageOpen;
+  const designFront = designHere && shownFile === null && !appFront;
+  const designVisible = designFront && !away;
+  const showDesign = (member: string, size: string): void => {
+    setOpenFile(null);
+    setAppShown((previous) => (previous === null ? null : { ...previous, hidden: true }));
+    setBeside((previous) => ({ ...previous, hidden: false, list: false }));
     setDesign({ session: selectedKey, member, size, open: true, chosen: true });
+  };
+  const openDesign = (member: string, size: string): void => {
+    showDesign(member, size);
     setTab("chat");
   };
-  const sideOpen = fileOpen || appVisible || designVisible;
-  const sideKind = appVisible || designVisible ? ("app" as const) : ("panel" as const);
+  // ---- the tabs at the right
+  const sideTabs = narrow || pageOpen ? [] : tabsOf(appOpen ? (app?.command ?? "") : null, designHere ? `Page of ${designer.title}` : null, beside.tabs);
+  const frontTab = shownFile !== null ? fileTab(shownFile) : appFront ? APP_TAB : designFront ? PAGE_TAB : "";
+  const pickTab = (next: { readonly id: string; readonly file: OpenedFile | null }): void => {
+    setBeside((previous) => ({ ...previous, hidden: false, list: false }));
+    setOpenFile(next.file);
+    if (next.file === null) {
+      setAppShown((previous) => (previous === null ? null : { ...previous, hidden: next.id !== APP_TAB }));
+    }
+  };
+  const closeTabs = (ids: readonly string[]): void => {
+    setBeside((previous) => ({ ...previous, tabs: ids.reduce(withoutTab, previous.tabs) }));
+    if (ids.includes(frontTab)) {
+      const next = ids.length === 1 ? tabAfter(sideTabs, frontTab) : (sideTabs.find((one) => !ids.includes(one.id)) ?? null);
+      if (next !== null) {
+        pickTab(next);
+      } else {
+        setOpenFile(null);
+      }
+    }
+    if (ids.includes(APP_TAB)) {
+      setAppShown(null);
+    }
+    if (ids.includes(PAGE_TAB) && designShown !== null) {
+      setDesign({ ...designShown, open: false });
+    }
+  };
+  const listShown = !narrow && !pageOpen && !away && frontTab === "" && beside.list;
+  const sideOpen = fileOpen || appVisible || designVisible || listShown;
+  const toggleSide = (): void => {
+    const first = sideTabs.at(-1);
+    if (sideOpen) {
+      setBeside((previous) => ({ ...previous, hidden: true, list: false }));
+    } else if (frontTab === "" && first !== undefined) {
+      pickTab(first);
+    } else {
+      setBeside((previous) => ({ ...previous, hidden: false, list: frontTab === "" }));
+    }
+  };
+  const openThing = (thing: ShelfThing): void => {
+    if (thing.kind === "page") {
+      openDesign(thing.member, narrow ? "phone" : "desktop");
+    } else {
+      setOpenFile(thing.file);
+    }
+  };
+  const shelf =
+    selectedId === null || selectedId === OPTIMISTIC_SESSION_ID || session === null || session.id !== selectedId || agentScope
+      ? null
+      : shelfOf(readFileChanges(session.file_changes), designRun?.board.members ?? [], readLook(safeLocalStorage(), selectedId).opened);
+  // One width for all tabs, so the chat does not jump between two of them.
+  const sideKind = narrow ? ("panel" as const) : ("app" as const);
   const sideRoom = { windowWidth, other: sidebarOpen ? panelWidths.sidebar : 0 };
-  const sideWidth = appVisible || designVisible ? clampPanelWidth("app", panelWidths.app, sideRoom) : panelWidths.panel;
+  const sideWidth = narrow ? panelWidths.panel : clampPanelWidth("app", panelWidths.app, sideRoom);
   const folderPath = selectedId !== null ? linkWorkspaceRoot : "";
   const home = boot.phase === "ready" ? (boot.bootstrap.home ?? "") : "";
   const waitingReview = live.question?.kind === "keep_files" ? live.question.review : undefined;
@@ -3874,19 +3958,13 @@ export function App(): React.ReactElement {
             }
             waiting={hiddenWaiting}
             shelf={
-              selectedId === null || selectedId === OPTIMISTIC_SESSION_ID || session === null || session.id !== selectedId || agentScope ? undefined : (
-                <ShelfButton
-                  shelf={shelfOf(readFileChanges(session.file_changes), designRun?.board.members ?? [], readLook(safeLocalStorage(), selectedId).opened)}
-                  onOpen={(thing) => {
-                    if (thing.kind === "page") {
-                      setOpenFile(null);
-                      openDesign(thing.member, narrow ? "phone" : "desktop");
-                    } else {
-                      setOpenFile(thing.file);
-                    }
-                  }}
-                />
-              )
+              narrow ? (
+                shelf !== null ? <ShelfButton shelf={shelf} Icon={PanelRight} onOpen={openThing} /> : undefined
+              ) : shelf !== null || sideTabs.length > 0 ? (
+                <button type="button" className={cx("icon-button", sideOpen && "icon-button--on")} aria-pressed={sideOpen} aria-label={sideOpen ? "Hide the right side" : "Show the right side"} title={sideOpen ? "Hide the right side. Its tabs stay open." : "Show the right side"} onClick={toggleSide}>
+                  <PanelRight size={17} strokeWidth={1.7} aria-hidden="true" />
+                </button>
+              ) : undefined
             }
             onTab={(next) => {
               if (isOverlayLayout(windowWidth)) {
@@ -4092,7 +4170,7 @@ export function App(): React.ReactElement {
                 onOpenPage={openDesign}
                 onMember={setTalksWith}
                 pageOf={designVisible && besideTalk ? designer.name : ""}
-                onShowPage={(name) => setDesign({ session: selectedKey, member: name, size: narrow ? "phone" : "desktop", open: true, chosen: true })}
+                onShowPage={(name) => showDesign(name, narrow ? "phone" : "desktop")}
                 run={workRuns.at(-1) ?? null}
                 now={clock}
                 membersNow={live.membersNow}
@@ -4213,10 +4291,12 @@ export function App(): React.ReactElement {
                             {...(canShowApp
                               ? {
                                   onShow: () => {
-                                    if (appVisible) {
+                                    if (appVisible && !narrow) {
+                                      toggleSide();
+                                    } else if (appVisible) {
                                       setAppShown(null);
                                     } else {
-                                      closeFile();
+                                      pickTab({ id: APP_TAB, file: null });
                                       setAppShown({ project: app.project, hidden: false });
                                     }
                                   },
@@ -4376,12 +4456,15 @@ export function App(): React.ReactElement {
               onCommit={(width) => commitPanel(sideKind, width)}
             />
           ) : null}
+          {sideOpen && !narrow ? <SideTabs tabs={sideTabs} front={frontTab} onPick={pickTab} onClose={closeTabs} more={shelf !== null ? <ShelfButton shelf={shelf} Icon={Plus} label="Open something else" onOpen={openThing} /> : null} /> : null}
+          {listShown && shelf !== null ? <ShelfPanel shelf={shelf} onOpen={openThing} /> : null}
           {appOpen && client?.showApp !== undefined && client.pickElement !== undefined ? (
             <AppView
               key={app.id}
               app={app}
               hidden={!appVisible}
               alone={narrow}
+              tabbed={!narrow}
               show={client.showApp.bind(client)}
               find={client.pickElement.bind(client)}
               level={pickLevel !== null && pickLevel.app === app.id ? pickLevel : null}
@@ -4421,20 +4504,23 @@ export function App(): React.ReactElement {
               size={designShown.size}
               hidden={!designVisible}
               alone={narrow}
+              tabbed={!narrow}
               besideTalk={besideTalk}
               onTell={(text, picked) => tellWorker(selectedId, designer, text, picked ?? undefined)}
               onClose={() => setDesign({ ...designShown, open: false })}
             />
           ) : null}
-          {shownFile !== null ? (
+          {shownFile !== null && fileOpen ? (
             <RightPanel
+              key={fileTab(shownFile)}
+              tabbed={!narrow}
               sessionId={session?.id ?? ""}
               path={shownFile.path}
               lineStart={shownFile.lineStart ?? undefined}
               lineEnd={shownFile.lineEnd ?? undefined}
               filesCapability={bootstrap.capabilities.files}
               {...(openFileFetch !== undefined ? { fetchFile: openFileFetch } : {})}
-              onClose={closeFile}
+              onClose={narrow ? closeFile : toggleSide}
             />
           ) : null}
         </div>
