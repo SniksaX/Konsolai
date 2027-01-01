@@ -7,10 +7,10 @@ import (
 	"github.com/SniksaX/Konsolai/internal/look"
 )
 
-// A run that paused keeps the newest pictures of its pages, so that the user still sees the
-// page while it waits and after "Go on". They are in memory alone and never stored.
+// A run that paused or is over keeps the newest pictures of its pages, so that the user still
+// sees the page while it waits, after "Go on" and at the end. They are in memory alone and never stored.
 
-// pausedShots is how many paused runs keep their pictures.
+// pausedShots is how many of these runs keep their pictures.
 const pausedShots = 6
 
 var paused struct {
@@ -32,7 +32,7 @@ func (t *Team) keepShots() {
 		}
 	}
 	takeShots(t.o.Dir)
-	if t.st.Closed || len(last) == 0 {
+	if len(last) == 0 {
 		return
 	}
 	paused.Lock()
@@ -54,7 +54,7 @@ func takeShots(dir string) map[string][][]pageShot {
 	return shots
 }
 
-// PausedPicture is PagePicture of a run that paused.
+// PausedPicture is PagePicture of a run that paused or is over.
 func PausedPicture(dir, hash string) (picture []byte, parts []look.Part) {
 	paused.Lock()
 	defer paused.Unlock()
