@@ -6,6 +6,10 @@
 - The general lead can offer a team that is missing. "Make this team" opens New team with its words to check.
 - The lead can take out a worker that the job does not need, with the reason on the board. Your team card keeps the worker.
 
+### Changed
+- Settings open in a window over the page. A click beside it closes it, but not while something is typed.
+- Models and their keys are on one page, and a new model takes its key at once. Prices, address and limits of a model open on demand.
+
 ### Fixed
 - What a worker did stays in the conversation when the lead took it out of the team. Before, it was gone at the end of the run.
 
