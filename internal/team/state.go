@@ -448,5 +448,7 @@ func Drop(dir string) error {
 		return err
 	}
 	defer lock.Close()
+	letGo(dir, true)
+	takeShots(dir)
 	return removeAll(dir)
 }
