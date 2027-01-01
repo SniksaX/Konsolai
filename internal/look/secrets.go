@@ -144,6 +144,10 @@ func (r *Report) Hide(secrets []Secret) (why string) {
 			hide(&v.Findings[j].Said)
 			hide(&v.Findings[j].Note)
 		}
+		for j := range v.Parts {
+			hide(&v.Parts[j].Name)
+			hide(&v.Parts[j].Text)
+		}
 		for j := range v.Outside {
 			hide(&v.Outside[j])
 		}
