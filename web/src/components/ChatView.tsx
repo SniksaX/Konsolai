@@ -54,6 +54,7 @@ import type { OpenAgent, TurnViewProps } from "./TurnView";
 import { homePath } from "../workspace";
 import { contextOf } from "../status";
 import { useFollow } from "../useFollow";
+import type { Keeper } from "../useFollow";
 import { DEFAULT_EFFORT } from "../effort";
 import type { EffortPreset } from "../effort";
 import { boxModel, goneBlock, modelKey, placeholderFor } from "../composer";
@@ -166,6 +167,8 @@ export interface ChatViewProps {
   readonly onAnswer: (decision: Decision, text?: string) => void;
   /** Keeps the text of the message box that is not sent, for this tab. */
   readonly storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
+  /** Remembers where the user was reading. */
+  readonly keeper?: Keeper | null;
   readonly onRegenerate: () => void;
   /** R2: a regenerate request/dialog is in flight. */
   readonly regenerating?: boolean;
@@ -348,6 +351,7 @@ export function ChatView({
   onStop,
   onAnswer,
   storage = null,
+  keeper = null,
   onRegenerate,
   regenerating = false,
   commands,
@@ -443,7 +447,7 @@ export function ChatView({
   const { model: inBox, gone } = boxModel(models ?? bootstrap.models, chosenModel);
   // The picture of a message that is shown large.
   const [opened, setOpened] = React.useState<{ readonly picture: ShownPicture; readonly session: string } | null>(null);
-  const { ref: followRef, behind, follow: jumpToLatest } = useFollow(turnViews === undefined ? sessionId : `${sessionId} agent`);
+  const { ref: followRef, behind, follow: jumpToLatest } = useFollow(turnViews === undefined ? sessionId : `${sessionId} agent`, turnViews === undefined ? keeper : null);
   const logElement = React.useRef<HTMLElement | null>(null);
   const logRef = React.useCallback(
     (node: HTMLDivElement | null): void => {
