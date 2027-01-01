@@ -154,7 +154,10 @@ func (t *Team) showPage(worker string, seen agent.PageSeen) error {
 		}
 		s.Pages[worker] = &page
 		if t.seen == nil {
-			t.seen, t.shots = map[string][]llm.Picture{}, map[string][][]pageShot{}
+			t.seen = map[string][]llm.Picture{}
+		}
+		if t.shots == nil {
+			t.shots = map[string][][]pageShot{}
 		}
 		t.seen[worker] = seen.Pictures
 		kept := append(t.shots[worker], shots)
@@ -177,16 +180,7 @@ const keptLooks = 3
 func (t *Team) PagePicture(hash string) (picture []byte, parts []look.Part) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	for _, looks := range t.shots {
-		for _, shots := range looks {
-			for _, s := range shots {
-				if s.hash == hash {
-					return s.picture, s.parts
-				}
-			}
-		}
-	}
-	return nil, nil
+	return pictureIn(t.shots, hash)
 }
 
 // sawLast tells the lead with the report of a worker how its page looked last, and puts the
