@@ -171,6 +171,8 @@ type Team struct {
 	seen     map[string][]llm.Picture
 	forLead  []llm.Message
 	leadSees bool
+	// shots are the pictures of the last looks of each designer, the newest last.
+	shots map[string][][]pageShot
 	// newCard says that this turn goes on with a card that the user changed.
 	newCard bool
 	// halt ends the turn of the lead when the run is paused, and is nil without one.
