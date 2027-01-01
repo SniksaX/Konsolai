@@ -493,6 +493,19 @@ test("the row of the lead opens its steps and thoughts, and the row of a worker 
   assert.match(text, /Now the footer\./);
 });
 
+test("Work opens the worker that the path names, and the whole team again", async () => {
+  const members: (string | null)[] = [];
+  const at = (to: string | null, number: number): React.ReactElement => work({ goes: { to, number }, onMember: (name: string | null) => void members.push(name) });
+  const view = await mount(at("mail", 1));
+  const talk = has("button", "Back to the team");
+  await view.show(at(null, 2));
+  const all = !has("button", "Back to the team");
+  await view.show(at("mail", 3));
+  const again = has("button", "Back to the team");
+  await view.end();
+  assert.deepEqual({ talk, all, again, members }, { talk: true, all: true, again: true, members: ["mail", null, "mail"] });
+});
+
 test("a choice in the settings counts only after Save", async () => {
   const sent: any[] = [];
   const model = { name: "far", model: "m", endpoint: "https://models.example/v1", remote: true, key_set: true, roles: ["fast"] };
