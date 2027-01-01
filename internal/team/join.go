@@ -161,6 +161,9 @@ func (t *Team) Join(ctx context.Context, id string) (string, error) {
 		if strange {
 			s.StrangeFiles, s.Strangers[leadName] = true, true
 		}
+		if !m.both() && (agreed.Check == "" || green) {
+			t.pageReady(s, o, m.changed)
+		}
 	})
 	return fmt.Sprintf("%s is joined: %s.%s", id, cmp.Or(strings.Join(m.changed, ", "), "no file changed"), note) + t.compare(), err
 }
@@ -320,6 +323,9 @@ func (t *Team) Agree(next Agreement) (string, error) {
 				return
 			}
 		}
+		if wrong = t.canOwn(s, next.Owners); wrong != nil {
+			return
+		}
 		next.Version = old.Version + 1
 		s.Agreement = next
 		if old.Version == 0 {
@@ -395,24 +401,21 @@ const maxTasks = 50
 
 // Give adds tasks, all or none.
 func (t *Team) Give(orders []Order) (string, error) {
-	var wrong error
-	err := t.change(func(s *State) {
-		if wrong = t.give(s, orders); wrong != nil {
-			return
-		}
-	})
+	said, wrong := "", error(nil)
+	err := t.change(func(s *State) { said, wrong = t.give(s, orders) })
 	if err := errors.Join(wrong, err); err != nil {
 		return "", err
 	}
-	return "Given.\n" + t.table(), nil
+	return "Given.\n" + said + t.table(), nil
 }
 
-func (t *Team) give(s *State, orders []Order) error {
+// give returns what the lead should know of tasks that were there already.
+func (t *Team) give(s *State, orders []Order) (string, error) {
 	if s.Agreement.Version == 0 {
-		return errors.New("write the agreement first, with team_agree")
+		return "", errors.New("write the agreement first, with team_agree")
 	}
 	if len(orders) == 0 || len(s.Tasks)+len(orders) > maxTasks {
-		return fmt.Errorf("give 1 task or more, and at most %d in one run", maxTasks)
+		return "", fmt.Errorf("give 1 task or more, and at most %d in one run", maxTasks)
 	}
 	// Work on copies, so that a refusal changes nothing.
 	var tasks []*Task
@@ -429,17 +432,26 @@ func (t *Team) give(s *State, orders []Order) error {
 		}
 		return nil
 	}
-	for _, o := range orders {
+	said, tell := "", []func(){}
+	for i, o := range orders {
 		m, ok := s.Card.member(o.Worker)
 		switch {
 		case !simpleName.MatchString(o.ID):
-			return fmt.Errorf("the id %q must be small letters, digits and -", o.ID)
-		case find(o.ID) != nil:
-			return fmt.Errorf("there is a task %s already", o.ID)
+			return "", fmt.Errorf("the id %q must be small letters, digits and -", o.ID)
 		case !ok || m.Name == leadName:
-			return fmt.Errorf("there is no worker %s", o.Worker)
+			return "", fmt.Errorf("there is no worker %s", o.Worker)
 		case strings.TrimSpace(o.Goal) == "":
-			return fmt.Errorf("%s has no goal", o.ID)
+			return "", fmt.Errorf("%s has no goal", o.ID)
+		case slices.ContainsFunc(orders[:i], func(one Order) bool { return one.ID == o.ID }):
+			return "", fmt.Errorf("%s is there twice", o.ID)
+		}
+		if k := find(o.ID); k != nil {
+			line, do, err := t.giveAgain(k, o)
+			if err != nil {
+				return "", err
+			}
+			said, tell = said+line+"\n", append(tell, do)
+			continue
 		}
 		tasks = append(tasks, &Task{ID: o.ID, Title: clip(redact.String(o.Title), 60), Worker: o.Worker, Goal: o.Goal, Needs: slices.Compact(slices.Sorted(slices.Values(o.Needs))), Status: Waiting, Notes: t.makesNotes(m), Web: m.web(t.o.Reach)})
 	}
@@ -449,7 +461,7 @@ func (t *Team) give(s *State, orders []Order) error {
 		}
 		old := find(o.Instead)
 		if old == nil || !old.Status.ended() {
-			return fmt.Errorf("instead: %s is no task that ended without being joined", o.Instead)
+			return "", fmt.Errorf("instead: %s is no task that ended without being joined", o.Instead)
 		}
 		for _, k := range tasks {
 			if i := slices.Index(k.Needs, o.Instead); i >= 0 && k.Status == Blocked {
@@ -462,21 +474,60 @@ func (t *Team) give(s *State, orders []Order) error {
 		for _, n := range k.Needs {
 			o := find(n)
 			if o == nil {
-				return fmt.Errorf("%s needs %s, which does not exist", k.ID, n)
+				return "", fmt.Errorf("%s needs %s, which does not exist", k.ID, n)
 			}
 			if o.Notes && !t.mayTell(s, k, o) {
-				return fmt.Errorf("%s reads the web, so %s cannot get the notes of %s: an address could carry them away. Write what it may know into its goal", k.Worker, k.ID, n)
+				return "", fmt.Errorf("%s reads the web, so %s cannot get the notes of %s: an address could carry them away. Write what it may know into its goal", k.Worker, k.ID, n)
 			}
 		}
 	}
 	if c := circle(tasks); c != nil {
-		return fmt.Errorf("these tasks wait for each other: %s", strings.Join(c, " needs "))
+		return "", fmt.Errorf("these tasks wait for each other: %s", strings.Join(c, " needs "))
 	}
 	if err := t.unsaid(s, tasks, orders); err != nil {
-		return err
+		return "", err
 	}
 	s.Tasks = tasks
-	return nil
+	for _, do := range tell {
+		do()
+	}
+	return said, nil
+}
+
+// giveAgain takes the words of a task that is given a second time, as with facts that came
+// later: nobody begins anew. k is the copy of the task that will count. do runs when all
+// orders are good. It runs with mu held.
+func (t *Team) giveAgain(k *Task, o Order) (said string, do func(), err error) {
+	switch {
+	case k.Worker != o.Worker:
+		return "", nil, fmt.Errorf("%s is a task of %s already. Give %s one with another id", k.ID, k.Worker, o.Worker)
+	case k.Status == Done:
+		return "", nil, fmt.Errorf("%s is done already. Join it, or say with team_send_back what is missing", k.ID)
+	case k.Status == Joined:
+		return "", nil, fmt.Errorf("%s is joined already. Give what is missing as a task with another id", k.ID)
+	case k.Status.ended():
+		return "", nil, fmt.Errorf("%s is over (%s). Give a task with another id, and %s in instead", k.ID, k.Status, k.ID)
+	}
+	if o.Title != "" {
+		k.Title = clip(redact.String(o.Title), 60)
+	}
+	if len(o.Needs) > 0 && k.Status == Waiting {
+		k.Needs = slices.Compact(slices.Sorted(slices.Values(o.Needs)))
+	}
+	if k.Goal == o.Goal {
+		return k.ID + " was given already, with the same words.", func() {}, nil
+	}
+	k.Goal = o.Goal
+	r := t.live[k.ID]
+	switch {
+	case r != nil:
+		return k.ID + " has the new words now. " + k.Worker + " is at work on it, reads them before its next step and keeps what it has.", func() {
+			r.inbox = append(r.inbox, "The lead wrote your task "+k.ID+" new. This counts now. Keep what still fits of your work, change the rest and go on:\n"+o.Goal)
+		}, nil
+	case k.Status == Paused:
+		k.Next = strings.TrimSpace(k.Next + "\nThe lead wrote your task new since. Keep what still fits of your work.")
+	}
+	return k.ID + " has the new words now.", func() {}, nil
 }
 
 // Wait returns when there is news, when nothing runs, or with ctx. It cannot wait
