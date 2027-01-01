@@ -73,6 +73,7 @@ You see the same page while it works, beside the chat: the newest picture for th
 - A picture is how the page looked at the last look, not the running app. Nobody can click through it.
 - The pictures are in memory only. They go when the run is over or Konsolai stops; what was found stays. The one that you look at stays until you leave the page.
 - A page behind a sign-in is opened with the test account that the app makes itself.
+- The worker can click, type and press keys on its page, and measure it. This is the only browser that a team has: nobody installs another one. A worker that only reads can open the page too.
 - While the question at the end is open, write the change there.
 
 The lead gets the last pictures of the page with the work of this worker, or what was found as text.
