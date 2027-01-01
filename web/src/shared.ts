@@ -87,18 +87,6 @@ export function readProjectDetail(value: unknown, readSessions: (rows: unknown) 
   return { project, files, sessions: readSessions(value["sessions"]), tokens: readNumber(value["message_tokens"]) ?? 0 };
 }
 
-/**
- * holdsNothing says that a project is only a name. It counts what the server sent, not
- * what this page could read of it, because the answer decides about deleting.
- */
-export function holdsNothing(value: unknown): boolean {
-  const project = isRecord(value) ? readSharedProject(value["project"]) : null;
-  if (project === null || !isRecord(value) || !Array.isArray(value["files"]) || !Array.isArray(value["sessions"])) {
-    return false;
-  }
-  return value["files"].length + value["sessions"].length + project.files + project.sessions + project.notes.length + project.hosts.length === 0 && project.folder.length === 0 && project.rules.trim().length === 0;
-}
-
 /** readSharedCard reads what a question about shared files is about. */
 export function readSharedCard(value: unknown): SharedCard | null {
   if (!isRecord(value)) {
@@ -226,14 +214,19 @@ export interface NoteDraft {
   readonly open: { readonly at: number; readonly was: string; readonly text: string } | null;
 }
 
-export const NO_DRAFT: NoteDraft = { text: "", open: null };
+/** ProjectDraft is all that is typed on the page of a project and not saved. */
+export interface ProjectDraft extends NoteDraft {
+  readonly name?: string;
+}
+
+export const NO_DRAFT: ProjectDraft = { text: "", open: null };
 
 /** draftKey names the draft of a project, or of one that is not made yet. */
 export function draftKey(project: number | null, folder: string): string {
   return `konsolai.web.note.${project ?? `new:${folder}`}`;
 }
 
-export function readNoteDraft(storage: Pick<Storage, "getItem"> | null, key: string): NoteDraft {
+export function readNoteDraft(storage: Pick<Storage, "getItem"> | null, key: string): ProjectDraft {
   try {
     const value: unknown = JSON.parse(storage?.getItem(key) ?? "null");
     if (!isRecord(value)) {
@@ -241,16 +234,16 @@ export function readNoteDraft(storage: Pick<Storage, "getItem"> | null, key: str
     }
     const open = value["open"];
     const at = isRecord(open) ? readNumber(open["at"]) : null;
-    return { text: readText(value["text"]), open: isRecord(open) && at !== null ? { at, was: readText(open["was"]), text: readText(open["text"]) } : null };
+    return { ...(typeof value["name"] === "string" ? { name: value["name"] } : {}), text: readText(value["text"]), open: isRecord(open) && at !== null ? { at, was: readText(open["was"]), text: readText(open["text"]) } : null };
   } catch {
     return NO_DRAFT;
   }
 }
 
 /** writeNoteDraft keeps a draft for this tab. An open note without a change is none. */
-export function writeNoteDraft(storage: Pick<Storage, "setItem" | "removeItem"> | null, key: string, draft: NoteDraft): void {
+export function writeNoteDraft(storage: Pick<Storage, "setItem" | "removeItem"> | null, key: string, draft: ProjectDraft): void {
   try {
-    if (draft.text.length === 0 && (draft.open === null || draft.open.text === draft.open.was)) {
+    if (draft.name === undefined && draft.text.length === 0 && (draft.open === null || draft.open.text === draft.open.was)) {
       storage?.removeItem(key);
     } else {
       storage?.setItem(key, JSON.stringify(draft));
@@ -261,7 +254,7 @@ export function writeNoteDraft(storage: Pick<Storage, "setItem" | "removeItem"> 
 }
 
 /** followNotes keeps an open note at its place in new notes. When it is gone, its text goes into the box. */
-export function followNotes(draft: NoteDraft, notes: readonly string[]): NoteDraft {
+export function followNotes(draft: ProjectDraft, notes: readonly string[]): ProjectDraft {
   if (draft.open === null) {
     return draft;
   }
@@ -270,7 +263,7 @@ export function followNotes(draft: NoteDraft, notes: readonly string[]): NoteDra
     return at === draft.open.at ? draft : { ...draft, open: { ...draft.open, at } };
   }
   const kept = draft.open.text === draft.open.was ? "" : draft.open.text;
-  return { text: [draft.text, kept].filter((text) => text.trim().length > 0).join("\n\n"), open: null };
+  return { ...draft, text: [draft.text, kept].filter((text) => text.trim().length > 0).join("\n\n"), open: null };
 }
 
 export function fileUseText(use: FileUse, pdf = false): string {
