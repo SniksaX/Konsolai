@@ -10,7 +10,7 @@
 - New card value `may: designs`, `page` in the board of a member, `pick` in the message to a worker, and the routes `/api/sessions/{id}/team/pages/{hash}`. Details in docs/web-api.md. There is no migration.
 
 ### Changed
-- A change in the card of a team counts only after Save. Changes that are not saved are kept for the tab. The switches, the choices and the role of a model in the settings have a Save too.
+- A change in the card of a team counts only after Save. Changes that are not saved are kept for the tab. In the settings, the switches and choices under Configuration and the role of a model have a Save too.
 - Work shows the newest message whole and each older one as one line. Workers without a job share one line.
 - A lead that waits for its workers sleeps on the page, and the line says for whom it waits. Its mark turned before, as if it worked.
 - The lead knows that its designer checks the pages in a browser, so it gives out no tool for that.
