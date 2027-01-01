@@ -770,7 +770,6 @@
 
 .team-group__fold svg {
   transform: rotate(90deg);
-  transition: transform 120ms ease;
 }
 
 .team-group__fold--folded svg {
@@ -821,12 +820,6 @@
   height: 6px;
   background: var(--accent);
   border-radius: 50%;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .team-group__fold svg {
-    transition: none;
-  }
 }
 
 @media (hover: none) {
