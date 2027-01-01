@@ -1,9 +1,11 @@
 // Teams: a lead and its workers on one project. The readers of the API and the
 // words of the page, without markup.
 
+import { reveal } from "./format.ts";
 import type { GlyphName } from "./glyphs.tsx";
 import { isRecord, readArray, readNumber, readStringList, readText, readTrimmed } from "./read.ts";
 import type { SharedProject } from "./shared.ts";
+import type { TeamsPlan } from "./types.ts";
 
 /** What a worker may do. A web worker never sees the project. */
 export type Access = "reads" | "changes" | "web";
@@ -36,6 +38,8 @@ export interface TeamLimits {
   readonly money: number;
   readonly workers: number;
   readonly tries: number;
+  /** Only a general lead: the most that the teams of one plan use together. */
+  readonly all_teams?: number;
 }
 
 export interface TeamCard {
@@ -48,6 +52,8 @@ export interface TeamCard {
   readonly limits: TeamLimits;
   /** The lead may not change the team. */
   readonly fixed: boolean;
+  /** Only a general lead: it may start teams after a yes to its plan. */
+  readonly starts?: boolean;
 }
 
 export type RunState = "queued" | "works" | "paused" | "over";
@@ -119,10 +125,12 @@ const DEFAULT_LIMITS: TeamLimits = { money: 5, workers: 4, tries: 3 };
 
 function readLimits(value: unknown, missing: TeamLimits): TeamLimits {
   const raw = isRecord(value) ? value : {};
+  const all = readNumber(raw["all_teams"]) ?? 0;
   return {
     money: readNumber(raw["money"]) ?? missing.money,
     workers: readNumber(raw["workers"]) ?? missing.workers,
     tries: readNumber(raw["tries"]) ?? missing.tries,
+    ...(all > 0 ? { all_teams: all } : {}),
   };
 }
 
@@ -147,6 +155,7 @@ export function readCard(value: unknown): TeamCard {
       })),
     limits: readLimits(raw["limits"], DEFAULT_LIMITS),
     fixed: raw["fixed"] === true,
+    ...(raw["starts"] === true ? { starts: true } : {}),
   };
 }
 
@@ -268,6 +277,26 @@ export function withWorker(card: TeamCard, max: number, model: string): TeamCard
 /** What stands on a card whose workers write files while the team has no folder. */
 export const NEEDS_FOLDER = "These workers write files. Choose a project first.";
 
+/** What all teams of a plan can use when the switch goes on for the first time. */
+const ALL_TEAMS = 10;
+
+/** mayStart turns the switch "May start teams" of a general lead. */
+export function mayStart(card: TeamCard, on: boolean): TeamCard {
+  const { starts: _, ...rest } = card;
+  return on ? { ...rest, starts: true, limits: { ...card.limits, all_teams: card.limits.all_teams ?? ALL_TEAMS } } : rest;
+}
+
+/** readTeamsPlan reads what a start_teams question is about; null without a team. */
+export function readTeamsPlan(value: unknown): TeamsPlan | null {
+  const parts = readArray(isRecord(value) ? value["parts"] : null).flatMap((row): TeamsPlan["parts"] => {
+    const team = isRecord(row) ? reveal(readTrimmed(row["team"])) : "";
+    return isRecord(row) && team.length > 0
+      ? [{ team, message: reveal(readText(row["message"])), after: readStringList(row["after"]).map(reveal), money: readNumber(row["money"]) ?? 0 }]
+      : [];
+  });
+  return !isRecord(value) || parts.length === 0 ? null : { parts, teams: readNumber(value["teams"]) ?? 0, lead: readNumber(value["lead"]) ?? 0, back: value["back"] === true };
+}
+
 /** cardGap says what a card still needs before it can be saved, or "". */
 export function cardGap(card: TeamCard, general: boolean, noFolder = false): string {
   if (card.title.trim().length === 0) {
@@ -378,7 +407,7 @@ export function conversationState(session: Pick<TeamConversation, "line" | "need
       return say("sleep", "muted", "Waits for another team");
     case "works":
       return general
-        ? say("work", "accent", "Reads the reports")
+        ? say("work", "accent", line.working === 0 ? "Reads the reports" : `${line.working} ${line.working === 1 ? "team works" : "teams work"}`)
         : say("work", "accent", line.working === 0 ? "The lead works" : `${line.working} of ${line.workers} ${line.working === 1 ? "works" : "work"}`);
     case "paused":
       return say("dot", "muted", "Stopped", false);

@@ -32,6 +32,8 @@ type Card struct {
 	Limits  Limits   `yaml:"limits" json:"limits"`
 	// Fixed says that the lead may not change the card at all.
 	Fixed bool `yaml:"fixed,omitempty" json:"fixed,omitempty"`
+	// Starts says that a general lead may start teams, after the user agreed to its plan.
+	Starts bool `yaml:"starts,omitempty" json:"starts,omitempty"`
 }
 
 // Member is the lead or a worker.
@@ -92,6 +94,8 @@ type Limits struct {
 	Workers int `yaml:"workers" json:"workers"`
 	// Tries is how often one task may fail before it is given up.
 	Tries int `yaml:"tries" json:"tries"`
+	// AllTeams is the most that the teams of one plan of a general lead may use together.
+	AllTeams float64 `yaml:"all_teams,omitempty" json:"all_teams,omitempty"`
 }
 
 // DefaultLimits are those of a new card in the page.
@@ -226,6 +230,8 @@ func (c Card) Check(k Known) error {
 		return bad("limits.workers must be 1 to %d", MaxWorkers)
 	case c.Limits.Tries < 1 || c.Limits.Tries > 10:
 		return bad("limits.tries must be 1 to 10")
+	case c.Starts || c.Limits.AllTeams != 0:
+		return bad("only a general lead starts teams")
 	case len(c.Workers) == 0:
 		return bad("there is no worker")
 	case len(c.Workers) > c.Limits.Workers:

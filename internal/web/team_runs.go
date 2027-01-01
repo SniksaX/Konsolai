@@ -48,6 +48,9 @@ type liveTeam struct {
 	line team.Line
 	// money is a higher limit that came before the team began.
 	money float64
+	// most is what the plan of a general lead gives the run, or 0. A change of the card
+	// does not raise it.
+	most float64
 }
 
 func (l *liveTeam) works(t *team.Team) {
@@ -69,6 +72,9 @@ func (l *liveTeam) team() *team.Team {
 // moreMoney raises the limit of the run at once. A lower one counts from the next run on.
 func (l *liveTeam) moreMoney(limit float64) {
 	l.mu.Lock()
+	if l.most > 0 {
+		limit = min(limit, l.most)
+	}
 	l.money = max(l.money, limit)
 	t := l.t
 	l.mu.Unlock()
@@ -297,6 +303,7 @@ func (s *Server) showTeamRuns(svc session.TeamsService, w http.ResponseWriter, r
 			one.Board["line"] = head.Line
 			if was != head.Line.State {
 				settleBoard(one.Board)
+				settlePlan(one.Board)
 			}
 		}
 		out = append(out, one)

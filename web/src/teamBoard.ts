@@ -6,7 +6,7 @@ import { actionVerb } from "./answerView.ts";
 import type { WorkRow } from "./answerView.ts";
 import type { GlyphName } from "./glyphs.tsx";
 import { isRecord, readArray, readNumber, readStringList, readText, readTrimmed } from "./read.ts";
-import { dollars, minutes, readLine } from "./teams.ts";
+import { dollars, minutes, readLine, sentence } from "./teams.ts";
 import type { TeamLine, Tone } from "./teams.ts";
 import { modelFullName } from "./format.ts";
 import type { ModelInfo } from "./types.ts";
@@ -61,6 +61,24 @@ export interface ReadReport {
   readonly title: string;
 }
 
+/** One team of a plan at work. */
+export interface PlanRow {
+  readonly team: string;
+  readonly after: readonly string[];
+  /** Its conversation, "" before it started. */
+  readonly sessionId: string;
+  readonly state: string;
+  readonly why: string;
+  readonly spent: number;
+  readonly backs: number;
+}
+
+export interface TeamPlan {
+  readonly rows: readonly PlanRow[];
+  readonly money: number;
+  readonly spent: number;
+}
+
 /** One way that the general lead offers. It never sends anything. */
 export interface TeamChoice {
   readonly title: string;
@@ -89,6 +107,8 @@ export interface Board {
   readonly began: number | null;
   readonly reports: readonly ReadReport[];
   readonly choices: readonly TeamChoice[];
+  /** What a general lead started, or null. */
+  readonly plan: TeamPlan | null;
 }
 
 export interface TeamRun {
@@ -172,14 +192,32 @@ export function readBoard(value: unknown): Board | null {
     reports: readArray(value["reports"]).flatMap((row): readonly ReadReport[] => {
       const team = isRecord(row) ? readTrimmed(row["team"]) : "";
       return isRecord(row) && team.length > 0 ? [{ team, sessionId: readTrimmed(row["session_id"]), title: readTrimmed(row["title"]) }] : [];
-    }),
+    })
+      // A team that was sent back has two reports in one conversation. One link is enough.
+      .filter((row, index, all) => row.sessionId.length === 0 || all.findIndex((other) => other.sessionId === row.sessionId) === index),
     choices: readArray(value["choices"]).flatMap((row): readonly TeamChoice[] => {
       const teamId = isRecord(row) ? readNumber(row["team_id"]) : null;
       return isRecord(row) && teamId !== null
         ? [{ title: readTrimmed(row["title"]), line: readTrimmed(row["line"]), team: readTrimmed(row["team"]), teamId, message: readText(row["message"]) }]
         : [];
     }),
+    plan: readPlan(value["plan"]),
   };
+}
+
+function readPlan(value: unknown): TeamPlan | null {
+  const rows = readArray(isRecord(value) ? value["rows"] : null)
+    .filter(isRecord)
+    .map((row) => ({
+      team: readTrimmed(row["team"]),
+      after: readStringList(row["after"]),
+      sessionId: readTrimmed(row["session_id"]),
+      state: readText(row["state"]),
+      why: readTrimmed(row["why"]),
+      spent: readNumber(row["spent"]) ?? 0,
+      backs: readNumber(row["backs"]) ?? 0,
+    }));
+  return !isRecord(value) || rows.length === 0 ? null : { rows, money: readNumber(value["money"]) ?? 0, spent: readNumber(value["spent"]) ?? 0 };
 }
 
 /** readRuns reads GET /api/sessions/{id}/team; null when it is no answer about a team. */
@@ -386,6 +424,36 @@ export function runFoot(run: TeamRun, now: number, lead: boolean): string {
   const { spent, money } = run.board.line;
   const length = runLength(run, now);
   return `${dollars(spent)} of ${dollars(money)}${lead ? " with the lead" : ""}${length > 0 ? `, ${minutes(length)}` : ""}`;
+}
+
+/** planState is the mark and the words of one team of a plan. */
+export function planState(row: PlanRow): { readonly mark: GlyphName; readonly tone: Tone; readonly text: string } {
+  const say = (mark: GlyphName, tone: Tone, text: string): { readonly mark: GlyphName; readonly tone: Tone; readonly text: string } => ({ mark, tone, text });
+  switch (row.state) {
+    case "waits":
+      return say("sleep", "muted", row.why || (row.after.length > 0 ? `Waits for the files of ${row.after.join(" and ")}` : "Waits"));
+    case "queued":
+      return say("sleep", "muted", "Waits for another team to end");
+    case "works":
+      return say("work", "accent", row.backs > 0 ? "Works again, it was sent back" : "Works");
+    case "asks":
+      return say("warn", "warn", WAITS_FOR_USER.text);
+    case "kept":
+      return say("ok", "ok", "Done, you kept the files");
+    case "done":
+      return say("ok", "ok", "Done");
+    case "no":
+      return say("dot", "muted", "Done, you did not keep the files");
+    case "paused":
+      return say("warn", "warn", `Did not finish${row.why.length > 0 ? `. ${sentence(row.why)}` : ""}`);
+    default:
+      return say("dot", "muted", `Did not start${row.why.length > 0 ? `. ${sentence(row.why)}` : ""}`);
+  }
+}
+
+/** planFoot is what the teams and the general lead used. */
+export function planFoot(board: Board, plan: TeamPlan): string {
+  return `${dollars(plan.spent)} of ${dollars(plan.money)} for the teams, ${dollars(board.line.spent)} for the general lead`;
 }
 
 /** boardTitle is "2 workers at work, 1 sleeps". */

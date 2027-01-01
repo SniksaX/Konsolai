@@ -230,6 +230,8 @@ func CheckGeneralCard(prof config.Config, c team.Card) (team.Card, error) {
 		return c, errors.New("a general lead has no workers and no tools")
 	case !(c.Limits.Money > 0 && c.Limits.Money <= 1000):
 		return c, errors.New("the money for one answer must be above 0 and at most 1000 dollars")
+	case !(c.Limits.AllTeams >= 0 && c.Limits.AllTeams <= 1000) || c.Starts && c.Limits.AllTeams == 0:
+		return c, errors.New("the money for all teams must be above 0 and at most 1000 dollars")
 	}
 	c = c.Named()
 	c.Limits.Workers, c.Limits.Tries = 0, 0

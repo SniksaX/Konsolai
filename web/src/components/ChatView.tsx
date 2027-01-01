@@ -36,7 +36,7 @@ import "../styles/chat.css";
 import { CommandResults } from "./CommandResultView";
 import { Composer } from "./Composer";
 import type { ComposerDraft, ComposerFolder } from "./Composer";
-import { GeneralChoices, LeadWords, TeamRunCard, TeamTalk } from "./TeamRun";
+import { GeneralChoices, LeadWords, TeamPlanCard, TeamRunCard, TeamTalk } from "./TeamRun";
 import { teamTurns } from "../teamTurns";
 import type { TeamTurn } from "../teamTurns";
 import { whoAsks } from "../teamBoard";
@@ -609,7 +609,9 @@ export function ChatView({
         work: (
           <>
             <LeadWords text={part.first} />
-            {run === null || (team.general && !turn.running) ? null : (
+            {run !== null && run.board.plan !== null ? (
+              <TeamPlanCard board={run.board} plan={run.board.plan} live={turn.live && turnActive} stopping={stopping} {...(turn.live ? { onStop } : {})} onOpen={team.onOpenReport} />
+            ) : run === null || (team.general && !turn.running) ? null : (
               <TeamRunCard
                 run={run}
                 steps={part.steps}

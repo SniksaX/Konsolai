@@ -24,6 +24,7 @@ type teamsService struct {
 	teams                []store.Team
 	reports              []store.TeamReport
 	runs                 []store.TeamRun
+	of                   map[string][]store.TeamRun
 }
 
 func (s *teamsService) Teams(context.Context, string) ([]store.Team, error) { return s.teams, nil }

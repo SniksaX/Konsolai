@@ -244,6 +244,12 @@ comes from the calls, not from its text. A report stands between marks that it c
 write, and the prompt says that it is data. A remote model is asked about once in each
 conversation, before the first report goes there.
 
+With `starts` on its card it gets two more tools. `propose_plan` shows the plan and waits for
+the user, then for the teams. `send_back` gives a team of the plan a new message. Each team
+runs as a normal turn of the page, so its questions, locks, limits and records are the same
+as after a message of the user. Money is set aside when a team starts: a second team starts
+only when the rest is enough for both. A team never starts a team, so there are two levels.
+
 ## What is stored
 
 Migration 0027. The files of a run stay on disk; the tables never hold the content of a
@@ -329,6 +335,6 @@ together do not, and only a command is stopped, not the team.
 
 ## Not here yet
 
-A general lead that gives work to teams, and schedules. A schedule needs a process that runs
+Schedules. A schedule needs a process that runs
 without a window, a place where questions wait for hours, and rules for nobody being there:
 no kept file, no act outside and no new provider without the user.
