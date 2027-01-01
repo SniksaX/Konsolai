@@ -153,8 +153,8 @@ func (l *looker) run() string {
 	l.report.Cost.Browser = time.Since(began).Milliseconds()
 	began = time.Now()
 	var wait sync.WaitGroup
-	for _, s := range screens {
-		v := &view{View: View{Name: s.name, Width: s.width}, l: l, base: base, open: map[string]string{}, said: map[string]bool{}}
+	for _, s := range screensOf(l.job.Width) {
+		v := &view{View: View{Name: s.name, Width: s.width}, l: l, base: base, open: map[string]string{}, said: map[string]bool{}, pages: map[string]string{}}
 		l.mu.Lock()
 		l.views = append(l.views, v)
 		l.mu.Unlock()
@@ -339,6 +339,8 @@ type view struct {
 	frame  string
 	loads  int // how often the page came again
 	loaded bool
+	// pages has the answer of the app for the page of a frame when it was an error.
+	pages map[string]string
 	// open are the requests that are not finished, by id.
 	open   map[string]string
 	busy   time.Time
@@ -452,9 +454,14 @@ func (v *view) event(method string, params json.RawMessage) {
 		}
 		// What the page before it said does not count any more.
 		v.Findings = slices.DeleteFunc(v.Findings, func(f Finding) bool {
-			return f.Kind != "left" && f.Kind != "signin" && f.Kind != "popup" && f.Kind != "dialog"
+			return f.Kind != "left" && f.Kind != "step" && f.Kind != "signin" && f.Kind != "popup" && f.Kind != "dialog"
 		})
 		v.said, v.More, v.loaded, v.open = map[string]bool{}, 0, false, map[string]string{}
+		if status := v.pages[p.Frame.ID]; status == "status 404" || status == "status 410" {
+			v.add("missing", v.short(p.Frame.URL), status)
+		} else if status != "" {
+			v.add("request", "GET "+v.short(p.Frame.URL), status)
+		}
 	case "Page.loadEventFired":
 		v.loaded, v.busy = true, time.Now()
 	case "Page.javascriptDialogOpening":
@@ -536,14 +543,20 @@ func (v *view) event(method string, params json.RawMessage) {
 		}
 	case "Network.responseReceived":
 		var p struct {
-			RequestID string
-			Response  struct {
+			RequestID, LoaderID, FrameID string
+			Response                     struct {
 				URL    string
 				Status int
 			}
 			Type string
 		}
 		_ = json.Unmarshal(params, &p)
+		if p.Type == "Document" && p.RequestID == p.LoaderID {
+			// The page itself. It comes before the page is there.
+			if delete(v.pages, p.FrameID); p.Response.Status >= 400 {
+				v.pages[p.FrameID] = fmt.Sprintf("status %d", p.Response.Status)
+			}
+		}
 		if what := v.open[p.RequestID]; what != "" && p.Response.Status >= 400 {
 			v.add("request", what, fmt.Sprintf("status %d", p.Response.Status))
 			if v.signing {
@@ -630,6 +643,13 @@ func (v *view) look(width, height, tall, scale int, phone bool) {
 		v.signIn(*v.l.job.Login)
 	}
 	v.goTo(v.l.job.Path)
+	v.act(v.l.job.Steps)
+	if v.l.job.Measure != "" {
+		measured := v.measureWith(v.l.job.Measure)
+		v.mu.Lock()
+		v.Measured = measured
+		v.mu.Unlock()
+	}
 
 	var page struct{ Result struct{ Value pageFacts } }
 	facts := fmt.Sprintf("%s(%d, %d, %d)", strings.TrimSpace(pageScript), maxFindings, maxParts, tall)
