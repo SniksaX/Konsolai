@@ -130,7 +130,7 @@ function TeamGroup({ team, under, ...props }: GroupsProps & { readonly team: Tea
   };
   const label = `Menu of the team ${team.name}`;
   return (
-    <section className={cx("project", "team-group", team.general && "team-group--general")} aria-label={`Team ${team.name}`}>
+    <section className="project team-group" aria-label={`Team ${team.name}`}>
       <h2
         className={cx("project__title project__title--opens", openCard === team.id && "project__title--open")}
         onContextMenu={(event: React.MouseEvent<HTMLElement>) => openMenu(event, { label, things, onPick: pick })}
