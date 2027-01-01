@@ -678,6 +678,9 @@ func (a *answerSink) Emit(e event.Event) {
 	}
 }
 
+// WantsLiveEvents says what the stream behind it says, so a page sees a member think.
+func (a *answerSink) WantsLiveEvents() bool { return event.WantsLiveEvents(a.next) }
+
 func (a *answerSink) text() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
