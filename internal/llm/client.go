@@ -1065,6 +1065,8 @@ type ChatOptions struct {
 	// moreRoom marks the try with much more room, stepTold the one that was told to
 	// take a small step, and lastTry the one without thinking.
 	moreRoom, stepTold, lastTry bool
+	// thoughtRoom ends the answer when the thoughts alone are longer, in tokens. 0 is never.
+	thoughtRoom int
 	// got is filled for the trace of whole calls, and nil without it.
 	got *arrived
 	// Trace observes one completed model call (F9 deeper trajectory). It is
@@ -1965,7 +1967,12 @@ func (c *Client) completeAttempt(ctx context.Context, msgs []Message, tools []To
 		return msg, usage, err
 	}
 	reasoningModel := reqBody.ReasoningEffort != "" && reqBody.ReasoningEffort != "none"
+	opts.thoughtRoom = c.thoughtRoom(msgs, tools, opts)
 	msg, usage, err := readSSE(ctx, reqCtx, br, opts, onDelta, c.TokensPerChar(), reasoningModel, tt)
+	if errors.Is(err, errLongThought) {
+		// The usage comes with the end, so it is estimated: the limits of the money count it.
+		usage.PromptTokens = c.EstimatePromptTokens(msgs, tools)
+	}
 	var cut *cutError
 	if err == nil {
 		emitTrace(msg, usage)
@@ -2112,6 +2119,12 @@ func readSSE(parent, reqCtx context.Context, r io.Reader, opts ChatOptions, onDe
 				if tc.Function.Arguments != "" {
 					prog.add(0, len(tc.Function.Arguments))
 				}
+			}
+		}
+		if opts.thoughtRoom > 0 && acc.finish == "" && acc.content.Len() == 0 && len(acc.calls) == 0 {
+			if thought := estimateReasoningTokens(acc.reasonChars, ratio); thought > opts.thoughtRoom {
+				msg, _ := acc.message()
+				return msg, Usage{CompletionTokens: thought, ReasoningTokens: thought}, errLongThought
 			}
 		}
 	}
