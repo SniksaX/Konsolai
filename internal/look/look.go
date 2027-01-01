@@ -203,6 +203,11 @@ func read(text []byte) Report {
 		for j := range v.Findings {
 			v.Findings[j].Note = clean(v.Findings[j].Note, 150)
 		}
+		v.Parts = v.Parts[:min(len(v.Parts), maxParts)]
+		for j := range v.Parts {
+			p := &v.Parts[j]
+			p.Element, p.Name, p.Text = clean(p.Element, 40), clean(p.Name, 60), clean(p.Text, 80)
+		}
 		if len(v.Picture) == 0 {
 			continue
 		}
