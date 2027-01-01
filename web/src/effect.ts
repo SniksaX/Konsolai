@@ -38,10 +38,14 @@ function knownEffect(command: string): string | null {
 }
 
 /**
- * effectOf says what a command changes on the computer, "" when it stays in its
- * sandbox and is none of the known ones. A command with an effect needs a long press.
+ * effectOf says what a command changes on the computer, or "". A command that only gets
+ * the network stays in its sandbox: nothing that it installs or deletes reaches the
+ * computer, but a database that listens there does. A command with an effect needs a long press.
  */
 export function effectOf(access: Pick<Access, "command" | "host" | "no_sandbox">): string {
   const known = knownEffect(access.command);
-  return known ?? (access.host === true || access.no_sandbox === true ? ANY : "");
+  if (access.host === true || access.no_sandbox === true) {
+    return known ?? ANY;
+  }
+  return known === DATABASE ? known : "";
 }
