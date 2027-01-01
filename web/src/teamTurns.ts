@@ -20,6 +20,8 @@ export interface TeamTurn {
   readonly then: readonly TeamWords[];
   /** What the lead did itself, step by step. */
   readonly steps: readonly WorkRow[];
+  /** What the lead thought in this run, as far as the page heard it. */
+  readonly thinks: string;
 }
 
 const NO_STEPS: readonly WorkRow[] = [];
@@ -27,6 +29,11 @@ const NO_STEPS: readonly WorkRow[] = [];
 /** stepsOf are the steps of the lead in this run. */
 export function stepsOf(parts: readonly TeamTurn[], run: TeamRun): readonly WorkRow[] {
   return parts.find((part) => part.run === run)?.steps ?? NO_STEPS;
+}
+
+/** thinksOf is what the lead thought in this run. */
+export function thinksOf(parts: readonly TeamTurn[], run: TeamRun): string {
+  return parts.find((part) => part.run === run)?.thinks ?? "";
 }
 
 /** The board says what the tools of a team did. */
@@ -128,6 +135,6 @@ export function teamTurns(turns: readonly TurnView[], runs: readonly TeamRun[], 
     }
     // A pause is no failure, and the card of the run says why.
     const paused = run?.board.line.state === "paused" && run.board.line.why.length > 0;
-    return { turn: paused ? { ...turn, failureReason: null } : turn, run, first, then, steps: parts.flatMap((part) => part.work.rows).filter(ownStep) };
+    return { turn: paused ? { ...turn, failureReason: null } : turn, run, first, then, steps: parts.flatMap((part) => part.work.rows).filter(ownStep), thinks: parts.map((part) => part.work.reasoning.trim()).filter((text) => text.length > 0).join("\n\n") };
   });
 }
