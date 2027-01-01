@@ -86,7 +86,13 @@ At the end the lead looks at a changed page in a browser, like a normal session.
 
 **A model that does not answer.** When a model cannot be reached, its key is wrong, its provider has no money left or does not know it, the run pauses and says so in one sentence. "Edit team" opens the card, where you can choose another model, and "Go on" goes on. What the program said is behind "Details".
 
-**Limits.** At the limit of the run, or at the daily limit of a model, the run pauses and says which limit it was. That is no failed try. Give more money, or wait for the next day, and press "Go on". The same after Stop, or after Konsolai was closed. When the lead ends before all tasks are joined, the run waits too, and "Go on" continues it. What waits for you, in all projects, stands on the start screen of Teams under "Waiting for you", and a small square on the switch says that there is something. A run that you stopped yourself is not in that list. At most two teams work at the same time (`agent.team_runs`, 1 to 4), one more waits in a line. A team keeps its place while its question is open. When memory is short, a worker waits for another one to finish.
+**Stop.** All workers stand still at once and nothing is lost, also not their own tries. The lead says where each one is and what it would do next. Nobody goes on before you answer. A second Stop ends that answer too.
+
+**Limits.** At a limit the run pauses, and a button leads to that limit: the money of the team, or the daily limit of a model in the settings. Then press "Go on". At most two teams work at the same time (`agent.team_runs`, 1 to 4); one more waits in a line.
+
+**Waiting for you.** The start screen of Teams lists what waits for you in all projects. A run that you stopped yourself is not in it.
+
+**A command that hangs.** After one minute the card shows it with its time, and you can stop that worker. A command that only tries a page ends after two minutes.
 
 **In the terminal** `/team` lists the teams of this folder and your YAML cards, `/team <name> <job>` starts one. When a file and a team of the page have the same name, the file counts. What a team does in the terminal is not shown under Teams in the page. See [commands.md](commands.md#teams).
 
