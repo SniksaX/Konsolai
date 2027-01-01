@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import * as React from "react";
 import { renderToString } from "react-dom/server";
 
-import { MenuButton, MenuSwitch } from "../src/components/Menu";
-import type { MenuButtonProps } from "../src/components/Menu";
+import { MenuButton, MenuList, MenuSwitch } from "../src/components/Menu";
+import type { MenuButtonProps, MenuListProps } from "../src/components/Menu";
 import { call, elementsOf, probe } from "./probe";
 import type { AnyElement } from "./probe";
 
@@ -31,6 +31,11 @@ function props(more: Partial<MenuButtonProps<Effort>> = {}): MenuButtonProps<Eff
 function render(more: Partial<MenuButtonProps<Effort>> = {}): string {
   return renderToString(<MenuButton {...props(more)} />).replaceAll("<!-- -->", "");
 }
+
+const list = (more: Partial<MenuListProps<Effort>> = {}): MenuListProps<Effort> => {
+  const { label, value, choices, onPick } = props();
+  return { label, plain: false, value, choices, onPick, onClose: nothing, place: () => null, align: "left", ...more };
+};
 
 const isButton = (element: AnyElement): boolean => element.props["aria-haspopup"] === "menu";
 const entry = (elements: AnyElement[], index: number): AnyElement | undefined =>
@@ -74,7 +79,7 @@ test("menu: a pick closes it; the current and a disabled choice pick nothing", (
   const picked: string[] = [];
   const states: boolean[] = [];
   const press = (index: number): void => {
-    probe(MenuButton<Effort>, props({ open: true, onPick: (value) => picked.push(value), onOpenChange: (open) => states.push(open) }), (all) =>
+    probe(MenuList<Effort>, list({ onPick: (value) => picked.push(value), onClose: () => states.push(false) }), (all) =>
       call(entry(all, index), "onClick"),
     );
   };
@@ -89,7 +94,7 @@ test("menu: a pick closes it; the current and a disabled choice pick nothing", (
 test("menu: Escape, Tab and a click outside close it", () => {
   const closes = (step: (all: AnyElement[]) => void): boolean => {
     const states: boolean[] = [];
-    probe(MenuButton<Effort>, props({ open: true, onOpenChange: (open) => states.push(open) }), step);
+    probe(MenuList<Effort>, list({ onClose: () => states.push(false) }), step);
     return states.length === 1 && states[0] === false;
   };
   const key = (name: string, more: Record<string, unknown> = {}) => (all: AnyElement[]): void =>
@@ -99,6 +104,12 @@ test("menu: Escape, Tab and a click outside close it", () => {
   assert.equal(stopped, 1, "Escape does not stop the turn as well");
   assert.ok(closes(key("Tab")));
   assert.ok(closes((all) => call(all.find((element) => element.props["className"] === "menu-outside"), "onClick")));
+});
+
+test("menu: what takes something away stands last, in red, below a line", () => {
+  const html = renderToString(<MenuList {...list({ plain: true, value: null, choices: [{ value: "low", name: "Rename" }, { value: "max", name: "Delete", danger: true }] })} />);
+  assert.match(html, /Rename.*role="separator".*menu__item--danger.*Delete/s);
+  assert.doesNotMatch(html, /menuitemradio|menu__mark/);
 });
 
 test("menu: a switch is a checkbox entry below a line", () => {
