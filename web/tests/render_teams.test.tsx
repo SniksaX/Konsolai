@@ -417,7 +417,7 @@ test("the page of a designer stands in its conversation, with its pictures while
   };
   const live = page([{ name: "phone", width: 390, hash: "ab", picture_width: 780, picture_height: 1688 }]);
   assert.match(words(live), /Its page \/, as it looks now\|phone: Wider than the screen/);
-  assert.match(live, /aria-label="phone, 390 wide, open it large"/);
+  assert.match(live, /aria-label="phone, 390 wide, open it beside the chat"/);
   assert.doesNotMatch(page([{ name: "phone", width: 390 }]), /look-picture/);
   assert.match(words(page([], { why: "it took too long" })), /Its page could not be opened\|it took too long/);
 });
