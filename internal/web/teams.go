@@ -177,6 +177,7 @@ func (s *Server) listTeams(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	of := s.teamSessions(all, rows)
+	s.askThroughGeneral(r.Context(), svc, all, of)
 	out := make([]teamJSON, 0, len(all))
 	for _, t := range all {
 		one, err := newTeam(t)
@@ -616,7 +617,7 @@ func (s *Server) startTeam(w http.ResponseWriter, r *http.Request, req *TurnRequ
 		card.Limits.Money = min(card.Limits.Money, req.money)
 	}
 	if t.General {
-		req.GeneralRun = &turn.GeneralRun{Card: card, Project: t.ProjectID, Board: live.general}
+		req.GeneralRun = &turn.GeneralRun{Card: card, Project: t.ProjectID, Board: live.general, Now: s.teamsNow}
 		if card.Starts {
 			req.GeneralRun.Start = s.startOrdered
 		}
