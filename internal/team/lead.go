@@ -134,7 +134,7 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 	}
 	finish, _ := cfg.Tools.Get("finish")
 	cfg.Tools = cfg.Tools.Replace("finish", lastTool{finish, t})
-	cfg.Prompt = fmt.Sprintf(rules, m.Role, t.who()) + t.fileRules(card) + retireRule(card) + t.designRule(card) + away + shared.System
+	cfg.Prompt = fmt.Sprintf(rules, m.Role, t.who()) + t.fileRules(card) + retireRule(card) + t.pagesRule(card) + away + shared.System
 	if _, ok := cfg.Tools.Get(tools.StartAppName); ok {
 		cfg.Prompt = tools.WithStartCommand(cfg.Prompt) + startRules
 	}
@@ -175,7 +175,7 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 		t.leadSees = cfg.Look.Why == "" && (cfg.Look.NoPicture == nil || cfg.Look.NoPicture() == "")
 		t.mu.Unlock()
 		cfg.PendingPictures = t.picturesForLead
-		if t.o.Tools.Look && cfg.Look.Why == "" && t.designRule(card) != "" {
+		if t.o.Tools.Look && cfg.Look.Why == "" && t.pagesRule(card) != "" {
 			cfg.Prompt += eyesRule
 		}
 		cfg.Look.Tell, cfg.Look.Said = true, func(line string) { _ = t.change(func(s *State) { s.Look = redact.String(line) }) }
@@ -342,7 +342,12 @@ func (t *Team) leadTools(card Card) []tools.Tool {
 			`{"type":"object","properties":{"tasks":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"title":{"type":"string","description":"What it is in at most 5 words, for the user."},"worker":{"type":"string"},"goal":{"type":"string","description":"All the worker must know besides the agreement."},"needs":{"type":"array","items":{"type":"string"},"description":"Only tasks whose real files or notes this one must read or run. Leave it out when the agreement is enough: then both start at once."},"instead":{"type":"string","description":"A task that failed or was stopped, whose place this one takes."}},"required":["id","worker","goal"],"additionalProperties":false}}},"required":["tasks"],"additionalProperties":false}`,
 			func(_ context.Context, a struct {
 				Tasks []Order `json:"tasks"`
+				// Worker is where some models name the worker of all tasks.
+				Worker string `json:"worker"`
 			}) (string, error) {
+				for i := range a.Tasks {
+					a.Tasks[i].Worker = cmp.Or(a.Tasks[i].Worker, a.Worker)
+				}
 				return t.Give(a.Tasks)
 			}),
 		tool("team_wait", "Wait until a task is finished, failed or cannot start. It costs nothing.", `{"type":"object","properties":{},"additionalProperties":false}`,
