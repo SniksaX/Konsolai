@@ -13,6 +13,8 @@ export interface PageView {
   readonly hash: string;
   readonly across: number;
   readonly down: number;
+  /** The newest look did not show this screen: the picture is of a look before it. */
+  readonly old: boolean;
 }
 
 export interface MemberPage {
@@ -39,8 +41,26 @@ export function readPage(value: unknown): MemberPage | null {
     notes: readStringList(value["notes"]),
     views: readArray(value["views"])
       .filter(isRecord)
-      .map((view) => ({ name: readText(view["name"]), width: readNumber(view["width"]) ?? 0, hash: readText(view["hash"]), across: readNumber(view["picture_width"]) ?? 0, down: readNumber(view["picture_height"]) ?? 0 })),
+      .map((view) => ({ name: readText(view["name"]), width: readNumber(view["width"]) ?? 0, hash: readText(view["hash"]), across: readNumber(view["picture_width"]) ?? 0, down: readNumber(view["picture_height"]) ?? 0, old: view["old"] === true })),
   };
+}
+
+/** viewOf is the picture of one screen, or that of another one when there is none. */
+export function viewOf(page: MemberPage | null, size: string): PageView | null {
+  const there = page?.views.filter((view) => view.hash.length > 0) ?? [];
+  return there.find((view) => view.name === size) ?? there[0] ?? null;
+}
+
+/** screenNote says it when what is shown is not the newest look at the chosen screen, or "". */
+export function screenNote(view: PageView | null, size: string, works: boolean): string {
+  if (view === null) {
+    return "";
+  }
+  const named = (name: string): string => (name === "phone" ? "a phone" : name === "desktop" ? "a desktop" : name);
+  if (view.name !== size) {
+    return `There is no picture on ${named(size)}${works ? " yet" : ""}. This is ${named(view.name)}.`;
+  }
+  return view.old ? `The last look did not show ${named(size)}. This picture is a little older.` : "";
 }
 
 /** An element in a picture, in pixels of the page. */
