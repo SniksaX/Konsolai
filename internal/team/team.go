@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -278,6 +279,9 @@ func open(ctx context.Context, o Options, s *State, now *Card) (*Team, error) {
 	if s.Spent == nil {
 		s.Spent = map[string]float64{}
 	}
+	if s.Used == nil {
+		s.Used = map[string]Tokens{}
+	}
 	if s.Seen == nil {
 		s.Seen = map[string]int{}
 	}
@@ -352,7 +356,13 @@ func (t *Team) askProvider(ctx context.Context, card Card, provider string) erro
 
 // askUser puts one question at a time. Only a plain yes is a yes.
 func (t *Team) askUser(ctx context.Context, who string, q interaction.Question) (bool, error) {
-	a, err := t.ask(ctx, who, q)
+	return t.askUnless(ctx, who, q, nil)
+}
+
+// askUnless is askUser for a question that the answer to the one before it can settle. known
+// says so when its turn comes, or is nil.
+func (t *Team) askUnless(ctx context.Context, who string, q interaction.Question, known func() bool) (bool, error) {
+	a, err := t.askIn(ctx, who, q, known)
 	return err == nil && !a.Cancelled && a.Choice == interaction.ChoiceApprove, err
 }
 
@@ -368,6 +378,10 @@ func (t *Team) Waits(who string) (over func()) {
 }
 
 func (t *Team) ask(ctx context.Context, who string, q interaction.Question) (interaction.Answer, error) {
+	return t.askIn(ctx, who, q, nil)
+}
+
+func (t *Team) askIn(ctx context.Context, who string, q interaction.Question, known func() bool) (interaction.Answer, error) {
 	if t.o.Ask == nil {
 		return interaction.Answer{Choice: interaction.ChoiceReject}, nil
 	}
@@ -378,6 +392,9 @@ func (t *Team) ask(ctx context.Context, who string, q interaction.Question) (int
 	}
 	if ctx.Err() != nil {
 		return interaction.Answer{}, ctx.Err()
+	}
+	if known != nil && known() {
+		return interaction.Answer{Choice: interaction.ChoiceApprove}, nil
 	}
 	over := t.Waits(who)
 	if who != leadName {
@@ -713,6 +730,7 @@ func (t *Team) Snapshot() *State {
 	for m, v := range t.st.Spent {
 		s.Spent[m] = v
 	}
+	s.Used = maps.Clone(t.st.Used)
 	return &s
 }
 
@@ -763,12 +781,14 @@ func (t *Team) mayPay(member, provider string) error {
 	return nil
 }
 
-func (t *Team) paid(member string, cost float64) {
+func (t *Team) paid(member string, cost float64, used Tokens) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.next, member)
 	t.last[member] = cost
 	t.st.Spent[member] += cost
+	sum := t.st.Used[member]
+	t.st.Used[member] = Tokens{In: sum.In + used.In, Out: sum.Out + used.Out}
 	if t.o.Board != nil {
 		t.o.Board()
 	}
@@ -816,7 +836,7 @@ func (t *Team) hook(member string, m Model) {
 	})
 	m.Client.SetUsageHook(func(u llm.Usage) {
 		cost, _ := m.Price.Cost(u.PromptTokens, u.CachedTokens, u.CompletionTokens)
-		t.paid(member, cost)
+		t.paid(member, cost, Tokens{In: u.PromptTokens, Out: u.CompletionTokens})
 		if m.OnUsage != nil {
 			m.OnUsage(u)
 		}
