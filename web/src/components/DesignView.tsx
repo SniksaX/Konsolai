@@ -127,6 +127,7 @@ export function DesignView(props: DesignViewProps): React.ReactElement {
     return look === null ? null : partAt(parts, look.view, (event.clientX - place.left) / place.width, (event.clientY - place.top) / place.height);
   };
   const view = useStage(look?.view.width ?? 0);
+  const [listed, setListed] = React.useState(false);
   const problems = page === null ? [] : [...(page.why.length > 0 ? [page.why] : []), ...page.found];
   return (
     <aside className="right-panel app-view design-view" aria-label={`The page of ${member.title}`} hidden={props.hidden}>
@@ -138,6 +139,11 @@ export function DesignView(props: DesignViewProps): React.ReactElement {
           </span>
         </p>
         <span className="app-view__end">
+          {problems.length > 0 ? (
+            <button type="button" className="button button--ghost button--small" aria-expanded={listed} onClick={() => setListed(!listed)}>
+              <Glyph name="warn" size={11} /> {problems.length} to check
+            </button>
+          ) : null}
           {props.alone ? (
             <button type="button" className="button button--ghost button--small" onClick={props.onClose}>
               {props.besideTalk ? `Back to ${member.title}` : "Back to the chat"}
@@ -205,9 +211,9 @@ export function DesignView(props: DesignViewProps): React.ReactElement {
           </button>
         </p>
       ) : null}
-      {props.besideTalk && problems.length === 0 ? null : (
+      {props.besideTalk && !(listed && problems.length > 0) ? null : (
         <section className="design-view__does" aria-label={props.besideTalk ? "What was found" : `What ${member.title} does`}>
-          {problems.map((line, index) => (
+          {(listed ? problems : []).map((line, index) => (
             <p key={`${index}-${line}`} className="member-page__found">
               {reveal(line)}
             </p>
@@ -217,7 +223,7 @@ export function DesignView(props: DesignViewProps): React.ReactElement {
           {!props.besideTalk && !works ? <p className="team-talk__none">{state.text}</p> : null}
         </section>
       )}
-      {props.hears && (!props.besideTalk || canPick) ? (
+      {props.hears && (!props.besideTalk || chosen !== null) ? (
         <div className={cx("design-view__ask", !props.besideTalk && "design-view__ask--end")}>
           <p className="page-shot__about" aria-live="polite">
             {chosen !== null ? (
@@ -228,7 +234,7 @@ export function DesignView(props: DesignViewProps): React.ReactElement {
                 </button>
               </>
             ) : canPick ? (
-              props.besideTalk ? "Click what should change." : "Click what should change, or write about the whole page."
+              "Click what should change, or write about the whole page."
             ) : (
               "Write what should change."
             )}
