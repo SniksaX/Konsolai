@@ -6,11 +6,12 @@ import "../styles/teams.css";
 import { cx } from "../format";
 import { Glyph } from "../glyphs";
 import { IconChevron } from "../icons";
-import type { MemberNow } from "../memberNow";
+import { longLine } from "../memberNow";
+import type { MemberNow, MembersNow } from "../memberNow";
 import { LEAD, WAITS_FOR_USER, busyWorkers, leadLine, memberLine, memberState, planFoot, planState, runFoot } from "../teamBoard";
 import type { Board, BoardMember, TeamPlan, TeamRun } from "../teamBoard";
 import { dollars, sentence } from "../teams";
-import type { WaitingRow } from "../teams";
+import type { TeamLine, WaitingRow } from "../teams";
 import type { WorkRow } from "../answerView";
 import { saidText } from "../teamMember";
 import type { TeamWords as Said } from "../teamTurns";
@@ -62,6 +63,8 @@ export interface TeamRunCardProps {
   readonly thinks?: string;
   /** What the lead does between two steps, or null. */
   readonly leadNow?: MemberNow | null;
+  /** What each member does between two steps. */
+  readonly membersNow?: MembersNow;
   readonly noSandbox?: boolean;
   /** Opens the conversation of a worker. */
   readonly onOpenMember?: ((name: string) => void) | undefined;
@@ -78,13 +81,25 @@ export interface TeamRunCardProps {
   /** Only for the newest run that is paused. */
   readonly onGoOn?: (() => void) | undefined;
   readonly onEdit?: (() => void) | undefined;
+  /** Opens the daily limits of the models in the settings. */
+  readonly onLimits?: (() => void) | undefined;
+}
+
+/** LimitButton leads to the one limit that paused the run, or to the card when a model does not answer. */
+export function LimitButton({ line, onEdit, onLimits }: { readonly line: TeamLine; readonly onEdit?: (() => void) | undefined; readonly onLimits?: (() => void) | undefined }): React.ReactElement | null {
+  const [text, open] = line.limit === "day" ? ["Change the daily limit", onLimits] : line.limit !== "" ? ["Change the money", onEdit] : line.trouble ? ["Edit team", onEdit] : ["", undefined];
+  return open === undefined ? null : (
+    <button type="button" className="button button--ghost" onClick={open}>
+      {text}
+    </button>
+  );
 }
 
 /**
  * TeamRunCard is the card in the conversation. It stays there after the run. A run in which
  * only the lead worked leaves no card, only the line with its cost and its time.
  */
-export function TeamRunCard({ run, steps = [], thinks = "", leadNow = null, noSandbox = false, onOpenMember, onOpenPage, now, live, stopping, asks = "", onStop, onWatch, onGoOn, onEdit }: TeamRunCardProps): React.ReactElement {
+export function TeamRunCard({ run, steps = [], thinks = "", leadNow = null, membersNow = {}, noSandbox = false, onOpenMember, onOpenPage, now, live, stopping, asks = "", onStop, onWatch, onGoOn, onEdit, onLimits }: TeamRunCardProps): React.ReactElement {
   const { board } = run;
   const [open, setOpen] = React.useState(false);
   const workers = busyWorkers(board);
@@ -138,7 +153,10 @@ export function TeamRunCard({ run, steps = [], thinks = "", leadNow = null, noSa
       {alone ? null : (
         <ul className="team-run__rows">
           {lead === undefined ? null : row(lead, { text: leadLine(board, works ? steps : []), quiet: false })}
-          {workers.map((member) => row(member, memberLine(board, member)))}
+          {workers.map((member) => {
+            const long = works && member.state === "working" ? longLine(membersNow[member.name], now) : "";
+            return row(member, long.length > 0 ? { text: long, quiet: false } : memberLine(board, member));
+          })}
         </ul>
       )}
       {board.newCard ? <p className="team-run__note">Goes on with the new card</p> : null}
@@ -171,11 +189,7 @@ export function TeamRunCard({ run, steps = [], thinks = "", leadNow = null, noSa
             {works ? "Watch the work" : "Show the work"}
           </button>
         ) : null}
-        {onGoOn !== undefined && onEdit !== undefined && board.line.trouble ? (
-          <button type="button" className="button button--ghost" onClick={onEdit}>
-            Edit team
-          </button>
-        ) : null}
+        {onGoOn !== undefined ? <LimitButton line={board.line} onEdit={onEdit} onLimits={onLimits} /> : null}
         {onGoOn !== undefined ? (
           <button type="button" className="button button--primary" onClick={onGoOn}>
             Go on
