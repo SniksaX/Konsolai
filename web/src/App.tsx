@@ -27,7 +27,7 @@ import type { Board, BoardMember, TeamRun } from "./teamBoard";
 import { teamTurns } from "./teamTurns";
 import { toMember } from "./teamMember";
 import { hasPicture } from "./memberPage";
-import { NO_PLACE, cardsSaved, conversationState, dollars, dropTeamWords, keepCard, keepTeamWords, newCard, newWorker, placeName, questionsOf, readKeptCard, readPlace, readTeams, readTeamWords, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
+import { NO_PLACE, cardsSaved, conversationState, dollars, dropTeamWords, generalOver, keepCard, keepTeamEdit, keepTeamWords, newCard, newWorker, placeName, questionsOf, readKeptCard, readPlace, readTeams, readTeamWords, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
 import type { KeptCard, Team, TeamPlace } from "./teams";
 import { useTeamRuns, useTeams } from "./useTeams";
 import { apiFetch } from "./key";
@@ -55,7 +55,7 @@ import { SettingsPage } from "./components/SettingsPage";
 import { SetupScreen } from "./components/SetupScreen";
 import { askForNotices, readNotices, workOf, writeNotices } from "./news";
 import { useNews } from "./useNews";
-import { followed, sentFrom } from "./generalLead";
+import { alsoAtWork, followed, sentFrom } from "./generalLead";
 import type { TeamAsk } from "./generalLead";
 import { useAsks } from "./useGeneral";
 import { GeneralWork } from "./components/GeneralWork";
@@ -69,7 +69,8 @@ import { Sidebar } from "./components/Sidebar";
 import { cx } from "./format";
 import { UndoDialog, sentence } from "./components/UndoDialog";
 import { TopBar } from "./components/TopBar";
-import type { ViewTab } from "./components/TopBar";
+import type { LeadWay, ViewTab } from "./components/TopBar";
+import { DeleteTeamDialog } from "./components/TeamsSide";
 import type { UsageAnswer } from "./usage";
 import { UsagePage } from "./components/UsagePage";
 import { ProjectPage } from "./components/ProjectPage";
@@ -633,14 +634,16 @@ export function App(): React.ReactElement {
   const [written, setWritten] = React.useState<(ComposerDraft & { readonly session: string }) | null>(null);
   const writtenCount = React.useRef(0);
   // The conversation of a general lead whose words the user took to a team. It follows that team.
-  const fromGeneralRef = React.useRef<{ readonly general: string; readonly team: number | null; readonly session: string | null } | null>(null);
-  const takeGeneral = (team: number | null, session: string | null): string => {
+  const [deleteTeam, setDeleteTeam] = React.useState<Team | null>(null);
+  const [deletingTeam, setDeletingTeam] = React.useState(false);
+  const fromGeneralRef = React.useRef<{ readonly general: string; readonly team: number | null; readonly session: string | null; /** What the general lead calls the work. */ readonly title?: string } | null>(null);
+  const takeGeneral = (team: number | null, session: string | null): { readonly from_general?: string; readonly title?: string } => {
     const from = fromGeneralRef.current;
     if (from === null || session === null ? from?.team !== team || team === null : from.session !== session) {
-      return "";
+      return {};
     }
     fromGeneralRef.current = null;
-    return from?.general ?? "";
+    return from === null ? {} : { from_general: from.general, ...(session === null && from.title !== undefined ? { title: from.title } : {}) };
   };
   // The choice of the user for each session; without one the setting counts.
   // It is saved with the session; here it is until the page reads it again.
@@ -1986,7 +1989,7 @@ export function App(): React.ReactElement {
           if (sentPick !== null) {
             setPick((previous) => previous ?? { session: currentKey, picked: sentPick });
           }
-          client.tellLead(id, text, takeGeneral(null, id)).then(() => {
+          client.tellLead(id, text, takeGeneral(null, id).from_general).then(() => {
             setComposerDraft((previous) => (previous?.session === currentKey ? undefined : previous));
           }, (error: unknown) => {
             setSaidToLead((previous) => ({ ...previous, [id]: (previous[id] ?? []).filter((_one, at, all) => at !== all.lastIndexOf(text)) }));
@@ -2047,9 +2050,9 @@ export function App(): React.ReactElement {
         ),
       );
       setWritten(null);
-      const general = teaming ? takeGeneral(team?.id ?? null, continueSession) : "";
+      const general = teaming ? takeGeneral(team?.id ?? null, continueSession) : {};
       const create = (): ReturnType<WebClient["createTurn"]> =>
-        client.createTurn(teaming ? { text, ...(general.length > 0 ? { from_general: general } : {}), ...(continueSession !== null ? { session_id: continueSession } : team !== null ? { team: team.id } : {}), ...(sentPick !== null ? { pick: sentPick } : {}) } : {
+        client.createTurn(teaming ? { text, ...general, ...(continueSession !== null ? { session_id: continueSession } : team !== null ? { team: team.id } : {}), ...(sentPick !== null ? { pick: sentPick } : {}) } : {
           text,
           model,
           approval: approvalForTurn(session?.approval_mode, approvalMode),
@@ -2532,7 +2535,7 @@ export function App(): React.ReactElement {
     [selectSession, startWithTeam],
   );
   /** Sends it from the conversation of the general lead, where the user stays. */
-  const sendToTeam = async (teamId: number, message: string): Promise<void> => {
+  const sendToTeam = async (teamId: number, message: string, title: string): Promise<void> => {
     const team = teamsRef.current.find((one) => one.id === teamId);
     const general = selectedIdRef.current;
     if (client === null || team === undefined || general === null) {
@@ -2547,7 +2550,7 @@ export function App(): React.ReactElement {
       if (last?.line?.state === "works" && client.tellLead !== undefined) {
         await client.tellLead(last.id, message, general);
       } else {
-        await client.createTurn({ text: message, from_general: general, ...(last !== undefined ? { session_id: last.id } : { team: team.id }) }, []);
+        await client.createTurn({ text: message, from_general: general, ...(last !== undefined ? { session_id: last.id } : { team: team.id, title }) }, []);
       }
     } catch (error: unknown) {
       throw new Error(describeError(error));
@@ -2556,12 +2559,41 @@ export function App(): React.ReactElement {
     setRunsAgain((number) => number + 1);
   };
   /** A team that a general lead misses: its words stand in New team, below those that are there. */
-  const describeTeam = (words: string): void => {
+  const describeTeam = (words: string, title: string): void => {
     const storage = safeLocalStorage();
     const typed = readTeamWords(storage, shownPlace).trim();
-    fromGeneralRef.current = selectedIdRef.current === null ? null : { general: selectedIdRef.current, team: null, session: null };
+    fromGeneralRef.current = selectedIdRef.current === null ? null : { general: selectedIdRef.current, team: null, session: null, title };
     keepTeamWords(storage, shownPlace, typed.includes(words.trim()) ? typed : [typed, words.trim()].filter((part) => part.length > 0).join("\n\n"));
     openTeamPage({ kind: "new" });
+  };
+  const teamDeleted = (team: Team): void => {
+    const many = team.conversations;
+    // What the user has open stays, unless it went with the team.
+    const gone = (teamPage?.kind === "card" && teamPage.id === team.id) || team.sessions.some((session) => session.id === selectedIdRef.current) || startTeam === team.id;
+    if (gone) {
+      openPlace(team.projectId ?? NO_PLACE);
+    }
+    teamsList.refresh();
+    refreshWorkspacesRef.current();
+    toast(`Deleted the team \u201c${team.name}\u201d${many === 0 ? "" : many === 1 ? " and its conversation" : ` and its ${many} conversations`}.`);
+  };
+  const confirmDeleteTeam = (): void => {
+    const team = deleteTeam;
+    if (client?.deleteTeam === undefined || team === null || deletingTeam) {
+      return;
+    }
+    setDeletingTeam(true);
+    client
+      .deleteTeam(team.id)
+      .then(() => {
+        keepTeamEdit(safeLocalStorage(), team.id, null);
+        teamDeleted(team);
+      })
+      .catch((error: unknown) => setBanner({ message: describeError(error), actions: [] }))
+      .finally(() => {
+        setDeletingTeam(false);
+        setDeleteTeam(null);
+      });
   };
   const openUsage = React.useCallback((): void => {
     setProjectPage(null);
@@ -3750,6 +3782,23 @@ export function App(): React.ReactElement {
   startTeamRef.current = chosenTeam;
   const teamName = openTeam?.name ?? teamOfSession?.name ?? "";
   const generalLead = openTeam?.general ?? teamOfSession?.general ?? false;
+  /** The way to the general lead of a project, from the pages of its teams. */
+  const leadOver = (team: Pick<Team, "id" | "projectId"> | null): LeadWay | null => {
+    const lead = generalOver(teams, team);
+    return lead === null
+      ? null
+      : {
+          name: lead.name,
+          onOpen: () => {
+            const last = lead.sessions[0];
+            if (last === undefined) {
+              startWithTeam(lead);
+            } else {
+              selectSession(last.id);
+            }
+          },
+        };
+  };
   // The board of the stream counts until the finished run is loaded.
   const runLoaded = teamRuns !== null && !turnActive && teamRuns.runs.at(-1)?.live === false;
   const runsNow = teamRuns === null ? withLive(NO_RUNS, live.teamBoard) : withLive(teamRuns.runs, runLoaded ? null : live.teamBoard);
@@ -3867,7 +3916,11 @@ export function App(): React.ReactElement {
           },
           onOpenPage: painted !== null && designShown === null ? (name?: string) => openDesign(name ?? painted.name, narrow ? "phone" : "desktop") : undefined,
           onSendTo: sendToTeam,
-          follow: (board: Board) => followed(sentFrom(board, runsNow), teams),
+          follow: (board: Board) => {
+            const sent = sentFrom(board, runsNow);
+            // Below the newest answer stand all teams that work, also those that the user began elsewhere.
+            return followed(generalLead && board === runsNow.at(-1)?.board ? [...sent, ...alsoAtWork(teams, openTeam?.projectId ?? null, sent)] : sent, teams);
+          },
           ask:
             teamAsks.asks.length === 0 ? null : (
               <TeamAskDock asks={teamAsks.asks} answering={answeringTeam} onAnswer={answerTeam} onOpen={selectSession} />
@@ -3988,6 +4041,8 @@ export function App(): React.ReactElement {
                 openCard: cardOpen === null ? null : cardOpen.kind === "card" ? cardOpen.id : 0,
                 onOpenCard: (id: number) => openTeamPage({ kind: "card", id }),
                 onNewTeam: () => openTeamPage({ kind: "new" }),
+                onStart: startWithTeam,
+                onDelete: setDeleteTeam,
               }
             : null
         }
@@ -4040,6 +4095,7 @@ export function App(): React.ReactElement {
             title={cardTeam?.name ?? (cardOpen?.kind === "draft" ? (cardOpen.draft.general ? "General lead" : "New team") : cardOpen === null ? placeName(shownPlace, teamProjects) : "New team")}
             sidebarOpen={sidebarOpen}
             onOpenSidebar={openSidebar}
+            lead={leadOver(cardTeam ?? { id: 0, projectId: shownPlace === NO_PLACE ? null : shownPlace })}
           />
         ) : pageOpen ? null : (
           <TopBar
@@ -4056,6 +4112,7 @@ export function App(): React.ReactElement {
                 ? { name: teamName, general: generalLead, noFolder: isChat, onOpen: () => openTeamPage({ kind: "card", id: openTeamId }) }
                 : undefined
             }
+            lead={isTeam ? leadOver(selectedId === null ? chosenTeam : openTeam) : null}
             waiting={hiddenWaiting}
             shelf={
               narrow ? (
@@ -4228,11 +4285,7 @@ export function App(): React.ReactElement {
                 onDraft={(card) => keepTeamCard({ place: shownPlace, general: cardOpen.kind === "draft" && cardOpen.draft.general, card, job: keptCardRef.current?.job ?? "" })}
                 onChanged={teamsList.refresh}
                 onLost={(team, why) => setBanner({ message: `The changes in the card of ${team.name} are not saved. ${why.length > 0 ? why : "They are still there when you open the card."}`, actions: [] })}
-                onDeleted={(team, conversations) => {
-                  openPlace(team.projectId ?? NO_PLACE);
-                  refreshWorkspacesRef.current();
-                  setBanner({ message: `Deleted the team \u201c${team.name}\u201d${conversations === 0 ? "" : conversations === 1 ? " and its conversation" : ` and its ${conversations} conversations`}.`, actions: [] });
-                }}
+                onDeleted={teamDeleted}
                 onCopied={(team) => {
                   teamsList.refresh();
                   showPlace(team.projectId ?? NO_PLACE);
@@ -4777,6 +4830,7 @@ export function App(): React.ReactElement {
           onCancel={cancelDeleteSession}
         />
       ) : null}
+      {deleteTeam !== null ? <DeleteTeamDialog team={deleteTeam} busy={deletingTeam} onConfirm={confirmDeleteTeam} onCancel={() => setDeleteTeam(null)} /> : null}
       {clearOpen ? (
         <ClearHistoryDialog
           metadata={clearMetadata}
