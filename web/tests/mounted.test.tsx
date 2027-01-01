@@ -697,8 +697,11 @@ test("the teams stand inside the general lead, fold, and a right click edits or 
   await click(find('[aria-label="Collapse Lead"]'));
   await view.show(list(new Set(["team:1"])));
   const shown = group("Lead").textContent;
+  const says = has('[aria-label="Asks to keep the work"]');
+  await view.show(list(new Set(["team:2"])));
+  const app = { rows: group("App").querySelectorAll("li").length, says: has('[aria-label="Asks to keep the work"]'), lead: group("Lead").textContent.includes("The launch") };
   await view.end();
-  assert.deepEqual({ inside, did, waits: shown.includes("New page"), rest: shown.includes("Old page") || shown.includes("The launch") }, { inside: true, did: ["edit 2", "delete 2", "fold team:1"], waits: true, rest: false });
+  assert.deepEqual({ inside, did, rows: ["New page", "Old page", "The launch", "App"].some((text) => shown.includes(text)), says, app }, { inside: true, did: ["edit 2", "delete 2", "fold team:1"], rows: false, says: true, app: { rows: 0, says: true, lead: true } });
 });
 
 test("notifications ask the browser on Save, and a refusal is said at the switch", async () => {
