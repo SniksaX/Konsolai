@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { nextSide, onSide, readSide, waitingWords } from "../src/side.ts";
 import {
   anyTeamWorks, cardGap, cardHosts, cardSaves, cardsSaved, conversationState, dollars, findTeams, keepCard, minutes, newCard, newWorker, withWorker, NO_PLACE, placeRows, projectLine, questionsOf, readCard, readKeptCard, readLine, readPlace, readTeams, serverNote,
-  dropTeamWords, keepBoxText, keepTeamWords, readBoxText, readTeamWords, teamOf, teamsAt, waitingRows, writePlace,
+  dropTeamWords, keepTeamWords, readTeamWords, teamOf, teamsAt, waitingRows, writePlace,
 } from "../src/teams.ts";
 import type { TeamsState } from "../src/teams.ts";
 import type { SharedProject } from "../src/shared.ts";
@@ -214,10 +214,6 @@ test("team: the typed words stay until the team is saved, and the box keeps its 
   dropTeamWords(storage, [0, 3, 4], "Find a gap in the market.");
   assert.equal(readTeamWords(storage, 3), "");
   assert.equal(readTeamWords(storage, 4), "Another team.");
-  keepBoxText(storage, "half a thought");
-  assert.equal(readBoxText(storage), "half a thought");
-  keepBoxText(storage, "");
-  assert.equal(readBoxText(storage), "");
   assert.equal(readCard({ words: "As I wrote it." }).words, "As I wrote it.");
   assert.equal(newCard(false, "m", "medium", { money: 5, workers: 4, tries: 3 }, "My goal").words, "My goal");
 });
