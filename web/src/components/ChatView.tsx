@@ -104,7 +104,7 @@ export interface TeamChat {
   readonly onWatch: () => void;
   /** Opens the conversation of one worker. */
   readonly onOpenMember: (name: string) => void;
-  /** Opens the page of the designer beside the chat; undefined when it is there, or nowhere. */
+  /** Opens the page of a worker beside the chat; undefined when it is there, or nowhere. */
   readonly onOpenPage?: (() => void) | undefined;
   readonly onWrite: (teamId: number, message: string) => void;
   /** Opens New team with these words in the box. */
