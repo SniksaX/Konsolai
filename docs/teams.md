@@ -105,11 +105,20 @@ At the end the lead looks at a changed page in a browser, like a normal session.
 
 ## The general lead
 
-Each project can have one general lead. It reads the reports of the teams that report to it, compares them and advises. It has no folder, no files, no shell, no network and no MCP server, and it starts nothing by itself. It can offer up to three choices, each with a message for one team. A choice opens the conversation of that team with the message in the box, and you send it, or not. When no team fits the work, it can offer a new one: "Make this team" opens New team with its words, and you check the card before anything is saved.
+Each project can have one general lead. It reads the reports of the teams that report to it, compares them and advises. It has no folder, no files, no shell, no network and no MCP server, and it starts no team by itself. It can offer up to three choices, each with a message for one team. A choice shows the message first: change it, send it from there, or open the conversation of that team with it. When no team fits the work, it can offer a new one: "Make this team" opens New team with its words, and you check the card before anything is saved.
+
+**It follows what you began from its conversation.**
+
+- One line for each team says how it stands and what it costs.
+- A question of the team stands there too. You answer it in place, and only you do.
+- When the team is over, the general lead reads the report and writes what came out. That is one more short answer of its model, with its cost.
+- After your Stop or a pause it writes nothing.
+
+**Work** shows all its teams with who does what. A click opens the work of a team or of one worker.
 
 **It can start teams.** The switch "May start teams" on its card is off by default. With it on, you write a goal, and the general lead answers with a plan and one question: which team gets which message, which team waits for the files of another, and the most that all of it can cost. You start it, change it with your own words, or say no. Nothing starts before your yes.
 
-- Each team then does a normal run in a conversation of its own, with the limits of its card, and asks you itself about its files. The general lead never answers for you.
+- Each team then does a normal run in a conversation of its own, with the limits of its card, and asks you about its files. The question also stands in the conversation of the general lead, which never answers for you.
 - A team that needs the files of another waits until you kept them. When you keep nothing, it does not start.
 - "Money for all teams" on the card ($10 when you do not change it) is the most that the teams of one plan use together. What the general lead itself may use is "Money for one answer".
 - The conversation shows one line for each team: how it stands, what it costs, and "Open". "Stop all" stops the general lead and its teams.
