@@ -25,6 +25,8 @@ import { cx } from "../format";
 import { describeApiError } from "../api";
 import type { WebClient } from "../api";
 import { isRecord } from "../read";
+import { keep, maySecret, onKept, readKept } from "../kept";
+import { ADD_MODEL_DRAFT, CONFIG_DRAFTS, LOOK_DRAFT, NOTICE_DRAFT, SERVER_DRAFTS, configDraftsToKeep, modelDraftName, readConfigDrafts, readModelDraft, unsavedKeys, unsavedSections } from "../settingsDrafts";
 import { readServers } from "../teams";
 import type { McpServer } from "../teams";
 import { IconCheck, IconChevron, IconClose, IconCloud, IconCopy, IconSearch, IconTrash } from "../icons";
@@ -174,6 +176,11 @@ function classForDraft(dirty: boolean, readOnly: boolean, saved: boolean): strin
 
 function StatusChip({ children, tone }: { readonly children: React.ReactNode; readonly tone: string }): React.ReactElement {
   return <span className={cx("sx-chip", `sx-chip--${tone}`)}>{children}</span>;
+}
+
+/** UnsavedMark says that a change waits here for Save. */
+function UnsavedMark({ of }: { readonly of: string }): React.ReactElement {
+  return <span className="sx-unsaved" role="img" aria-label={`${of}: changed, not saved`} title="Changed, not saved" />;
 }
 
 function SourceBadges({ configKey }: { readonly configKey: ConfigKey }): React.ReactElement {
@@ -466,6 +473,11 @@ function ConfigRow({
           </p>
         ) : null}
         {problem !== null ? <p className="sx-row-error">{problem}</p> : null}
+        {dirty && !saving ? (
+          <p className="sx-row-status sx-row-status--unsaved">
+            <UnsavedMark of={configKey.key} /> Changed, not saved
+          </p>
+        ) : null}
         {dirty ? (
           <div className="sx-row-actions">
             <button
@@ -604,10 +616,11 @@ function ModelCard({
   readonly onSave: (model: ConfigModelsResponse["models"][number]) => void;
 }): React.ReactElement {
   const name = configuredModelName(model.name);
-  const [draft, setDraft] = React.useState(() => modelFieldDraft(model));
-  const [withKey, setWithKey] = React.useState(false);
   const saved = roleSelection(model.roles);
-  const [role, setRole] = React.useState(saved);
+  const [kept] = React.useState(() => readModelDraft(model, saved));
+  const [draft, setDraft] = React.useState(kept.fields);
+  const [withKey, setWithKey] = React.useState(false);
+  const [role, setRole] = React.useState<typeof saved>(kept.role === "main" || kept.role === "fast" ? kept.role : saved);
   const chip = probeChip(probe);
   const next = { ...modelFromDraft(model, draft), ...(role === saved || role === "" ? {} : { roles: [role] }) };
   const problem = PRICES.map(({ field }) => priceProblem(draft[field])).find((text) => text !== null) ?? null;
@@ -620,6 +633,9 @@ function ModelCard({
     badContext === null &&
     (role !== saved || (["model", "endpoint", "price_in", "price_cached", "price_out", "day_limit", "vision", "context"] as const).some((field) => next[field] !== model[field]));
   const unsaved = changed || problem !== null || badLimit !== null || badContext !== null;
+  React.useEffect(() => {
+    keep(modelDraftName(model.name), unsaved && !maySecret("", draft) ? { fields: draft, role } : null);
+  }, [model.name, unsaved, draft, role]);
   return (
     <li className="sx-model-card" data-model={name} data-unsaved={unsaved}>
       <div className="sx-model-card__head">
@@ -632,6 +648,7 @@ function ModelCard({
             <IconCloud size={12} /> remote
           </StatusChip>
         ) : null}
+        {unsaved ? <UnsavedMark of={name} /> : null}
         {keySet || model.remote ? <StatusChip tone={keySet ? "ok" : "warn"}>{keySet ? "key set" : "no key"}</StatusChip> : null}
         <StatusChip tone="muted">{modelRolesSummary(model)}</StatusChip>
         {chip !== null ? (
@@ -865,9 +882,17 @@ function ModelsView({
   const roles = props.models?.roles ?? { main: "", fast: null };
   const probe = readModelProbe(props.modelProbe);
   const [deleting, setDeleting] = React.useState<string | null>(props.initialDeleteModel ?? null);
-  const [name, setName] = React.useState("");
-  const [model, setModel] = React.useState("");
-  const [endpoint, setEndpoint] = React.useState("");
+  const [kept] = React.useState(() => {
+    const value = readKept(ADD_MODEL_DRAFT);
+    return isRecord(value) ? normalizeDrafts(value) : {};
+  });
+  const [name, setName] = React.useState(typeof kept["name"] === "string" ? kept["name"] : "");
+  const [model, setModel] = React.useState(typeof kept["model"] === "string" ? kept["model"] : "");
+  const [endpoint, setEndpoint] = React.useState(typeof kept["endpoint"] === "string" ? kept["endpoint"] : "");
+  React.useEffect(() => {
+    // The key of the model is never kept.
+    keep(ADD_MODEL_DRAFT, (name.length > 0 || model.length > 0 || endpoint.length > 0) && !maySecret("", endpoint) ? { name, model, endpoint } : null);
+  }, [name, model, endpoint]);
   const [apiKey, setApiKey] = React.useState("");
   const [keyOpen, setKeyOpen] = React.useState<string | null>(props.initialRevealSecret ?? null);
   const addProblem = addModelProblem({ name, model, endpoint });
@@ -932,7 +957,7 @@ function ModelsView({
           />
         ))}
       </ul>
-      <details className="sx-add-card" aria-label="Add a model" data-unsaved={name.length > 0 || model.length > 0 || endpoint.length > 0 || apiKey.length > 0}>
+      <details className="sx-add-card" open={Object.keys(kept).length > 0 ? true : undefined} aria-label="Add a model" data-unsaved={name.length > 0 || model.length > 0 || endpoint.length > 0 || apiKey.length > 0}>
         <summary className="sx-add-card__summary">
           <IconPlusish /> Add a model
         </summary>
@@ -1192,7 +1217,13 @@ function ServersView({ client }: { readonly client: ServersClient }): React.Reac
   const [servers, setServers] = React.useState<readonly McpServer[] | null>(null);
   const [note, setNote] = React.useState("");
   const [busy, setBusy] = React.useState("");
-  const [drafts, setDrafts] = React.useState<Readonly<Record<string, boolean>>>({});
+  const [drafts, setDrafts] = React.useState<Readonly<Record<string, boolean>>>(() => Object.fromEntries(Object.entries(normalizeDrafts(readKept(SERVER_DRAFTS))).flatMap(([name, value]) => (typeof value === "boolean" ? [[name, value]] : []))));
+  React.useEffect(() => {
+    if (servers !== null) {
+      const changed = servers.flatMap((server) => (drafts[server.name] !== undefined && drafts[server.name] !== server.strangers ? [[server.name, drafts[server.name]] as const] : []));
+      keep(SERVER_DRAFTS, changed.length === 0 ? null : Object.fromEntries(changed));
+    }
+  }, [servers, drafts]);
   const read = (raw: unknown): void => setServers(readServers(isRecord(raw) ? raw["servers"] : null));
   React.useEffect(() => {
     client.mcpServers?.().then(read, (error: unknown) => setNote(readErrorMessage(describeApiError(error))));
@@ -1297,7 +1328,13 @@ function ProfilesView({ props }: { readonly props: SettingsPageProps }): React.R
 function AppearanceView({ props }: { readonly props: SettingsPageProps }): React.ReactElement {
   const themes = props.themes;
   const options = props.appearanceOptions.length > 0 ? props.appearanceOptions : ["auto", "dark", "light"];
-  const [picked, setPicked] = React.useState<Partial<Look>>({});
+  const [picked, setPicked] = React.useState<Partial<Look>>(() => {
+    const kept = normalizeDrafts(readKept(LOOK_DRAFT));
+    return {
+      ...(themes.some((one) => one.name === kept["theme"]) ? { theme: String(kept["theme"]) } : {}),
+      ...(options.some((one) => one === kept["appearance"]) ? { appearance: String(kept["appearance"]) } : {}),
+    };
+  });
   const theme = picked.theme ?? props.themeName;
   const appearance = picked.appearance ?? props.appearance;
   const changed: Partial<Look> = { ...(theme !== props.themeName ? { theme } : {}), ...(appearance !== props.appearance ? { appearance } : {}) };
@@ -1306,6 +1343,7 @@ function AppearanceView({ props }: { readonly props: SettingsPageProps }): React
   tryRef.current = props.onTryLook;
   React.useEffect(() => {
     tryRef.current?.(unsaved ? { theme, appearance } : null);
+    keep(LOOK_DRAFT, unsaved ? { theme, appearance } : null);
   }, [theme, appearance, unsaved]);
   React.useEffect(() => () => tryRef.current?.(null), []);
   return (
@@ -1374,9 +1412,13 @@ function AppearanceView({ props }: { readonly props: SettingsPageProps }): React
 
 function NotificationsView({ props }: { readonly props: SettingsPageProps }): React.ReactElement {
   const saved = props.dingEnabled !== false;
-  const [enabled, setEnabled] = React.useState(saved);
+  const [kept] = React.useState(() => normalizeDrafts(readKept(NOTICE_DRAFT)));
+  const [enabled, setEnabled] = React.useState(typeof kept["sound"] === "boolean" ? kept["sound"] : saved);
   const savedNotices = props.noticesOn === true;
-  const [notices, setNotices] = React.useState(savedNotices);
+  const [notices, setNotices] = React.useState(typeof kept["notices"] === "boolean" ? kept["notices"] : savedNotices);
+  React.useEffect(() => {
+    keep(NOTICE_DRAFT, enabled !== saved || notices !== savedNotices ? { sound: enabled, notices } : null);
+  }, [enabled, notices, saved, savedNotices]);
   const [why, setWhy] = React.useState("");
   const [asking, setAsking] = React.useState(false);
   const save = async (): Promise<void> => {
@@ -1612,6 +1654,7 @@ function ConfigurationView({
 }): React.ReactElement {
   const options = configSectionOptions(props.config);
   const active = activeConfigSection(props.config, configSection);
+  const changed = unsavedKeys(props.config, drafts);
   if (props.configLoading && props.config === null) {
     return <LoadingView />;
   }
@@ -1630,6 +1673,7 @@ function ConfigurationView({
               }}
             >
               <span>{option.label}</span>
+              {props.config?.sections.find((section) => section.name === option.name)?.keys.some((key) => changed.includes(key.key)) === true ? <UnsavedMark of={option.label} /> : null}
               <span className="sx-subnav__count">{option.count}</span>
             </button>
           ))}
@@ -1674,7 +1718,21 @@ function ConfigurationView({
 export function SettingsPage(props: SettingsPageProps): React.ReactElement {
   const [search, setSearch] = React.useState<string>(props.initialSearch ?? "");
   const [configSection, setConfigSection] = React.useState<string | null>(props.initialConfigSection ?? null);
-  const [drafts, setDrafts] = React.useState<Readonly<Record<string, FieldDraft>>>(() => normalizeDrafts(props.drafts));
+  const [drafts, setDrafts] = React.useState<Readonly<Record<string, FieldDraft>>>(() => (props.drafts !== undefined ? normalizeDrafts(props.drafts) : readConfigDrafts()));
+  const config = props.config;
+  React.useEffect(() => {
+    if (config !== null) {
+      keep(CONFIG_DRAFTS, configDraftsToKeep(config, drafts));
+    }
+  }, [config, drafts]);
+  // The list marks where a change waits.
+  const [waiting, setWaiting] = React.useState<ReadonlySet<string>>(() => unsavedSections());
+  React.useEffect(() => {
+    const look = (): void => setWaiting(unsavedSections());
+    look();
+    return onKept(look);
+  }, []);
+  const unsavedConfig = unsavedKeys(config, drafts).length > 0;
   const [localSaved, setLocalSaved] = React.useState<readonly string[]>([]);
   const [attemptKey, setAttemptKey] = React.useState<string | null>(null);
   const savedKeys = props.savedKeys ?? localSaved;
@@ -1824,6 +1882,7 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
                     {item.id === "config" ? <IconChevron size={12} className="sx-nav__chevron" /> : null}
                     <item.Icon size={16} strokeWidth={1.7} className="sx-nav__icon" aria-hidden="true" />
                     {item.label}
+                    {(item.id === "config" && unsavedConfig) || waiting.has(item.id) ? <UnsavedMark of={item.label} /> : null}
                   </button>
                 </li>
               ))}
