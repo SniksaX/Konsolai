@@ -72,6 +72,9 @@ func TestScratchKeepsTheGuard(t *testing.T) {
 	if _, err := tool.Prepare(`{"cmd":"cp note.txt /var/tmp/x","cwd":"scratch"}`); err == nil || !strings.Contains(err.Error(), "denied by rule") {
 		t.Fatalf("a scratch command writing elsewhere: %v", err)
 	}
+	if _, err := tool.Prepare(`{"cmd":"node -e \"fetch('/orders')\" /orders"}`); err == nil || !strings.Contains(err.Error(), "denied by rule escape: /orders") || !strings.Contains(err.Error(), "scratch/try.mjs") {
+		t.Fatalf("a refused path does not say how to go on: %v", err)
+	}
 	dir, _ := sc.Dir()
 	g, _ := safety.New(t.TempDir())
 	if _, err := g.ResolvePath(dir); err == nil {
