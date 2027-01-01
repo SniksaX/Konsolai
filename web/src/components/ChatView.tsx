@@ -101,6 +101,8 @@ export interface TeamChat {
   readonly onGoOn: () => void;
   /** Opens the card of the team. */
   readonly onEdit: () => void;
+  /** Opens the daily limits of the models. */
+  readonly onLimits: () => void;
   readonly onWatch: () => void;
   /** Opens the conversation of one worker. */
   readonly onOpenMember: (name: string) => void;
@@ -623,6 +625,7 @@ export function ChatView({
                 steps={part.steps}
                 thinks={part.thinks}
                 leadNow={turn.live ? (live?.membersNow[LEAD] ?? null) : null}
+                {...(turn.live && live !== null && live !== undefined ? { membersNow: live.membersNow } : {})}
                 {...(turn.last ? { onOpenMember: team.onOpenMember, onOpenPage: team.onOpenPage } : {})}
                 now={clock}
                 live={turn.live && turnActive}
@@ -630,7 +633,7 @@ export function ChatView({
                 asks={turn.live ? whoAsks(run.board, pendingQuestion === null ? null : safeText(pendingQuestion.title)) : ""}
                 {...(turn.live ? { onStop } : {})}
                 {...(!team.general && turn.last ? { onWatch: team.onWatch } : {})}
-                {...(paused ? { onGoOn: team.onGoOn, onEdit: team.onEdit } : {})}
+                {...(paused ? { onGoOn: team.onGoOn, onEdit: team.onEdit, onLimits: team.onLimits } : {})}
               />
             )}
             <TeamTalk words={part.then} />
