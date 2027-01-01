@@ -33,6 +33,7 @@ import { apiFetch } from "./key";
 import { changedFileCount } from "./changeCount";
 import { ChatView } from "./components/ChatView";
 import { ContextMenuHost } from "./components/ContextMenu";
+import { ShelfButton } from "./components/ShelfButton";
 import { ToastHost } from "./components/Toast";
 import type { ComposerDraft } from "./components/Composer";
 import { AppBar, AppOutputDialog } from "./components/AppBar";
@@ -80,7 +81,8 @@ import {
 import { agentModels, boxModel, entryKey, modelKey } from "./composer";
 import type { CommandRun } from "./commands";
 import type { OptimisticSession } from "./history";
-import { keepBeside, keepLook, readBeside, readLook } from "./spots";
+import { shelfOf, withOpened } from "./shelf";
+import { NO_LOOK, keepBeside, keepLook, readBeside, readLook } from "./spots";
 import type { OpenedFile, Spot } from "./spots";
 import { dropUnsent, isNewOwner } from "./unsent";
 import type { Keeper } from "./useFollow";
@@ -466,7 +468,8 @@ export function App(): React.ReactElement {
       }
       setOpenFile(kept);
     } else if (keeps) {
-      keepLook(safeLocalStorage(), current, { file: openFile });
+      const opened = readLook(safeLocalStorage(), current).opened;
+      keepLook(safeLocalStorage(), current, { file: openFile, ...(openFile !== null ? { opened: withOpened(opened, openFile) } : {}) });
     }
   }, [session?.id, openFile]);
 
@@ -2724,7 +2727,7 @@ export function App(): React.ReactElement {
         setDeleteTarget(null);
         setDeleteBusy(false);
         void dropUnsent(safeLocalStorage(), (owner) => owner === deletedId);
-        keepLook(safeLocalStorage(), deletedId, { file: null, reading: null });
+        keepLook(safeLocalStorage(), deletedId, NO_LOOK);
         const known = sidebarProjectsFor({
           readyProjects: boot.phase === "ready" ? boot.projects : null,
           workspaceData,
@@ -3840,6 +3843,21 @@ export function App(): React.ReactElement {
                 : undefined
             }
             waiting={hiddenWaiting}
+            shelf={
+              selectedId === null || selectedId === OPTIMISTIC_SESSION_ID || session === null || session.id !== selectedId || agentScope ? undefined : (
+                <ShelfButton
+                  shelf={shelfOf(readFileChanges(session.file_changes), designRun?.board.members ?? [], readLook(safeLocalStorage(), selectedId).opened)}
+                  onOpen={(thing) => {
+                    if (thing.kind === "page") {
+                      setOpenFile(null);
+                      openDesign(thing.member, narrow ? "phone" : "desktop");
+                    } else {
+                      setOpenFile(thing.file);
+                    }
+                  }}
+                />
+              )
+            }
             onTab={(next) => {
               if (isOverlayLayout(windowWidth)) {
                 // On a narrow window the file or the app covers the page of the tab.
