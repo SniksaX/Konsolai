@@ -1,19 +1,18 @@
-// "Mention": the button next to a marked part of an answer, and the small box
-// that asks about it.
+// "Mention": the button next to a marked part of an answer, and the small box for a
+// comment on it. It sends nothing: the part waits above the message box.
+import { Plus } from "lucide-react";
 import * as React from "react";
 import { createPortal } from "react-dom";
 
 import { entersText } from "../composer";
-import { clipQuote, placeBy, quoteMessage, quoteText } from "../quote";
-import type { Box } from "../quote";
+import { clipQuote, placeBy, quoteText } from "../quote";
+import type { Box, Mention } from "../quote";
 
 export interface MentionBoxProps {
   /** The conversation. Only its answers have the button. */
   readonly log: { readonly current: HTMLElement | null };
-  /** Why nothing can be sent now, or "". */
-  readonly blocked: string;
-  /** Sends one message, as the message box does. */
-  readonly onSend: (text: string) => void;
+  /** Puts the part above the message box. */
+  readonly onAttach: (mention: Mention) => void;
 }
 
 /** The marked part of one answer. */
@@ -88,7 +87,7 @@ function useHighlight(range: Range | null): void {
   }, [range]);
 }
 
-export function MentionBox({ log, blocked, onSend }: MentionBoxProps): React.ReactElement | null {
+export function MentionBox({ log, onAttach }: MentionBoxProps): React.ReactElement | null {
   const [mark, setMark] = React.useState<Mark | null>(null);
   const [open, setOpen] = React.useState(false);
   const [question, setQuestion] = React.useState("");
@@ -179,7 +178,7 @@ export function MentionBox({ log, blocked, onSend }: MentionBoxProps): React.Rea
       window.removeEventListener("resize", put);
       document.removeEventListener("scroll", put, true);
     };
-  }, [mark, open, blocked]);
+  }, [mark, open]);
   React.useEffect(() => {
     if (open) {
       field.current?.focus({ preventScroll: true });
@@ -212,20 +211,17 @@ export function MentionBox({ log, blocked, onSend }: MentionBoxProps): React.Rea
       document.body,
     );
   }
-  const send = (): void => {
-    if (question.trim().length === 0 || blocked.length > 0) {
-      field.current?.focus();
-      return;
-    }
+  const attach = (): void => {
     setOpen(false);
     setMark(null);
-    onSend(quoteMessage(mark.text, question));
+    window.getSelection()?.removeAllRanges();
+    onAttach({ quote: mark.text, comment: question.trim() });
   };
   return createPortal(
     <div
       ref={element}
       role="dialog"
-      aria-label="Ask about this part"
+      aria-label="Mention this part"
       className="mention-box"
       style={style}
       onKeyDown={(event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -246,34 +242,26 @@ export function MentionBox({ log, blocked, onSend }: MentionBoxProps): React.Rea
       {mark.cut ? <p className="mention-box__note">The part is long, so it was cut to 2,000 characters.</p> : null}
       <div className="mention-box__field">
         <label>
-          <span className="sr-only">Your question</span>
+          <span className="sr-only">Your comment</span>
           <input
             ref={field}
             type="text"
             autoComplete="off"
-            placeholder="Ask about this part"
+            placeholder="Your comment on this part"
             value={question}
-            aria-describedby={blocked.length > 0 ? "mention-blocked" : undefined}
             onChange={(event: React.ChangeEvent<HTMLInputElement>) => setQuestion(event.target.value)}
             onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
               if (entersText(event)) {
                 event.preventDefault();
-                send();
+                attach();
               }
             }}
           />
         </label>
-        <button type="button" className="composer__send" aria-label="Send" title="Send" disabled={blocked.length > 0} onClick={send}>
-          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
-          </svg>
+        <button type="button" className="composer__send" aria-label="Add to your message" title="Add to your message" onClick={attach}>
+          <Plus size={16} strokeWidth={2} aria-hidden="true" />
         </button>
       </div>
-      {blocked.length > 0 ? (
-        <p className="mention-box__note" id="mention-blocked">
-          {blocked}
-        </p>
-      ) : null}
     </div>,
     document.body,
   );
