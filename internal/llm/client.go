@@ -647,6 +647,7 @@ func (c *Client) authorize(req *http.Request) (string, error) {
 		return "", fmt.Errorf("%w (%s)", errPlainHTTPKey, req.URL.Hostname())
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
+	trace.AddSecret(key)
 	return key, nil
 }
 
@@ -1047,6 +1048,8 @@ type ChatOptions struct {
 	ReasoningRetryTokens int
 	// moreRoom marks that try, and lastTry the one without thinking.
 	moreRoom, lastTry bool
+	// got is filled for the trace of whole calls, and nil without it.
+	got *arrived
 	// Trace observes one completed model call (F9 deeper trajectory). It is
 	// called once per successful completion, after the response is read; a nil
 	// callback disables the measurement. It must never affect the call result.
@@ -1353,7 +1356,12 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 			}
 		}
 		off := c.switchesOff(opts)
+		if opts.got = nil; trace.KeepsCall(ctx) {
+			opts.got = &arrived{}
+		}
+		began := time.Now()
 		msg, usage, err = c.completeAttempt(ctx, msgs, tools, opts, onDelta)
+		c.keepCall(ctx, began, attempt, msgs, tools, opts, opts.got, msg, usage, err)
 		if lim != nil {
 			// The slot is released before any retry wait.
 			lim.Release()
@@ -1770,6 +1778,9 @@ func (c *Client) completeAttempt(ctx context.Context, msgs []Message, tools []To
 		return Message{}, Usage{}, err
 	}
 	maxTok := c.outputTokens(msgs, tools, opts)
+	if opts.got != nil {
+		opts.got.maxTokens = maxTok
+	}
 	if guard := c.spending(); guard != nil {
 		done, err := guard(model, c.EstimatePromptTokens(msgs, tools), cmp.Or(maxTok, unknownOutput))
 		if err != nil {
@@ -1945,6 +1956,9 @@ func decodeJSONCompletion(r io.Reader, opts ChatOptions, ratio float64) (Message
 		return Message{}, Usage{}, errors.New("llm: no choices")
 	}
 	msg := body.Choices[0].Message
+	if opts.got != nil {
+		opts.got.finish = body.Choices[0].FinishReason
+	}
 	msg.Role, msg.Pictures = RoleAssistant, nil
 	usage := usageOf(body.Usage)
 	// Reasoning is trace-only: it counts in think tokens and never becomes the
@@ -1990,6 +2004,9 @@ func reasoningContentText(data []byte) string {
 
 func readSSE(parent, reqCtx context.Context, r io.Reader, opts ChatOptions, onDelta func(string) error, ratio float64, reasoningModel bool, tt traceTiming) (Message, Usage, error) {
 	acc := newAccum()
+	if opts.got != nil {
+		opts.got.acc = acc
+	}
 	prog := newProgress(opts.OnProgress)
 	defer prog.flush()
 
