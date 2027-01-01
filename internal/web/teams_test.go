@@ -290,6 +290,16 @@ func TestTeamConversation(t *testing.T) {
 	}
 	at := "/api/sessions/" + made.Session
 
+	// A builder that the user wants comes into the card, next to what the card had.
+	if err := req.TeamRun.Keep(team.Member{Name: "builder", Title: "Builder", Role: "You build.", Model: "near", May: team.MayChange}); err != nil {
+		t.Fatal(err)
+	}
+	for _, one := range s.teams().Teams {
+		if w := one.Card.Workers; one.ID == app.ID && (len(w) != 2 || w[0].Title != "Weekly numbers" || w[1].Title != "Builder" || w[1].May != team.MayChange) || one.ID == other.ID && len(w) != 1 {
+			t.Errorf("%s has %+v", one.Name, w)
+		}
+	}
+
 	// The question shows in the list, and "Now" does not have the turn.
 	line := func() teamSessionJSON {
 		t.Helper()
