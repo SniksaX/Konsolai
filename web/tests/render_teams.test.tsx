@@ -409,3 +409,15 @@ test("the card of a general lead: the switch is off, and brings the money for al
   assert.match(page(mayStart(card, true)), /Money for all teams\|.*\$10/s);
   assert.deepEqual(mayStart(mayStart(card, true), false), { ...card, limits: { ...card.limits, all_teams: 10 } });
 });
+
+test("the page of a designer stands in its conversation, with its pictures while they are there", () => {
+  const page = (views: readonly unknown[], more: Record<string, unknown> = {}): string => {
+    const members = [{ ...(member("ada", "Ada", "working", "routes") as Record<string, unknown>), page: { path: "/", found: ["phone: Wider than the screen"], views, ...more } }];
+    return draw(TeamMember, { client: {}, sessionId: "s1", member: readBoard({ ...RAW, members })!.members[0], runs: [run()], messages: [], said: [], now: START, live: true, noSandbox: false, asks: false, onBack: nothing, onOpenQuestion: nothing, onStopWorker: nothing, onTell: nothing });
+  };
+  const live = page([{ name: "phone", width: 390, hash: "ab", picture_width: 780, picture_height: 1688 }]);
+  assert.match(words(live), /Its page \/, as it looks now\|phone: Wider than the screen/);
+  assert.match(live, /aria-label="phone, 390 wide, open it large"/);
+  assert.doesNotMatch(page([{ name: "phone", width: 390 }]), /look-picture/);
+  assert.match(words(page([], { why: "it took too long" })), /Its page could not be opened\|it took too long/);
+});
