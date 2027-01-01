@@ -708,7 +708,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 	case "en", "fr":
 		dec.Language = strings.ToLower(strings.TrimSpace(r.Profile.Language.Mode))
 	default:
-		dec.Language = intent.ResolveLanguage(quote.Without(req.Text), lastUserOf(history), dec.Language, r.Profile.Language.Default, r.Profile.Language.Languages)
+		dec.Language = intent.ResolveLanguage(quote.Without(req.Text), saidBefore(ctx, mem, sessionID, history), dec.Language, r.Profile.Language.Default, r.Profile.Language.Languages)
 	}
 	lang := agent.ReplyInstruction(dec.Language)
 	snap.Model = r.modelFacts("main")
