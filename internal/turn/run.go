@@ -34,6 +34,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/sysctx"
 	"github.com/SniksaX/Konsolai/internal/tools"
+	calltrace "github.com/SniksaX/Konsolai/internal/trace"
 )
 
 // RunTurn runs one turn and emits the turn lifecycle events on the sink. The
@@ -439,6 +440,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	r.setStatSession(sessionID)
 	r.setRemoteSession(sessionID)
+	ctx = calltrace.ByCaller(ctx, sessionID, "")
 	if req.UpdateRouting {
 		if err := UpdateSessionRoute(ctx, mem, sessionID, string(dec.Intent), r.Profile.MainModelID(), projectID); err != nil {
 			fmt.Fprintln(r.errw(), "konsolai: update session route:", err)
@@ -490,6 +492,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if sessionID == "" && len(history) == 0 && !req.isChat() {
 		sessionID = CreateSession(ctx, mem, r.Profile, projectID, cwd, string(dec.Intent), req.Text)
 		r.putIntoProject(ctx, mem, sessionID)
+		ctx = calltrace.ByCaller(ctx, sessionID, "")
 	}
 	r.setStatSession(sessionID)
 	r.setRemoteSession(sessionID)
