@@ -1404,7 +1404,7 @@ export function recordAnswer(
     waitingId.includes(item.id) ? { ...item, status: "running" as const } : item,
   );
   // The user stopped it, so the text so far is no answer when the work goes on.
-  const goesOn = question.review?.by_user === true && (decision === "continue" || decision === "change");
+  const goesOn = (question.review?.by_user === true || (question.review?.part ?? "").length > 0) && (decision === "continue" || decision === "change");
   return {
     ...state,
     ...(goesOn ? narrated(state) : {}),
