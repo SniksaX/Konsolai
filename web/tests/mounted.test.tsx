@@ -7,6 +7,7 @@ import { createRoot } from "react-dom/client";
 
 import { ApiError } from "../src/api";
 import { Composer } from "../src/components/Composer";
+import { ContextMenuHost, leavesToBrowser, openMenu } from "../src/components/ContextMenu";
 import { DesignView } from "../src/components/DesignView";
 import { ProjectPage } from "../src/components/ProjectPage";
 import { SettingsPage } from "../src/components/SettingsPage";
@@ -552,4 +553,30 @@ test("the page beside the chat names what it shows, and stays while the user ask
   await pane.end();
   globalThis.fetch = real;
   assert.deepEqual({ first, about, held, told, after, over }, { first: ["/new", true], about: true, held: ["/new", true, true], told: [["add a shadow", true]], after: ["/sheet", true], over: "/sheet" });
+});
+
+test("a right click opens the menu of what is under it, and a field keeps the one of the browser", async () => {
+  const picked: string[] = [];
+  const ask = (label: string) => (event: any): void => openMenu(event, { label, things: [{ value: label, name: `Open ${label}` }], onPick: (value) => void picked.push(value) });
+  const view = await mount(
+    React.createElement("div", { onContextMenu: ask("outer") } as never,
+      React.createElement("p", { onContextMenu: ask("inner") } as never, "A row"),
+      React.createElement("input", { type: "text" } as never),
+      React.createElement(ContextMenuHost as never)),
+  );
+  const right = async (target: any): Promise<boolean> => {
+    let kept = true;
+    on(target).onContextMenu?.({ target, currentTarget: target, clientX: 5, clientY: 5, shiftKey: false, defaultPrevented: false, preventDefault: () => { kept = false; } });
+    await tick();
+    return !kept;
+  };
+  const opened = await right(find("p"));
+  const shown = has("button", "Open inner");
+  await click(find("button", "Open inner"));
+  const gone = !has("button", "Open inner");
+  const field = leavesToBrowser({ shiftKey: false, target: find("input") }, null);
+  const row = leavesToBrowser({ shiftKey: false, target: find("p") }, null);
+  const shift = leavesToBrowser({ shiftKey: true, target: find("p") }, null);
+  await view.end();
+  assert.deepEqual({ opened, shown, gone, field, row, shift, picked }, { opened: true, shown: true, gone: true, field: true, row: false, shift: true, picked: ["inner"] });
 });
