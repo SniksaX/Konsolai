@@ -117,6 +117,8 @@ type Options struct {
 	// Board hears that something changed that Board shows, or is nil. It runs with the
 	// state locked and must not call the team.
 	Board func()
+	// Context marks the context of everything that a member does, or is nil.
+	Context func(ctx context.Context, member string) context.Context
 	// Configure sets how a member's model is called, or is nil. It must not change
 	// what the team set: the tools, the box and who is asked.
 	Configure func(m Member, cfg *agent.Config)
@@ -490,7 +492,7 @@ func (t *Team) ready(k *Task) bool {
 
 // launch runs with mu held.
 func (t *Team) launch(k *Task) {
-	ctx, stop := context.WithCancelCause(context.Background())
+	ctx, stop := context.WithCancelCause(t.as(context.Background(), k.Worker))
 	r := &round{stop: stop}
 	t.live[k.ID] = r
 	k.Spans = append(k.Spans, Span{From: time.Now()})
@@ -501,6 +503,13 @@ func (t *Team) launch(k *Task) {
 		defer stop(nil)
 		t.work(ctx, k.ID, r)
 	}()
+}
+
+func (t *Team) as(ctx context.Context, member string) context.Context {
+	if t.o.Context == nil {
+		return ctx
+	}
+	return t.o.Context(ctx, member)
 }
 
 func (t *Team) say(starts bool, k Task) {
