@@ -78,7 +78,7 @@ At the end the lead looks at a changed page in a browser, like a normal session.
 
 ## The general lead
 
-Each project can have one general lead. It reads the reports of the teams that report to it, compares them and advises. It has no folder, no files, no shell, no network and no MCP server, and it starts nothing by itself. It can offer up to three choices, each with a message for one team. A choice opens the conversation of that team with the message in the box, and you send it, or not.
+Each project can have one general lead. It reads the reports of the teams that report to it, compares them and advises. It has no folder, no files, no shell, no network and no MCP server, and it starts nothing by itself. It can offer up to three choices, each with a message for one team. A choice opens the conversation of that team with the message in the box, and you send it, or not. When no team fits the work, it can offer a new one: "Make this team" opens New team with its words, and you check the card before anything is saved.
 
 **It can start teams.** The switch "May start teams" on its card is off by default. With it on, you write a goal, and the general lead answers with a plan and one question: which team gets which message, which team waits for the files of another, and the most that all of it can cost. You start it, change it with your own words, or say no. Nothing starts before your yes.
 
