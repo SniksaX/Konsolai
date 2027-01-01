@@ -57,6 +57,9 @@ test("board: the lead of a paused run does not work", () => {
   const paused = board({ line: { ...RAW.line, state: "paused" } });
   assert.equal(memberState(paused, paused.members[0]!).text, "Paused");
   assert.equal(memberState(board(), board().members[0]!).text, "Watches and joins");
+  const waits = { ...board().members[0]!, state: "waiting" };
+  assert.deepEqual(memberState(board(), waits), { mark: "sleep", tone: "muted", text: `Waits for ${board().members[2]!.title}` });
+  assert.equal(memberState(board({ tasks: [] , members: [member("lead", "waiting")] }), waits).text, "Waits for another team");
 });
 
 test("board: every state has its own word", () => {
