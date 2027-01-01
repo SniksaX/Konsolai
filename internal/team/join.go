@@ -484,6 +484,11 @@ func (t *Team) give(s *State, orders []Order) error {
 // the lead can join.
 func (t *Team) Wait(ctx context.Context) (string, error) {
 	defer t.leadWaits(false)
+	if ctx.Err() == nil {
+		if err := t.Go(); err != nil { // after a stop nobody works until the lead says so
+			return "", err
+		}
+	}
 	for {
 		if ctx.Err() != nil {
 			return "", ctx.Err() // the news stay for the next turn
