@@ -466,6 +466,28 @@ export function teamsAt(teams: readonly Team[], place: TeamPlace): readonly Team
     .sort((a, b) => Number(b.general) - Number(a.general) || a.name.localeCompare(b.name));
 }
 
+export interface TeamNode {
+  readonly team: Team;
+  /** The teams that report to it. */
+  readonly under: readonly Team[];
+}
+
+/** inTree puts the teams that report to the general lead of their project inside it. */
+export function inTree(teams: readonly Team[]): readonly TeamNode[] {
+  const lead = (team: Team): Team | undefined => (team.general || !team.toGeneral ? undefined : teams.find((one) => one.general && one.projectId === team.projectId));
+  return teams.filter((team) => lead(team) === undefined).map((team) => ({ team, under: teams.filter((one) => lead(one) === team) }));
+}
+
+/** isLive is a conversation that works or waits for the user. */
+export function isLive(session: TeamConversation): boolean {
+  return session.needs !== null || session.line?.state === "works" || session.line?.state === "queued";
+}
+
+/** generalOver is the general lead of the project of a team; null for itself and without one. */
+export function generalOver(teams: readonly Team[], team: Pick<Team, "id" | "projectId"> | null): Team | null {
+  return team === null ? null : (teams.find((one) => one.general && one.projectId === team.projectId && one.id !== team.id) ?? null);
+}
+
 /** findTeams looks for conversations. The name of a team finds all of its conversations. */
 export function findTeams(teams: readonly Team[], wanted: string): readonly Team[] {
   const fits = (text: string): boolean => text.toLowerCase().includes(wanted);
