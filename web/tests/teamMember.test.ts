@@ -30,6 +30,13 @@ test("a message to a worker is found by its name", () => {
   assert.equal(wordsFor("Page", "To Pager: Do it"), null);
 });
 
+test("words about an element of its page stand without what Konsolai added", () => {
+  const block = `\n\n<picked_element note="data">\n{"element":"button","text":"Save it"}\n</picked_element>`;
+  const transcript = [user("Your task one: Make the page."), user(`The user wrote to you: Make it blue.${block}`), call("finish", { summary: "Done." }), result("Done.")];
+  const parts = memberParts({ member: page(), talks: [{ turn: 1, started_at: at(0), transcript }], runs: [run(1, 0, [["one", 1]])], messages: [message(12, "To Page, who reads it now: Make it blue.", 2)], said: ["To Page, who reads it now: Make it blue."] });
+  assert.deepEqual(short(parts), ["lead: Make the page.", "you: Make it blue.", "page: Done."]);
+});
+
 test("the task, the words of the user and the answers stand in their order", () => {
   const parts = memberParts({ member: page(), talks: [{ turn: 1, started_at: at(0), transcript: FIRST }], runs: [run(1, 0, [["one", 1]])], messages: [message(10, "Build it", 0), message(12, "To Page, who reads it now: Make it blue.", 2)], said: [] });
   assert.deepEqual(short(parts), ["lead: Make the page.", "page: ", "you: Make it blue.", "page: It is **blue**."]);
