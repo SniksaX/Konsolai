@@ -86,8 +86,8 @@ test("header: the button for the sidebar is there only while it is closed", () =
 
 test("header: the connection is shown only when there is trouble", () => {
   assert.equal(topBar().includes("badge"), false);
-  assert.match(topBar({ connection: "reconnecting" }), /class="badge badge--warn"[^>]*>reconnecting</);
-  assert.match(topBar({ connection: "offline" }), /class="badge badge--failed"[^>]*>offline</);
+  assert.match(topBar({ connection: "reconnecting" }), /class="badge badge--warn"[^>]*>Connecting again</);
+  assert.match(topBar({ connection: "offline" }), /class="badge badge--failed"[^>]*>No connection, the work goes on</);
 });
 
 test("header: the view of an agent has its name and a way back", () => {
