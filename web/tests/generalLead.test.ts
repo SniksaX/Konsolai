@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { followed, leadCost, leadTitle, newsOf, newsText, readAsks, sentFrom, underLead } from "../src/generalLead.ts";
+import { alsoAtWork, followed, leadCost, leadTitle, newsOf, newsText, readAsks, sentFrom, underLead } from "../src/generalLead.ts";
 import { workOf } from "../src/news.ts";
 import { readTeams, waitingRows } from "../src/teams.ts";
 import type { Team } from "../src/teams.ts";
@@ -52,4 +52,9 @@ test("a team that the user wrote to twice stands once, below the newest answer",
   const sent = (...ids: readonly string[]): unknown => ({ board: { sent: ids.map((id) => ({ team: id, teamId: 1, sessionId: id })) } });
   const runs = [sent("a", "b"), sent("a"), sent()] as never as readonly TeamRun[];
   assert.deepEqual(runs.map((run) => sentFrom(run.board, runs).map((one) => one.sessionId)), [["b"], ["a"], []]);
+});
+
+test("a team that works stands there too when the user began it elsewhere", () => {
+  const ids = (place: number | null, known: readonly string[]): readonly string[] => alsoAtWork(teams, place, known.map((id) => ({ team: "", teamId: 0, sessionId: id }))).map((one) => one.sessionId);
+  assert.deepEqual([ids(7, []), ids(7, ["a2"]), ids(null, [])], [["a2", "t1"], ["t1"], []]);
 });
