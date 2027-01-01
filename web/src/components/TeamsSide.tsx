@@ -1,12 +1,14 @@
 // The side of the sidebar with the teams: the project at the top, and below it
 // its teams with their conversations.
+import { Pencil } from "lucide-react";
 import * as React from "react";
 
 import { cx } from "../format";
 import { IconFolder } from "../icons";
-import { placeName, placeRows } from "../teams";
+import { NO_PLACE, placeName, placeRows } from "../teams";
 import type { Team, TeamConversation, TeamPlace } from "../teams";
 import type { SharedProject } from "../shared";
+import { openMenu } from "./ContextMenu";
 import { MenuButton } from "./Menu";
 
 /** What the sidebar shows of the teams. */
@@ -15,6 +17,8 @@ export interface TeamsSide {
   readonly projects: readonly SharedProject[];
   readonly place: TeamPlace;
   readonly onPlace: (place: TeamPlace) => void;
+  /** Opens the page of a project, where its name, folder and notes are changed. */
+  readonly onEditProject?: (id: number) => void;
   /** The team whose card is open; 0 for a new one, null for none. */
   readonly openCard: number | null;
   readonly onOpenCard: (id: number) => void;
@@ -44,6 +48,12 @@ export function PlaceMenu({ side }: { readonly side: TeamsSide }): React.ReactEl
         value={String(side.place)}
         choices={placeRows(side.teams, side.projects).map((row) => ({ value: String(row.place), name: row.name, note: row.note }))}
         onPick={(place) => side.onPlace(Number(place))}
+        onChoiceMenu={(event, value) => {
+          const place = Number(value);
+          if (place !== NO_PLACE && side.onEditProject !== undefined) {
+            openMenu(event, { label: `Menu of ${placeName(place, side.projects)}`, things: [{ value: "edit", name: "Edit project", Icon: Pencil }], onPick: () => side.onEditProject?.(place) });
+          }
+        }}
       />
     </div>
   );
