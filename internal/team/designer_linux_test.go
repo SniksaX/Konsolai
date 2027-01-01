@@ -35,6 +35,7 @@ func designBench(t *testing.T, reads bool, scripts map[string][]step) (*bench, C
 			return "it cannot read pictures"
 		}}
 	}
+	b.opts.Tools.Look = true
 	plain := b.opts.Model
 	b.opts.Model = func(name, effort string) (Model, error) {
 		m, err := plain(name, effort)
@@ -85,6 +86,9 @@ func TestDesignerSeesItsPage(t *testing.T) {
 			}
 			if !strings.Contains(calls[0].Messages[0].Content, "You are the designer") {
 				t.Error("it does not know that it is the designer")
+			}
+			if !strings.Contains(b.model.calls(leadName)[0].Messages[0].Content, "opens its pages in a real browser itself") {
+				t.Error("the lead does not know that the designer checks its pages")
 			}
 			p := during.Members[1].Page
 			if p == nil || len(p.Found) != 0 || len(p.Views) != 2 || p.Path != "/" || p.Views[0].Hash == "" {
