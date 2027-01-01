@@ -95,6 +95,8 @@ export interface TeamConversation {
   readonly updatedAt: string;
   readonly line: TeamLine | null;
   readonly needs: TeamNeed | null;
+  /** The conversations of its teams whose question a general lead shows here. */
+  readonly asksFor?: readonly string[];
 }
 
 export interface Team {
@@ -219,6 +221,7 @@ export function readTeam(value: unknown): Team | null {
               updatedAt: readText(row["updated_at"]),
               line: readLine(row["line"]),
               needs: NEEDS.find((known) => known === row["needs"]) ?? null,
+              ...(readStringList(row["asks_for"]).length > 0 ? { asksFor: readStringList(row["asks_for"]) } : {}),
             },
           ]
         : [];
@@ -639,10 +642,11 @@ export interface WaitingRow {
 }
 
 export function waitingRows(teams: readonly Team[], projects: readonly SharedProject[]): readonly WaitingRow[] {
+  const through = askedThrough(teams);
   return teams
     .flatMap((team) =>
       team.sessions
-        .filter((session) => session.needs !== null)
+        .filter((session) => session.needs !== null && !through.has(session.id))
         .map((session) => {
           const why = session.needs === "go_on" ? sentence(session.line?.why ?? "") : "";
           return {
@@ -658,6 +662,11 @@ export function waitingRows(teams: readonly Team[], projects: readonly SharedPro
     )
     .sort((a, b) => b.at.localeCompare(a.at))
     .map(({ row }) => row);
+}
+
+/** askedThrough are the conversations whose question stands in that of a general lead, so the user is told once. */
+export function askedThrough(teams: readonly Team[]): ReadonlySet<string> {
+  return new Set(teams.flatMap((team) => team.sessions.flatMap((session) => session.asksFor ?? [])));
 }
 
 /** teamOf is the team of a conversation in the list. */
