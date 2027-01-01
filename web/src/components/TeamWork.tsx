@@ -9,13 +9,13 @@ import { storedAgentAnswerView } from "../conversation";
 import { effortLabel, readEffort } from "../effort";
 import { cx } from "../format";
 import { Glyph } from "../glyphs";
+import { IconChevron } from "../icons";
 import { isRecord } from "../read";
-import { LEAD, ROW, WAITS_FOR_USER, boardTitle, busyWorkers, leadLine, memberLine, memberState, runFoot, timeLine } from "../teamBoard";
+import { LEAD, ROW, WAITS_FOR_USER, boardTitle, busyWorkers, hasJob, leadLine, memberLine, memberState, runFoot, timeLine } from "../teamBoard";
 import type { Bar, Board, BoardMember, BoardSpan, Join, TeamRun, TimeLine } from "../teamBoard";
 import { typedTo } from "../teamMember";
-import { dollars, keepWorkScope, readWorkScope } from "../teams";
-import type { WorkScope } from "../teams";
-import { stepsOf } from "../teamTurns";
+import { dollars } from "../teams";
+import { stepsOf, thinksOf } from "../teamTurns";
 import type { TeamTurn } from "../teamTurns";
 import type { MembersNow } from "../memberNow";
 import type { Picked } from "../pick";
@@ -25,7 +25,7 @@ import { MemberPageView } from "./MemberPage";
 import { ModelName } from "./ModelName";
 import { TeamMember } from "./TeamMember";
 import { TellBox } from "./TellBox";
-import { StepRows } from "./TurnView";
+import { StepRows, ThinkingBlock } from "./TurnView";
 
 export interface TeamWorkProps {
   readonly client: Pick<WebClient, "teamTalk" | "teamPageParts">;
@@ -39,8 +39,9 @@ export interface TeamWorkProps {
   readonly messages: readonly Message[];
   /** The turns of the conversation, with the steps of the lead in each. */
   readonly turns?: readonly TeamTurn[];
-  /** Keeps for this tab how much of the work is shown. */
-  readonly storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
+  /** The worker whose conversation is open at first, or null. */
+  readonly opens?: string | null;
+  readonly onOpened?: () => void;
   /** Messages of this page that the history does not have yet. */
   readonly said: readonly string[];
   /** The member whose question is open, by its name, or "". */
@@ -199,9 +200,10 @@ function MemberPanel({ props, run, member, live, onOpen }: { readonly props: Tea
       {member.role.length > 0 ? <p className="team-talk__job">{member.role}</p> : null}
       {member.name === LEAD ? (
         <>
-          {now}
           <LeadSteps board={board} live={run.live} />
           {own.length > 0 ? <StepRows rows={own} noSandbox={props.noSandbox} /> : board.lead.length === 0 && doesNow === undefined ? <p className="team-talk__none">{works ? "The lead makes the plan." : "Its steps are in the conversation."}</p> : null}
+          <ThinkingBlock text={thinksOf(props.turns ?? NO_TURNS, run)} />
+          {now}
         </>
       ) : (
         <>
@@ -236,8 +238,10 @@ function jobOf(props: TeamWorkProps, run: TeamRun): string {
 
 /** RunWork is one run: who waits for what on the time line, and what one member did. */
 function RunWork({ props, run, live, picked, onPick, onOpen }: { readonly props: TeamWorkProps; readonly run: TeamRun; readonly live: boolean; readonly picked: string | null; readonly onPick: (name: string) => void; readonly onOpen: (name: string) => void }): React.ReactElement {
-  const { board } = run;
-  const time = timeLine(run, props.now);
+  const [all, setAll] = React.useState(false);
+  const idle = run.board.members.filter((one) => !hasJob(run.board, one) && one.name !== picked && one.name !== (live ? props.asks : ""));
+  const board = all || idle.length === 0 ? run.board : { ...run.board, members: run.board.members.filter((one) => !idle.includes(one)) };
+  const time = timeLine({ ...run, board }, props.now);
   const lead = board.members.find((one) => one.name === LEAD);
   // The one that works now; while only the lead does, that is the lead.
   const member =
@@ -289,23 +293,45 @@ function RunWork({ props, run, live, picked, onPick, onOpen }: { readonly props:
           </div>
         </div>
       </div>
+      {idle.length > 0 ? (
+        <button type="button" className="team-idle" aria-expanded={all} onClick={() => setAll(!all)}>
+          <IconChevron className={cx("chevron", all && "chevron--open")} />
+          <span>
+            {idle.length} without a job: {idle.map((one) => one.title).join(", ")}
+          </span>
+        </button>
+      ) : null}
       <MemberPanel key={member.name} props={props} run={run} member={member} live={live} onOpen={() => onOpen(member.name)} />
     </>
   );
 }
 
-const SCOPES: readonly { readonly value: WorkScope; readonly label: string }[] = [
-  { value: "last", label: "Last message" },
-  { value: "all", label: "All" },
-];
+/** BeforeRun is the work of an older message: one line, and all of it after a click. */
+function BeforeRun({ title, foot, open, onToggle, children }: { readonly title: string; readonly foot: string; readonly open: boolean; readonly onToggle: () => void; readonly children: React.ReactNode }): React.ReactElement {
+  return (
+    <li className="team-before__run">
+      <button type="button" className="team-before__head" aria-expanded={open} onClick={onToggle}>
+        <IconChevron className={cx("chevron", open && "chevron--open")} />
+        <span className="team-before__title" title={title}>
+          {cutJob(title)}
+        </span>
+        <span className="team-before__foot">{foot}</span>
+      </button>
+      {open ? <div className="team-before__body">{children}</div> : null}
+    </li>
+  );
+}
 
 export function TeamWork(props: TeamWorkProps): React.ReactElement {
   const { run, now, live } = props;
   // The member that is shown in a run. Without one it is the first that works.
   const [picked, setPicked] = React.useState<{ readonly turn: number; readonly name: string } | null>(null);
-  const [scope, setScope] = React.useState<WorkScope>(() => readWorkScope(props.storage ?? null));
+  // The older messages whose work is open.
+  const [older, setOlder] = React.useState<ReadonlySet<number>>(new Set());
   // The worker whose conversation is open.
-  const [opened, setOpened] = React.useState<string | null>(null);
+  const [opened, setOpened] = React.useState<string | null>(props.opens ?? null);
+  const { onOpened } = props;
+  React.useEffect(() => onOpened?.(), []);
   const board = run?.board ?? null;
   if (run === null || board === null || board.members.length === 0) {
     return (
@@ -382,37 +408,33 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
               </button>
             ) : null}
           </header>
-          {before.length > 0 ? (
-            <div className="sx-segmented" role="radiogroup" aria-label="How much of the work">
-              {SCOPES.map(({ value, label }) => (
-                <button
-                  key={value}
-                  type="button"
-                  role="radio"
-                  aria-checked={scope === value}
-                  className={cx("sx-segment", scope === value && "sx-segment--active")}
-                  onClick={() => {
-                    setScope(value);
-                    keepWorkScope(props.storage ?? null, value);
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          ) : null}
           {part(run)}
-          {scope === "all"
-            ? before.map((one) => (
-                <section key={one.turn} className="team-work__before" aria-label={`The work before: ${jobOf(props, one)}`}>
-                  <header className="team-work__what">
-                    <h3 title={jobOf(props, one)}>{jobOf(props, one)}</h3>
-                    <p>{runFoot(one, now, false)}</p>
-                  </header>
-                  {part(one)}
-                </section>
-              ))
-            : null}
+          {before.length > 0 ? (
+            <section className="team-before" aria-labelledby="team-before-title">
+              <h3 id="team-before-title">Before</h3>
+              <ul>
+                {before.map((one) => (
+                  <BeforeRun
+                    key={one.turn}
+                    title={jobOf(props, one)}
+                    foot={runFoot(one, now, false)}
+                    open={older.has(one.turn)}
+                    onToggle={() =>
+                      setOlder((all) => {
+                        const next = new Set(all);
+                        if (!next.delete(one.turn)) {
+                          next.add(one.turn);
+                        }
+                        return next;
+                      })
+                    }
+                  >
+                    {part(one)}
+                  </BeforeRun>
+                ))}
+              </ul>
+            </section>
+          ) : null}
         </div>
       </div>
       {live && props.question ? <div className="ask-dock">{props.question}</div> : null}
