@@ -91,7 +91,7 @@ test("run: who does what, the cost and the time", () => {
 });
 
 test("run: the lead is always the first line, and its sign moves while it works", () => {
-  const first = (html: string): string => /<li class="team-run__row">.*?<\/li>/.exec(html)?.[0] ?? "";
+  const first = (html: string): string => /<li class="team-run__member">.*?<\/li>/.exec(html)?.[0] ?? "";
   assert.match(first(runCard()), /glyph--work[^>]*aria-label="Watches and joins"[\s\S]*>Lead</);
   const begins = { ...(run() as object), board: readBoard({ ...RAW, tasks: [], members: [member("lead", "Lead", "working"), member("api", "API", "idle")] }) };
   assert.match(first(runCard({ run: begins })), /glyph--work[^>]*aria-label="Makes the plan"/);
