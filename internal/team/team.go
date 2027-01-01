@@ -574,9 +574,9 @@ func (t *Team) pause() {
 // haltFor pauses the run with mu held, for a limit that no member can do anything
 // about. That is nobody's failed try. The reason stands in the state, and the turn of the
 // lead ends with it.
-func (t *Team) haltFor(why string) {
+func (t *Team) haltFor(why, limit string) {
 	if t.st.Halted == "" {
-		t.st.Halted = why
+		t.st.Halted, t.st.Limit = why, limit
 	}
 	t.pause()
 	if t.halt != nil {
@@ -761,7 +761,7 @@ func (t *Team) mayPay(member, provider string) error {
 	if spent := t.st.Spent[member]; m.Money > 0 && spent+about >= m.Money {
 		err := fmt.Errorf("%w: %s used %s of %s, and the next call would pass it", ErrMoney, m.Shown(), dollars(spent), dollars(m.Money))
 		if member == leadName {
-			t.haltFor(err.Error()) // without a lead nobody can go on
+			t.haltFor(err.Error(), LimitLead) // without a lead nobody can go on
 		}
 		return err
 	}
@@ -776,7 +776,7 @@ func (t *Team) mayPay(member, provider string) error {
 	}
 	if sum >= t.st.Card.Limits.Money {
 		err := fmt.Errorf("%w: the %s for this run are used up", ErrMoney, dollars(t.st.Card.Limits.Money))
-		t.haltFor(err.Error())
+		t.haltFor(err.Error(), LimitTeam)
 		return err
 	}
 	t.next[member] = about
@@ -812,7 +812,7 @@ func (t *Team) hook(member string, m Model) {
 			done, err := m.Spend(id, input, output)
 			if err != nil {
 				t.mu.Lock()
-				t.haltFor(err.Error())
+				t.haltFor(err.Error()+". That limit belongs to the model, so more money for the team does not help", LimitDay)
 				t.mu.Unlock()
 			}
 			return done, err
@@ -834,7 +834,7 @@ func (t *Team) hook(member string, m Model) {
 		if t.st.Halted == "" {
 			t.st.Trouble, t.st.Details = true, short(redact.String(err.Error()), 600)
 		}
-		t.haltFor(troubleText(kind, name))
+		t.haltFor(troubleText(kind, name), "")
 	})
 	m.Client.SetUsageHook(func(u llm.Usage) {
 		cost, _ := m.Price.Cost(u.PromptTokens, u.CachedTokens, u.CompletionTokens)
