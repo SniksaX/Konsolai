@@ -475,7 +475,7 @@ test("a remote model and private MCP results: the card says what leaves", () => 
   hasAll(asked, ["pictures go to api.example.test."]);
   assert.doesNotMatch(asked, /Always/);
   const always = cardOf(question("remote_confirm", { title: "Allow remote model host api.example.test?", detail: "The request leaves this machine for this host." }, ["yes", "no", "always"]));
-  hasAll(always, ["A yes counts for this chat only.", "counts for every chat of this page, also new ones, until you take it back in Settings, Models."]);
+  hasAll(always, ["A yes counts for this chat only.", "counts for every chat of this page, also new ones, until you take it back in Settings, Models and keys."]);
   const session = cardOf(question("remote_confirm", { title: "Send this session to big-one at api.example.test?", detail: "Until now it ran on this machine. The whole conversation goes there." }, ["yes", "no"]));
   assert.match(session, /<li>Until now it ran on this machine\. The whole conversation goes there\.<\/li>/);
   assert.equal(session.split("Until now it ran").length, 2, "once");
