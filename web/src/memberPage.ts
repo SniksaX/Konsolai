@@ -120,3 +120,11 @@ export function partWords(part: PagePart): string {
   const text = reveal(part.text);
   return text.length > 0 ? `${text} (${reveal(part.element)})` : reveal(`${part.element}${part.name}`);
 }
+
+const ZOOMS: readonly number[] = [0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.25, 1.5, 2, 3];
+
+/** nextZoom is the next step up or down from any zoom. */
+export function nextZoom(zoom: number, by: 1 | -1): number {
+  const near = 0.005;
+  return (by > 0 ? ZOOMS.find((step) => step > zoom + near) : ZOOMS.filter((step) => step < zoom - near).at(-1)) ?? (by > 0 ? (ZOOMS.at(-1) ?? 1) : (ZOOMS[0] ?? 1));
+}
