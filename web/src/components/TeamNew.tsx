@@ -39,6 +39,18 @@ export function MissingLine({ why, fix }: { readonly why: string; readonly fix: 
   );
 }
 
+/** DayLine says that a model of the team has nearly no money left today, and leads to the setting. */
+export function DayLine({ text, onLimits }: { readonly text: string; readonly onLimits: () => void }): React.ReactElement | null {
+  return text.length === 0 ? null : (
+    <p className="team-missing" role="status">
+      {text}{" "}
+      <button type="button" className="team-link" onClick={onLimits}>
+        Change the daily limit
+      </button>
+    </p>
+  );
+}
+
 export function TeamNew({ client, place, why, fix, canLead, storage = null, kept = false, onOpenKept, onCard, onEmpty, onGeneral }: TeamNewProps): React.ReactElement {
   const [text, setText] = React.useState(() => readTeamWords(storage, place));
   const [busy, setBusy] = React.useState(false);
@@ -90,6 +102,7 @@ export function TeamNew({ client, place, why, fix, canLead, storage = null, kept
     <section className="team-new">
       <div className="team-new__column">
         <h2 className="team-new__title">What should the team do?</h2>
+        <p className="team-new__line">Teams is in beta: it works, and it is still being worked on.</p>
         <MissingLine why={why} fix={fix} />
         <div className="composer team-new__box">
           <label>
