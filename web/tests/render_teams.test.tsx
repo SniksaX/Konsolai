@@ -308,6 +308,17 @@ test("question: a call that acts outside shows all of it and has no yes for all"
   assert.doesNotMatch(text, /all|always/i);
 });
 
+test("question: a team without a builder can get one, in plain words", () => {
+  const question = readQuestion({
+    question_id: "q3", kind: "host_command", title: "The team App has no worker that may change files. Add a builder?", detail: "It builds in a sealed copy of its own.\nIt works with near, the model of the lead.",
+    choices: [{ key: "y", label: "Yes", decision: "approve" }, { key: "n", label: "No", decision: "reject" }, { key: "q", label: "Stop", decision: "quit" }],
+  });
+  const text = words(draw(QuestionCard, { question, answering: false, onAnswer: nothing }));
+  for (const part of ["|Add a builder to App?|", "|It builds in a sealed copy of its own.|", "|It works with near, the model of the lead.|", "|Stop the team|", "|No, the lead builds|", "|Add the builder|"]) {
+    assert.ok(text.includes(part), `${part} in ${text}`);
+  }
+});
+
 test("question: a page of a web worker shows its whole address", () => {
   const question = readQuestion({
     question_id: "q2", kind: "host_command", title: "look asks: Look wants to open a page of shop.example. A yes counts for this page only.", detail: "http://shop.example/a?b=c",
