@@ -24,7 +24,7 @@ func TestLeadStartsWorkersTogether(t *testing.T) {
 			}
 		})
 	}
-	for _, tool := range (&Team{}).leadTools(true) {
+	for _, tool := range (&Team{}).leadTools(Card{Fixed: true}) {
 		if spec := tool.Spec(); spec.Function.Name == "team_give" && !strings.Contains(string(spec.Function.Parameters), "then both start at once") {
 			t.Error("team_give does not say when to leave out needs")
 		}
