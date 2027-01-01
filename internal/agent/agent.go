@@ -286,6 +286,9 @@ type Config struct {
 	// agent chat's follow-ups). The loop delivers them at the next step
 	// boundary, before the model call; nil ignores the queue.
 	PendingMessages func() []string
+	// PendingPictures returns what a tool wants to show the model, see PagePictures. Those
+	// of an earlier look go then. nil has none. The transcript does not get them.
+	PendingPictures func() []llm.Message
 	// StepHandoff returns one bounded system note about finished background
 	// agent tasks; the loop appends it at the next step boundary. nil keeps no
 	// note (agents disabled).
@@ -771,6 +774,12 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				queued := llm.Message{Role: llm.RoleUser, Content: text}
 				msgs = append(msgs, queued)
 				_ = rec.Message(ctx, queued)
+			}
+		}
+		if cfg.PendingPictures != nil {
+			if shown := cfg.PendingPictures(); len(shown) > 0 {
+				dropPagePictures(msgs)
+				msgs = append(msgs, shown...)
 			}
 		}
 		if cfg.StepHandoff != nil {
