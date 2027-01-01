@@ -9,6 +9,9 @@
 - The lead gets the last pictures of the page with the work of the worker.
 - The page stands beside the chat while its worker works, like the chat and the work in one view: the newest picture, its last steps and what it thinks. Before the first picture nothing moves, and a close counts for the conversation.
 - A click on the lead in the card of the chat shows its steps and what it thinks. A click on a worker opens its conversation.
+- After Stop the lead says where each worker is and proposes what comes next. Nobody goes on before the answer.
+- A pause has a button for the limit that caused it, and a command that runs for more than a minute stands in the card.
+- When all tasks are over, the lead compares the result with all that the user asked for.
 - New: `page` in the board of a member, `pick` in the message to a worker, and the routes `/api/sessions/{id}/team/pages/{hash}`. Details in docs/web-api.md. There is no migration.
 
 ### Changed
@@ -21,6 +24,10 @@
 - A project is made with a click on "Create the project". Before, the first letters of a name made it, and an empty name deleted it.
 
 ### Fixed
+- "continue" could change the language of the answers. They stay in the first language of the user, until the user asks for another one in the chat.
+- An order of the lead with the same key twice was read in two ways, so the lead stopped good work. It is refused now.
+- The tries of a worker in `scratch` were gone after Stop, and it made them again.
+- The card showed an old look at the page after Stop.
 - A worker could not open a page that it made in `scratch`, and an address without a page looked like a white page. Now it is said.
 - The steps of a worker stood among those of the lead while the team worked.
 - A command that was refused for a path says how to go on. Models tried the same command again and again.
