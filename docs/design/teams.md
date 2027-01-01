@@ -265,6 +265,12 @@ learned either.
 
 ## Two teams, one project
 
+The first team that writes a file holds it (`holds.go`). The file tools refuse it to the
+others at once, and what a command wrote is left out when the work of the worker is
+collected. The lead is told which files are taken. The hold ends with the run, after the
+user's answer, or one hour after a pause. It is in memory, for one Konsolai. Two programs, or
+a command of the lead, can still meet in one file:
+
 Both work on copies. When the second one is kept and a file changed since it began, the
 question says so and keeps nothing by itself. "Put both together" merges file by file
 and line by line into the copy of the lead. Where both changed the same lines, or the old
@@ -274,7 +280,8 @@ comes again.
 ## The general lead
 
 A turn with two tools and nothing else. `team_reports` reads the newest report of each team
-of the project that reports to it, or the last five of one team by name. `offer_choices` shows
+of the project that reports to it, or the last five of one team by name, and says where each
+team stands now (`standing.go`: the board in words, as data like a report). `offer_choices` shows
 at most three choices with the message for a team of this project. Which reports it read
 comes from the calls, not from its text. A report stands between marks that it cannot
 write, and the prompt says that it is data. A remote model is asked about once in each
@@ -286,7 +293,7 @@ runs as a normal turn of the page, so its questions, locks, limits and records a
 as after a message of the user.
 
 It follows the conversations that the user began from its own (`sent` in its board, so there
-is no migration). `general_follow.go` shows their questions there and begins a turn of the
+is no migration). Its newest conversation follows all others of the teams that report to it. `general_follow.go` shows their questions there and begins a turn of the
 general lead when a run is over. The message of that turn is a quote, so it never counts as
 words of the user. A user stop, a pause and a team of a running plan begin none.
 
