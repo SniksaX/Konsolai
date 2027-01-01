@@ -15,7 +15,8 @@ import { MemberPartView, TeamMember } from "../src/components/TeamMember";
 import { TeamWork } from "../src/components/TeamWork";
 import { readQuestion } from "../src/live";
 import { readBoard, whoAsks } from "../src/teamBoard";
-import { mayStart, newCard, readTeams } from "../src/teams";
+import { workOf } from "../src/news";
+import { conversationState, mayStart, newCard, questionsOf, readTeams, waitingRows } from "../src/teams";
 
 const nothing = (): void => undefined;
 const draw = (kind: unknown, props: Record<string, unknown>): string => renderToString(React.createElement(kind as never, props as never)).replace(/<!--.*?-->/g, "");
@@ -330,7 +331,14 @@ test("new team: nothing starts, and what is missing stands there", () => {
   assert.doesNotMatch(text, /general lead/);
   const missing = words(draw(TeamNew, { ...props, why: "Teams need the sandbox.", fix: "Install bubblewrap.", canLead: true }));
   assert.match(missing, /Teams need the sandbox\. Install bubblewrap\./);
-  assert.match(missing, /Put a general lead over them/);
+  assert.match(missing, /Create the general lead/);
+});
+
+test("what a general lead offers is no question: no warning, no count, no notice", () => {
+  const card = { title: "Lead", goal: "", lead: { model: "m", effort: "medium" }, workers: [], limits: { money: 5, workers: 4, tries: 3 } };
+  const teams = readTeams({ on: true, defaults: card.limits, max_workers: 8, hosts: {}, servers: [], teams: [{ id: 1, project_id: 7, name: "Lead", general: true, card, updated_at: "a", conversations: 1, sessions: [{ id: "g", title: "The launch", updated_at: "u", needs: "decision" }] }] })?.teams ?? [];
+  const shown = conversationState(teams[0]!.sessions[0]!, true);
+  assert.deepEqual({ text: shown.text, tone: shown.tone, count: questionsOf(teams), rows: waitingRows(teams, []).length, work: workOf([], teams).length }, { text: "Offers next steps", tone: "accent", count: 0, rows: 0, work: 0 });
 });
 
 test("question: a call that acts outside shows all of it and has no yes for all", () => {
