@@ -40,6 +40,7 @@ import { MenuButton, MenuOptions, MenuSwitch } from "./Menu";
 import { PickCard } from "./PickCard";
 import type { PickLevels } from "./PickCard";
 import { PictureImage } from "./Pictures";
+import { toast } from "./Toast";
 import "../styles/composer.css";
 
 /** ComposerDraft puts text back into the composer; a new nonce applies it. */
@@ -638,6 +639,11 @@ export function Composer({
           }
         }}
       >
+        {dropping ? (
+          <p className="composer__drop" aria-hidden="true">
+            Let go to add it to your message
+          </p>
+        ) : null}
         <label className="sr-only" htmlFor="composer-text">
           {team?.label ?? "Ask Konsolai"}
         </label>
@@ -701,8 +707,15 @@ export function Composer({
                   aria-label={`Remove ${picture.name}`}
                   title="Remove"
                   onClick={() => {
+                    const from = owner;
                     changePictures(pictures.filter((other) => other !== picture));
                     setPictureNote("");
+                    toast(`${picture.name} removed`, () => {
+                      const now = picturesRef.current;
+                      if (ownerRef.current === from && now.length < MAX_PICTURES && !now.includes(picture)) {
+                        changePictures([...now.slice(0, index), picture, ...now.slice(index)]);
+                      }
+                    });
                     textareaRef.current?.focus();
                   }}
                 >
