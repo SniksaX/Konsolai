@@ -413,6 +413,19 @@ kbd.kbd {
   flex: none;
 }
 
+.topbar__lead {
+  flex: none;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+/* With the way back in front of it, the title needs the room of the folder. */
+@media (max-width: 1320px) {
+  .topbar__lead ~ .topbar__heading .topbar__folder {
+    display: none;
+  }
+}
+
 .topbar__back-icon {
   transform: rotate(180deg);
 }
