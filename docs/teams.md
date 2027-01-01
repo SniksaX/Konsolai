@@ -33,7 +33,7 @@ The card has:
 | Money for one run | $5 when you do not change it, for the lead and all workers together |
 | Workers at most | 4 when you do not change it, 8 is the most. "Add a worker" raises it |
 | Failed tries before it stops | 3 when you do not change it, for each task |
-| The lead may change the team | only inside your limits. A new provider, more access or more money asks you |
+| The lead may change the team | only inside your limits. A new provider, more access or more money asks you. It can take out a worker that the job does not need, for this run: the board says why, and what the worker did stays there. Your card keeps the worker |
 
 What a worker may do is one of three:
 
