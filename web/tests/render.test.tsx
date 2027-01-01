@@ -1925,8 +1925,7 @@ test("F13 the settings page loads and writes through the real ApiClient", async 
         onSection: () => undefined,
         onClose: () => undefined,
         onSaveConfig: () => undefined,
-        onApplyTheme: () => undefined,
-        onApplyAppearance: () => undefined,
+        onSaveLook: () => undefined,
         onSaveSecret: () => undefined,
         onSwitchProfile: () => undefined,
         onProbeModel: () => undefined,
@@ -2145,8 +2144,7 @@ test("WEB-24 F11 the ding switch is in Settings", () => {
     onSection: () => undefined,
     onClose: () => undefined,
     onSaveConfig: () => undefined,
-    onApplyTheme: () => undefined,
-    onApplyAppearance: () => undefined,
+    onSaveLook: () => undefined,
     onSaveSecret: () => undefined,
     onSwitchProfile: () => undefined,
     onProbeModel: () => undefined,
@@ -2159,7 +2157,7 @@ test("WEB-24 F11 the ding switch is in Settings", () => {
   const settingsHtml = renderToString(React.createElement(SettingsPage, settingsProps as never));
   assert.match(settingsHtml, /Notifications/);
   assert.match(settingsHtml, /Play a short sound when a question needs you/);
-  assert.match(settingsHtml, /stored in this browser only/);
+  assert.match(settingsHtml, /counts for this browser only/);
   assert.equal((settingsHtml.match(/type="checkbox"/g) ?? []).length >= 1, true);
   const forcedOff = renderToString(
     React.createElement(SettingsPage, { ...settingsProps, dingEnabled: false } as never),
