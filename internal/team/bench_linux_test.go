@@ -97,6 +97,9 @@ type model struct {
 	at      map[string]int
 	log     []asked
 	url     string
+	// stops are the requests for an answer after a stop, and proposal gives it.
+	stops    []asked
+	proposal step
 }
 
 var workerName = regexp.MustCompile(`You are ([a-z0-9-]+), a worker in a team`)
@@ -124,6 +127,22 @@ func newModel(t *testing.T, scripts map[string][]step) *model {
 		}
 		if n := workerName.FindStringSubmatch(req.Messages[0].Content); n != nil {
 			a.Who = n[1]
+		}
+		if strings.Contains(req.Messages[0].Content, stopRule) {
+			m.mu.Lock()
+			m.stops = append(m.stops, a)
+			say := m.proposal
+			m.mu.Unlock()
+			if say == nil {
+				say = func(asked) llm.Message {
+					return llm.Message{Role: llm.RoleAssistant, Content: "All stand still. Go on?"}
+				}
+			}
+			msg := say(a)
+			if r.Context().Err() == nil {
+				_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": msg}}, "usage": map[string]int{"prompt_tokens": 90, "completion_tokens": 10}})
+			}
+			return
 		}
 		m.mu.Lock()
 		m.log = append(m.log, a)
