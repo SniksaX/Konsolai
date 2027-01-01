@@ -63,6 +63,9 @@ export interface TeamCard {
 
 export type RunState = "queued" | "works" | "paused" | "over";
 
+/** What can pause a run: the money of the run, that of the lead, or the daily limit of a model. */
+export type LimitKind = "team" | "lead" | "day";
+
 /** A run in one line. */
 export interface TeamLine {
   readonly state: RunState;
@@ -72,6 +75,8 @@ export interface TeamLine {
   readonly money: number;
   /** Which limit paused it. */
   readonly why: string;
+  /** Which money that was: of the run, of the lead, or the daily limit of a model. */
+  readonly limit: LimitKind | "";
   /** A model does not answer, so another one on the card can help. */
   readonly trouble: boolean;
   /** The error of the program, with addresses. */
@@ -165,6 +170,7 @@ export function readCard(value: unknown): TeamCard {
 }
 
 const STATES: readonly RunState[] = ["queued", "works", "paused", "over"];
+const LIMITS: readonly LimitKind[] = ["team", "lead", "day"];
 const NEEDS: readonly TeamNeed[] = ["keep", "yes", "decision", "go_on"];
 
 export function readLine(value: unknown): TeamLine | null {
@@ -179,6 +185,7 @@ export function readLine(value: unknown): TeamLine | null {
     spent: readNumber(value["spent"]) ?? 0,
     money: readNumber(value["money"]) ?? 0,
     why: readTrimmed(value["why"]),
+    limit: LIMITS.find((known) => known === value["limit"]) ?? "",
     trouble: value["trouble"] === true,
     details: readTrimmed(value["details"]),
     asks: readTrimmed(value["asks"]),
