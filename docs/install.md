@@ -106,4 +106,4 @@ What each release changes is in its notes, in [docs/releases](releases).
 | `no sandbox` | `konsolai /doctor` says why. In your home folder itself there is none: start Konsolai in a project folder. |
 | Exit code 6 | A command or a file needed a yes that `--yes` never gives, see [commands.md](commands.md#one-shot). |
 | Which config file is used? | `konsolai /config path`. |
-| A turn failed and you want to know why | `konsolai web --trace` writes one line for each request, model call and tool, with secrets masked, and prints where. |
+| A turn failed and you want to know why | `konsolai web --trace` writes one line for each request, model call and tool, with secrets masked, and prints where. `--trace-full` also keeps every model call whole, see [safety.md](safety.md#the-full-trace). |
