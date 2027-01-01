@@ -33,6 +33,7 @@ import { ChatView } from "./components/ChatView";
 import type { ComposerDraft } from "./components/Composer";
 import { AppBar, AppOutputDialog } from "./components/AppBar";
 import { AppView } from "./components/AppView";
+import { DesignView } from "./components/DesignView";
 import type { Level } from "./components/AppView";
 import { ChangesView } from "./components/ChangesView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -446,6 +447,9 @@ export function App(): React.ReactElement {
   // The app that is shown beside the chat. Hidden, it stays loaded.
   // It is the app of a project: its dev version comes in the same place.
   const [appShown, setAppShown] = React.useState<{ readonly project: string; readonly hidden: boolean } | null>(null);
+  // The page of a designer beside the chat. It opens by itself with its first picture, and a
+  // close counts for the whole conversation.
+  const [design, setDesign] = React.useState<{ readonly session: string; readonly member: string; readonly size: string; readonly open: boolean } | null>(null);
   // The element picked in it. It waits above the message box of its session.
   const [pick, setPick] = React.useState<{
     readonly session: string;
@@ -3209,6 +3213,15 @@ export function App(): React.ReactElement {
       showPlace(openPlaceId);
     }
   }, [openPlaceId, showPlace]);
+  const narrow = isOverlayLayout(windowWidth);
+  const designRun = isTeam && selectedId !== null ? (withLive(teamRuns?.runs ?? NO_RUNS, live.teamBoard).at(-1) ?? null) : null;
+  const painted = designRun?.board.members.find((member) => member.page?.views.some((view) => view.hash.length > 0) === true) ?? null;
+  React.useEffect(() => {
+    if (painted !== null && !narrow && design?.session !== selectedKey) {
+      setDesign({ session: selectedKey, member: painted.name, size: "desktop", open: true });
+    }
+  }, [painted?.name, narrow, selectedKey, design?.session]);
+
   if (boot.phase === "loading") {
     // WEB-28 Q15: the boot brand lives inside StateViews now.
     return <LoadingApp />;
@@ -3425,11 +3438,17 @@ export function App(): React.ReactElement {
   const canShowApp = client?.showApp !== undefined && client.pickElement !== undefined && app !== null && app.state === "running" && app.url.length > 0;
   const appOpen = canShowApp && appShown !== null && appShown.project === app.project;
   const appVisible = appOpen && !appShown.hidden && !pageOpen && !fileOpen;
-  const sideOpen = fileOpen || appVisible;
-  const narrow = isOverlayLayout(windowWidth);
-  const sideKind = appVisible ? ("app" as const) : ("panel" as const);
+  const designShown = design?.session === selectedKey && design.open ? design : null;
+  const designer = designShown === null ? null : (designRun?.board.members.find((member) => member.name === designShown.member) ?? null);
+  const designVisible = designer !== null && tab === "chat" && !pageOpen && !fileOpen && !appVisible;
+  const openDesign = (member: string, size: string): void => {
+    setDesign({ session: selectedKey, member, size, open: true });
+    setTab("chat");
+  };
+  const sideOpen = fileOpen || appVisible || designVisible;
+  const sideKind = appVisible || designVisible ? ("app" as const) : ("panel" as const);
   const sideRoom = { windowWidth, other: sidebarOpen ? panelWidths.sidebar : 0 };
-  const sideWidth = appVisible ? clampPanelWidth("app", panelWidths.app, sideRoom) : panelWidths.panel;
+  const sideWidth = appVisible || designVisible ? clampPanelWidth("app", panelWidths.app, sideRoom) : panelWidths.panel;
   const folderPath = selectedId !== null ? linkWorkspaceRoot : "";
   const home = boot.phase === "ready" ? (boot.bootstrap.home ?? "") : "";
   const waitingReview = live.question?.kind === "keep_files" ? live.question.review : undefined;
@@ -3567,6 +3586,7 @@ export function App(): React.ReactElement {
             setWorkMember(name);
             setTab("work");
           },
+          onOpenPage: painted !== null && designShown === null ? () => openDesign(painted.name, narrow ? "phone" : "desktop") : undefined,
           onWrite: writeToTeam,
           onNewTeam: describeTeam,
           onOpenReport: selectSession,
@@ -3864,6 +3884,7 @@ export function App(): React.ReactElement {
                 job={session?.title ?? ""}
                 opens={workMember}
                 onOpened={() => setWorkMember(null)}
+                onOpenPage={openDesign}
                 run={workRuns.at(-1) ?? null}
                 now={clock}
                 membersNow={live.membersNow}
@@ -4178,6 +4199,25 @@ export function App(): React.ReactElement {
                 }
               }}
               onClose={() => setAppShown(narrow ? { project: app.project, hidden: true } : null)}
+            />
+          ) : null}
+          {designer !== null && designRun !== null && designShown !== null && client !== null && selectedId !== null ? (
+            <DesignView
+              key={`${selectedId} ${designer.name}`}
+              client={client}
+              sessionId={selectedId}
+              run={designRun}
+              member={designer}
+              now={clock}
+              doesNow={live.membersNow[designer.name] ?? null}
+              live={turnActive}
+              hears={turnActive && teamRuns?.hears === true && asksOnWork === "" && designer.state !== "gone"}
+              noSandbox={false}
+              size={designShown.size}
+              hidden={!designVisible}
+              alone={narrow}
+              onTell={(text, picked) => tellWorker(selectedId, designer, text, picked ?? undefined)}
+              onClose={() => setDesign({ ...designShown, open: false })}
             />
           ) : null}
           {shownFile !== null ? (
