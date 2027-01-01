@@ -1,5 +1,6 @@
 // The work of a team in its conversation: one card with who does what and what
 // it costs, and what a general lead offers.
+import { LayoutTemplate, MessagesSquare } from "lucide-react";
 import * as React from "react";
 
 import "../styles/teams.css";
@@ -15,7 +16,11 @@ import type { TeamLine, WaitingRow } from "../teams";
 import type { WorkRow } from "../answerView";
 import { saidText } from "../teamMember";
 import type { TeamWords as Said } from "../teamTurns";
+import { openMenu } from "./ContextMenu";
+import { hasPicture } from "../memberPage";
 import { MemberNowView } from "./MemberNow";
+import { MenuButton } from "./Menu";
+import type { MenuThing } from "./Menu";
 import { TeamWords } from "./TeamWords";
 import { StepRows, ThinkingBlock } from "./TurnView";
 
@@ -69,7 +74,7 @@ export interface TeamRunCardProps {
   /** Opens the conversation of a worker. */
   readonly onOpenMember?: ((name: string) => void) | undefined;
   /** Opens the page of a worker beside the chat, when it is not there. */
-  readonly onOpenPage?: (() => void) | undefined;
+  readonly onOpenPage?: ((name?: string) => void) | undefined;
   readonly now: number;
   /** Its turn works in this page. */
   readonly live: boolean;
@@ -126,8 +131,15 @@ export function TeamRunCard({ run, steps = [], thinks = "", leadNow = null, memb
         <IconChevron className={cx("chevron", isLead && open && "chevron--open")} />
       </>
     );
+    const things: readonly MenuThing[] = isLead || onOpenMember === undefined
+      ? []
+      : [
+          { value: "talk", name: "Open the conversation", Icon: MessagesSquare },
+          ...(onOpenPage !== undefined && hasPicture(member.page) ? [{ value: "page", name: "Show the page", Icon: LayoutTemplate }] : []),
+        ];
+    const pick = (value: string): void => (value === "page" ? onOpenPage?.(member.name) : onOpenMember?.(member.name));
     return (
-      <li key={member.name} className="team-run__member">
+      <li key={member.name} className="team-run__member" onContextMenu={(event: React.MouseEvent<HTMLElement>) => openMenu(event, { label: `Menu of ${member.title}`, things, onPick: pick })}>
         {isLead ? (
           <button type="button" className="team-run__row team-run__row--opens" aria-expanded={open} title="What the lead does and thinks" onClick={() => setOpen(!open)}>
             {cells}
@@ -137,6 +149,11 @@ export function TeamRunCard({ run, steps = [], thinks = "", leadNow = null, memb
             {cells}
           </button>
         )}
+        {things.length > 1 ? (
+          <span className="team-run__dots">
+            <MenuButton dots align="right" label={`Menu of ${member.title}`} text="" value={null} choices={things} onPick={pick} />
+          </span>
+        ) : null}
         {isLead && open ? (
           <div className="team-run__lead">
             {did.length > 0 ? <StepRows rows={did} noSandbox={noSandbox} /> : null}
@@ -180,7 +197,7 @@ export function TeamRunCard({ run, steps = [], thinks = "", leadNow = null, memb
           </button>
         ) : null}
         {onOpenPage !== undefined ? (
-          <button type="button" className="button button--ghost" onClick={onOpenPage}>
+          <button type="button" className="button button--ghost" onClick={() => onOpenPage()}>
             Show the page
           </button>
         ) : null}
