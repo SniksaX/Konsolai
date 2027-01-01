@@ -36,7 +36,7 @@ import "../styles/chat.css";
 import { CommandResults } from "./CommandResultView";
 import { Composer } from "./Composer";
 import type { ComposerDraft, ComposerFolder } from "./Composer";
-import { GeneralChoices, LeadWords, TeamRunCard, TeamTalk } from "./TeamRun";
+import { GeneralChoices, LeadWords, TeamPlanCard, TeamRunCard, TeamTalk } from "./TeamRun";
 import { teamTurns } from "../teamTurns";
 import type { TeamTurn } from "../teamTurns";
 import { whoAsks } from "../teamBoard";
@@ -103,6 +103,8 @@ export interface TeamChat {
   readonly onEdit: () => void;
   readonly onWatch: () => void;
   readonly onWrite: (teamId: number, message: string) => void;
+  /** Opens New team with these words in the box. */
+  readonly onNewTeam: (words: string) => void;
   readonly onOpenReport: (sessionId: string) => void;
 }
 
@@ -609,7 +611,9 @@ export function ChatView({
         work: (
           <>
             <LeadWords text={part.first} />
-            {run === null || (team.general && !turn.running) ? null : (
+            {run !== null && run.board.plan !== null ? (
+              <TeamPlanCard board={run.board} plan={run.board.plan} live={turn.live && turnActive} stopping={stopping} {...(turn.live ? { onStop } : {})} onOpen={team.onOpenReport} />
+            ) : run === null || (team.general && !turn.running) ? null : (
               <TeamRunCard
                 run={run}
                 steps={part.steps}
@@ -625,7 +629,7 @@ export function ChatView({
             <TeamTalk words={part.then} />
           </>
         ),
-        after: run === null ? null : <GeneralChoices board={run.board} onWrite={team.onWrite} onOpenReport={team.onOpenReport} />,
+        after: run === null ? null : <GeneralChoices board={run.board} onWrite={team.onWrite} onNewTeam={team.onNewTeam} onOpenReport={team.onOpenReport} />,
       },
     };
   };

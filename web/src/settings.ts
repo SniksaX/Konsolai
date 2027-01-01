@@ -16,7 +16,7 @@ import type {
 import { isRecord, readArray, readNumber, readText, readTrimmed } from "./read.ts";
 
 /** SettingsSection is the top-level navigation of the settings page. */
-export type SettingsSection = "config" | "models" | "secrets" | "servers" | "profiles" | "appearance" | "notifications" | "about";
+export type SettingsSection = "config" | "models" | "servers" | "profiles" | "appearance" | "notifications" | "about";
 
 /** One editable control value: the JSON shape the control edits. */
 export type FieldDraft = string | boolean | readonly string[];
@@ -69,7 +69,7 @@ export const EXA_KEY = "exa_search";
 
 /** keyNote is what the page adds to the description of a config key, or "". */
 export function keyNote(key: string): string {
-  return key === "tools.web.search" ? `Exa needs no key. When its free limit is too small for you, add one under API keys as ${EXA_KEY}.` : "";
+  return key === "tools.web.search" ? `Exa needs no key. When its free limit is too small for you, add one under Models and keys as ${EXA_KEY}.` : "";
 }
 
 /** readRemoteHosts reads the hosts that need no question; null when the server does not have them. */
@@ -639,54 +639,4 @@ export function settingsEscAction(input: {
     return "close";
   }
   return "close";
-}
-
-/** Q10: the two write-only secret forms, kept in one reducer. */
-export interface SecretFormsState {
-  readonly revealed: string | null;
-  readonly replaceValue: string;
-  readonly addName: string;
-  readonly addValue: string;
-}
-
-export const INITIAL_SECRET_FORMS: SecretFormsState = {
-  revealed: null,
-  replaceValue: "",
-  addName: "",
-  addValue: "",
-};
-
-export type SecretFormsAction =
-  | { readonly type: "reveal"; readonly name: string }
-  | { readonly type: "hide" }
-  | { readonly type: "replace-value"; readonly value: string }
-  | { readonly type: "add-name"; readonly value: string }
-  | { readonly type: "add-value"; readonly value: string }
-  | { readonly type: "submit-replace" }
-  | { readonly type: "submit-add" };
-
-/**
- * secretFormsReducer keeps the Replace form and the Add-key form independent:
- * typing in one never changes (or enables) the other, submitting Add never
- * clears an open Replace, and cancelling Replace resets only its own value.
- */
-export function secretFormsReducer(state: SecretFormsState, action: SecretFormsAction): SecretFormsState {
-  switch (action.type) {
-    case "reveal":
-      return { ...state, revealed: action.name, replaceValue: "" };
-    case "hide":
-      return { ...state, revealed: null, replaceValue: "" };
-    case "replace-value":
-      return { ...state, replaceValue: action.value };
-    case "add-name":
-      return { ...state, addName: action.value };
-    case "add-value":
-      return { ...state, addValue: action.value };
-    case "submit-replace":
-      return { ...state, revealed: null, replaceValue: "" };
-    case "submit-add":
-      return { ...state, addName: "", addValue: "" };
-    default:
-      return state;
-  }
 }

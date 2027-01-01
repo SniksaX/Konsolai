@@ -125,7 +125,6 @@ const UNSTYLED_HOOKS: ReadonlySet<string> = new Set([
   "error-boundary__component",
   "sx-probe",
   "sx-view--models",
-  "sx-view--secrets",
   "sx-view--profiles",
   "sx-view--notifications",
   "sx-view--search",

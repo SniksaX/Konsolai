@@ -130,7 +130,7 @@ func (lt *liveTurn) answer(questionID string, ans interaction.Answer) (int, stri
 // Every open page then hears that it ended.
 func goesOn(q interaction.Question) bool {
 	switch q.Kind {
-	case interaction.CheckRunning, interaction.ShowPlan, interaction.RemoteConfirm, interaction.MCPPrivate:
+	case interaction.CheckRunning, interaction.ShowPlan, interaction.StartTeams, interaction.RemoteConfirm, interaction.MCPPrivate:
 		return true
 	}
 	return q.Kind == interaction.KeepFiles && len(q.Options) == 0

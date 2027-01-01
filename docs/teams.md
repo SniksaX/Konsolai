@@ -33,7 +33,7 @@ The card has:
 | Money for one run | $5 when you do not change it, for the lead and all workers together |
 | Workers at most | 4 when you do not change it, 8 is the most. "Add a worker" raises it |
 | Failed tries before it stops | 3 when you do not change it, for each task |
-| The lead may change the team | only inside your limits. A new provider, more access or more money asks you |
+| The lead may change the team | only inside your limits. A new provider, more access or more money asks you. It can take out a worker that the job does not need, for this run: the board says why, and what the worker did stays there. Your card keeps the worker |
 
 What a worker may do is one of three:
 
@@ -78,7 +78,19 @@ At the end the lead looks at a changed page in a browser, like a normal session.
 
 ## The general lead
 
-Each project can have one general lead. It reads the reports of the teams that report to it, compares them and advises. It has no folder, no files, no shell, no network and no MCP server, and it never starts anything. It can offer up to three choices, each with a message for one team. A choice opens the conversation of that team with the message in the box, and you send it, or not.
+Each project can have one general lead. It reads the reports of the teams that report to it, compares them and advises. It has no folder, no files, no shell, no network and no MCP server, and it starts nothing by itself. It can offer up to three choices, each with a message for one team. A choice opens the conversation of that team with the message in the box, and you send it, or not. When no team fits the work, it can offer a new one: "Make this team" opens New team with its words, and you check the card before anything is saved.
+
+**It can start teams.** The switch "May start teams" on its card is off by default. With it on, you write a goal, and the general lead answers with a plan and one question: which team gets which message, which team waits for the files of another, and the most that all of it can cost. You start it, change it with your own words, or say no. Nothing starts before your yes.
+
+- Each team then does a normal run in a conversation of its own, with the limits of its card, and asks you itself about its files. The general lead never answers for you.
+- A team that needs the files of another waits until you kept them. When you keep nothing, it does not start.
+- "Money for all teams" on the card ($10 when you do not change it) is the most that the teams of one plan use together. What the general lead itself may use is "Money for one answer".
+- The conversation shows one line for each team: how it stands, what it costs, and "Open". "Stop all" stops the general lead and its teams.
+- It can send a team back with a new message, at most twice, inside the same plan and money. When it read text that people you don't know can write, or when that is not known, it asks you first and shows the message.
+- It never sees your files and never changes a card. A team cannot start another team.
+- When Konsolai was closed in the middle, the plan does not go on by itself. A team that did not finish has "Go on" in its own conversation, and a team that still waited did not start.
+
+The general lead costs money too, on top of the teams. For one job for one team, write to that team.
 
 ## What a team knows
 
@@ -88,11 +100,13 @@ The notes and shared files of the project go to the lead and to every worker tha
 
 - No worker installs packages. The lead does, after the usual question.
 - You cannot write to one worker in the terminal.
-- The general lead gives no work to teams, and there are no schedules.
+- There are no schedules: a team works only after a message of yours or a plan that you agreed to.
 - A file cannot take the place of a folder with the same name. The folder stays, and the lead is told.
 - An answer of a team cannot be written again. Send a new message.
 
 ## Going back
+
+v1.2.0 does not know "May start teams". Switch it off before you go back. Otherwise the general lead does not start there and says "invalid team card", until you change something on its card once.
 
 v1.1.1 opens a database with teams. It does not know them, so their conversations stand between the normal sessions there. A message in one starts one agent, not the team. A project with teams cannot be deleted there. Going forward again, the teams are still there. When you let v1.1.1 write the last answer of such a conversation again, the card and the report of the team stay as they were.
 

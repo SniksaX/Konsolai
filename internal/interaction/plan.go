@@ -84,6 +84,9 @@ func (q Question) Label(c Choice) string {
 			return "Stop"
 		}
 	}
+	if q.Kind == StartTeams {
+		return q.Teams.label(c)
+	}
 	if q.Kind == StartApp {
 		switch c {
 		case ChoiceApprove:

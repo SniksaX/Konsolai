@@ -63,16 +63,11 @@ import {
   restartBadge,
   roleSelection,
   searchConfigSections,
-  secretFormsReducer,
   EXA_KEY,
   keyNote,
-  INITIAL_SECRET_FORMS,
-  type SecretFormsAction,
-  type SecretFormsState,
   settingsEscAction,
   sourceBadge,
   themeSwatchStyle,
-  validProviderName,
   type FieldDraft,
   type SettingsSection,
 } from "../settings";
@@ -117,7 +112,7 @@ export interface SettingsPageProps {
   readonly onProbeModel: (name: string) => void;
   readonly onDeleteModel: (name: string, withKey: boolean) => void;
   readonly onSaveModel: (model: ConfigModelsResponse["models"][number]) => void;
-  readonly onAddModel: (input: { readonly name: string; readonly model: string; readonly endpoint: string }) => void;
+  readonly onAddModel: (input: { readonly name: string; readonly model: string; readonly endpoint: string }, apiKey: string) => void;
   /** Opens the dialog that asks before it deletes; absent when the server cannot. */
   readonly onClearHistory?: () => void;
 
@@ -138,8 +133,7 @@ export type ServersClient = Pick<WebClient, "mcpServers" | "changeServer">;
 
 const SECTIONS: readonly { readonly id: SettingsSection; readonly label: string }[] = [
   { id: "config", label: "Configuration" },
-  { id: "models", label: "Models" },
-  { id: "secrets", label: "API keys" },
+  { id: "models", label: "Models and keys" },
   { id: "servers", label: "MCP servers" },
   { id: "profiles", label: "Profiles" },
   { id: "appearance", label: "Appearance" },
@@ -149,8 +143,7 @@ const SECTIONS: readonly { readonly id: SettingsSection; readonly label: string 
 
 const VIEW_LABELS: Readonly<Record<SettingsSection, string>> = {
   config: "Configuration",
-  models: "Models",
-  secrets: "API keys",
+  models: "Models and keys",
   servers: "MCP servers",
   profiles: "Profiles",
   appearance: "Appearance",
@@ -380,7 +373,7 @@ function KeyControl({
     case "secret":
       return (
         <p className="sx-note sx-note--muted">
-          {configKey.set === true ? "set" : "not set"} · write this value through the API keys page
+          {configKey.set === true ? "set" : "not set"} · write this value under Models and keys
         </p>
       );
     default:
@@ -573,6 +566,10 @@ function ModelCard({
   reported,
   error,
   deleting,
+  keySet,
+  keyOpen,
+  onKey,
+  onSaveKey,
   onProbe,
   onDelete,
   onDeleteCancel,
@@ -585,6 +582,11 @@ function ModelCard({
   readonly reported: number | undefined;
   readonly error: string | null;
   readonly deleting: boolean;
+  readonly keySet: boolean;
+  /** The field for its key is open. */
+  readonly keyOpen: boolean;
+  readonly onKey: (open: boolean) => void;
+  readonly onSaveKey: SettingsPageProps["onSaveSecret"];
   readonly onProbe: () => void;
   readonly onDelete: () => void;
   readonly onDeleteCancel: () => void;
@@ -607,7 +609,7 @@ function ModelCard({
     badContext === null &&
     (["model", "endpoint", "price_in", "price_cached", "price_out", "day_limit", "vision", "context"] as const).some((field) => next[field] !== model[field]);
   return (
-    <li className="sx-model-card" data-model={name}>
+    <li className="sx-model-card" data-model={name} data-unsaved={changed || problem !== null || badLimit !== null || badContext !== null}>
       <div className="sx-model-card__head">
         <h3 className="sx-model-name" title={name}>
           {name}
@@ -618,7 +620,7 @@ function ModelCard({
             <IconCloud size={12} /> remote
           </StatusChip>
         ) : null}
-        <StatusChip tone={model.key_set ? "ok" : "warn"}>{model.key_set ? "key set" : "no key"}</StatusChip>
+        {keySet || model.remote ? <StatusChip tone={keySet ? "ok" : "warn"}>{keySet ? "key set" : "no key"}</StatusChip> : null}
         <StatusChip tone="muted">{modelRolesSummary(model)}</StatusChip>
         {chip !== null ? (
           <StatusChip tone={chip.tone}>
@@ -628,122 +630,6 @@ function ModelCard({
             </span>
           </StatusChip>
         ) : null}
-      </div>
-      <div className="sx-model-card__grid">
-        <label className="sx-field">
-          <span>Model id</span>
-          <input
-            type="text"
-            className="sx-input"
-            value={draft.model}
-            aria-label={`Model id of ${name}`}
-            onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
-              const value = event.target.value;
-              setDraft((previous) => ({ ...previous, model: value }));
-            }}
-          />
-        </label>
-        <label className="sx-field">
-          <span>Endpoint</span>
-          <input
-            type="text"
-            className="sx-input"
-            value={draft.endpoint}
-            aria-label={`Endpoint of ${name}`}
-            onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
-              const value = event.target.value;
-              setDraft((previous) => ({ ...previous, endpoint: value }));
-            }}
-          />
-        </label>
-        <label className="sx-field">
-          <span>Context window</span>
-          <input
-            type="text"
-            inputMode="numeric"
-            className="sx-input"
-            value={draft.context}
-            placeholder="tokens, not set"
-            aria-label={`Context window of ${name}`}
-            aria-invalid={badContext !== null}
-            onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
-              const value = event.target.value;
-              setDraft((previous) => ({ ...previous, context: value }));
-            }}
-          />
-        </label>
-        {badContext !== null ? (
-          <p className="sx-row-error">{badContext}</p>
-        ) : draft.context.trim().length === 0 ? (
-          <p className={cx("sx-note", windowNote.guess ? "sx-note--warn" : "sx-note--muted")}>{windowNote.text}</p>
-        ) : null}
-      </div>
-      {model.remote ? (
-        <div className="sx-model-card__prices" role="group" aria-label={`Prices of ${name}`}>
-          {PRICES.map(({ field, label }) => (
-            <label key={field} className="sx-field">
-              <span>{label}</span>
-              <input
-                type="text"
-                inputMode="decimal"
-                className="sx-input"
-                value={draft[field]}
-                placeholder="not set"
-                aria-label={`${label} of ${name}`}
-                aria-invalid={priceProblem(draft[field]) !== null}
-                onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
-                  const value = event.target.value;
-                  setDraft((previous) => ({ ...previous, [field]: value }));
-                }}
-              />
-            </label>
-          ))}
-          {problem !== null ? (
-            <p className="sx-row-error">{problem}</p>
-          ) : (
-            <p className="sx-note sx-note--muted">USD per million tokens. While the cached price is empty, cached tokens cost the input price.</p>
-          )}
-          <label className="sx-field">
-            <span>Daily limit</span>
-            <input
-              type="text"
-              inputMode="decimal"
-              className="sx-input"
-              value={draft.day_limit}
-              placeholder="USD, no limit"
-              aria-label={`Daily limit of ${name}`}
-              aria-invalid={badLimit !== null}
-              onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
-                const value = event.target.value;
-                setDraft((previous) => ({ ...previous, day_limit: value }));
-              }}
-            />
-          </label>
-          {badLimit !== null ? (
-            <p className="sx-row-error">{badLimit}</p>
-          ) : draft.day_limit.trim().length > 0 ? (
-            <p className="sx-note sx-note--muted">
-              USD in a day. Konsolai stops before a call that could pass it, and keeps the work. It counts what the Consumption page shows for this model id at this address.
-            </p>
-          ) : null}
-        </div>
-      ) : null}
-      <div className="sx-model-card__role" role="group" aria-label={`Reads pictures of ${name}`}>
-        <span className="sx-note sx-note--muted">Reads pictures</span>
-        {VISION.map(({ value, label }) => (
-          <button
-            key={label}
-            type="button"
-            className={cx("sx-segment", draft.vision === value && "sx-segment--active")}
-            aria-pressed={draft.vision === value}
-            onClick={() => {
-              setDraft((previous) => ({ ...previous, vision: value }));
-            }}
-          >
-            {label}
-          </button>
-        ))}
-        {draft.vision === undefined ? <span className="sx-note sx-note--muted">Not set: only deepseek-flash reads them.</span> : null}
       </div>
       <div className="sx-model-card__role" role="group" aria-label={`Role of ${name}`}>
         <span className="sx-note sx-note--muted">Role</span>
@@ -771,28 +657,19 @@ function ModelCard({
         <button type="button" className="button button--ghost" disabled={busy} onClick={onProbe}>
           Test connection
         </button>
-        <button
-          type="button"
-          className={cx("button", changed && "button--primary")}
-          disabled={busy || problem !== null || badLimit !== null || badContext !== null}
-          onClick={() => {
-            onSave(next);
-          }}
-        >
-          Save
-        </button>
+        {keyOpen ? null : <KeyButton name={name} set={keySet} onClick={() => onKey(true)} />}
         {deleting ? (
           <>
             <span className="sx-note sx-note--muted" role="alert">
               Delete {name}?
             </span>
-            {model.key_set ? (
+            {keySet ? (
               <label className="sx-note">
                 <input type="checkbox" checked={withKey} onChange={(event: React.ChangeEvent<HTMLInputElement>) => setWithKey(event.target.checked)} />
                 {" "}Delete its key too
               </label>
             ) : null}
-            <button type="button" className="button button--danger" disabled={busy} onClick={() => onDeleteConfirmed(model.key_set && withKey)}>
+            <button type="button" className="button button--danger" disabled={busy} onClick={() => onDeleteConfirmed(keySet && withKey)}>
               Confirm delete
             </button>
             <button type="button" className="button button--ghost" onClick={onDeleteCancel}>
@@ -808,6 +685,140 @@ function ModelCard({
           </button>
         )}
       </div>
+      {keyOpen ? <SecretForm name={name} onCancel={() => onKey(false)} onSave={onSaveKey} /> : null}
+      <details>
+        <summary className="sx-model-more__summary">Address, prices and limits</summary>
+        <div className="sx-model-more__body">
+          <div className="sx-model-card__grid">
+            <label className="sx-field">
+              <span>Model id</span>
+              <input
+                type="text"
+                className="sx-input"
+                value={draft.model}
+                aria-label={`Model id of ${name}`}
+                onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                  const value = event.target.value;
+                  setDraft((previous) => ({ ...previous, model: value }));
+                }}
+              />
+            </label>
+            <label className="sx-field">
+              <span>Endpoint</span>
+              <input
+                type="text"
+                className="sx-input"
+                value={draft.endpoint}
+                aria-label={`Endpoint of ${name}`}
+                onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                  const value = event.target.value;
+                  setDraft((previous) => ({ ...previous, endpoint: value }));
+                }}
+              />
+            </label>
+            <label className="sx-field">
+              <span>Context window</span>
+              <input
+                type="text"
+                inputMode="numeric"
+                className="sx-input"
+                value={draft.context}
+                placeholder="tokens, not set"
+                aria-label={`Context window of ${name}`}
+                aria-invalid={badContext !== null}
+                onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                  const value = event.target.value;
+                  setDraft((previous) => ({ ...previous, context: value }));
+                }}
+              />
+            </label>
+            {badContext !== null ? (
+              <p className="sx-row-error">{badContext}</p>
+            ) : draft.context.trim().length === 0 ? (
+              <p className={cx("sx-note", windowNote.guess ? "sx-note--warn" : "sx-note--muted")}>{windowNote.text}</p>
+            ) : null}
+          </div>
+          {model.remote ? (
+            <div className="sx-model-card__prices" role="group" aria-label={`Prices of ${name}`}>
+              {PRICES.map(({ field, label }) => (
+                <label key={field} className="sx-field">
+                  <span>{label}</span>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    className="sx-input"
+                    value={draft[field]}
+                    placeholder="not set"
+                    aria-label={`${label} of ${name}`}
+                    aria-invalid={priceProblem(draft[field]) !== null}
+                    onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                      const value = event.target.value;
+                      setDraft((previous) => ({ ...previous, [field]: value }));
+                    }}
+                  />
+                </label>
+              ))}
+              {problem !== null ? (
+                <p className="sx-row-error">{problem}</p>
+              ) : (
+                <p className="sx-note sx-note--muted">USD per million tokens. While the cached price is empty, cached tokens cost the input price.</p>
+              )}
+              <label className="sx-field">
+                <span>Daily limit</span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  className="sx-input"
+                  value={draft.day_limit}
+                  placeholder="USD, no limit"
+                  aria-label={`Daily limit of ${name}`}
+                  aria-invalid={badLimit !== null}
+                  onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                    const value = event.target.value;
+                    setDraft((previous) => ({ ...previous, day_limit: value }));
+                  }}
+                />
+              </label>
+              {badLimit !== null ? (
+                <p className="sx-row-error">{badLimit}</p>
+              ) : draft.day_limit.trim().length > 0 ? (
+                <p className="sx-note sx-note--muted">
+                  USD in a day. Konsolai stops before a call that could pass it, and keeps the work. It counts what the Consumption page shows for this model id at this address.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          <div className="sx-model-card__role" role="group" aria-label={`Reads pictures of ${name}`}>
+            <span className="sx-note sx-note--muted">Reads pictures</span>
+            {VISION.map(({ value, label }) => (
+              <button
+                key={label}
+                type="button"
+                className={cx("sx-segment", draft.vision === value && "sx-segment--active")}
+                aria-pressed={draft.vision === value}
+                onClick={() => {
+                  setDraft((previous) => ({ ...previous, vision: value }));
+                }}
+              >
+                {label}
+              </button>
+            ))}
+            {draft.vision === undefined ? <span className="sx-note sx-note--muted">Not set: only deepseek-flash reads them.</span> : null}
+          </div>
+          <div className="sx-row-actions">
+            <button
+              type="button"
+              className={cx("button", changed && "button--primary")}
+              disabled={busy || problem !== null || badLimit !== null || badContext !== null}
+              onClick={() => {
+                onSave(next);
+              }}
+            >
+              Save
+            </button>
+          </div>
+        </div>
+      </details>
     </li>
   );
 }
@@ -826,7 +837,23 @@ function ModelsView({
   const [name, setName] = React.useState("");
   const [model, setModel] = React.useState("");
   const [endpoint, setEndpoint] = React.useState("");
+  const [apiKey, setApiKey] = React.useState("");
+  const [keyOpen, setKeyOpen] = React.useState<string | null>(props.initialRevealSecret ?? null);
   const addProblem = addModelProblem({ name, model, endpoint });
+  const secrets = props.secrets?.secrets ?? [];
+  const unused = props.secrets?.unused ?? [];
+  // What was typed stays until the model is there, so a refused one can be corrected.
+  const added = React.useRef<string | null>(null);
+  const there = added.current !== null && models.some((entry) => entry.name === added.current);
+  React.useEffect(() => {
+    if (there) {
+      added.current = null;
+      setName("");
+      setModel("");
+      setEndpoint("");
+      setApiKey("");
+    }
+  }, [there]);
   return (
     <div className="sx-view sx-view--models">
       <p className="sx-note sx-note--muted">
@@ -849,6 +876,12 @@ function ModelsView({
             reported={props.modelContext?.[entry.name]}
             error={lastModelAttempt === entry.name ? readErrorMessage(props.configError) : null}
             deleting={deleting === entry.name}
+            keySet={secrets.find((secret) => secret.name === entry.name)?.set ?? entry.key_set}
+            keyOpen={keyOpen === entry.name}
+            onKey={(open) => {
+              setKeyOpen(open ? entry.name : null);
+            }}
+            onSaveKey={props.onSaveSecret}
             onProbe={() => {
               props.onProbeModel(entry.name);
             }}
@@ -868,7 +901,7 @@ function ModelsView({
           />
         ))}
       </ul>
-      <details className="sx-add-card" aria-label="Add a model">
+      <details className="sx-add-card" aria-label="Add a model" data-unsaved={name.length > 0 || model.length > 0 || endpoint.length > 0 || apiKey.length > 0}>
         <summary className="sx-add-card__summary">
           <IconPlusish /> Add a model
         </summary>
@@ -909,6 +942,20 @@ function ModelsView({
               }}
             />
           </label>
+          <label className="sx-field">
+            <span>API key</span>
+            <input
+              type="password"
+              className="sx-input"
+              value={apiKey}
+              placeholder="empty when it needs none"
+              autoComplete="new-password"
+              aria-label="New model API key"
+              onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                setApiKey(event.target.value);
+              }}
+            />
+          </label>
           {addProblem !== null && (name.length > 0 || model.length > 0 || endpoint.length > 0) ? (
             <p className="sx-row-error">{addProblem}</p>
           ) : null}
@@ -917,13 +964,21 @@ function ModelsView({
             className="button button--primary"
             disabled={addProblem !== null}
             onClick={() => {
-              props.onAddModel({ name: name.trim(), model: model.trim(), endpoint: endpoint.trim() });
+              added.current = models.some((entry) => entry.name === name.trim()) ? null : name.trim();
+              props.onAddModel({ name: name.trim(), model: model.trim(), endpoint: endpoint.trim() }, apiKey);
             }}
           >
             Add model
           </button>
         </div>
       </details>
+      <OtherKeys
+        secrets={secrets.filter((secret) => !unused.includes(secret.name) && !models.some((entry) => entry.name === secret.name))}
+        revealed={keyOpen}
+        onReveal={setKeyOpen}
+        onSave={props.onSaveSecret}
+      />
+      {unused.length > 0 ? <UnusedKeys names={unused} onDelete={props.onDeleteSecret} /> : null}
       {props.remoteHosts !== null && props.remoteHosts !== undefined ? <AlwaysHosts hosts={props.remoteHosts} onTakeBack={props.onTakeBackHost} /> : null}
     </div>
   );
@@ -969,110 +1024,35 @@ function IconPlusish(): React.ReactElement {
   );
 }
 
-function SecretsView({ props }: { readonly props: SettingsPageProps }): React.ReactElement {
-  const unused = props.secrets?.unused ?? [];
-  const rows = (props.secrets?.secrets ?? []).filter((secret) => !unused.includes(secret.name));
-  // Q10: one reducer keeps the Replace form and the Add-key form independent.
-  // The local React shim has no useReducer, so the pure reducer is applied over
-  // one state object through setState (the reducer itself is unit-tested).
-  const [forms, setForms] = React.useState<SecretFormsState>(() => ({
-    ...INITIAL_SECRET_FORMS,
-    revealed: props.initialRevealSecret ?? null,
-  }));
-  const dispatch = (action: SecretFormsAction): void => {
-    setForms((previous) => secretFormsReducer(previous, action));
-  };
-  const revealed = forms.revealed;
-  return (
-    <div className="sx-view sx-view--secrets">
-      <p className="sx-note sx-note--muted">Key values are write-only: the server never returns them, and they are never shown again.</p>
-      {props.configError !== null ? (
-        <p className="sx-view-error" role="alert">
-          {readErrorMessage(props.configError)}
-        </p>
-      ) : null}
-      {rows.length === 0 ? <p className="sx-empty">No API-key providers configured.</p> : null}
+/** OtherKeys are the keys that are not the one of a model: today the one for web searches. */
+function OtherKeys({ secrets, revealed, onReveal, onSave }: { readonly secrets: readonly SecretsResponse["secrets"][number][]; readonly revealed: string | null; readonly onReveal: (name: string | null) => void; readonly onSave: SettingsPageProps["onSaveSecret"] }): React.ReactElement | null {
+  return secrets.length === 0 ? null : (
+    <section className="sx-hosts" aria-labelledby="sx-other-title">
+      <h2 className="sx-add-card__title" id="sx-other-title">
+        Other keys
+      </h2>
       <ul className="sx-secret-rows">
-        {rows.map((secret) => (
+        {secrets.map((secret) => (
           <li key={secret.name} className="sx-secret-row" data-secret={secret.name}>
             <div className="sx-secret-row__head">
               <code className="sx-secret-name">{secret.name}</code>
-              <StatusChip tone={secret.set ? "ok" : "warn"}>{secret.set ? "set" : "not set"}</StatusChip>
-              {revealed !== secret.name ? (
-                <button
-                  type="button"
-                  className="button button--small"
-                  aria-label={`${secret.set ? "Replace" : "Set"} key ${secret.name}`}
-                  onClick={() => {
-                    dispatch({ type: "reveal", name: secret.name });
-                  }}
-                >
-                  {secret.set ? "Replace key" : "Set key"}
-                </button>
-              ) : null}
+              <StatusChip tone={secret.set ? "ok" : secret.name === EXA_KEY ? "muted" : "warn"}>{secret.set ? "set" : "not set"}</StatusChip>
+              {revealed !== secret.name ? <KeyButton name={secret.name} set={secret.set} onClick={() => onReveal(secret.name)} /> : null}
             </div>
             {secret.name === EXA_KEY ? <p className="sx-key-desc">Optional, for web searches with Exa. They work without a key up to a free limit.</p> : null}
-            {revealed === secret.name ? (
-              <SecretForm
-                name={secret.name}
-                label={`New API key for ${secret.name}`}
-                value={forms.replaceValue}
-                onValue={(value) => {
-                  dispatch({ type: "replace-value", value });
-                }}
-                onCancel={() => {
-                  dispatch({ type: "hide" });
-                }}
-                onSubmit={() => {
-                  props.onSaveSecret(secret.name, forms.replaceValue);
-                  dispatch({ type: "submit-replace" });
-                }}
-              />
-            ) : null}
+            {revealed === secret.name ? <SecretForm name={secret.name} onCancel={() => onReveal(null)} onSave={onSave} /> : null}
           </li>
         ))}
       </ul>
-      {unused.length > 0 ? <UnusedKeys names={unused} onDelete={props.onDeleteSecret} /> : null}
-      <form
-        className="sx-add-card sx-add-card--secret"
-        aria-label="Add a provider key"
-        onSubmit={(event: React.FormEvent<HTMLFormElement>) => {
-          event.preventDefault();
-          props.onSaveSecret(forms.addName.trim(), forms.addValue);
-          dispatch({ type: "submit-add" });
-        }}
-      >
-        <h3 className="sx-add-card__title">Add a provider key</h3>
-        <label className="sx-field">
-          <span>Provider</span>
-          <input
-            type="text"
-            className="sx-input"
-            value={forms.addName}
-            aria-label="Provider name for the new key"
-            onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
-              dispatch({ type: "add-name", value: event.target.value });
-            }}
-          />
-        </label>
-        <label className="sx-field">
-          <span>API key</span>
-          <input
-            type="password"
-            className="sx-input"
-            value={forms.addValue}
-            autoComplete="new-password"
-            aria-label="API key value"
-            onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
-              dispatch({ type: "add-value", value: event.target.value });
-            }}
-          />
-        </label>
-        <button type="submit" className="button button--primary" disabled={!validProviderName(forms.addName) || forms.addValue.length === 0}>
-          Add key
-        </button>
-      </form>
-    </div>
+    </section>
+  );
+}
+
+function KeyButton({ name, set, onClick }: { readonly name: string; readonly set: boolean; readonly onClick: () => void }): React.ReactElement {
+  return (
+    <button type="button" className="button button--small" aria-label={`${set ? "Replace" : "Set"} key ${name}`} onClick={onClick}>
+      {set ? "Replace key" : "Set key"}
+    </button>
   );
 }
 
@@ -1121,23 +1101,23 @@ function UnusedKeys({ names, onDelete }: { readonly names: readonly string[]; re
   );
 }
 
-function SecretForm({
-  name,
-  label,
-  value,
-  onValue,
-  onCancel,
-  onSubmit,
-}: {
-  readonly name: string;
-  readonly label: string;
-  readonly value: string;
-  readonly onValue: (value: string) => void;
-  readonly onCancel: () => void;
-  readonly onSubmit: () => void;
-}): React.ReactElement {
+/** SecretForm takes one key. The server never gives it back. */
+function SecretForm({ name, onCancel, onSave }: { readonly name: string; readonly onCancel: () => void; readonly onSave: SettingsPageProps["onSaveSecret"] }): React.ReactElement {
+  const [value, setValue] = React.useState("");
+  const label = `New API key for ${name}`;
   return (
-    <div className="sx-secret-form">
+    <form
+      className="sx-secret-form"
+      aria-label={`Key of ${name}`}
+      data-unsaved={value.length > 0}
+      onSubmit={(event: React.FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        if (value.trim().length > 0) {
+          onSave(name, value);
+          onCancel();
+        }
+      }}
+    >
       <label className="sx-field">
         <span>{label}</span>
         <input
@@ -1147,18 +1127,18 @@ function SecretForm({
           autoComplete="new-password"
           aria-label={label}
           onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
-            onValue(event.target.value);
+            setValue(event.target.value);
           }}
         />
       </label>
-      <button type="button" className="button button--primary" disabled={value.length === 0} onClick={onSubmit}>
+      <button type="submit" className="button button--primary" disabled={value.trim().length === 0}>
         Save key
       </button>
       <button type="button" className="button button--ghost" onClick={onCancel}>
         Cancel
       </button>
-      <span className="sr-only">{`${name} key`}</span>
-    </div>
+      <p className="sx-note sx-note--muted">It is stored on this computer and never shown again.</p>
+    </form>
   );
 }
 
@@ -1572,7 +1552,7 @@ function ConfigurationView({
 }
 
 /**
- * SettingsPage is the P4 settings surface: one full page with a header, a
+ * SettingsPage is the P4 settings surface: one window over the page with a header, a
  * search across every key, a top-level navigation, a Configuration sub-nav and
  * one section shown at a time. Props stay backward compatible with App.tsx;
  * the extra optional props are presentation/testing seams only.
@@ -1664,105 +1644,124 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
     }
   }, [props.savingKey, attemptKey, props.configError]);
 
+  // A click beside the window closes it, but never throws away what is typed.
+  const windowRef = React.useRef<HTMLDivElement | null>(null);
+  const clickedBeside = (event: React.MouseEvent<HTMLDivElement>): void => {
+    const typed = Object.keys(drafts).some((key) => !savedKeys.includes(key)) || (windowRef.current?.querySelector('[data-unsaved="true"]') ?? null) !== null;
+    if (event.target === event.currentTarget && !typed) {
+      props.onClose();
+    }
+  };
+  React.useEffect(() => {
+    const opener = document.activeElement;
+    windowRef.current?.focus();
+    return () => {
+      if (opener instanceof HTMLElement) {
+        opener.focus();
+      }
+    };
+  }, []);
+
   const onConfigSection = (name: string): void => {
     setConfigSection(name);
   };
 
   return (
-    <div className="sx-settings" role="dialog" aria-modal="true" aria-label="Settings">
-      <header className="sx-header">
-        <div className="sx-header__title">
-          <h1 className="sx-title">Settings</h1>
-          <span className="sx-header__view sx-note sx-note--muted">{title}</span>
-        </div>
-        <label className="sx-search">
-          <IconSearch size={15} className="sx-search__icon" />
-          <input
-            ref={searchInputRef}
-            type="search"
-            className="sx-input sx-search__input"
-            value={search}
-            placeholder="Search keys and descriptions"
-            aria-label="Search settings"
-            onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
-              setSearch(event.target.value);
-            }}
-          />
-        </label>
-        <div className="sx-header__actions">
-          <kbd className="kbd" aria-hidden="true">
-            Esc
-          </kbd>
-          <button type="button" className="button" onClick={props.onClose}>
-            Back to chat
-          </button>
-        </div>
-      </header>
+    <div className="sx-settings" onMouseDown={clickedBeside}>
+      <div ref={windowRef} className="sx-window" role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1}>
+        <header className="sx-header">
+          <div className="sx-header__title">
+            <h1 className="sx-title">Settings</h1>
+            <span className="sx-header__view sx-note sx-note--muted">{title}</span>
+          </div>
+          <label className="sx-search">
+            <IconSearch size={15} className="sx-search__icon" />
+            <input
+              ref={searchInputRef}
+              type="search"
+              className="sx-input sx-search__input"
+              value={search}
+              placeholder="Search keys and descriptions"
+              aria-label="Search settings"
+              onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                setSearch(event.target.value);
+              }}
+            />
+          </label>
+          <div className="sx-header__actions">
+            <kbd className="kbd" aria-hidden="true">
+              Esc
+            </kbd>
+            <button type="button" className="button" onClick={props.onClose}>
+              Close
+            </button>
+          </div>
+        </header>
 
-      <div className="sx-body">
-        <nav className="sx-nav" aria-label="Settings sections">
-          <ul className="sx-nav__list">
-            {SECTIONS.filter((item) => item.id !== "servers" || props.serversClient?.mcpServers !== undefined).map((item) => (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  className={cx("sx-nav__item", !searching && props.section === item.id && "sx-nav__item--active")}
-                  aria-current={!searching && props.section === item.id ? "page" : undefined}
-                  onClick={() => {
-                    props.onSection(item.id);
-                  }}
-                >
-                  {item.id === "config" ? <IconChevron size={12} className="sx-nav__chevron" /> : null}
-                  {item.label}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </nav>
+        <div className="sx-body">
+          <nav className="sx-nav" aria-label="Settings sections">
+            <ul className="sx-nav__list">
+              {SECTIONS.filter((item) => item.id !== "servers" || props.serversClient?.mcpServers !== undefined).map((item) => (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    className={cx("sx-nav__item", !searching && props.section === item.id && "sx-nav__item--active")}
+                    aria-current={!searching && props.section === item.id ? "page" : undefined}
+                    onClick={() => {
+                      props.onSection(item.id);
+                    }}
+                  >
+                    {item.id === "config" ? <IconChevron size={12} className="sx-nav__chevron" /> : null}
+                    {item.label}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </nav>
 
-        <main className="sx-main">
-          {props.configLoading && !searching && props.section !== "config" ? <LoadingView /> : null}
-          {searching ? (
-            <>
-              {props.configError !== null ? <ErrorBanner message={props.configError} /> : null}
-              <SearchResults
-                config={props.config}
-                query={search}
+          <main className="sx-main">
+            {props.configLoading && !searching && props.section !== "config" ? <LoadingView /> : null}
+            {searching ? (
+              <>
+                {props.configError !== null ? <ErrorBanner message={props.configError} /> : null}
+                <SearchResults
+                  config={props.config}
+                  query={search}
+                  drafts={drafts}
+                  savedKeys={savedKeys}
+                  rowErrors={props.rowErrors ?? {}}
+                  savingKey={props.savingKey}
+                  lastAttemptKey={lastAttemptKey}
+                  configError={props.configError}
+                  onDraft={updateDraft}
+                  onSave={saveKey}
+                  onReset={resetKey}
+                />
+              </>
+            ) : null}
+            {!searching && props.section === "config" ? (
+              <ConfigurationView
+                props={props}
                 drafts={drafts}
                 savedKeys={savedKeys}
                 rowErrors={props.rowErrors ?? {}}
                 savingKey={props.savingKey}
                 lastAttemptKey={lastAttemptKey}
-                configError={props.configError}
+                configSection={configSection}
+                onConfigSection={onConfigSection}
                 onDraft={updateDraft}
                 onSave={saveKey}
                 onReset={resetKey}
               />
-            </>
-          ) : null}
-          {!searching && props.section === "config" ? (
-            <ConfigurationView
-              props={props}
-              drafts={drafts}
-              savedKeys={savedKeys}
-              rowErrors={props.rowErrors ?? {}}
-              savingKey={props.savingKey}
-              lastAttemptKey={lastAttemptKey}
-              configSection={configSection}
-              onConfigSection={onConfigSection}
-              onDraft={updateDraft}
-              onSave={saveKey}
-              onReset={resetKey}
-            />
-          ) : null}
-          {!searching && props.section === "models" ? <ModelsView props={props} lastModelAttempt={lastAttemptKey} /> : null}
-          {!searching && props.section === "secrets" ? <SecretsView props={props} /> : null}
-          {!searching && props.section === "servers" && props.serversClient !== undefined ? <ServersView client={props.serversClient} /> : null}
-          {!searching && props.section === "profiles" ? <ProfilesView props={props} /> : null}
-          {!searching && props.section === "appearance" ? <AppearanceView props={props} /> : null}
-          {!searching && props.section === "notifications" ? <NotificationsView props={props} /> : null}
-          {!searching && props.section === "about" ? <AboutView props={props} /> : null}
-        </main>
+            ) : null}
+            {!searching && props.section === "models" ? <ModelsView props={props} lastModelAttempt={lastAttemptKey} /> : null}
+            {!searching && props.section === "servers" && props.serversClient !== undefined ? <ServersView client={props.serversClient} /> : null}
+            {!searching && props.section === "profiles" ? <ProfilesView props={props} /> : null}
+            {!searching && props.section === "appearance" ? <AppearanceView props={props} /> : null}
+            {!searching && props.section === "notifications" ? <NotificationsView props={props} /> : null}
+            {!searching && props.section === "about" ? <AboutView props={props} /> : null}
+          </main>
+        </div>
       </div>
     </div>
   );

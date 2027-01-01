@@ -300,6 +300,12 @@ are, and [the design](design/teams.md) how they work. What holds for them:
   choices. It has no files, no shell, no network and no MCP server, and nothing it writes is
   sent. A choice puts a message into the box, and you send it. A report can repeat text of a
   stranger, so read the message before you send it.
+- With "May start teams" on its card, off by default, the general lead has two more tools: one
+  proposes a plan, one sends a team of the plan back. The plan starts only after your yes to
+  the whole of it, and no approval mode answers this question. Each team keeps its own card,
+  limits and questions. A team goes back at most twice, inside the money that you agreed to.
+  When a report comes from a run that had text of a stranger, or when nobody knows, you see
+  the new message and are asked before it is sent.
 - A card from words is only shown. It cannot have more money than the default and no MCP
   server.
 - YAML cards count only from your own folder, not from the project.
@@ -369,7 +375,7 @@ On macOS there is no memory limit. Commands that you type yourself (`!cmd`, `/cm
 ## Remote models
 
 - Nothing goes to a remote model before you said yes to its host: on the page in each chat, in the terminal once after each start.
-- **Always for this host** is a third answer on the page. It counts for every chat of the page with this profile, also a new one and after a new start: messages, project context, file contents and pictures then go there without a question. It ends with **Take back** under Settings, Models, and the next request of every chat asks again, also in a chat that had a yes of its own. It cannot undo what was sent.
+- **Always for this host** is a third answer on the page. It counts for every chat of the page with this profile, also a new one and after a new start: messages, project context, file contents and pictures then go there without a question. It ends with **Take back** under Settings, Models and keys, and the next request of every chat asks again, also in a chat that had a yes of its own. It cannot undo what was sent.
 - It never answers another question: shared files of a project, results of a private MCP server, a session that ran on this machine, a web search, the providers of a team, the reports for a general lead. A chat that said no stays without the host. `privacy.allow_remote: false` and `privacy.remote_roles` are above it. The terminal does not use it and asks once after each start, and a run that cannot ask still needs `--allow-remote`.
 - A session that ran on a model on this machine asks again before something of it goes to a remote model: "Send this session to MODEL at HOST?". Your yes for another session does not answer it. With a no, nothing is sent and the turn stops; the next message asks again.
 - The same question comes before a remote fast model gets the messages of such a session, and before its sub-agents use a remote model. With a no, the session goes on without them, and it is not asked again.

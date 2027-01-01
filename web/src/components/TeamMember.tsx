@@ -9,6 +9,7 @@ import { effortLabel, readEffort } from "../effort";
 import { IconChevron } from "../icons";
 import { isRecord, readArray } from "../read";
 import type { BoardMember, TeamRun } from "../teamBoard";
+import { sentence } from "../teams";
 import { keepTyped, memberParts, typedTo } from "../teamMember";
 import type { MemberPart } from "../teamMember";
 import type { MemberNow } from "../memberNow";
@@ -229,7 +230,11 @@ export function TeamMember(props: TeamMemberProps): React.ReactElement {
             </button>
           </p>
         ) : null}
-        <TellBox id={`${props.sessionId} ${member.name}`} to={member.title} onTell={(text) => props.onTell(member, text)} />
+        {member.state === "gone" ? (
+          <p className="team-tell__note">{[`${member.title} is not in the team any more`, sentence(member.why ?? "")].filter((part) => part.length > 0).join(". ")}</p>
+        ) : (
+          <TellBox id={`${props.sessionId} ${member.name}`} to={member.title} onTell={(text) => props.onTell(member, text)} />
+        )}
       </div>
     </div>
   );
