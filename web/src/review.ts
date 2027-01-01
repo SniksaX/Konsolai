@@ -418,6 +418,50 @@ export function fileRows(question: Pick<Question, "review" | "matters" | "diff">
   ];
 }
 
+/** One group of a question with groups: its words, its file with a diff if it has one, and its lines of the detail. */
+export interface KeepGroup {
+  readonly text: string;
+  readonly row: FactRow | null;
+  readonly lines: string;
+}
+
+export interface KeepGroups {
+  readonly groups: readonly KeepGroup[];
+  /** Files with a diff that belong to no single group. */
+  readonly first: readonly FactRow[];
+  /** What of the detail belongs to no group. */
+  readonly rest: string;
+}
+
+/**
+ * keepGroups puts what a question says about each group next to it, so that
+ * each file stands there once. In the detail a group begins with its number, as
+ * in "2. dist/", and its lines are indented.
+ */
+export function keepGroups(question: Pick<Question, "options" | "matters" | "diff" | "detail">): KeepGroups {
+  const options = question.options ?? [];
+  const rows = fileRows({ matters: question.matters ?? [], diff: question.diff ?? "" });
+  const rowOf = options.map((text) => rows.find((item) => text.startsWith(`${item.name} · `)) ?? null);
+  const lines: string[][] = options.map(() => []);
+  const rest: string[] = [];
+  let into = rest;
+  for (const line of question.detail.split("\n")) {
+    if (!line.startsWith(" ")) {
+      const [, number = "0", name = ""] = /^(\d+)\. (.+)$/.exec(line) ?? [];
+      into = lines[Number(number) - 1] ?? rest;
+      if (into !== rest && options[Number(number) - 1]?.startsWith(name) === true) {
+        continue; // the group itself says its name
+      }
+    }
+    into.push(into === rest ? line : line.trim());
+  }
+  return {
+    groups: options.map((text, index) => ({ text, row: rowOf[index] ?? null, lines: (lines[index] ?? []).join("\n") })),
+    first: rows.filter((item) => !rowOf.includes(item)),
+    rest: rest.join("\n").trimEnd(),
+  };
+}
+
 /** The files of one top folder, folded into one row. */
 export interface FileGroup {
   readonly name: string;
