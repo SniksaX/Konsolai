@@ -40,6 +40,10 @@ function readFile(value: unknown): OpenedFile | null {
     : null;
 }
 
+function readFiles(value: unknown): readonly OpenedFile[] {
+  return Array.isArray(value) ? value.map(readFile).filter((file) => file !== null) : [];
+}
+
 function readPage(value: unknown): SpotPage | null {
   if (!isRecord(value)) {
     return null;
@@ -101,6 +105,10 @@ export interface Look {
   readonly reading: ReadingPlace | null;
   /** The files that the user opened, the last one first. */
   readonly opened: readonly OpenedFile[];
+  /** The files that have a tab at the right. */
+  readonly tabs: readonly OpenedFile[];
+  /** The right side is put away. Its tabs stay. */
+  readonly hidden: boolean;
 }
 
 export type SpotStorage = Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
@@ -108,7 +116,7 @@ export type SpotStorage = Pick<Storage, "getItem" | "setItem" | "removeItem"> | 
 const KEY = "konsolai.web.looks";
 /** So many conversations are remembered; the oldest go first. */
 export const MAX_LOOKS = 100;
-export const NO_LOOK: Look = { file: null, reading: null, opened: [] };
+export const NO_LOOK: Look = { file: null, reading: null, opened: [], tabs: [], hidden: false };
 
 function readLooks(storage: SpotStorage): readonly (readonly [string, Look])[] {
   try {
@@ -119,8 +127,7 @@ function readLooks(storage: SpotStorage): readonly (readonly [string, Look])[] {
       }
       const place = row[1]["reading"];
       const reading = isRecord(place) && typeof place["seq"] === "number" && typeof place["into"] === "number" ? { seq: place["seq"], into: place["into"] } : null;
-      const opened = Array.isArray(row[1]["opened"]) ? row[1]["opened"].map(readFile).filter((file) => file !== null) : [];
-      return [[row[0], { file: readFile(row[1]["file"]), reading, opened }] as const];
+      return [[row[0], { file: readFile(row[1]["file"]), reading, opened: readFiles(row[1]["opened"]), tabs: readFiles(row[1]["tabs"]), hidden: row[1]["hidden"] === true }] as const];
     });
   } catch {
     return [];
@@ -139,7 +146,7 @@ export function keepLook(storage: SpotStorage, session: string, change: Partial<
     return;
   }
   const others = all.filter(([id]) => id !== session);
-  const next = look.file === null && look.reading === null && look.opened.length === 0 ? others : [...others, [session, look] as const].slice(-MAX_LOOKS);
+  const next = look.file === null && look.reading === null && look.opened.length === 0 && look.tabs.length === 0 && !look.hidden ? others : [...others, [session, look] as const].slice(-MAX_LOOKS);
   try {
     storage?.setItem(KEY, JSON.stringify(next));
   } catch {
