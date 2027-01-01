@@ -208,12 +208,15 @@ func (s *Store) ClearSessionHistory(ctx context.Context, profile string, project
 	return counts, nil
 }
 
-// deletePictures removes the picture files of deleted sessions. The rows are
-// gone already, so a failure is only logged.
+// deletePictures removes the picture files and the kept model calls of deleted
+// sessions. The rows are gone already, so a failure is only logged.
 func deletePictures(ids ...string) {
 	for _, id := range ids {
 		if err := pictures.Delete(id); err != nil {
 			trace.Error("store", "delete pictures", "session", id, "error", err)
+		}
+		if err := trace.DeleteCalls(id); err != nil {
+			trace.Error("store", "delete model calls", "session", id, "error", err)
 		}
 	}
 }
