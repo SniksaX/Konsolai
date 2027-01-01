@@ -12,6 +12,7 @@
 ### Changed
 - A change in the card of a team counts only after Save. Changes that are not saved are kept for the tab. In the settings, the switches and choices under Configuration and the role of a model have a Save too.
 - Work shows the newest message whole and each older one as one line. Workers without a job share one line.
+- The conversation with a worker shows what it said, and below that one line for the steps that are over. The newest steps stay open while it works. The page of a designer stands beside it, large, in place of small pictures at the end.
 - A lead that waits for its workers sleeps on the page, and the line says for whom it waits. Its mark turned before, as if it worked.
 - The lead knows that its designer checks the pages in a browser, so it gives out no tool for that.
 
