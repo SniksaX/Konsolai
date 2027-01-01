@@ -20,7 +20,7 @@ func TestDoctorConfigCheckUsesTheServicePath(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := &Env{ConfigPath: filepath.Join(dir, "stale.yaml"), Profile: config.Builtin(), ConfigSvc: svc}
-	file, _ := checkConfigFile(env)
+	file := checkConfigFile(env)[0]
 	if file.mark != "✓" || file.detail != path {
 		t.Fatalf("doctor used the stale path: %+v", file)
 	}

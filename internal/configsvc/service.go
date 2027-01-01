@@ -262,7 +262,7 @@ func (s *Service) ApplyModel(name string, m config.Model, remove bool) (config.C
 	if err != nil {
 		return before, err
 	}
-	if err := config.UpsertModel(s.path, name, m, remove); err != nil {
+	if err := config.UpsertProfileModel(s.path, s.profile, name, m, remove); err != nil {
 		return before, err
 	}
 	restore := func() {
@@ -308,7 +308,7 @@ func (s *Service) ApplyMCPServer(name string, server config.MCPServer, remove bo
 	if err != nil {
 		return before, err
 	}
-	if err := config.UpsertMCPServer(s.path, name, server, remove); err != nil {
+	if err := config.UpsertMCPServer(s.path, s.profile, name, server, remove); err != nil {
 		return before, err
 	}
 	restore := func() {
@@ -334,6 +334,10 @@ func (s *Service) ApplyMCPServer(name string, server config.MCPServer, remove bo
 	if err := config.Validate(prof); err != nil {
 		restore()
 		return before, err
+	}
+	if got, there := prof.MCP.Servers[name]; there == remove || there && got.Known != server.Known {
+		restore()
+		return before, fmt.Errorf("configsvc: the settings of %s are not what was asked after they were saved", name)
 	}
 	s.snapshot = cloneConfig(prof)
 	s.notice = file.Notice

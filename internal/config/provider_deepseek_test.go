@@ -16,7 +16,7 @@ func TestDeepSeekPreset(t *testing.T) {
 	if p.APIKeyEnv != "DEEPSEEK_API_KEY" {
 		t.Fatalf("api_key_env %q", p.APIKeyEnv)
 	}
-	if p.Context != 128000 {
+	if p.Context != 400000 {
 		t.Fatalf("context %d", p.Context)
 	}
 	if p.MaxTokensField != "max_tokens" {

@@ -60,7 +60,7 @@ konsolai /set mcp remove files
 konsolai /mcp
 ```
 
-Adding a stdio server asks once and prints the exact command line before it writes the file; `n` leaves the file unchanged. MCP entries are not config keys, so `/set mcp` is the only writer, and `/config show` / `/config diff` mask every env and header value.
+Adding a stdio server asks once and prints the exact command line before it writes the file; `n` leaves the file unchanged. MCP entries are not config keys, so `/set mcp` writes them; the page can change only `strangers`. `/config show` / `/config diff` mask every env and header value.
 
 ## Fields
 
@@ -75,6 +75,7 @@ Adding a stdio server asks once and prints the exact command line before it writ
 | `trust` | `ask` (default), `read_only`, or `auto`; see below |
 | `timeout_ms` | one connect, tool list, or call; default `30000` |
 | `private` | labels the server; a remote main model needs a confirmation before it is used |
+| `strangers` | default `true`; can people you don't know write what this server shows? See [Teams](#teams) |
 | `tools.allow`, `tools.deny` | shell-style globs over `tool` or `server:tool`; deny wins |
 | `tools.read_only` | globs the user declares read-only; trusted at every trust level |
 
@@ -91,6 +92,19 @@ An `env` or `headers` value may be a literal or a `${ENV_VAR}` reference. A refe
 `ask` and `auto` differ only in whether the server's annotation is trusted. Neither is auto-approval: a mutating MCP call still goes through the plan gate and the approval rules, exactly like a shell command. A `read_only` server hides its mutating tools from the model altogether.
 
 The rules are re-read for every request: a `/set mcp trust`, `allow`, `deny`, `enable` or `disable` change applies to the next turn, and the manager keeps its session and cached tool list. The manager's per-server spec (whether the server was enabled at start, its command, URL and timeout) is fixed when the process builds the manager, so enabling a server that started disabled, or changing its command, URL or timeout, needs a restart.
+
+## Teams
+
+A worker of a [team](teams.md) gets the servers that its card names. `strangers` decides which worker can have a server, because a member that read text of strangers must not see the project and have a way out at the same time:
+
+| `strangers` | example | goes to |
+| --- | --- | --- |
+| `true` (also when it is not set) | mail, public issues | only a worker that does not see the project |
+| `false` | your own test database | only a worker that sees the project, and the lead |
+
+In the page it is the question "Can people you don't know write what this shows you?" under Settings, MCP servers. In the terminal it is `/set mcp strangers <name> yes|no`. Say no only when you, or people you trust, write everything that the server can show. In a normal turn the key changes nothing. Both change a server in the profile where it stands, otherwise under `defaults`.
+
+Tools that count as read-only (see above) run without a question in a team. Every other call asks, shows the whole call, and no "yes for all" answers it. `allow`, `deny` and `private` hold too, and a private server is asked about once for each provider. A server that does not answer ends the task that needs it, not the team.
 
 ## Tools in a turn
 

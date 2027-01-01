@@ -3,6 +3,7 @@ package turn
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
@@ -220,6 +221,58 @@ func TestLookAtAnApp(t *testing.T) {
 			page := strings.Replace(pageGood, "<head>", `<head><script type="module" src="/main.ts"></script>`, 1) // no browser reads it as a file
 			b.run(write("w1", "cart.html", page), finishAt("f1", "done", c.finish), finishAt("f2", "still", c.finish))
 			has(t, "the question", b.question(0), c.want)
+		})
+	}
+}
+
+// Only the code of the server writes this page, so no file says that one changed. The
+// model names it, and is asked once for the command when nobody knows it.
+func TestLookAtAPageOfTheServer(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	const server = `require("http").createServer((q,s)=>{ s.setHeader("content-type","text/html"); s.end("<!doctype html><title>Shop</title><h1>Orders</h1><p>"+q.url+"</p><div style='width:900px'>wide</div>")}).listen(4322)`
+	start := map[string]any{"start_command": "node server.js", "start_port": 4322}
+	both := map[string]any{"page": "/orders", "start_command": "node server.js", "start_port": 4322}
+	for name, c := range map[string]struct {
+		pkg      string
+		finishes []map[string]any
+		requests int
+		want     string
+	}{
+		"start named":     {"", []map[string]any{both, nil}, 3, "Looked at the page /orders in a browser"},
+		"start of npm":    {`{"scripts":{"start":"node server.js"}}`, []map[string]any{{"page": "/orders"}, nil}, 3, "Looked at the page /orders in a browser"},
+		"asked, named":    {"", []map[string]any{{"page": "/orders"}, start, nil}, 4, "Looked at the page /orders in a browser"},
+		"asked, no start": {"", []map[string]any{{"page": "/"}, nil}, 3, "Nobody looked at the page: nobody knows how to start the app"},
+		"no page named":   {"", []map[string]any{nil}, 2, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newLookTurn(t, false)
+			if c.pkg != "" {
+				b.write("package.json", c.pkg, b.dir)
+			}
+			b.at(pick(interaction.ChoiceApprove, ""))
+			calls := []llm.Message{write("w1", "server.js", server)}
+			for i, more := range c.finishes {
+				text := "nothing to change"
+				if i == 0 {
+					text = "the orders are there"
+				}
+				calls = append(calls, finishAt(fmt.Sprintf("f%d", i), text, more))
+			}
+			b.run(calls...)
+			if b.res.ExitCode != 0 || len(b.bodies) != c.requests {
+				t.Fatalf("exit %d %s, %d requests\n%s", b.res.ExitCode, b.res.Reason, len(b.bodies), b.warnings())
+			}
+			if c.want == "" {
+				lacks(t, "the question", b.question(0), "ooked at the page")
+			} else {
+				has(t, "the question", b.question(0), c.want)
+			}
+			if a := b.answers(); len(a) != 1 || a[0] != "the orders are there" {
+				t.Errorf("answers %q", a)
+			}
+			b.want("server.js", server)
 		})
 	}
 }

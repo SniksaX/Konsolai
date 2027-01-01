@@ -35,6 +35,8 @@ type UsageRow struct {
 	SharedTokens int
 	// ProjectID is the project of the session now, or 0.
 	ProjectID int64
+	// Team is the name of the team of the session, or "".
+	Team string
 }
 
 // Usage returns the rows of one profile in these days, ordered by day, session
@@ -70,7 +72,7 @@ func (s *Store) Usage(ctx context.Context, profile string, days []UsageDay) ([]U
 			ORDER BY session_id, model, created_at DESC, id DESC
 		)
 		SELECT u.day, u.session_id::text, s.title, s.kind, s.cwd, s.model, u.model, COALESCE(e.endpoint, ''),
-			u.turns, u.input, u.cached, u.output, u.shared, COALESCE(`+sessionProject+`, 0)
+			u.turns, u.input, u.cached, u.output, u.shared, COALESCE(`+sessionProject+`, 0), COALESCE((SELECT name FROM teams WHERE id = s.team_id), '')
 		FROM used u
 		JOIN sessions s ON s.id = u.session_id
 		LEFT JOIN served e ON e.session_id = u.session_id AND e.model = u.model
@@ -83,7 +85,7 @@ func (s *Store) Usage(ctx context.Context, profile string, days []UsageDay) ([]U
 	for rows.Next() {
 		var r UsageRow
 		if err := rows.Scan(&r.Day, &r.SessionID, &r.Title, &r.Kind, &r.CWD, &r.SessionModel, &r.Model, &r.Endpoint,
-			&r.Turns, &r.InputTokens, &r.CachedTokens, &r.OutputTokens, &r.SharedTokens, &r.ProjectID); err != nil {
+			&r.Turns, &r.InputTokens, &r.CachedTokens, &r.OutputTokens, &r.SharedTokens, &r.ProjectID, &r.Team); err != nil {
 			return nil, fmt.Errorf("store: scan usage: %w", err)
 		}
 		out = append(out, r)

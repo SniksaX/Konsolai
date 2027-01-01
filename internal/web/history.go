@@ -11,6 +11,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/session"
+	"github.com/SniksaX/Konsolai/internal/team"
 	"github.com/SniksaX/Konsolai/internal/turn"
 )
 
@@ -66,6 +67,10 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "busy", "a turn is running in this session; stop it before deleting")
 		return
 	}
+	if team.InUse(turn.TeamSessionDir(id)) {
+		writeError(w, http.StatusConflict, "busy", "another Konsolai works with this team; stop it before deleting")
+		return
+	}
 	if _, err := hm.DeleteSession(r.Context(), s.opts.Profile, id); err != nil {
 		if errors.Is(err, session.ErrSessionNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", "session not found")
@@ -75,7 +80,7 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "could not delete session")
 		return
 	}
-	turn.DropHeld(id)
+	s.forgetSession(id)
 	// A deleted session must not survive in the local last-session file either.
 	_ = memory.ClearLast()
 	w.WriteHeader(http.StatusNoContent)
@@ -246,6 +251,19 @@ func (s *Server) clearHistory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "busy", "a turn is active in this process; stop it before clearing history")
 		return
 	}
+	if scope == clearScopeAll {
+		busy, err := turn.TeamsKeepHistory(r.Context(), hm, s.opts.Profile)
+		if err != nil {
+			s.logHistoryError("clear history", err)
+			writeError(w, http.StatusInternalServerError, "internal", "could not clear history")
+			return
+		}
+		if busy {
+			writeError(w, http.StatusConflict, "busy", "a team works in another Konsolai; stop it before clearing history")
+			return
+		}
+	}
+	dropRuns := turn.ClearTeamRuns(r.Context(), hm)
 	counts, err := hm.ClearSessions(r.Context(), s.opts.Profile, s.opts.CWD, scope == clearScopeAll, body.IncludeFacts)
 	if err != nil {
 		s.logHistoryError("clear history", err)
@@ -256,6 +274,9 @@ func (s *Server) clearHistory(w http.ResponseWriter, r *http.Request) {
 		if _, err := hm.SessionByID(r.Context(), id); err != nil {
 			turn.DropHeld(id)
 		}
+	}
+	if err := dropRuns(r.Context()); err != nil {
+		s.logHistoryError("the files of teams", err)
 	}
 	// Clearing history also clears the on-disk carry-over source; the web turn
 	// itself never reads it (FullHistory), but nothing may bring the content back.

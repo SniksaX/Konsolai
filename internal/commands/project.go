@@ -20,17 +20,18 @@ import (
 )
 
 const projectUsage = `usage: /project                       list the projects
-       /project show [name]           files, rules and what they cost
+       /project show [name]           files, notes and what they cost
        /project new <name> [folder]
        /project rename <new name>
-       /project rules [text|none]     show or replace the shared rules
+       /project note <text>           add a note that every session gets
+       /project rules [text|none]     show the notes, or replace them all
        /project add <file> ...        share files: text, Markdown, code, pictures, PDF
        /project remove <file name> ...
        /project folder <folder|none>
        /project use <name> [session]  put a session into a project
        /project leave [session]       take it out again
        /project delete <name>
-rename, rules, add, remove and folder work on the project of this session or
+rename, note, rules, add, remove and folder work on the project of this session or
 folder; "--in <name>" names another one. A session is a number of /history.`
 
 // errProjectUsage shows projectUsage.
@@ -63,7 +64,7 @@ func projectData(ctx context.Context, env *Env, args []string) (result.Result, e
 		case args[i] == "--in" && i+1 < len(args):
 			i++
 			c.in = args[i]
-		case args[i] == "--yes":
+		case args[i] == "--yes" && (len(words) == 0 || words[0] != "note"):
 			c.yes = true
 		default:
 			words = append(words, args[i])
@@ -142,27 +143,51 @@ func (c *projectCommand) run(ctx context.Context, action string, words []string)
 			c.say("the project is called %s", p.Title)
 		}
 		return err
-	case "rules":
+	case "note":
 		if len(words) == 0 {
-			p, err := c.target(ctx, c.in)
-			if err == nil && p.Rules == "" {
-				c.say("%s has no rules", p.Title)
-			} else if err == nil {
-				c.out = append(c.out, result.Text{Text: p.Rules + "\n"})
-			}
+			return errProjectUsage
+		}
+		p, err := c.target(ctx, c.in)
+		if err != nil {
 			return err
 		}
+		text, had := strings.Join(words, " "), masked(p.Rules)
+		if p, err = c.svc.AddSharedNote(ctx, profile, p.ID, text); err != nil {
+			return err
+		}
+		c.say("every session of %s knows it from its next message", p.Title)
+		c.sayMasked(p, had+masked(text))
+		return nil
+	case "rules":
+		p, err := c.target(ctx, c.in)
+		if err != nil {
+			return err
+		}
+		if len(words) == 0 {
+			if len(p.Notes) == 0 {
+				c.say("%s has no notes", p.Title)
+			}
+			c.notes(p)
+			return nil
+		}
 		rules := strings.Join(words, " ")
+		if n := len(p.Notes); n > 1 && !c.yes {
+			return fmt.Errorf("this replaces all %d notes of %s; \"/project note <text>\" adds one. To do it: the same command with --yes", n, p.Title)
+		}
 		if rules == "none" {
 			rules = ""
 		}
-		p, err := change(store.SharedProjectChange{Rules: &rules})
-		if err == nil && rules == "" {
-			c.say("%s has no rules now", p.Title)
-		} else if err == nil {
+		had := masked(rules)
+		if p, err = c.svc.UpdateSharedProject(ctx, profile, p.ID, store.SharedProjectChange{Rules: &rules}); err != nil {
+			return err
+		}
+		if p.Rules == "" {
+			c.say("%s has no notes now", p.Title)
+		} else {
 			c.say("every session of %s follows them from its next message", p.Title)
 		}
-		return err
+		c.sayMasked(p, had)
+		return nil
 	case "folder":
 		if len(words) != 1 {
 			return errProjectUsage
@@ -199,6 +224,23 @@ func (c *projectCommand) run(ctx context.Context, action string, words []string)
 		return c.drop(ctx, strings.Join(words, " "))
 	}
 	return errProjectUsage
+}
+
+// masked counts the marks that stand for a secret.
+func masked(text string) int { return strings.Count(text, "[REDACTED:") }
+
+// sayMasked says that the stored notes have more masks than the text had.
+func (c *projectCommand) sayMasked(p store.SharedProject, had int) {
+	if masked(p.Rules) > had {
+		c.say("something looked like a password or a key; it was stored as [REDACTED]")
+	}
+}
+
+// notes shows the notes, one after the other.
+func (c *projectCommand) notes(p store.SharedProject) {
+	for i, note := range p.Notes {
+		c.out = append(c.out, result.Text{Text: fmt.Sprintf("%d. %s\n", i+1, strings.ReplaceAll(note, "\n", "\n   "))})
+	}
 }
 
 func wordsOr(words []string, other string) string {
@@ -297,19 +339,19 @@ func (c *projectCommand) list(ctx context.Context) error {
 		return nil
 	}
 	current, _ := c.target(ctx, "")
-	table := result.Table{Columns: []result.Column{{Header: "ID"}, {Header: "PROJECT"}, {Header: "SESSIONS"}, {Header: "FILES"}, {Header: "RULES"}, {Header: "FOLDER"}}}
+	table := result.Table{Columns: []result.Column{{Header: "ID"}, {Header: "PROJECT"}, {Header: "SESSIONS"}, {Header: "FILES"}, {Header: "NOTES"}, {Header: "FOLDER"}}}
 	for _, p := range list {
-		name, rules, folder := sandbox.VisibleName(p.Title), "-", "-"
+		name, notes, folder := sandbox.VisibleName(p.Title), "-", "-"
 		if p.ID == current.ID {
 			name += " (here)"
 		}
-		if p.Rules != "" {
-			rules = "yes"
+		if len(p.Notes) > 0 {
+			notes = strconv.Itoa(len(p.Notes))
 		}
 		if p.Folder != "" {
 			folder = sandbox.VisibleName(p.Folder)
 		}
-		table.Rows = append(table.Rows, []result.Cell{{Text: strconv.FormatInt(p.ID, 10)}, {Text: name}, {Text: strconv.Itoa(p.Sessions)}, {Text: strconv.Itoa(p.Files)}, {Text: rules}, {Text: folder}})
+		table.Rows = append(table.Rows, []result.Cell{{Text: strconv.FormatInt(p.ID, 10)}, {Text: name}, {Text: strconv.Itoa(p.Sessions)}, {Text: strconv.Itoa(p.Files)}, {Text: notes}, {Text: folder}})
 	}
 	c.out = append(c.out, table)
 	return nil
@@ -334,7 +376,8 @@ func (c *projectCommand) show(ctx context.Context, p store.SharedProject) error 
 	}
 	c.out = append(c.out, result.KeyValues{Rows: append(rows, row("files, last 7 days", used))})
 	if p.Rules != "" {
-		c.out = append(c.out, result.Heading{Text: "rules"}, result.Text{Text: p.Rules + "\n"})
+		c.out = append(c.out, result.Heading{Text: "notes"})
+		c.notes(p)
 	}
 	if len(files) > 0 {
 		table := result.Table{Columns: []result.Column{{Header: "FILE"}, {Header: "KIND"}, {Header: "SIZE"}}}
@@ -539,7 +582,7 @@ func (c *projectCommand) drop(ctx context.Context, name string) error {
 		return err
 	}
 	if !c.yes && (p.Files > 0 || p.Rules != "") {
-		return fmt.Errorf("this deletes %d shared files and the rules of %s; its %d sessions stay. To do it: /project delete %s --yes",
+		return fmt.Errorf("this deletes %d shared files and the notes of %s; its %d sessions stay. To do it: /project delete %s --yes",
 			p.Files, p.Title, p.Sessions, quoteWord(p.Title))
 	}
 	if err := c.svc.DeleteSharedProject(ctx, c.env.Profile.Name, p.ID); err != nil {
@@ -575,15 +618,16 @@ func projectTree(env *Env) []Choice {
 		return []Choice{{Terminal: true, FreeText: &FreeText{Placeholder: placeholder}}}
 	}
 	return []Choice{
-		{Value: "show", Description: "files, rules and what they cost", Terminal: true, Dynamic: names},
+		{Value: "show", Description: "files, notes and what they cost", Terminal: true, Dynamic: names},
 		{Value: "new", Description: "make a project", Next: text("<name> [folder]")},
 		{Value: "use", Description: "put this session into a project", Dynamic: names},
 		{Value: "leave", Description: "take this session out again", Terminal: true},
 		{Value: "add", Description: "share files with every session", Next: text("<file> ...")},
 		{Value: "remove", Description: "stop sharing files", Next: text("<file name> ...")},
-		{Value: "rules", Description: "show or replace the shared rules", Terminal: true, Next: text("<text>, or none")},
+		{Value: "note", Description: "add a note that every session gets", Next: text("<text>")},
+		{Value: "rules", Description: "show the notes, or replace them all", Terminal: true, Next: text("<text>, or none")},
 		{Value: "rename", Description: "give the project another name", Next: text("<new name>")},
 		{Value: "folder", Description: "set the folder of the project", Next: text("<folder>, or none")},
-		{Value: "delete", Description: "delete the files and rules, not the sessions", Dynamic: names},
+		{Value: "delete", Description: "delete the files and notes, not the sessions", Dynamic: names},
 	}
 }

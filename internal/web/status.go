@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -177,4 +178,30 @@ func statusLabel(res llm.ProbeResult) string {
 	default:
 		return "offline"
 	}
+}
+
+// offline are the settings names of the models that did not answer the last probe. It
+// asks nobody: a model that was never probed is not in it.
+func (src *statusSource) offline() []string {
+	if src == nil {
+		return nil
+	}
+	src.mu.Lock()
+	defer src.mu.Unlock()
+	var names []string
+	for _, e := range src.entries {
+		if e.row.Status == "offline" && e.row.Entry != "" {
+			names = append(names, e.row.Entry)
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// offlineModels are the models that a new team should not get.
+func (s *Server) offlineModels() []string {
+	s.mu.Lock()
+	src := s.statusSrc
+	s.mu.Unlock()
+	return src.offline()
 }

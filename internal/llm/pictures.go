@@ -81,8 +81,8 @@ type pictureMessage struct {
 
 // wireMessages is the message list of a request. Without a picture it is msgs
 // itself, so the bytes stay the same for every server and its cache.
-func wireMessages(msgs []Message, vision bool) any {
-	found := false
+func wireMessages(msgs []Message, vision, reasoning bool) any {
+	found := reasoning
 	for _, m := range msgs {
 		found = found || len(m.Pictures) > 0
 	}
@@ -91,7 +91,9 @@ func wireMessages(msgs []Message, vision bool) any {
 	}
 	out := make([]any, len(msgs))
 	for i, m := range msgs {
-		out[i] = wireMessage(m, vision)
+		if out[i] = wireMessage(m, vision); reasoning && m.Role == RoleAssistant {
+			out[i] = reasonedMessage{m, m.ReasoningContent}
+		}
 	}
 	return out
 }

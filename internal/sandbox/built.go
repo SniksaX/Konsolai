@@ -22,7 +22,7 @@ func (b Built) Made() string {
 	if b.Command == "" {
 		return "a command"
 	}
-	return cutLine(VisibleName(b.Command), 120)
+	return cutLine(FirstLine(b.Command), 120)
 }
 
 // Line says all of it, for a question.

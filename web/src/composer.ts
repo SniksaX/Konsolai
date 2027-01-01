@@ -1,9 +1,10 @@
 // The words of the message box: its placeholder, the line without a sandbox,
 // the context, and the short line of each choice in its menus.
-import { modelDisplayName } from "./format.ts";
+import { modelDisplayName, modelFullName } from "./format.ts";
 import type { MenuChoice } from "./menu.ts";
 import type { AgentFlow } from "./home.ts";
 import type { ModelInfo } from "./types.ts";
+import { homePath } from "./workspace.ts";
 
 /**
  * noSandboxLine is the line above the box. badge is the text of the server for
@@ -40,6 +41,15 @@ export function placeholderFor(state: { readonly home: boolean; readonly chat?: 
     return "Ask a follow-up";
   }
   return state.chat === true ? "Ask anything. No folder needed." : "Describe it, or paste a screenshot";
+}
+
+/**
+ * entersText says that a key saves or sends what stands in a field. Shift + Enter
+ * makes a new line, and an Enter that ends the input of a Japanese, Chinese or
+ * Korean word belongs to that word (Safari says it only with the code 229).
+ */
+export function entersText(event: { readonly key: string; readonly shiftKey: boolean; readonly nativeEvent: { readonly isComposing: boolean; readonly keyCode: number } }): boolean {
+  return event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229;
 }
 
 export const FLOW_NAMES: Readonly<Record<AgentFlow, string>> = { auto: "Auto", try_first: "Try first", plan_first: "Plan first" };
@@ -97,16 +107,16 @@ export function modelState(model: ModelInfo): string {
 }
 
 /** The prefix of a model that is named by its entry in the settings. */
-const ENTRY = "entry:";
+export const ENTRY_PREFIX = "entry:";
 
 /** modelKey names a model for the server. The entry of the settings, because a label can mean another model later. */
 export function modelKey(model: ModelInfo): string {
-  return typeof model.entry === "string" && model.entry.length > 0 ? `${ENTRY}${model.entry}` : typeof model.name === "string" ? model.name : "";
+  return typeof model.entry === "string" && model.entry.length > 0 ? `${ENTRY_PREFIX}${model.entry}` : typeof model.name === "string" ? model.name : "";
 }
 
 /** entryKey is modelKey for the saved model of a session; null without one. */
 export function entryKey(entry: string | null | undefined): string | null {
-  return typeof entry === "string" && entry.length > 0 ? `${ENTRY}${entry}` : null;
+  return typeof entry === "string" && entry.length > 0 ? `${ENTRY_PREFIX}${entry}` : null;
 }
 
 /** modelPlace says next to the name where a model runs. */
@@ -124,7 +134,7 @@ export function boxModel(models: readonly ModelInfo[], chosen: string | null): {
     return { model: models[0] ?? null, gone: "" };
   }
   const model = models.find((option) => modelKey(option) === chosen) ?? models.find((option) => option.name === chosen) ?? null;
-  return { model, gone: model === null && models.length > 0 ? chosen.replace(ENTRY, "") : "" };
+  return { model, gone: model === null && models.length > 0 ? chosen.replace(ENTRY_PREFIX, "") : "" };
 }
 
 /** goneBlock is the line for a chosen model that is gone, with the main model to take instead. */
@@ -148,7 +158,8 @@ export function modelChoices(models: readonly ModelInfo[]): readonly MenuChoice<
     return {
       value: key,
       // Two entries of the config can use one model; then the name tells them apart.
-      name: models.some((other) => other !== model && modelDisplayName(other) === name) ? `${name} (${key.replace(ENTRY, "")})` : name,
+      name: models.some((other) => other !== model && modelDisplayName(other) === name) ? `${name} (${key.replace(ENTRY_PREFIX, "")})` : name,
+      ...(modelFullName(model).length > 0 && modelFullName(model) !== modelDisplayName(model) ? { full: modelFullName(model) } : {}),
       note: state.length > 0 ? `${place} ${state[0]?.toUpperCase()}${state.slice(1)}.` : place,
     };
   });
@@ -184,11 +195,11 @@ export const OTHER_FOLDER = "";
 const FOLDERS_SHOWN = 8;
 
 /** folderChoices are the entries of the folder menu: the chosen one, the recent ones, then another one. */
-export function folderChoices(current: FolderRef | null, recent: readonly FolderRef[]): readonly MenuChoice<string>[] {
+export function folderChoices(current: FolderRef | null, recent: readonly FolderRef[], home = ""): readonly MenuChoice<string>[] {
   const known = recent.slice(0, FOLDERS_SHOWN);
   const folders = current !== null && !known.some((folder) => folder.path === current.path) ? [current, ...known.slice(0, FOLDERS_SHOWN - 1)] : known;
   return [
-    ...folders.map((folder) => ({ value: folder.path, name: folder.name, note: folder.path })),
+    ...folders.map((folder) => ({ value: folder.path, name: folder.name, note: homePath(folder.path, home) })),
     { value: OTHER_FOLDER, name: "Open another folder", note: "Any folder on this machine." },
   ];
 }

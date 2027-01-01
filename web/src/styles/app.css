@@ -442,15 +442,45 @@ kbd.kbd {
   -webkit-line-clamp: 1;
 }
 
+/* The team of a conversation, before its title. */
+.topbar__team {
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 36px;
+  margin-left: -10px;
+  padding: 0 10px;
+  overflow: hidden;
+  color: var(--text-soft);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.topbar__team:hover {
+  background: var(--panel-3);
+}
+
+.topbar__slash {
+  color: var(--muted);
+}
+
 .topbar__folder {
+  display: flex;
   flex: none;
   max-width: 45%;
-  overflow: hidden;
+}
+
+.topbar__folder .menu-button__button {
+  margin: 0 -10px 0 -4px;
+  padding: 0 10px 0 4px;
   color: var(--muted);
   font-family: var(--mono);
   font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-weight: 400;
 }
 
 .topbar__trailing {
@@ -605,6 +635,47 @@ kbd.kbd {
   color: var(--warn);
 }
 
+.glyph--work {
+  color: var(--accent);
+}
+
+/* A member of a team that works: its mark turns, a quarter at a time. */
+.glyph--work path {
+  transform-origin: 6px 6px;
+  animation: glyph-work 1.6s steps(4) infinite;
+}
+
+@keyframes glyph-work {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.glyph--sleep {
+  color: var(--muted);
+}
+
+/* The colour of a state, for its mark and its words. */
+.tone--accent {
+  color: var(--accent);
+}
+
+.tone--warn {
+  color: var(--warn);
+}
+
+.tone--ok {
+  color: var(--ok);
+}
+
+.tone--bad {
+  color: var(--bad);
+}
+
+.tone--muted {
+  color: var(--muted);
+}
+
 .glyph--run {
   color: var(--accent);
 }
@@ -628,7 +699,8 @@ kbd.kbd {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .glyph--run path {
+  .glyph--run path,
+  .glyph--work path {
     animation: none;
   }
 }
@@ -1490,6 +1562,11 @@ kbd.kbd {
   /* The folder goes under a title that needs the whole line. */
   .topbar__heading {
     flex-wrap: wrap;
+  }
+
+  /* The names stand under each other here. */
+  .topbar__slash {
+    display: none;
   }
 
   .topbar__folder {

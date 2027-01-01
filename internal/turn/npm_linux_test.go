@@ -150,7 +150,7 @@ func TestTurnRealNpm(t *testing.T) {
 	has(t, "package.json", b.read("package.json"), `"left"`, `"right"`, "postinstall")
 	has(t, "the lock file", b.read("package-lock.json"), "node_modules/left", "node_modules/right")
 	has(t, "the installed package", b.read("node_modules/right/i.js"), "right")
-	has(t, "the last question", b.question(0), "passed in the sandbox")
+	has(t, "the last question", b.question(1), "passed in the sandbox")
 	b.want("hook.txt", "ran\n")
 }
 
@@ -205,7 +205,7 @@ func TestTurnNpmAfterABuild(t *testing.T) {
 	has(t, "the second question", q.Detail, "  packages node_modules/  ", "cannot overwrite them:\n  node_modules/.cache/ (1 file)\n")
 	has(t, "package.json", b.read("package.json"), `"left"`, `"right"`)
 	b.want("node_modules/.cache/p/0.pack", "(none)")
-	has(t, "the last question", b.question(0), "passed in the sandbox", "Left out: 1 tool cache in node_modules (.cache)\n")
+	has(t, "the last question", b.question(1), "passed in the sandbox", "Left out: 1 tool cache in node_modules (.cache)\n")
 }
 
 const (
@@ -294,16 +294,16 @@ func TestTurnNpmNoToTheProgram(t *testing.T) {
 		t.Run(fmt.Sprintf("the user has the file: %v", users), func(t *testing.T) {
 			b, npm := withPackages(t, "try_first")
 			b.user.answer = func(q interaction.Question) interaction.Answer {
-				if !strings.Contains(q.Title, "of the installed packages") {
+				if len(q.Options) == 0 {
 					return interaction.Answer{Choice: interaction.ChoiceApprove}
 				}
 				if users {
 					b.write("node_modules/tool/cli.js", "#!/usr/bin/env node\nconsole.log('of the user')\n", b.dir)
 				}
-				return interaction.Answer{Choice: interaction.ChoiceReject}
+				return interaction.Answer{Choice: interaction.ChoiceKeepSome, Text: "1"}
 			}
 			b.run(shLent("1", npm+"tool"), changeTool, sh("c", "sh "+program+" || node "+program), finishWith("f", "node "+program))
-			q := b.question(0)
+			q := b.question(1)
 			if users {
 				has(t, "the last question", q, "  1 file, 1 program in node_modules\n", "node_modules/tool (you did not approve it)")
 				has(t, "what the link leads to", b.read(program), "of the user")
@@ -330,7 +330,7 @@ func TestTurnNpmUserMakesBin(t *testing.T) {
 		return yes(q)
 	}, yes)
 	b.run(shLent("1", npm+"tool"), sh("c", program), finishWith("f", program))
-	has(t, "the second question", b.question(1), "Nothing was copied: node_modules/.bin (you changed it in the project meanwhile)",
+	has(t, "the second question", b.question(1), "Nothing was copied: node_modules/.bin (it changed in the project meanwhile)",
 		"passed in the sandbox", "  1 package, 4 files, 1 program in node_modules\n")
 	b.want(program, runs)
 	b.want("node_modules/.bin/mine", "mine\n")

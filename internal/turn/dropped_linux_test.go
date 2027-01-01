@@ -69,13 +69,45 @@ func TestWorkGoesOnAfterTheConnection(t *testing.T) {
 	b.want("b.txt", "new\n")
 }
 
+// The same with a server that answers with an error at every try: no raw text,
+// and one answer goes on from there.
+func TestWorkGoesOnAfterAServerError(t *testing.T) {
+	b := newTryTurn(t, boxEngine(t))
+	b.at(pick(interaction.ChoiceContinue, ""), pick(interaction.ChoiceApprove, ""))
+	m := b.flaky(call(write("w", "a.txt", "two\n")), broken, overloaded, broken, broken,
+		call(write("w2", "b.txt", "new\n")), overloaded, call(finishWith("f", "")))
+	b.run()
+	if b.res.ExitCode != 0 || len(b.last()) != 2 || len(m.bodies) != 8 {
+		t.Fatalf("exit %d %s, asked %s, %d calls\n%s", b.res.ExitCode, b.res.Reason, b.user.kinds(), len(m.bodies), b.warnings())
+	}
+	q := b.last()[0]
+	has(t, "the question", q.Title, "Stopped: the model server is not available right now. Keep the changes so far?")
+	lacks(t, "the question", q.Title+q.Detail, "500", "Internal error", "{\"error")
+	if !q.ChoiceAllowed(interaction.ChoiceContinue) {
+		t.Errorf("choices %v", q.Choices)
+	}
+	b.want("a.txt", "two\n")
+	b.want("b.txt", "new\n")
+}
+
+func TestWorkStaysAfterAServerError(t *testing.T) {
+	b := newTryTurn(t, boxEngine(t))
+	b.at(pick(interaction.ChoiceApprove, ""))
+	b.flaky(call(write("w", "a.txt", "two\n")), broken)
+	b.run()
+	b.want("a.txt", "two\n")
+	if b.res.ExitCode != ExitDoneWithWarnings || !b.res.GoOn || b.res.Reason != "stopped early, and the changes were kept: the model server is not available right now · nobody checked the whole" {
+		t.Errorf("exit %d %s, go on %v", b.res.ExitCode, b.res.Reason, b.res.GoOn)
+	}
+}
+
 func TestWorkStaysAfterTheConnection(t *testing.T) {
 	b := newTryTurn(t, boxEngine(t))
 	b.at(pick(interaction.ChoiceApprove, ""))
 	b.flaky(call(write("w", "a.txt", "two\n")), cutHere)
 	b.run()
 	b.want("a.txt", "two\n")
-	if b.res.ExitCode == 0 || !b.res.GoOn {
-		t.Errorf("exit %d, go on %v", b.res.ExitCode, b.res.GoOn)
+	if b.res.ExitCode != ExitDoneWithWarnings || !b.res.GoOn || !strings.HasPrefix(b.res.Reason, "stopped early, and the changes were kept: the connection to the provider dropped") {
+		t.Errorf("exit %d %s, go on %v", b.res.ExitCode, b.res.Reason, b.res.GoOn)
 	}
 }

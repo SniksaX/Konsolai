@@ -7,14 +7,14 @@ import type { DiffLine, FileChangeView, LiveFileChangeInput } from "../diff";
 import { cx } from "../format";
 import { ofPackages } from "../changeCount";
 import { countOf, fileRows, reviewFacts, reviewHead } from "../review";
-import type { BuiltFacts, CheckFacts, CommandFacts, FactList, LockFact, PackageFacts, ReviewFacts } from "../review";
+import type { CheckFacts, CommandFacts, ExtraFacts, FactList, LockFact, PackageFacts, ReviewFacts } from "../review";
 import type { TurnEnd } from "../turnEnd";
 import { changedTurnSeq, lastTurn, lastTurnSeq, ofLastTurn } from "../undo";
 import { Glyph } from "../glyphs";
 import { CopyButton } from "./CodeBlock";
 import { DiffBlock } from "./DiffBlock";
 import { EndLine } from "./EndLine";
-import { ChangeField, ChangeForm, Lines, LookRow, ReviewAnswers, TONE_GLYPH, useChangeText } from "./QuestionCards";
+import { ChangeField, ChangeForm, ExtraBox, Lines, LookRow, ReviewAnswers, TONE_GLYPH, useChangeText, useSelected } from "./QuestionCards";
 import { IconChevron, IconRefresh } from "../icons";
 import "../styles/changes.css";
 
@@ -100,24 +100,21 @@ function questionCards(question: Question): readonly FileCard[] {
   });
 }
 
-/** The files of one folder of build output. They start closed: a program made them. */
-interface BuiltCards {
+/** The files of one extra. They start closed: a program made them. */
+interface ExtraCards {
   readonly key: string;
-  readonly facts: BuiltFacts;
+  readonly facts: ExtraFacts;
   readonly cards: readonly FileCard[];
 }
 
-/** builtCards takes the diffs of the question, or after a yes those of the session. */
-function builtCards(facts: readonly BuiltFacts[], diff: string, stored: readonly FileCard[]): readonly BuiltCards[] {
+function extraCards(facts: readonly ExtraFacts[], diff: string): readonly ExtraCards[] {
   const diffs = splitDiffs(diff);
   return facts.map((item, at) => ({
-    key: `built-${at}`,
+    key: `extra-${at}`,
     facts: item,
     cards: item.paths.map((path, index) => {
       const own = diffs.find((entry) => entry.path === plainName(path))?.diff ?? "";
-      const card = { path, words: "", added: 0, removed: 0, files: 0, truncated: false, bytes: null, live: false, noDiff: "What is in it is not shown here." };
-      const found = own.trim().length > 0 ? { ...card, diff: own } : (stored.find((one) => plainName(one.path) === plainName(path)) ?? { ...card, diff: null });
-      return { ...found, words: "", key: `built-${at}-${index}` };
+      return { key: `extra-${at}-${index}`, path, words: "", added: 0, removed: 0, files: 0, truncated: false, bytes: null, live: false, noDiff: "What is in it is not shown here.", diff: own.trim().length > 0 ? own : null };
     }),
   }));
 }
@@ -247,7 +244,7 @@ function KeepBar({
   readonly answering: boolean;
   readonly onAnswer: ((decision: Decision, text?: string) => void) | undefined;
 }): React.ReactElement {
-  const head = reviewHead(question);
+  const head = reviewHead(question, useSelected(question.question_id));
   const change = useChangeText(question.question_id);
   const groups = (question.options ?? []).length > 0;
   const [check, notTested] = [facts?.check ?? null, facts?.notTested ?? ""];
@@ -276,6 +273,7 @@ function KeepBar({
               </span>
             </div>
           ) : null}
+          {facts !== null && facts.notWhole.length > 0 ? <p className="card__alert">{facts.notWhole}</p> : null}
           {facts?.look?.tone === "warn" ? (
             <div className="keep-bar__check">
               <Glyph name="warn" />
@@ -452,14 +450,14 @@ function Name({ name, onOpen, children }: { readonly name: string; readonly onOp
 function FileNames({
   section,
   alone,
-  built,
+  extras,
   installs,
   onOpen,
 }: {
   readonly section: Section;
   /** There is no other section, so this one needs no name. */
   readonly alone: boolean;
-  readonly built: readonly BuiltCards[];
+  readonly extras: readonly ExtraCards[];
   readonly installs: readonly PackageFacts[];
   readonly onOpen: (key: string) => void;
 }): React.ReactElement {
@@ -471,7 +469,7 @@ function FileNames({
           <Lines added={card.added} removed={card.removed} files={card.files} />
         </Name>
       ))}
-      {built.map((item) => (
+      {extras.map((item) => (
         <Name key={item.key} name={item.facts.name} onOpen={() => { onOpen(item.key); }}>
           <span className="lines lines__files">{countOf(item.cards.length + item.facts.more, "file", "files")}</span>
         </Name>
@@ -540,7 +538,7 @@ function ChangesPage({
     const cards = changes.map((change, index) => ({ change, card: storedCard(change, index, livePaths.has(change.path)) }));
     // Packages alone are a section too.
     const own: readonly Section[] =
-      asked.length + (shown?.review?.installs ?? []).length + (shown?.review?.built ?? []).length > 0
+      asked.length + (shown?.review?.installs ?? []).length + (shown?.review?.extras ?? []).length > 0
         ? [{ id: "question", title: waiting !== null ? "in the sealed copy" : state === "gone" ? "last turn, not in your project" : "last turn", cards: asked }]
         : [];
     const some = (id: Section["id"], title: string, list: readonly FileCard[]): readonly Section[] => (list.length > 0 ? [{ id, title, cards: list }] : []);
@@ -560,8 +558,9 @@ function ChangesPage({
   const review = shown?.review ?? (answered !== null && state === "kept" ? answered.review : undefined);
   // After a no or an undo nothing is installed, so nothing is said about it.
   const facts = review === undefined || state === "gone" ? null : reviewFacts(review, shown === null || shown.choices.some((choice) => choice.decision === "approve"));
-  const built = builtCards(facts?.built ?? [], (shown ?? answered)?.diff ?? "", shown === null ? (sections[0]?.cards ?? []) : []);
-  const cards = [...sections.flatMap((section) => section.cards), ...built.flatMap((item) => item.cards)];
+  // After the answer the files of the session say what was kept.
+  const extras = waiting === null ? [] : extraCards(facts?.extras ?? [], waiting.diff ?? "");
+  const cards = [...sections.flatMap((section) => section.cards), ...extras.flatMap((item) => item.cards)];
   const startOpen = React.useMemo(() => openAtFirst(sections[0] === undefined || sections[0].id === "all" ? [] : sections[0].cards), [sections]);
   const [note, setNote] = React.useState<Note | null>(() => noteDrafts.get(scope) ?? null);
   const [opened, setOpened] = React.useState<Readonly<Record<string, boolean>>>(() => (note !== null ? { [note.file]: true } : {}));
@@ -584,7 +583,7 @@ function ChangesPage({
   const focused = React.useRef<number | null>(null);
   const wanted = (section: Pick<Section, "cards">): readonly FileCard[] => section.cards.filter((card) => focusPath !== null && plainName(card.path) === plainName(focusPath.path));
   // The first part of the page is the newest one, and so is the last change of a path in it.
-  const focusKey = built.find((item) => item.facts.name === focusPath?.path)?.key ?? [...built, ...sections].map(wanted).find((found) => found.length > 0)?.at(-1)?.key;
+  const focusKey = extras.find((item) => item.facts.name === focusPath?.path)?.key ?? [...extras, ...sections].map(wanted).find((found) => found.length > 0)?.at(-1)?.key;
   React.useEffect(() => {
     // The file can come later than the wish, with the session.
     if (focusPath !== null && focusKey !== undefined && focused.current !== focusPath.nonce) {
@@ -707,12 +706,12 @@ function ChangesPage({
   const leftOut = facts?.leftOut ?? "";
   // The facts belong to the files of the question, so older files come after them.
   const [newest, ...rest] = sections;
-  // What the facts describe is not a second row: a package folder, and the files of build output.
-  const described = new Set([...(facts?.installs ?? []).map((item) => item.name), ...built.flatMap((item) => item.cards.map((card) => card.path))]);
+  // What the facts describe is not a second row: a package folder.
+  const described = new Set((facts?.installs ?? []).map((item) => item.name));
   const first = newest === undefined ? undefined : { ...newest, cards: newest.cards.filter((card) => !described.has(card.path.replace(/\/$/, ""))) };
 
-  const names = (section: Section, ownBuilt: readonly BuiltCards[], own: readonly PackageFacts[]): React.ReactElement => (
-    <FileNames key={section.id} section={section} alone={alone} built={ownBuilt} installs={own} onOpen={goTo} />
+  const names = (section: Section, ownExtras: readonly ExtraCards[], own: readonly PackageFacts[]): React.ReactElement => (
+    <FileNames key={section.id} section={section} alone={alone} extras={ownExtras} installs={own} onOpen={goTo} />
   );
   const fileList = (list: readonly FileCard[]): React.ReactElement => (
     <ul className="chg-files">
@@ -806,19 +805,24 @@ function ChangesPage({
         ) : (
           <div className="chg-cols">
             <aside className="chg-side" aria-label="Files">
-              {first !== undefined ? names(first, built, facts?.installs ?? []) : null}
+              {first !== undefined ? names(first, extras, facts?.installs ?? []) : null}
               {leftOut.length > 0 ? <p>{leftOut}</p> : null}
               {rest.map((section) => names(section, [], []))}
               {session?.file_changes_more === true ? <p>Older changes are not listed.</p> : null}
             </aside>
             <div className="chg-main">
               {first !== undefined ? files(first) : null}
-              {built.map((item) => (
+              {extras.map((item) => (
                 <section key={item.key} className="chg-block" data-file={item.key} tabIndex={-1} aria-label={item.facts.name}>
                   <h2>
                     <code>{item.facts.name}</code>
                     <span>{item.facts.text}</span>
                   </h2>
+                  {waiting !== null && onAnswer !== undefined ? (
+                    <ExtraBox id={waiting.question_id} extra={item.facts} answering={answering}>
+                      Not kept, unless you select it here
+                    </ExtraBox>
+                  ) : null}
                   {fileList(item.cards)}
                   {item.facts.more > 0 ? <p>and {item.facts.more} more</p> : null}
                 </section>

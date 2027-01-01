@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -683,10 +684,18 @@ func setModel(ctx context.Context, env *Env, args []string, session bool) int {
 }
 
 // setKey reads one API key with hidden input and stores it in the secrets file.
-// The key never enters config.yaml and is never printed back.
+// The key never enters config.yaml and is never printed back. Without a name it
+// lists the stored keys that no model has, and remove deletes one of them.
 func setKey(env *Env, args []string) int {
+	if len(args) == 0 {
+		return listUnusedKeys(env)
+	}
+	if len(args) == 2 && args[0] == "remove" {
+		return removeKey(env, args[1])
+	}
 	if len(args) != 1 {
 		fmt.Fprintln(env.errw(), "usage: /set key <model> (the key is read with hidden input)")
+		fmt.Fprintln(env.errw(), "       /set key remove <name> (a stored key without a model)")
 		return 2
 	}
 	name := args[0]
@@ -695,6 +704,68 @@ func setKey(env *Env, args []string) int {
 		return 2
 	}
 	return storeKey(env, name, name)
+}
+
+func listUnusedKeys(env *Env) int {
+	unused, err := config.UnusedSecrets(configPath(env))
+	if err != nil {
+		fmt.Fprintln(env.errw(), err)
+		return 1
+	}
+	if len(unused) == 0 {
+		fmt.Fprintln(env.out(), "no stored key without a model")
+	} else {
+		fmt.Fprintln(env.out(), "stored keys without a model:")
+		for _, name := range unused {
+			fmt.Fprintf(env.out(), "  %s\n", name)
+		}
+		fmt.Fprintln(env.out(), "/set key remove <name> deletes one")
+	}
+	fmt.Fprintln(env.out(), "/set key <model> stores a key (read with hidden input)")
+	return 0
+}
+
+func removeKey(env *Env, name string) int {
+	if _, ok := config.ReadSecret(name); !ok {
+		// The name is not repeated: it could be a key that was pasted here.
+		fmt.Fprintln(env.errw(), "no key is stored under this name; /set key lists the ones without a model")
+		return 2
+	}
+	unused, err := config.UnusedSecrets(configPath(env))
+	if err != nil {
+		fmt.Fprintln(env.errw(), err)
+		return 1
+	}
+	if !slices.Contains(unused, name) {
+		if name == config.SearchKeyName {
+			fmt.Fprintln(env.errw(), "the web search uses this key")
+		} else {
+			fmt.Fprintf(env.errw(), "a model %s still uses this key, in this or another profile; remove the model first\n", name)
+		}
+		return 2
+	}
+	if _, err := config.DeleteSecret(name); err != nil {
+		fmt.Fprintln(env.errw(), err)
+		return 1
+	}
+	fmt.Fprintf(env.out(), "deleted the key of %s\n", name)
+	return 0
+}
+
+// askDeleteKey asks if the stored key of a model goes with it. Without somebody
+// who answers, with --yes, or when a profile has its own model of this name, the
+// key stays.
+func askDeleteKey(env *Env, name string) (bool, error) {
+	if _, ok := config.ReadSecret(name); !ok || env.Yes {
+		return false, nil
+	}
+	if env.Interactor == nil && !term.IsTerminal(int(os.Stdin.Fd())) {
+		return false, nil
+	}
+	if stays, err := config.ModelStays(configPath(env), env.Profile.Name, name); err != nil || stays {
+		return false, err
+	}
+	return confirmReset(env, "Delete its key too?")
 }
 
 // storeKey reads the key of owner and stores it under name.
@@ -731,7 +802,7 @@ func writeModel(env *Env, name string, m config.Model, remove bool) error {
 		_, err := env.ConfigSvc.ApplyModel(name, m, remove)
 		return err
 	}
-	return config.UpsertModel(configPath(env), name, m, remove)
+	return config.UpsertProfileModel(configPath(env), env.Profile.Name, name, m, remove)
 }
 
 // addModelProvider adds a model from a provider preset and prints what it set.
@@ -827,6 +898,7 @@ func setModelID(env *Env, name, id string, session bool) int {
 		return 2
 	}
 	m.Model = id
+	config.FillPrices(&m)
 	c.Models[name] = m
 	if err := config.Validate(c); err != nil {
 		fmt.Fprintln(env.errw(), err)
@@ -1071,6 +1143,7 @@ func addModel(env *Env, name, endpoint, id string, session bool) int {
 	if m.MaxConcurrent == 0 {
 		m.MaxConcurrent = config.DefaultMaxConcurrentFor(endpoint)
 	}
+	config.FillPrices(&m)
 	c.Models[name] = m
 	if err := config.Validate(c); err != nil && strings.Contains(err.Error(), name) {
 		fmt.Fprintln(env.errw(), err)
@@ -1096,6 +1169,14 @@ func removeModel(env *Env, name string, session bool) int {
 		fmt.Fprintf(env.errw(), "model %s is in use; point the role elsewhere first\n", name)
 		return 2
 	}
+	withKey := false
+	if !session {
+		var err error
+		if withKey, err = askDeleteKey(env, name); err != nil {
+			fmt.Fprintln(env.errw(), err)
+			return 1
+		}
+	}
 	c := env.Profile
 	delete(c.Models, name)
 	env.Profile = c
@@ -1108,6 +1189,13 @@ func removeModel(env *Env, name string, session bool) int {
 			fmt.Fprintln(env.errw(), err)
 			return 1
 		}
+	}
+	if withKey {
+		if _, err := config.DeleteSecret(name); err != nil {
+			fmt.Fprintf(env.errw(), "the model is removed, but its key is still stored: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(env.out(), "deleted the key of %s\n", name)
 	}
 	fmt.Fprintln(env.out(), "from the next turn")
 	return 0

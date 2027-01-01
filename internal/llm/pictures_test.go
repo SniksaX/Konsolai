@@ -19,7 +19,7 @@ func shot() Picture {
 
 func messagesOf(t *testing.T, msgs []Message, vision bool) string {
 	t.Helper()
-	b, err := json.Marshal(wireMessages(msgs, vision))
+	b, err := json.Marshal(wireMessages(msgs, vision, false))
 	if err != nil {
 		t.Fatal(err)
 	}

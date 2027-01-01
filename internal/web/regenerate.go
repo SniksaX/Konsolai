@@ -54,11 +54,15 @@ func (s *Server) regenerateInfo(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "busy", "a turn is running in this session; stop it first")
 		return
 	}
-	if _, err := hm.SessionByID(r.Context(), id); err != nil {
+	sess, err := hm.SessionByID(r.Context(), id)
+	if err != nil {
 		writeError(w, http.StatusNotFound, "not_found", "session not found")
 		return
 	}
 	point, err := hm.RegeneratePoint(r.Context(), s.opts.Profile, id)
+	if err == nil && sess.TeamID != nil {
+		err = session.ErrNoLastUserMessage // a team gets a new message instead
+	}
 	switch {
 	case errors.Is(err, session.ErrNoLastUserMessage):
 		// A session without a user message is readable but not regenerable.

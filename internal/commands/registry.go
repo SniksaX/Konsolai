@@ -72,27 +72,29 @@ type Env struct {
 	// CurrentSession is the id of the session that is open, or "". It is nil outside
 	// the REPL.
 	CurrentSession func() string
-	Remember       func(ctx context.Context, args []string) int
-	Facts          func(ctx context.Context) int
-	Forget         func(ctx context.Context, args []string) int
-	Prune          func(ctx context.Context) int
-	LoadHistory    func(ctx context.Context, limit int) []histItem
-	RunTurn        func(ctx context.Context, req turn.Request) turn.Result
-	CloseAll       func(ctx context.Context) error
-	InRepl         bool
-	OnCwd          func(dir string) error
-	OnYes          func(on bool)
-	OnTrace        func(on bool)
-	OnNewSession   func()
-	OnCompact      func(ctx context.Context) int
-	OnExit         func() int
-	OnCmd          func() int
-	OnCmdClear     func()
-	OnClear        func()
-	FailedShell    func() (cmd string, exit int, output string, ok bool)
-	Embed          *embed.Client
-	ProjectID      *int64
-	ConfigPath     string
+	// OnSession hears in which session a turn of a command ran, or is nil.
+	OnSession    func(id string)
+	Remember     func(ctx context.Context, args []string) int
+	Facts        func(ctx context.Context) int
+	Forget       func(ctx context.Context, args []string) int
+	Prune        func(ctx context.Context) int
+	LoadHistory  func(ctx context.Context, limit int) []histItem
+	RunTurn      func(ctx context.Context, req turn.Request) turn.Result
+	CloseAll     func(ctx context.Context) error
+	InRepl       bool
+	OnCwd        func(dir string) error
+	OnYes        func(on bool)
+	OnTrace      func(on bool)
+	OnNewSession func()
+	OnCompact    func(ctx context.Context) int
+	OnExit       func() int
+	OnCmd        func() int
+	OnCmdClear   func()
+	OnClear      func()
+	FailedShell  func() (cmd string, exit int, output string, ok bool)
+	Embed        *embed.Client
+	ProjectID    *int64
+	ConfigPath   string
 	// ConfigSvc is the process config service. When set, the read-only /config
 	// forms use it; ConfigPath stays for frontends and tests without a service.
 	ConfigSvc *configsvc.Service
@@ -374,7 +376,9 @@ func Default() *Registry {
 		Command{Name: "apps", Usage: "apps [stop|start [id]]", Summary: "List the apps that Konsolai started, stop one, or start one again",
 			Args: []Arg{{Name: "action", Help: "stop or start"}, {Name: "id", Help: "the app, when it is not of this project"}}, Tree: appsTree, Example: "/apps stop", RunResult: appsData},
 		Command{Name: "project", Usage: "project [action] [...]", Summary: "Share files and rules between sessions",
-			Args: []Arg{{Name: "action", Help: "show, new, use, leave, add, remove, rules, rename, folder or delete"}}, Tree: projectTree, Example: "/project add notes.md", Run: runProject},
+			Args: []Arg{{Name: "action", Help: "show, new, use, leave, add, remove, note, rules, rename, folder or delete"}}, Tree: projectTree, Example: "/project add notes.md", Run: runProject},
+		Command{Name: "team", Usage: "team [card] [job] | team drop <card>", Summary: "Let a team do a job, or list the team cards and open runs",
+			Args: []Arg{{Name: "card", Help: "the name of a team card, or drop"}, {Name: "job", Help: "what the team should do"}}, Tree: teamTree, Example: "/team shop add a search page", Run: runTeam},
 		Command{Name: "forget", Usage: "forget user|project <id>", Summary: "Delete a fact",
 			Args: []Arg{{Name: "scope", Help: "user or project", Required: true}, {Name: "id", Help: "fact id", Required: true}},
 			Tree: forgetTree, Example: "/forget user 3", Run: runForget, RunResult: forgetData},

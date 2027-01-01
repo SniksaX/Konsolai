@@ -181,3 +181,24 @@ func TestKeepFilesAnswer(t *testing.T) {
 		t.Errorf("another kind keeps %v", got)
 	}
 }
+
+// The last question of a turn has no groups. The numbers of keep_some name its
+// extras there, and without extras there is no such answer.
+func TestReviewExtrasAnswer(t *testing.T) {
+	q := ReviewQuestion("Keep?", "", "", []Choice{ChoiceApprove, ChoiceKeepSome, ChoiceReject})
+	q.Review = &Review{Extras: []ReviewExtra{{Folder: ".next", Files: 11791}, {Tests: true, Files: 1}}}
+	if text, err := q.ValidateText(ChoiceKeepSome, "2 1"); err != nil || text != "1,2" {
+		t.Errorf("%q %v", text, err)
+	}
+	for _, bad := range []string{"", "0", "3", "x"} {
+		if _, err := q.ValidateText(ChoiceKeepSome, bad); err == nil {
+			t.Errorf("%q is an answer", bad)
+		}
+	}
+	if got := q.KeptGroups(Answer{Choice: ChoiceKeepSome, Text: "2"}); len(got) != 1 || got[0] != 1 {
+		t.Errorf("%v", got)
+	}
+	if got := q.KeptGroups(Answer{Choice: ChoiceApprove}); len(got) != 0 {
+		t.Errorf("a yes to the changes keeps %v too", got)
+	}
+}

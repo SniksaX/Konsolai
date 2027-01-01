@@ -15,9 +15,14 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/SniksaX/Konsolai/internal/session"
 )
 
-type failingPruner struct{ days int }
+type failingPruner struct {
+	session.Service
+	days int
+}
 
 func (f *failingPruner) PruneIfDue(_ context.Context, days int) error {
 	f.days = days
@@ -25,6 +30,7 @@ func (f *failingPruner) PruneIfDue(_ context.Context, days int) error {
 }
 
 func TestPruneFailureIsOnlyReported(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	var out bytes.Buffer
 	f := &failingPruner{}
 	pruneHistory(context.Background(), f, 90, &out)
