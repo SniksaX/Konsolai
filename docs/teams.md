@@ -1,6 +1,6 @@
 # Teams
 
-Teams are new. A team is a lead and up to eight workers that share one job: the lead splits it, the workers do the parts at the same time, the lead joins and checks them, and you get one question at the end.
+**Teams is in beta: it works, and it is still being worked on.** A team is a lead and up to eight workers that share one job: the lead splits it, the workers do the parts at the same time, the lead joins and checks them, and you get one question at the end.
 
 **A team costs more than one agent**, because every member reads and writes on its own, and the lead pays for splitting and joining. Whether the result is better depends on the job. For a small job, or one that cannot be split, use a normal session in Code.
 
@@ -74,12 +74,14 @@ You see the same page while it works, beside the chat: the newest picture for th
 - A new page comes to you first. The team writes no tests of its looks until you say that it is good. What computes, saves or sends something is tested as always.
 - A page that you closed stands in the list behind the button at the right of the bar.
 - A picture is how the page looked at the last look, not the running app. Nobody can click through it.
-- The pictures are in memory only. A pause keeps the newest. They go when the run is over or Konsolai stops; what was found stays. The one that you look at stays until you leave the page.
+- The pictures are in memory only. A pause and the end of the run keep the newest. They go when Konsolai stops; what was found stays. The one that you look at stays until you leave the page.
 - A page behind a sign-in is opened with the test account that the app makes itself.
 - The worker can click, type and press keys on its page, and measure it. This is the only browser that a team has: nobody installs another one. A worker that only reads can open the page too.
 - While the question at the end is open, write the change there.
 
 The lead gets the last pictures of the page with the work of this worker, or what was found as text.
+
+**A page that is ready** comes to you while the others go on: its pictures, and "Keep it now?". Keep it, change something, or decide later; then the question at the end covers it.
 
 At the end the lead looks at a changed page in a browser, like a normal session. The pictures stand next to the question, and when it could not look, the reason stands in the card. Then you get a report of at most 150 words and one question about the files: keep all, some, or nothing. When somebody changed the same files in the meantime, you are told, and "Put both together" lets the team join both versions. Nothing is overwritten without a question. After your yes, the line says where the files are, such as "Kept in ~/shop". With "Keep nothing" the run is over, and its report says so.
 
@@ -95,7 +97,7 @@ At the end the lead looks at a changed page in a browser, like a normal session.
 
 **Stop.** All workers stand still at once and nothing is lost, also not their own tries. The lead says where each one is and what it would do next. Nobody goes on before you answer. A second Stop ends that answer too.
 
-**Limits.** At a limit the run pauses, and a button leads to that limit: the money of the team, or the daily limit of a model in the settings. Then press "Go on". At most two teams work at the same time (`agent.team_runs`, 1 to 4); one more waits in a line.
+**Limits.** At a limit the run pauses, and a button leads to that limit: the money of the team, or the daily limit of a model in the settings. Then press "Go on". When less than 15 percent of a daily limit is left, a line over the message box says it before you start. At most two teams work at the same time (`agent.team_runs`, 1 to 4); one more waits in a line.
 
 **One file, one team.** The first team that writes a file holds it. Other teams in the project can read it and are refused when they write it, with the name of the team that has it. The file is free again when you kept or refused the work, or one hour after a pause. Files that every team needs, such as `package.json`, are never held.
 
@@ -140,7 +142,7 @@ The notes and shared files of the project go to the lead and to every worker tha
 
 ## What it cannot do
 
-- No worker installs packages. The lead does, after the usual question.
+- No worker installs packages. The lead does, after the usual question. After a pause a lead without network gets them back for its checks; its report says what you install in the project.
 - You cannot write to one worker in the terminal.
 - There are no schedules: a team works only after a message of yours or a plan that you agreed to.
 - A file cannot take the place of a folder with the same name. The folder stays, and the lead is told.
