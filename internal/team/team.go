@@ -159,6 +159,9 @@ type Team struct {
 	start  files
 	// asking lets one question of a worker stand at a time. Who has put something in it asks.
 	asking chan struct{}
+	// readyPage is the page that the user can look at while the rest goes on, in a sentence.
+	// See showReady.
+	readyPage string
 	// packN and packMark are the last copy of the lead's packages, and packUse counts
 	// who uses one. hosts are those the user let a web worker open.
 	packN    int
