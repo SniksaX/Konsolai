@@ -455,6 +455,8 @@ export interface TurnRequest {
   readonly project?: number;
   /** Only for a new session: the team that works in it. */
   readonly team?: number;
+  /** The conversation of the general lead from which the user sends it. It hears of the end. */
+  readonly from_general?: string;
 }
 
 export interface TurnCreated {
