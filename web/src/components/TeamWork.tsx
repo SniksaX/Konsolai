@@ -42,6 +42,12 @@ export interface TeamWorkProps {
   readonly onOpened?: () => void;
   /** Opens the page of a worker beside the chat. */
   readonly onOpenPage?: (member: string, size: string) => void;
+  /** Says whose conversation is open, or null for the whole team. */
+  readonly onMember?: (member: string | null) => void;
+  /** The worker whose page stands beside its conversation, or "". */
+  readonly pageOf?: string;
+  /** Puts the page of a worker beside its conversation. */
+  readonly onShowPage?: (member: string) => void;
   /** Messages of this page that the history does not have yet. */
   readonly said: readonly string[];
   /** The member whose question is open, by its name, or "". */
@@ -288,8 +294,9 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
   const [older, setOlder] = React.useState<ReadonlySet<number>>(new Set());
   // The worker whose conversation is open.
   const [opened, setOpened] = React.useState<string | null>(props.opens ?? null);
-  const { onOpened } = props;
+  const { onOpened, onMember } = props;
   React.useEffect(() => onOpened?.(), []);
+  React.useEffect(() => onMember?.(opened), [opened]);
   const board = run?.board ?? null;
   if (run === null || board === null || board.members.length === 0) {
     return (
@@ -317,7 +324,8 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
         question={props.question}
         asksForWork={props.asksForWork === true}
         onBack={() => setOpened(null)}
-        onOpenPage={props.onOpenPage}
+        pageShown={props.pageOf === talksTo.name}
+        onShowPage={props.onShowPage}
         onOpenQuestion={props.onChat}
         onStopWorker={props.onStopWorker}
         onTell={props.onTellWorker}
