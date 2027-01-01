@@ -498,27 +498,43 @@ func (s *Server) teamAtWork(svc session.TeamsService, r *http.Request) (*team.Te
 	return nil, errNoTeamWorks
 }
 
-// teamPage answers with a picture of a page that a worker of the running team looked at. It is
-// in memory alone, and gone with the run.
+// teamPage answers with a picture of a page that a worker of this team looked at. It is in
+// memory alone: a pause keeps the newest one, and it is gone when the run is over.
 func (s *Server) teamPage(svc session.TeamsService, w http.ResponseWriter, r *http.Request) error {
-	t, err := s.teamAtWork(svc, r)
+	data, _, err := s.pagePicture(svc, r)
 	if err != nil {
 		return err
 	}
-	data, _ := t.PagePicture(r.PathValue("hash"))
 	writeLookPicture(w, data)
 	return nil
 }
 
 // teamPageParts answers with the elements that such a picture shows.
 func (s *Server) teamPageParts(svc session.TeamsService, w http.ResponseWriter, r *http.Request) error {
-	t, err := s.teamAtWork(svc, r)
+	_, parts, err := s.pagePicture(svc, r)
 	if err != nil {
 		return err
 	}
-	_, parts := t.PagePicture(r.PathValue("hash"))
 	writeJSON(w, http.StatusOK, map[string]any{"parts": append([]look.Part{}, parts...)})
 	return nil
+}
+
+func (s *Server) pagePicture(svc session.TeamsService, r *http.Request) ([]byte, []look.Part, error) {
+	sess, _, err := s.teamSession(svc, r)
+	if err != nil {
+		return nil, nil, err
+	}
+	if lt := s.runningTurnForSession(sess.ID); lt != nil && lt.team != nil {
+		if t := lt.team.team(); t != nil {
+			data, parts := t.PagePicture(r.PathValue("hash"))
+			return data, parts, nil
+		}
+	}
+	data, parts := team.PausedPicture(turn.TeamSessionDir(sess.ID), r.PathValue("hash"))
+	if data == nil {
+		return nil, nil, errNoTeamWorks
+	}
+	return data, parts, nil
 }
 
 // stopWorker ends what one worker does. The others go on, and the lead hears it.
