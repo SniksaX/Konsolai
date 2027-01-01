@@ -6,7 +6,7 @@
 
 import { humanKind, reveal } from "./format.ts";
 import { rateLimitTotalMs, readTrajectoryRateLimits } from "./trajectory.ts";
-import { frameAgent, isAgentFrame, reduceAgents } from "./agents.ts";
+import { frameAgent, isAgentFrame, isWorkerFrame, reduceAgents } from "./agents.ts";
 import type { LiveAgent } from "./agents.ts";
 import { withMemberNow } from "./memberNow.ts";
 import type { MembersNow } from "./memberNow.ts";
@@ -1660,6 +1660,9 @@ export function reduceLive(state: LiveState, frame: unknown, options: ReduceOpti
       return state;
     }
     return { ...base, agents, agentLive, reconnecting: false, waitedMs: waitedUntil(state, at), nowMs: at };
+  }
+  if (isWorkerFrame(type, data)) {
+    return { ...base, reconnecting: false, waitedMs: waitedUntil(state, at), nowMs: at };
   }
   const applied = applyFrame(base, type as StreamEventType, data, at, frameId);
   if (applied === state) {
