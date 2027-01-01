@@ -50,6 +50,8 @@ export interface DesignViewProps {
   readonly alone: boolean;
   /** The conversation with the worker stands beside it, with its steps and a box to write. */
   readonly besideTalk: boolean;
+  /** The tab over it has the cross. */
+  readonly tabbed?: boolean;
   readonly onTell: (text: string, pick: Picked | null) => Promise<void>;
   readonly onClose: () => void;
 }
@@ -148,7 +150,7 @@ export function DesignView(props: DesignViewProps): React.ReactElement {
             <button type="button" className="button button--ghost button--small" onClick={props.onClose}>
               {props.besideTalk ? `Back to ${member.title}` : "Back to the chat"}
             </button>
-          ) : (
+          ) : props.tabbed === true ? null : (
             <button type="button" className="icon-button" aria-label="Close the page view" title="Close" onClick={props.onClose}>
               <IconClose />
             </button>
