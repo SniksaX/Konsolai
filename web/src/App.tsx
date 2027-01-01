@@ -47,7 +47,7 @@ import { markAgentRenamed, markAgentStopping, mergeAgents, readAgentRuns } from 
 import { workspaceFetchFile } from "./components/FileView";
 import { SettingsPage } from "./components/SettingsPage";
 import { SetupScreen } from "./components/SetupScreen";
-import type { SettingsSection } from "./components/SettingsPage";
+import type { Look, SettingsSection } from "./components/SettingsPage";
 import { WorkspacePicker } from "./components/WorkspacePicker";
 import { fileResolveInputs } from "./markdown";
 import type { ResolvedFileLink } from "./markdown";
@@ -613,6 +613,8 @@ export function App(): React.ReactElement {
   const [remoteHosts, setRemoteHosts] = React.useState<readonly string[] | null>(null);
   const [themeName, setThemeName] = React.useState("");
   const [appearanceMode, setAppearanceMode] = React.useState("");
+  // A look that the settings show before it is saved.
+  const [triedLook, setTriedLook] = React.useState<Look | null>(null);
   const [paletteEpoch, setPaletteEpoch] = React.useState(0);
   // F3: remember that this server has no regenerate routes (404/405/501).
   const [regenerateUnavailable, setRegenerateUnavailable] = React.useState(false);
@@ -825,11 +827,13 @@ export function App(): React.ReactElement {
   const themes = React.useMemo(() => readThemes(boot.phase === "ready" ? boot.bootstrap.themes : undefined), [boot]);
   const themeContract = readThemePreference(boot.phase === "ready" ? boot.bootstrap.theme : undefined);
   const appearanceContract = readAppearance(boot.phase === "ready" ? boot.bootstrap.appearance : undefined);
-  const effectiveAppearance = appearanceMode.length > 0 ? appearanceMode : appearanceContract?.current ?? "auto";
+  const savedAppearance = appearanceMode.length > 0 ? appearanceMode : appearanceContract?.current ?? "auto";
+  const effectiveAppearance = triedLook?.appearance ?? savedAppearance;
   // WEB-24 F13: configured theme > bootstrap.theme.current > amber (never the
   // old stylesheet default).
   const resolvedThemeName = effectiveThemeName(themeName, themeContract?.current);
-  const theme = React.useMemo(() => resolveTheme(themes, resolvedThemeName), [themes, resolvedThemeName]);
+  const savedTheme = React.useMemo(() => resolveTheme(themes, resolvedThemeName), [themes, resolvedThemeName]);
+  const theme = React.useMemo(() => (triedLook === null ? savedTheme : resolveTheme(themes, triedLook.theme)), [themes, savedTheme, triedLook]);
   React.useEffect(() => {
     const root = typeof document !== "undefined" ? document.documentElement : null;
     if (root === null) {
@@ -1164,17 +1168,17 @@ export function App(): React.ReactElement {
   };
 
   const saveConfigKey = React.useCallback(
-    (key: string, value: unknown, failed: (message: string) => void = setConfigError): void => {
+    (key: string, value: unknown, failed: (message: string) => void = setConfigError): Promise<void> => {
       if (client === null) {
-        return;
+        return Promise.resolve();
       }
       if (client.setConfig === undefined) {
         failed("This server does not expose configuration writes.");
-        return;
+        return Promise.resolve();
       }
       setSavingKey(key);
       setConfigError(null);
-      void client
+      return client
         .setConfig({ key, value })
         .then((saved) => {
           const savedValue =
@@ -1199,24 +1203,29 @@ export function App(): React.ReactElement {
 
   const changeFlow = React.useCallback(
     (flow: AgentFlow): void => {
-      saveConfigKey("agent.flow", flow, (message) => {
+      void saveConfigKey("agent.flow", flow, (message) => {
         setBanner({ message: `Could not change the flow: ${message}`, actions: [] });
       });
     },
     [saveConfigKey],
   );
 
-  const applyTheme = React.useCallback(
-    (name: string): void => {
-      setThemeName(name);
-      saveConfigKey("ui.theme", name);
-    },
-    [saveConfigKey],
-  );
-  const applyAppearance = React.useCallback(
-    (mode: string): void => {
-      setAppearanceMode(mode);
-      saveConfigKey("ui.appearance", mode);
+  const saveLook = React.useCallback(
+    (look: Partial<Look>): void => {
+      // One after the other: both go into the same file, and an error of the first stays to read.
+      let failed = false;
+      const fail = (message: string): void => {
+        failed = true;
+        setConfigError(message);
+      };
+      void (async () => {
+        if (look.theme !== undefined) {
+          await saveConfigKey("ui.theme", look.theme, fail);
+        }
+        if (look.appearance !== undefined && !failed) {
+          await saveConfigKey("ui.appearance", look.appearance, fail);
+        }
+      })();
     },
     [saveConfigKey],
   );
@@ -3788,14 +3797,14 @@ export function App(): React.ReactElement {
                 }}
                 onOpenProject={openProject}
                 onChanged={() => refreshWorkspacesRef.current()}
-                onDeleted={(project, empty) => {
+                onDeleted={(project) => {
                   setProjectPage(null);
                   if (shownPlace === project.id) {
                     showPlace(NO_PLACE);
                   }
                   setDraftProject((previous) => (previous === project.id ? null : previous));
                   refreshWorkspacesRef.current();
-                  setBanner({ message: `Deleted the project \u201c${project.name}\u201d.${empty ? "" : ` Its sessions${project.folder.length > 0 ? " and its folder" : ""} are still there.`}`, actions: [] });
+                  setBanner({ message: `Deleted the project \u201c${project.name}\u201d. Its sessions${project.folder.length > 0 ? " and its folder" : ""} are still there.`, actions: [] });
                 }}
                 onOpenSession={selectSession}
                 onStart={startInProject}
@@ -4247,8 +4256,8 @@ export function App(): React.ReactElement {
           bootstrap={bootstrap}
           themes={themes}
           appearanceOptions={appearanceContract?.options ?? ["auto", "dark", "light"]}
-          themeName={theme?.name ?? resolvedThemeName ?? DEFAULT_THEME_NAME}
-          appearance={effectiveAppearance}
+          themeName={savedTheme?.name ?? resolvedThemeName ?? DEFAULT_THEME_NAME}
+          appearance={savedAppearance}
           dingEnabled={dingEnabled}
           onToggleDing={toggleDing}
           config={configData}
@@ -4269,8 +4278,8 @@ export function App(): React.ReactElement {
           onSection={setSettingsSection}
           onClose={closeSettings}
           onSaveConfig={saveConfigKey}
-          onApplyTheme={applyTheme}
-          onApplyAppearance={applyAppearance}
+          onSaveLook={saveLook}
+          onTryLook={setTriedLook}
           onSaveSecret={saveSecretHandler}
           onDeleteSecret={deleteSecretHandler}
           onSwitchProfile={switchProfileHandler}
