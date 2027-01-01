@@ -9,7 +9,7 @@ import { isRecord, readArray, readNumber, readStringList, readText, readTrimmed 
 import { dollars, minutes, readLine, sentence } from "./teams.ts";
 import type { TeamLine, Tone } from "./teams.ts";
 import { modelFullName } from "./format.ts";
-import { readPage } from "./memberPage.ts";
+import { hasPicture, readPage } from "./memberPage.ts";
 import type { MemberPage } from "./memberPage.ts";
 import type { ModelInfo } from "./types.ts";
 
@@ -662,4 +662,19 @@ export function timeLine(run: TeamRun, clock: number): TimeLine {
     { at: nowAt, text: run.live ? "now" : "end", now: true },
   ];
   return { bars, joins, now: nowAt, ticks, links: links.join("") };
+}
+
+/** pathOf are the lead and the workers with a job, and the one that is open. */
+export function pathOf(board: Board, open: string): readonly BoardMember[] {
+  return board.members.filter((member) => member.name === LEAD || member.name === open || hasJob(board, member));
+}
+
+/**
+ * pageNow is the worker whose page stands beside the chat: the one that works on
+ * its page now, else the one that was there.
+ */
+export function pageNow(board: Board, shown: string): string {
+  const makes = (member: BoardMember): boolean => member.state === "working" && hasPicture(member.page);
+  const working = board.members.filter(makes);
+  return working.length === 0 || working.some((member) => member.name === shown) ? shown : (working.at(-1)?.name ?? shown);
 }
