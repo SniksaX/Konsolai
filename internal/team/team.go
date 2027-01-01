@@ -139,6 +139,8 @@ type Team struct {
 	live map[string]*round
 	// news is closed and made again whenever something changed.
 	news chan struct{}
+	// waits says that the lead has nothing to do until a worker is done.
+	waits bool
 	// going is false until the first Go and after Pause: no worker starts then.
 	going bool
 	// next is what a running model call will cost about, by member.
