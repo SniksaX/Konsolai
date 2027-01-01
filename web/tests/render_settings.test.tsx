@@ -197,7 +197,7 @@ function render(overrides: Partial<SettingsPageProps> = {}): string {
   return renderToString(React.createElement(SettingsPage, baseProps(overrides) as never));
 }
 
-test("P4 shell: full page header, search, navigation and back to chat", () => {
+test("P4 shell: a window with header, search, navigation and close", () => {
   const html = render();
   assert.match(html, /role="dialog"/);
   assert.match(html, /aria-modal="true"/);
@@ -205,13 +205,13 @@ test("P4 shell: full page header, search, navigation and back to chat", () => {
   assert.match(html, />Settings</);
   assert.match(html, /aria-label="Search settings"/);
   assert.match(html, /placeholder="Search keys and descriptions"/);
-  // One button leaves the page, in the header, on every section.
+  // One button closes it, in the header, on every section.
   for (const section of ["config", "about"] as const) {
-    assert.equal(render({ section }).split("Back to chat").length, 2);
+    assert.equal(render({ section }).split(">Close<").length, 2);
   }
   assert.match(html, />Esc</);
   assert.match(html, /aria-label="Settings sections"/);
-  for (const label of ["Configuration", "Models", "API keys", "Profiles", "Appearance", "Notifications", "About"]) {
+  for (const label of ["Configuration", "Models and keys", "Profiles", "Appearance", "Notifications", "About"]) {
     assert.match(html, new RegExp(`>${label}<`));
   }
   assert.match(html, /aria-current="page"/);
@@ -307,7 +307,7 @@ test("P4 read-only and secret rows never expose a value", () => {
   assert.match(html, /database\.url/);
   assert.match(html, /read-only/);
   assert.match(html, /set by KONSOLAI_DATABASE_URL/);
-  assert.match(html, /write this value through the API keys page/);
+  assert.match(html, /write this value under Models and keys/);
   // The secret's value key must never be rendered as an input value.
   assert.equal(/value="postgres/.test(html), false);
 });
@@ -370,7 +370,6 @@ test("P4 models: exact configured names, cards, probe chip and add card", () => 
   assert.match(html, /gpt-5/);
   assert.match(html, /remote/);
   assert.match(html, /key set/);
-  assert.match(html, /no key/);
   assert.match(html, /main/);
   assert.match(html, /fast/);
   assert.match(html, />Test connection</);
@@ -393,14 +392,14 @@ test("models: only a model with a key asks about its key, and the box is empty",
   assert.equal(render({ section: "models" as SettingsSection, initialDeleteModel: "local" }).includes("Delete its key too"), false);
 });
 
-test("API keys: a key without a model stands in its own list, an older server shows none", () => {
+test("models: a key without a model stands in its own list, an older server shows none", () => {
   const secrets = [{ name: "openai_api", set: true }, { name: "old", set: true }];
-  const html = render({ section: "secrets" as SettingsSection, secrets: { secrets, unused: ["old"] } });
+  const html = render({ section: "models" as SettingsSection, secrets: { secrets, unused: ["old"] } });
   assert.match(html, /Keys without a model[\s\S]*aria-label="Delete key old"/);
   assert.equal(html.includes('aria-label="Replace key old"'), false);
   assert.equal(html.includes('aria-label="Delete key openai_api"'), false);
   for (const older of [{ secrets }, { secrets, unused: [] }]) {
-    assert.equal(render({ section: "secrets" as SettingsSection, secrets: older }).includes("Keys without a model"), false);
+    assert.equal(render({ section: "models" as SettingsSection, secrets: older }).includes("Keys without a model"), false);
   }
 });
 
@@ -408,26 +407,30 @@ test("models: an error stays in sight when its model is gone", () => {
   assert.match(render({ section: "models" as SettingsSection, configError: "The key is used by another model." }), /The key is used by another model\./);
 });
 
-test("P4 API keys: set chips, replace form and add provider key", () => {
-  const html = render({ section: "secrets" as SettingsSection });
-  assert.match(html, />set</);
-  assert.match(html, />not set</);
+test("models: each has its key beside it, and a new one takes its key at once", () => {
+  const html = render({ section: "models" as SettingsSection });
+  assert.match(html, />key set</);
   assert.match(html, /aria-label="Replace key openai_api"/);
-  assert.match(html, /aria-label="Set key [^"]+"[^>]*>Set key</);
-  assert.match(html, /aria-label="Add a provider key"/);
+  assert.match(html, /aria-label="New model API key"/);
   assert.match(html, /type="password"/);
   assert.equal(html.includes("sk-"), false);
-  const reveal = render({ section: "secrets" as SettingsSection, initialRevealSecret: "openai_api" });
-  assert.match(reveal, /aria-label="New API key for openai_api"/);
-  assert.match(reveal, />Save key</);
-  assert.equal(reveal.includes("sk-"), false);
+  const open = render({ section: "models" as SettingsSection, initialRevealSecret: "openai_api" });
+  assert.match(open, /aria-label="New API key for openai_api"/);
+  assert.match(open, />Save key</);
+  assert.match(open, /never shown again/);
+});
+
+test("models: a model on this computer without a key gets no warning about it", () => {
+  const model = (remote: boolean): string => render({ section: "models" as SettingsSection, secrets: null, models: { models: [{ name: "one", model: "m", endpoint: "http://localhost:8000/v1", remote, key_set: false, roles: [] }], roles: { main: "", fast: null } } as never });
+  assert.equal(model(false).includes(">no key<"), false);
+  assert.match(model(true), />no key</);
 });
 
 test("web search: the setting and the key say that the key is optional", () => {
   const keys = [{ key: "tools.web.search", value: "exa", default: "exa", type: "select", description: "who searches the web", source: "default", editable: true, restart_needed: false, options: ["exa", "searxng", "off"] }];
   const row = render({ section: "config" as SettingsSection, config: { sections: [{ name: "tools", keys }] } as never });
   assert.match(row, /Exa needs no key\.[^<]*exa_search/);
-  const html = render({ section: "secrets" as SettingsSection, secrets: { secrets: [{ name: "openai_api", set: true }, { name: "exa_search", set: false }] } as never });
+  const html = render({ section: "models" as SettingsSection, secrets: { secrets: [{ name: "openai_api", set: true }, { name: "exa_search", set: false }] } as never });
   assert.equal(html.split("Optional, for web searches with Exa.").length, 2);
 });
 
@@ -485,7 +488,7 @@ test("clear history has one place, in About, and only when the server can", () =
   const on = { onClearHistory: () => undefined };
   assert.match(render({ section: "about", ...on }), /<button type="button" class="button">(?:(?!<\/button>).)*Clear history<\/button>/);
   assert.equal(render({ section: "about" }).includes("Clear history"), false);
-  for (const section of ["config", "models", "secrets", "profiles", "appearance", "notifications"] as const) {
+  for (const section of ["config", "models", "profiles", "appearance", "notifications"] as const) {
     assert.equal(render({ section, ...on }).includes("Clear history"), false, section);
   }
 });
