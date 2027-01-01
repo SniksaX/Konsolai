@@ -118,3 +118,24 @@ func TestTurnStopsAtTheDayLimit(t *testing.T) {
 		}
 	}
 }
+
+// The page hears before a run what is left of a limit.
+func TestDayLimitsForThePage(t *testing.T) {
+	cfg := config.Config{Models: map[string]config.Model{
+		"small": {Endpoint: limitedAt, Model: "test", PriceIn: 1, PriceOut: 1, DayLimit: 0.5},
+		"free":  {Endpoint: limitedAt, Model: "other"},
+	}}
+	svc := &usedToday{rows: []store.UsageRow{{Model: "test", Endpoint: limitedAt, InputTokens: 400_000}, {Model: "other", InputTokens: 9_000_000}}}
+	days, err := DayLimits(t.Context(), svc, cfg, "home")
+	if err != nil || len(days) != 1 || days["small"].Limit != 0.5 || days["small"].Spent < 0.399 || days["small"].Spent > 0.401 {
+		t.Errorf("%+v, %v", days, err)
+	}
+	svc.err = errors.New("down")
+	if _, err := DayLimits(t.Context(), svc, cfg, "home"); err == nil {
+		t.Error("no error without the history")
+	}
+	delete(cfg.Models, "small")
+	if days, err := DayLimits(t.Context(), svc, cfg, "home"); err != nil || len(days) != 0 {
+		t.Errorf("without a limit it asks: %+v, %v", days, err)
+	}
+}
