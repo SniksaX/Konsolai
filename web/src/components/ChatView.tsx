@@ -54,6 +54,7 @@ import type { OpenAgent, TurnViewProps } from "./TurnView";
 import { homePath } from "../workspace";
 import { contextOf } from "../status";
 import { useFollow } from "../useFollow";
+import { TeamNowLine } from "./TeamPath";
 import type { Keeper } from "../useFollow";
 import { DEFAULT_EFFORT } from "../effort";
 import type { EffortPreset } from "../effort";
@@ -605,6 +606,8 @@ export function ChatView({
       {...(onUnknownCommand !== undefined ? { onUnknownCommand } : {})}
     />
   );
+  const boardNow = team !== null && turnActive && pendingQuestion === null ? team.runs.at(-1) : undefined;
+  const teamNow = boardNow?.live === true && boardNow.board.plan === null ? <TeamNowLine board={boardNow.board} steps={teamParts?.at(-1)?.steps ?? []} onOpen={team?.onOpenMember ?? (() => undefined)} /> : null;
   const historyLine =
     history === "not-saved" ? <p className="history-line">History is not saved. It is gone when Konsolai restarts.</p> : null;
 
@@ -787,6 +790,7 @@ export function ChatView({
       <div className="composer-dock" ref={composerDock} hidden={asking && turnActive}>
         {pendingQuestion === null ? jump : null}
         {historyLine}
+        {teamNow}
         {chat ? null : appBar}
         {composer}
       </div>
@@ -795,9 +799,10 @@ export function ChatView({
           key={sessionId}
           log={logElement}
           blocked={
-            (composerDisabled ?? turnActive)
+            // While a team works its lead reads, as in the box below.
+            (composerDisabled ?? (team === null ? turnActive : team.blocked || (team.general && turnActive)))
               ? team !== null
-                ? "The team works. Write to the lead in the box."
+                ? "The lead cannot read this now."
                 : placeholderFor({ home: false, chat, active: turnActive, disabled: true })
               : (goneBlock(safeArray(models ?? bootstrap.models), gone)?.text ?? "")
           }
