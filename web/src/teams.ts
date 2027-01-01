@@ -625,21 +625,6 @@ export function dropTeamWords(storage: KeptStorage, places: readonly TeamPlace[]
   }
 }
 
-const BOX_KEY = "konsolai.web.box";
-
-/** readBoxText is what was typed in the message box and not sent, also after a reload of this tab. */
-export function readBoxText(storage: KeptStorage): string {
-  try {
-    return storage?.getItem(BOX_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
-
-export function keepBoxText(storage: KeptStorage, text: string): void {
-  keepText(storage, BOX_KEY, text);
-}
-
 /** sentence begins with a capital letter and ends with a full stop. */
 export function sentence(text: string): string {
   return text.length === 0 ? text : `${text[0]?.toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
