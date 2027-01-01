@@ -104,6 +104,8 @@ export interface TeamChat {
   readonly onWatch: () => void;
   /** Opens the conversation of one worker. */
   readonly onOpenMember: (name: string) => void;
+  /** Opens the page of the designer beside the chat; undefined when it is there, or nowhere. */
+  readonly onOpenPage?: (() => void) | undefined;
   readonly onWrite: (teamId: number, message: string) => void;
   /** Opens New team with these words in the box. */
   readonly onNewTeam: (words: string) => void;
@@ -621,7 +623,7 @@ export function ChatView({
                 steps={part.steps}
                 thinks={part.thinks}
                 leadNow={turn.live ? (live?.membersNow[LEAD] ?? null) : null}
-                {...(turn.last ? { onOpenMember: team.onOpenMember } : {})}
+                {...(turn.last ? { onOpenMember: team.onOpenMember, onOpenPage: team.onOpenPage } : {})}
                 now={clock}
                 live={turn.live && turnActive}
                 stopping={stopping}
