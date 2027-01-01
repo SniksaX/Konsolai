@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"slices"
 	"sort"
 	"strconv"
@@ -665,6 +666,38 @@ func unseen(h sandbox.Held) (words string, ok bool) {
 	return "", false
 }
 
+// oneKind says in a plain word what all of list are, by their content and not by
+// their names, and what such files are for. It is "" when they differ.
+func oneKind(list []ownYes) (kind, use string) {
+	for i, o := range list {
+		if o.held == nil || len(o.held.After) == 0 {
+			return "", ""
+		}
+		of := ""
+		switch content := http.DetectContentType(o.held.After); {
+		case strings.HasPrefix(content, "font/"), content == "application/vnd.ms-fontobject":
+			of = "font"
+		case strings.HasPrefix(content, "image/"):
+			of = "picture"
+		case content == "application/pdf":
+			of = "PDF"
+		}
+		if of == "" || i > 0 && of != kind {
+			return "", ""
+		}
+		kind = of
+	}
+	switch kind {
+	case "font":
+		use = "They give a page or an app its letters."
+	case "picture":
+		use = "They came with the work, for example for a page."
+	case "PDF":
+		use = "The work made or brought them."
+	}
+	return kind, use
+}
+
 // ownQuestion names everything that needs a yes of its own, each with its reason
 // and what there is to see of it. groups has the entries of list behind each
 // number.
@@ -709,6 +742,8 @@ func ownQuestion(list []ownYes, others string) (q interaction.Question, groups [
 	title := fmt.Sprintf("Which of these %d do you want to keep?", len(groups))
 	if len(groups) == 1 {
 		title = "Do you want to keep this?"
+	} else if kind, use := oneKind(list); kind != "" {
+		title = fmt.Sprintf("Which of these %d %ss do you want to keep? %s They are not text, so the changes cannot show what is in them.", len(groups), kind, use)
 	}
 	q = interaction.KeepFilesQuestion(strings.TrimSpace(title+" "+others), strings.TrimSuffix(detail.String(), "\n"), labels)
 	q.Matters, q.Diff = rows, diffs.String()
