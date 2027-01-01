@@ -131,6 +131,14 @@ export interface TeamsState {
   /** The hosts of the models that are remote, by their name in the settings. */
   readonly hosts: Readonly<Record<string, string>>;
   readonly teams: readonly Team[];
+  /** The daily limits of the models that have one, by their name in the settings. */
+  readonly days: Readonly<Record<string, DayLimit>>;
+}
+
+/** What a model may cost today and what it did cost, in dollars. */
+export interface DayLimit {
+  readonly limit: number;
+  readonly spent: number;
 }
 
 const DEFAULT_LIMITS: TeamLimits = { money: 5, workers: 4, tries: 3 };
@@ -236,6 +244,35 @@ export function readServers(value: unknown): readonly McpServer[] {
   });
 }
 
+function readDays(value: unknown): Readonly<Record<string, DayLimit>> {
+  return Object.fromEntries(
+    Object.entries(isRecord(value) ? value : {}).flatMap(([name, row]): readonly (readonly [string, DayLimit])[] => {
+      const limit = isRecord(row) ? (readNumber(row["limit"]) ?? 0) : 0;
+      return isRecord(row) && limit > 0 ? [[name, { limit, spent: readNumber(row["spent"]) ?? 0 }]] : [];
+    }),
+  );
+}
+
+/** Under this part of its limit a model stops a run very soon. */
+const NEARLY = 0.15;
+
+/**
+ * dayWarning says before a run that the daily limit of a model of this team is used up or
+ * nearly used up, or "". Each call is checked against the limit in any case.
+ */
+export function dayWarning(card: TeamCard | null, days: Readonly<Record<string, DayLimit>>): string {
+  const models = card === null ? [] : [...new Set([card.lead, ...card.workers].map((member) => member.model))];
+  const low = models.flatMap((name) => {
+    const day = days[name];
+    return day === undefined || day.limit - day.spent >= day.limit * NEARLY ? [] : [{ name, ...day, left: Math.max(0, day.limit - day.spent) }];
+  });
+  const worst = [...low].sort((a, b) => a.left / a.limit - b.left / b.limit)[0];
+  if (worst === undefined) {
+    return "";
+  }
+  return `The daily limit of ${worst.name} is nearly used up: ${dollars(worst.spent)} of ${dollars(worst.limit)} today. The team will stop when it is reached.`;
+}
+
 /** readTeams reads GET /api/teams; null when it is no list. */
 export function readTeams(value: unknown): TeamsState | null {
   if (!isRecord(value) || !Array.isArray(value["teams"])) {
@@ -249,6 +286,7 @@ export function readTeams(value: unknown): TeamsState | null {
     maxWorkers: readNumber(value["max_workers"]) ?? 8,
     servers: readServers(value["servers"]),
     hosts: Object.fromEntries(Object.entries(isRecord(value["hosts"]) ? value["hosts"] : {}).filter((entry): entry is [string, string] => typeof entry[1] === "string")),
+    days: readDays(value["day_limits"]),
     teams: value["teams"].map(readTeam).filter((team): team is Team => team !== null),
   };
 }
@@ -419,7 +457,7 @@ export function conversationState(session: Pick<TeamConversation, "line" | "need
   }
   switch (line.state) {
     case "queued":
-      return say("sleep", "muted", "Waits for another team");
+      return say("sleep", "muted", "Waits for a free place");
     case "works":
       return general
         ? say("work", "accent", line.working === 0 ? "Reads the reports" : `${line.working} ${line.working === 1 ? "team works" : "teams work"}`)
