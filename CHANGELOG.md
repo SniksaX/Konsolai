@@ -5,7 +5,18 @@
 - You see the page of the designer while it works, on a phone and on a desktop. Click a part of the picture and write what should change: the designer gets both before its next step. The pictures are in memory only and go with the run.
 - The designer can look behind a sign-in with the test account that the app makes itself.
 - The lead gets the last pictures of the page with the work of the designer.
+- The page stands beside the chat while the designer works, like the chat and the work in one view: the newest picture, its last steps and what it thinks. Before the first picture nothing moves, and a close counts for the conversation.
+- A click on the lead in the card of the chat shows its steps and what it thinks. A click on a worker opens its conversation.
 - New card value `may: designs`, `page` in the board of a member, `pick` in the message to a worker, and the routes `/api/sessions/{id}/team/pages/{hash}`. Details in docs/web-api.md. There is no migration.
+
+### Changed
+- A change in the card of a team counts only after Save. Changes that are not saved are kept for the tab. The switches, the choices and the role of a model in the settings have a Save too.
+- Work shows the newest message whole and each older one as one line. Workers without a job share one line.
+- A lead that waits for its workers sleeps on the page, and the line says for whom it waits. Its mark turned before, as if it worked.
+- The lead knows that its designer checks the pages in a browser, so it gives out no tool for that.
+
+### Fixed
+- The steps of a worker stood among those of the lead while the team worked.
 
 ## v1.2.1
 
