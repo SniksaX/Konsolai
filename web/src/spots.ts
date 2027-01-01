@@ -99,6 +99,8 @@ export interface Look {
   readonly file: OpenedFile | null;
   /** null: at the end, where new text comes. */
   readonly reading: ReadingPlace | null;
+  /** The files that the user opened, the last one first. */
+  readonly opened: readonly OpenedFile[];
 }
 
 export type SpotStorage = Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
@@ -106,7 +108,7 @@ export type SpotStorage = Pick<Storage, "getItem" | "setItem" | "removeItem"> | 
 const KEY = "konsolai.web.looks";
 /** So many conversations are remembered; the oldest go first. */
 export const MAX_LOOKS = 100;
-const NO_LOOK: Look = { file: null, reading: null };
+export const NO_LOOK: Look = { file: null, reading: null, opened: [] };
 
 function readLooks(storage: SpotStorage): readonly (readonly [string, Look])[] {
   try {
@@ -117,7 +119,8 @@ function readLooks(storage: SpotStorage): readonly (readonly [string, Look])[] {
       }
       const place = row[1]["reading"];
       const reading = isRecord(place) && typeof place["seq"] === "number" && typeof place["into"] === "number" ? { seq: place["seq"], into: place["into"] } : null;
-      return [[row[0], { file: readFile(row[1]["file"]), reading }] as const];
+      const opened = Array.isArray(row[1]["opened"]) ? row[1]["opened"].map(readFile).filter((file) => file !== null) : [];
+      return [[row[0], { file: readFile(row[1]["file"]), reading, opened }] as const];
     });
   } catch {
     return [];
@@ -136,7 +139,7 @@ export function keepLook(storage: SpotStorage, session: string, change: Partial<
     return;
   }
   const others = all.filter(([id]) => id !== session);
-  const next = look.file === null && look.reading === null ? others : [...others, [session, look] as const].slice(-MAX_LOOKS);
+  const next = look.file === null && look.reading === null && look.opened.length === 0 ? others : [...others, [session, look] as const].slice(-MAX_LOOKS);
   try {
     storage?.setItem(KEY, JSON.stringify(next));
   } catch {
