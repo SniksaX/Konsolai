@@ -63,19 +63,24 @@ type May string
 const (
 	// MayRead sees the project and writes notes about it.
 	MayRead May = "reads"
-	// MayChange sees the project and changes files in its own copy.
+	// MayChange sees the project and changes files in its own copy. It decides how the pages
+	// that it makes look, and opens them in a browser in the sandbox while it works.
 	MayChange May = "changes"
-	// MayDesign changes files like MayChange, chooses how the pages look, and opens them in a
-	// browser in the sandbox while it works.
-	MayDesign May = "designs"
 	// MayWeb reads the web and never sees the project.
 	MayWeb May = "web"
 )
 
+// UnmarshalText reads the word. "designs" is an older word for a worker that builds.
+func (m *May) UnmarshalText(text []byte) error {
+	if *m = May(text); *m == "designs" {
+		*m = MayChange
+	}
+	return nil
+}
+
 var mayTools = map[May][]string{
 	MayRead:   {"read_file", "list_dir", "find_files", "search", "outline"},
 	MayChange: workerTools,
-	MayDesign: workerTools,
 	MayWeb:    {"web_fetch", tools.WebSearchName},
 }
 
@@ -261,7 +266,7 @@ func (c Card) Check(k Known) error {
 		case !(m.Money >= 0):
 			return bad("the money of %s is below 0", m.Shown())
 		case m.May != "" && mayTools[m.May] == nil:
-			return bad("may of %s must be reads, changes, designs or web", m.Shown())
+			return bad("may of %s must be reads, changes or web", m.Shown())
 		case m.May != "" && len(m.Tools) > 0:
 			return bad("%s has may and tools; take one of them", m.Shown())
 		case bothSides(m.tools(), k.Reach):
