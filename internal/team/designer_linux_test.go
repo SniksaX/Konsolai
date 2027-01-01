@@ -232,3 +232,55 @@ func TestCheckerSeesThePage(t *testing.T) {
 		}
 	}
 }
+
+// The same look again and again shows nothing new: the third is answered with that,
+// and one after a change is a new look. Who asks on and on ends the round early and not
+// at the limit of its steps.
+func TestSameLookIsNotTakenForever(t *testing.T) {
+	look := func() step {
+		return do(seePageName, obj{"steps": []obj{{"do": "click", "on": "Save it"}}, "measure": "document.title", "width": 1280})
+	}
+	b, c := designBench(t, false, map[string][]step{
+		leadName: {agree("", nil), give(order{"id": "one", "worker": "ada", "goal": "Make the page."}), do("team_wait", obj{}), do("team_join", obj{"task": "one"}), done("The page is there.")},
+		"ada": {
+			write("index.html", shopPage), look(), look(), look(),
+			write("index.html", strings.Replace(shopPage, "Shop", "The shop", 1)), look(), look(), look(), look(),
+			done("The page is there."),
+		},
+	})
+	team := b.start(c)
+	b.goOn(team)
+	b.status(team, map[string]Status{"one": Joined})
+	saw := b.model.results("ada")
+	const same = "you already looked at this page 2 times in exactly this way"
+	for i, want := range []bool{1: false, 2: false, 3: true, 5: false, 6: false, 7: true, 8: true} {
+		if i != 0 && i != 4 && strings.Contains(saw[i], same) != want {
+			t.Errorf("look %d, answered without a look %v: %s", i, !want, saw[i])
+		}
+	}
+	calls := b.model.calls("ada")
+	last := calls[len(calls)-1].Messages
+	if text := last[len(last)-1].Content; !strings.Contains(text, "more times for the same look at a page while nothing changed") {
+		t.Errorf("the next round does not know why the last one ended: %s", text)
+	}
+}
+
+// A new page is shown before anybody polishes or tests its looks, and what computes,
+// saves or sends is tested as always. Who does not build pages is not told so.
+func TestPageIsShownFirst(t *testing.T) {
+	b, c := designBench(t, false, map[string][]step{
+		leadName: {agree("", nil), give(order{"id": "one", "worker": "ada", "goal": "Make the page."}), do("team_wait", obj{}), do("team_join", obj{"task": "one"}), done("The page is there.")},
+		"ada":    {write("index.html", shopPage), done("The page is there.")},
+	})
+	b.goOn(b.start(c))
+	for who, want := range map[string][]string{
+		leadName: {"The first version of a page is there to be shown", "What computes, saves or sends something is tested as always"},
+		"ada":    {"write no test and no script about its looks", "What computes, saves or sends something you test as always"},
+	} {
+		for _, text := range want {
+			if !strings.Contains(b.model.calls(who)[0].Messages[0].Content, text) {
+				t.Errorf("%s is not told %q", who, text)
+			}
+		}
+	}
+}
