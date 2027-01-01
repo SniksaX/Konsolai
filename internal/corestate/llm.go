@@ -16,6 +16,9 @@ type LLMPolicy struct {
 	reasoning map[string]string
 	// reasons marks the models seen spending an output budget on reasoning.
 	reasons map[string]struct{}
+	// wantsReasoning marks the models that want the reasoning field on every
+	// earlier answer, also on those that have no reasoning.
+	wantsReasoning map[string]struct{}
 	// alwaysThinks marks the models that cannot be told not to think.
 	alwaysThinks map[string]struct{}
 	// maxOutput is the largest output cap that a provider accepts, once it refused one.
@@ -36,8 +39,9 @@ func NewLLMPolicy() *LLMPolicy {
 		reasoning: map[string]string{},
 		reasons:   map[string]struct{}{},
 
-		alwaysThinks: map[string]struct{}{},
-		maxOutput:    map[string]int{},
+		alwaysThinks:   map[string]struct{}{},
+		wantsReasoning: map[string]struct{}{},
+		maxOutput:      map[string]int{},
 	}
 }
 
@@ -141,6 +145,30 @@ func (p *LLMPolicy) MarkReasons(key string) {
 	p.reasons[key] = struct{}{}
 }
 
+// WantsReasoning reports whether the key's provider asked for the reasoning field
+// on every earlier answer.
+func (p *LLMPolicy) WantsReasoning(key string) bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, ok := p.wantsReasoning[key]
+	return ok
+}
+
+// MarkWantsReasoning records that, and reports whether it is new.
+func (p *LLMPolicy) MarkWantsReasoning(key string) bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, known := p.wantsReasoning[key]
+	p.wantsReasoning[key] = struct{}{}
+	return !known
+}
+
 // AlwaysThinks reports whether the key's model refused or ignored the word not
 // to think.
 func (p *LLMPolicy) AlwaysThinks(key string) bool {
@@ -200,6 +228,7 @@ func (p *LLMPolicy) Reset() {
 	p.reasoning = map[string]string{}
 	p.reasons = map[string]struct{}{}
 	p.alwaysThinks = map[string]struct{}{}
+	p.wantsReasoning = map[string]struct{}{}
 	p.maxOutput = map[string]int{}
 	p.mu.Unlock()
 }
