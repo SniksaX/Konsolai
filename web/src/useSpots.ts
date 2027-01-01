@@ -1,6 +1,6 @@
 // The browser side of spots.ts: Back and Forward go through the places of the page.
 import * as React from "react";
-import { readSpot, stepOf } from "./spots";
+import { addressOf, placeAt, readSpot, stepOf } from "./spots";
 import type { Spot } from "./spots";
 
 /** What the page says after each render. */
@@ -28,7 +28,8 @@ export function useSpots(page: { readonly current: Spots }): () => void {
       return;
     }
     if (last.current === null) {
-      const before = readSpot(window.history.state);
+      // After a reload the history knows the place, and for a link its address does.
+      const before = readSpot(window.history.state) ?? placeAt(window.location.pathname, spot);
       if (before !== null && before.session === spot.session && before.side === spot.side) {
         last.current = before;
         quiet.current = true;
@@ -42,17 +43,17 @@ export function useSpots(page: { readonly current: Spots }): () => void {
       return;
     }
     last.current = spot;
-    // The address stays: it holds nothing that another person could open.
+    // Nothing loads again: only the address of the place changes.
     if (step === "push") {
-      window.history.pushState({ konsolai: spot }, "");
+      window.history.pushState({ konsolai: spot }, "", addressOf(spot));
     } else {
-      window.history.replaceState({ konsolai: spot }, "");
+      window.history.replaceState({ konsolai: spot }, "", addressOf(spot));
     }
   });
   React.useEffect(() => {
     const back = (event: PopStateEvent): void => {
       if (last.current !== null && page.current.closeOver()) {
-        window.history.pushState({ konsolai: last.current }, "");
+        window.history.pushState({ konsolai: last.current }, "", addressOf(last.current));
         return;
       }
       const there = readSpot(event.state);
