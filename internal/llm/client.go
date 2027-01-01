@@ -1114,6 +1114,8 @@ type chatRequest struct {
 	ResponseFormat     *responseFormat     `json:"response_format,omitempty"`
 	StreamOptions      *streamOptions      `json:"stream_options,omitempty"`
 	IDSlot             *int                `json:"id_slot,omitempty"`
+	// reasoned puts the reasoning field on every answer, see reasonedMessage.
+	reasoned bool
 }
 
 type completeChoice struct {
@@ -1252,7 +1254,7 @@ func payloadMessages(msgs []Message, withTools bool) []Message {
 func (c *Client) chatPayload(r chatRequest) map[string]any {
 	m := map[string]any{
 		"model":    r.Model,
-		"messages": wireMessages(r.Messages, c.ReadsPictures()),
+		"messages": wireMessages(r.Messages, c.ReadsPictures(), r.reasoned),
 		"stream":   r.Stream,
 	}
 	if c.sendTemperature {
@@ -1447,8 +1449,15 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 			skipWait = true
 			continue
 		}
+		if off == "" && len(tools) > 0 && wantsReasoningBack(err) && c.llmPolicy().MarkWantsReasoning(c.policyKey()) {
+			// An earlier answer has no reasoning. Remember to say so with an empty
+			// field, and make the same call again.
+			attempt--
+			skipWait = true
+			continue
+		}
 		if off == "" && !opts.lastTry && c.offStyle() != "" && wantsReasoningBack(err) {
-			// Earlier tool calls of this conversation were made without thinking.
+			// The empty field is refused too, so this call goes on without thinking.
 			opts.lastTry, opts.Thinking, opts.ModelDecides, opts.ThinkingBudget = true, false, false, 0
 			c.llmPolicy().MarkReasons(c.policyKey())
 			attempt--
@@ -1811,7 +1820,7 @@ func (c *Client) completeAttempt(ctx context.Context, msgs []Message, tools []To
 		case ThinkingOffEffort:
 			reqBody.ReasoningEffort = "none"
 		}
-	} else if opts.lastTry && reqBody.ReasoningEffort != "" && reqBody.ReasoningEffort != "none" && reqBody.ReasoningEffort != "minimal" {
+	} else if reqBody.reasoned = len(tools) > 0 && c.llmPolicy().WantsReasoning(c.policyKey()); opts.lastTry && reqBody.ReasoningEffort != "" && reqBody.ReasoningEffort != "none" && reqBody.ReasoningEffort != "minimal" {
 		reqBody.ReasoningEffort = "low"
 	}
 	choice := toolChoicePayload(opts.ToolChoice, c.forcedToolChoiceOff(c.ModelID()))
