@@ -16,6 +16,7 @@
 - Web page: a question of a team can be answered on its Work page and on the page of a worker, not only in the conversation.
 - Web page: the Teams side has New project, and the page of a project opened there has New team.
 - Web page: Work of a team shows the work of the last message, or with "All" that of every message in the conversation.
+- A team without a worker that changes files can get one: when the job needs files, the lead asks "Add a builder?". After a yes the builder stays in the team card. Before, the lead did all the work alone without a word.
 - `scripts/session-trace.py` prints what happened in one session. It only reads the database.
 - The card of a team keeps your own words, and the lead gets them with every message. What stands in the files of the project does not replace them.
 - A model that is added without a price gets the known one of its provider. Today that is only `deepseek-flash`.
