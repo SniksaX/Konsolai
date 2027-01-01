@@ -110,7 +110,7 @@ export function TopBar({
     return null;
   }
   const openLabel = waiting.length > 0 ? `Open the sidebar. ${waiting}` : "Open the sidebar";
-  const tabs = team !== undefined ? TEAM_TABS.filter((item) => !team.noFolder || item.id !== "changes") : chat ? TABS.filter((item) => item.id !== "changes") : TABS;
+  const tabs = team !== undefined ? TEAM_TABS.filter((item) => !(team.noFolder || team.general) || item.id !== "changes") : chat ? TABS.filter((item) => item.id !== "changes") : TABS;
   const cycleTab = (direction: 1 | -1): void => {
     const index = tabs.findIndex((item) => item.id === tab);
     const next = tabs[(index + direction + tabs.length) % tabs.length];
@@ -174,7 +174,7 @@ export function TopBar({
             {connection === "offline" ? "No connection, the work goes on" : "Connecting again"}
           </span>
         ) : null}
-        {title.length > 0 && team?.general !== true ? (
+        {title.length > 0 ? (
           <div className="tabs" role="tablist" aria-label="Session views">
             {tabs.map((item) => (
               <button
