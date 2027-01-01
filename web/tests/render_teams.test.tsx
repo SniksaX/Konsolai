@@ -244,6 +244,9 @@ test("board: what a worker does now is there only while it works", () => {
   assert.match(talk(1, { said: ["To API: Make it blue."] }), /It reads your message right after this\./);
   assert.doesNotMatch(talk(1, { live: false }), /First the routes/);
   assert.doesNotMatch(talk(2, {}), /First the routes/);
+  assert.doesNotMatch(talk(1, {}), /It is stopped/);
+  const stopped = readBoard({ ...RAW, members: [member("lead", "Lead", "working"), member("api", "API", "stopped", "routes")] })!.members[1];
+  assert.match(talk(1, { member: stopped }), /It is stopped\. Write what it should do/);
 });
 
 const cardPage = (props: Record<string, unknown> = {}): string =>
