@@ -343,6 +343,37 @@ func (s *Server) changeTeam(svc session.TeamsService, w http.ResponseWriter, r *
 	return writeTeam(w, http.StatusOK, t)
 }
 
+// keepWorker puts a worker into the card of a team that works. What the user changed in
+// the card meanwhile stays.
+func (s *Server) keepWorker(svc session.TeamsService, id int64, m team.Member) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for try := 1; ; try++ {
+		t, err := svc.Team(ctx, s.opts.Profile, id)
+		if err != nil {
+			return err
+		}
+		c, err := turn.StoredCard(t)
+		if err != nil {
+			return err
+		}
+		paper, err := s.noFolder(ctx, t.ProjectID)
+		if err != nil {
+			return err
+		}
+		raw, err := json.Marshal(c.WithWorker(m))
+		if err != nil {
+			return err
+		}
+		if t.Name, t.Card, _, err = s.checkedCard(raw, t.General, paper); err != nil {
+			return err
+		}
+		if _, err = svc.UpdateTeam(ctx, t, t.UpdatedAt); !errors.Is(err, store.ErrTeamChanged) || try == 3 {
+			return err
+		}
+	}
+}
+
 func (s *Server) deleteTeam(svc session.TeamsService, w http.ResponseWriter, r *http.Request) error {
 	t, err := teamOf(svc, s, r)
 	if err != nil {
@@ -584,7 +615,8 @@ func (s *Server) startTeam(w http.ResponseWriter, r *http.Request, req *TurnRequ
 	if t.General {
 		req.GeneralRun = &turn.GeneralRun{Card: card, Project: t.ProjectID, Board: live.general}
 	} else {
-		req.TeamRun = &turn.TeamRun{Card: card, Stored: true, Turn: live.works, Board: live.board, Closing: s.isClosing}
+		req.TeamRun = &turn.TeamRun{Card: card, Stored: true, Turn: live.works, Board: live.board, Closing: s.isClosing,
+			Keep: func(m team.Member) error { return s.keepWorker(svc, t.ID, m) }}
 	}
 	req.live = live
 	return true
