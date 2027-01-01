@@ -24,6 +24,7 @@ import { whoAsks, withLive, withModelNames } from "./teamBoard";
 import type { BoardMember, TeamRun } from "./teamBoard";
 import { teamTurns } from "./teamTurns";
 import { toMember } from "./teamMember";
+import { hasPicture } from "./memberPage";
 import { NO_PLACE, cardsSaved, dollars, dropTeamWords, keepCard, keepTeamWords, newCard, newWorker, placeName, questionsOf, readKeptCard, readPlace, readTeams, readTeamWords, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
 import type { KeptCard, Team, TeamPlace } from "./teams";
 import { useTeamRuns, useTeams } from "./useTeams";
@@ -539,6 +540,8 @@ export function App(): React.ReactElement {
   const [, setKeptChanges] = React.useState(0);
   // The worker whose conversation the Work page opens with.
   const [workMember, setWorkMember] = React.useState<string | null>(null);
+  // The worker whose conversation is open there, or null.
+  const [talksWith, setTalksWith] = React.useState<string | null>(null);
   const keepTeamCard = (kept: KeptCard | null): void => {
     keptCardRef.current = kept;
     keepCard(safeSessionStorage(), kept);
@@ -3215,7 +3218,7 @@ export function App(): React.ReactElement {
   }, [openPlaceId, showPlace]);
   const narrow = isOverlayLayout(windowWidth);
   const designRun = isTeam && selectedId !== null ? (withLive(teamRuns?.runs ?? NO_RUNS, live.teamBoard).at(-1) ?? null) : null;
-  const painted = designRun?.board.members.find((member) => member.page?.views.some((view) => view.hash.length > 0) === true) ?? null;
+  const painted = designRun?.board.members.find((member) => hasPicture(member.page)) ?? null;
   React.useEffect(() => {
     if (painted !== null && !narrow && design?.session !== selectedKey) {
       setDesign({ session: selectedKey, member: painted.name, size: "desktop", open: true });
@@ -3439,8 +3442,10 @@ export function App(): React.ReactElement {
   const appOpen = canShowApp && appShown !== null && appShown.project === app.project;
   const appVisible = appOpen && !appShown.hidden && !pageOpen && !fileOpen;
   const designShown = design?.session === selectedKey && design.open ? design : null;
-  const designer = designShown === null ? null : (designRun?.board.members.find((member) => member.name === designShown.member) ?? null);
-  const designVisible = designer !== null && tab === "chat" && !pageOpen && !fileOpen && !appVisible;
+  // On Work it is the page of the worker whose conversation is open.
+  const besideTalk = tab === "work" && talksWith !== null;
+  const designer = designShown === null ? null : (designRun?.board.members.find((member) => member.name === (besideTalk ? talksWith : designShown.member)) ?? null);
+  const designVisible = designer !== null && (tab === "chat" || (besideTalk && (hasPicture(designer.page) || designer.name === designShown?.member))) && !pageOpen && !fileOpen && !appVisible;
   const openDesign = (member: string, size: string): void => {
     setDesign({ session: selectedKey, member, size, open: true });
     setTab("chat");
@@ -3885,6 +3890,9 @@ export function App(): React.ReactElement {
                 opens={workMember}
                 onOpened={() => setWorkMember(null)}
                 onOpenPage={openDesign}
+                onMember={setTalksWith}
+                pageOf={designVisible && besideTalk ? designer.name : ""}
+                onShowPage={(name) => setDesign({ session: selectedKey, member: name, size: narrow ? "phone" : "desktop", open: true })}
                 run={workRuns.at(-1) ?? null}
                 now={clock}
                 membersNow={live.membersNow}
@@ -4216,6 +4224,7 @@ export function App(): React.ReactElement {
               size={designShown.size}
               hidden={!designVisible}
               alone={narrow}
+              besideTalk={besideTalk}
               onTell={(text, picked) => tellWorker(selectedId, designer, text, picked ?? undefined)}
               onClose={() => setDesign({ ...designShown, open: false })}
             />
