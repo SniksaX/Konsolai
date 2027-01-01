@@ -49,6 +49,17 @@ func TestWhatAWorkerDoesNow(t *testing.T) {
 	sink.Emit(event.ModelStatus{Phase: event.ModelWaitingFirstToken})
 	wants("the next call", event.AgentNow{Agent: "api", Phase: event.ModelWaitingFirstToken})
 
+	// A command can hang, so the page knows what runs and since when.
+	at = time.UnixMilli(5000)
+	run := event.ToolStarted{ID: "2", Tool: "run_shell", Args: "npm test"}
+	sink.Emit(run)
+	run.Agent = "api"
+	wants("a command", event.AgentNow{Agent: "api", Phase: event.NowCommand, Text: "npm test", Since: 5000}, run)
+	ended := event.ToolFinished{ID: "2", Name: "run_shell", OK: true}
+	sink.Emit(ended)
+	ended.Agent = "api"
+	wants("its end", event.AgentNow{Agent: "api"}, ended)
+
 	// The page gets all of the lead, as in a turn without a team, and its state too.
 	lead := newMemberSink(page, team.LeadName)
 	thinks := event.ModelStatus{Phase: event.ModelThinking, Tokens: 1}
