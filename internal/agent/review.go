@@ -38,11 +38,10 @@ type proposal struct {
 	p       sandbox.Preview
 	offers  []sandbox.Held // chosen so far, by path
 	folders []sandbox.Entry
-	// built are folders of build output. Their files are in offers, or in
-	// folders when git ignores them. odd are files of those that are named by
-	// themselves.
-	built []sandbox.Built
-	odd   []sandbox.Held
+	// extras are Preview.Extras that can be kept, in the order of their numbers in
+	// the question. also are those of them that the user wants too: their files are
+	// in offers and folders, marked as Extra.
+	extras, also []sandbox.Extra
 	// shown are those of offers whose diff is in the question.
 	shown []sandbox.Held
 	// left out by the user, with the reason. noOthers are those of out that are
@@ -79,55 +78,36 @@ func (pr proposal) packages() int {
 	return n
 }
 
-// builtFiles are the paths in built.
-func (pr proposal) builtFiles() map[string]bool {
-	out := map[string]bool{}
-	for _, b := range pr.built {
-		for _, rel := range b.Files {
-			out[rel] = true
+// files are the offers that are not part of an install, of a package or of an
+// Extra.
+func (pr proposal) files() (out []sandbox.Held) {
+	for _, h := range pr.offers {
+		if !h.Install && !h.Other && !h.Extra {
+			out = append(out, h)
 		}
 	}
 	return out
 }
 
-// files are the offers that are not part of an install, of a package or of build
-// output.
-func (pr proposal) files() (out []sandbox.Held) {
-	built := pr.builtFiles()
-	for _, h := range pr.offers {
-		if !h.Install && !h.Other && !built[h.Path] {
-			out = append(out, h)
+// with adds the extras with these indexes. The user named them, so what cannot
+// be copied of them is said too.
+func (cfg Config) with(ctx context.Context, pr proposal, chosen []int) (proposal, error) {
+	if len(chosen) == 0 {
+		return pr, nil
+	}
+	pr.offers, pr.folders, pr.p.Refused = slices.Clone(pr.offers), slices.Clone(pr.folders), slices.Clone(pr.p.Refused)
+	for _, i := range chosen {
+		x := pr.extras[i]
+		pr.also = append(pr.also, x)
+		pr.offers = append(pr.offers, x.Offers...)
+		if x.Entry != nil {
+			pr.folders = append(pr.folders, *x.Entry)
 		}
+		pr.p.Refused = append(pr.p.Refused, x.Refused...)
 	}
-	return append(out, pr.odd...)
-}
-
-// take adds a file that is kept.
-func (pr *proposal) take(h sandbox.Held) {
-	if h.Within != "" {
-		pr.odd = append(pr.odd, h)
-	} else {
-		pr.offers = append(pr.offers, h)
-	}
-}
-
-// takeBuilt adds a folder of build output that git ignores, without those of its
-// odd files that were not taken.
-func (pr *proposal) takeBuilt(f sandbox.Entry) {
-	f.Files = len(f.Built.Files)
-	for _, h := range f.Built.Odd {
-		if slices.ContainsFunc(pr.odd, func(o sandbox.Held) bool { return o.Path == h.Path }) {
-			f.Files++
-		} else {
-			pr.without = append(pr.without, h.Path)
-		}
-	}
-	if f.Files > 0 {
-		pr.folders = append(pr.folders, f)
-	}
-	if len(f.Built.Files) > 0 {
-		pr.built = append(pr.built, *f.Built)
-	}
+	slices.SortFunc(pr.offers, func(a, b sandbox.Held) int { return strings.Compare(a.Path, b.Path) })
+	err := cfg.chooseLinks(ctx, &pr)
+	return pr, err
 }
 
 // otherLinks counts the links to other packages that no line about the installed
@@ -154,15 +134,15 @@ func (pr proposal) sizes(lines string) (parts []string) {
 	}
 	folders, inside := 0, 0
 	for _, f := range pr.folders {
-		if !f.Packages && f.Built == nil {
+		if !f.Packages && !f.Extra {
 			folders, inside = folders+1, inside+f.Files
 		}
 	}
 	if folders > 0 {
 		parts = append(parts, fmt.Sprintf("%s with %s", sandbox.Count(folders, "new folder"), files(inside)))
 	}
-	if n := len(pr.built); n > 0 {
-		parts = append(parts, sandbox.Count(n, "folder")+" of build output")
+	for _, x := range pr.also {
+		parts = append(parts, x.Name())
 	}
 	if n := pr.packages(); n > 0 {
 		parts = append(parts, sandbox.Count(n, "package"))
@@ -255,13 +235,14 @@ func (cfg Config) review(ctx context.Context, c *carry, stop error) (live contex
 	c.dropLookPictures()
 	c.state.afterLook = ""
 	reason, goOn := cfg.limitReason(stop)
+	c.stoppedBy(stop)
 	problem := ""
 	for {
 		if c.byUser {
 			reason, goOn = "", true
 		}
 		p, err := cfg.Box.Preview(ctx)
-		if err == nil && len(p.Offers)+len(p.Folders)+len(p.Conflicts) == 0 {
+		if err == nil && len(p.Offers)+len(p.Folders)+len(p.Conflicts)+len(p.Extras) == 0 {
 			cfg.sayNever(p)
 			c.st.Outcome = "no changes"
 			c.whole = len(p.Refused)+len(p.Stays) == 0
@@ -328,15 +309,25 @@ func (cfg Config) review(ctx context.Context, c *carry, stop error) (live contex
 		case interaction.ChoiceContinue:
 			cfg.goOn(ctx, rec, c, nil, "")
 			return ctx, true, nil
-		case interaction.ChoiceApprove:
+		case interaction.ChoiceApprove, interaction.ChoiceKeepSome:
+			var also []int
+			if answer.Choice == interaction.ChoiceKeepSome {
+				also = q.KeptGroups(answer)
+			}
 			if len(pr.later) > 0 {
 				pr, err = cfg.askSingly(ctx, rec, c, p, false)
 				if err != nil && !stopped(err, false) {
 					return ctx, false, failed(err)
 				}
-				if err != nil || len(pr.offers)+len(pr.folders) == 0 {
+				if err != nil || len(pr.offers)+len(pr.folders)+len(also) == 0 {
 					continue
 				}
+			}
+			if pr, err = cfg.with(ctx, pr, also); err != nil {
+				if stopped(err, false) {
+					continue
+				}
+				return ctx, false, failed(err)
 			}
 			problem, err = cfg.keepProposal(ctx, rec, c, pr)
 			if err != nil {
@@ -348,14 +339,28 @@ func (cfg Config) review(ctx context.Context, c *carry, stop error) (live contex
 			if problem != "" {
 				continue // nothing was copied; the user sees why
 			}
-			cfg.sayNever(p)
+			cfg.sayNever(pr.p)
+			_, c.unbuilt = pr.withBuilt(sandbox.Check{})
 			c.whole = len(pr.out)+len(pr.p.Stays)+len(pr.noLinks)+len(p.Refused) == 0
 			switch {
 			case c.byUser:
 				stop = context.Canceled
+			case reason != "":
+				cfg.closing(ctx, rec, c, stop, reason)
+				stop = stoppedKept(reason, stop)
 			case stop == nil && len(pr.out) > 0:
 				stop = ErrRefused
 			}
+			return ctx, false, stop
+		}
+		if len(pr.offers)+len(pr.folders)+len(pr.out)+len(pr.p.Conflicts) == 0 {
+			// Only what a build makes again was there, and that is not kept unless
+			// the user wants it.
+			c.st.Outcome = "no changes"
+			c.whole = len(pr.p.Refused)+len(pr.p.Stays) == 0
+			left := "not kept: " + pr.notKept()
+			_ = rec.Message(ctx, llm.Outcome(left+". No file of the project changed in this turn."))
+			cfg.say(left)
 			return ctx, false, stop
 		}
 		why, said := "The user did not keep them.", "nothing was kept"
@@ -434,13 +439,28 @@ func (cfg Config) goOn(ctx context.Context, rec Recorder, c *carry, conflicts []
 		c.msgs = append(c.msgs, m)
 		_ = rec.Message(ctx, stored)
 	}
-	note := goOnNote
+	note := goOnNote + c.stuckNote()
+	c.wentOn = text == ""
 	if text != "" {
 		note = "The user saw the changes and wants something changed. All changes still wait in the sandbox, and nothing is in the project yet."
 	}
 	note = stopped + note
-	if len(conflicts) > 0 {
+	moved := len(conflicts) > 0
+	if moved {
 		c.st.LastCheck = nil // it saw the other version
+		for _, f := range conflicts {
+			delete(c.yes, f)
+			delete(c.no, f)
+		}
+		if cfg.BringIn != nil {
+			said, rest, err := cfg.BringIn(ctx, conflicts)
+			if err != nil {
+				sinkWarnLine(cfg, "the versions of the project could not be brought in: "+err.Error())
+			}
+			note, conflicts = note+said, rest
+		}
+	}
+	if len(conflicts) > 0 {
 		// The project's version counts. The model still has its own edit in
 		// the conversation.
 		if err := cfg.Box.Sync(conflicts...); err != nil {
@@ -448,8 +468,6 @@ func (cfg Config) goOn(ctx context.Context, rec Recorder, c *carry, conflicts []
 		}
 		var list []string
 		for _, f := range conflicts {
-			delete(c.yes, f)
-			delete(c.no, f)
 			list = append(list, sandbox.ShownName(f))
 		}
 		note += " These files changed in the project meanwhile, so the sandbox now has the project's version, without your changes: " + strings.Join(list, ", ") + ". Read them again and make your changes again."
@@ -462,7 +480,10 @@ func (cfg Config) goOn(ctx context.Context, rec Recorder, c *carry, conflicts []
 		c.userIdx = len(c.msgs) - 1
 	}
 	clear(c.state.seenRead)
-	clear(c.state.shellOK)
+	if text != "" || moved || c.stuck != ErrRejected {
+		// After a circle nothing changed, so the same command stays refused.
+		clear(c.state.shellOK)
+	}
 }
 
 // resume goes on with held work after a new message of the user, which leads the
@@ -488,60 +509,240 @@ func (cfg Config) resume(ctx context.Context, c *carry, task string) {
 
 // askSingly asks about each file that the last question cannot cover: one with
 // something hidden, a program, a git hook, a link that runs code later, and a
-// new folder that git ignores, unless it is build output that offline commands of this turn made. What a plain install brought needs no answer, and everything else in
-// folders of installed packages is one question. The npm lock file of another
-// command with network belongs to it, and alone it needs none. Build output has
-// one line in the last question, however long its files are. An answer counts
-// until that file changes. With later it asks nothing, and marks what still needs
-// an answer.
+// new folder that git ignores. What a plain install brought needs no answer, and
+// everything else in folders of installed packages is one of these things. The npm
+// lock file of another command with network belongs to it, and alone it needs none.
+// All of them come in one question, which names each one. An answer counts until
+// that file changes. With later it asks nothing, and marks what still needs an
+// answer.
 func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandbox.Preview, later bool) (proposal, error) {
-	pr := proposal{p: p, built: slices.Clone(p.Built), later: map[string]bool{}}
-	built := pr.builtFiles()
+	if c.yes == nil {
+		c.yes, c.no = map[string]string{}, map[string]string{}
+	}
+	pr, open := c.arrange(p, false)
+	for _, x := range p.Extras {
+		if x.Why == "" {
+			pr.extras = append(pr.extras, x)
+		}
+	}
+	if len(p.Conflicts) > 0 {
+		return pr, nil
+	}
+	if len(open) == 0 {
+		return pr, cfg.chooseLinks(ctx, &pr)
+	}
+	if later {
+		for _, o := range open {
+			pr.later[o.path] = true
+		}
+		return pr, cfg.chooseLinks(ctx, &pr)
+	}
+	yes, err := cfg.askOwn(ctx, rec, open, pr.otherChanges(open, c.byUser))
+	if err != nil && !errors.Is(err, ErrNobodyToAsk) {
+		return pr, err
+	}
+	for i, o := range open {
+		delete(c.yes, o.path)
+		delete(c.no, o.path)
+		if err == nil && yes[i] {
+			c.yes[o.path] = o.version
+		} else if err == nil {
+			c.no[o.path] = o.version
+		}
+	}
+	extras := pr.extras
+	pr, _ = c.arrange(p, true)
+	pr.extras = extras
+	return pr, cfg.chooseLinks(ctx, &pr)
+}
+
+// ownYes is one thing that needs a yes of its own.
+type ownYes struct {
+	path, version string
+	// title asks about it alone, and why is the reason. detail is what the
+	// question shows: the diff of held, or lines about a folder.
+	title, why, detail string
+	held               *sandbox.Held
+}
+
+func (o ownYes) name() string {
+	if o.path == otherPackages {
+		return "other parts of the installed packages"
+	}
+	return sandbox.ShownName(o.path)
+}
+
+// otherChanges says where the changes are that the question about open leaves
+// out, so that nobody takes a no to it for a no to all the work. agreed says
+// that the user already said yes to them.
+func (pr proposal) otherChanges(open []ownYes, agreed bool) string {
+	asked := map[string]bool{}
+	for _, o := range open {
+		asked[o.path] = true
+	}
+	if !slices.ContainsFunc(pr.offers, func(h sandbox.Held) bool { return !h.Other && !asked[h.Path] }) &&
+		!slices.ContainsFunc(pr.folders, func(f sandbox.Entry) bool { return !asked[f.Path+"/"] }) {
+		return ""
+	}
+	if agreed {
+		return "You already said yes to your other changes."
+	}
+	return "Your other changes come in the next question."
+}
+
+// askOwn asks once about all of list and returns the answer to each. One thing
+// alone has the question that it always had. others is what otherChanges says.
+func (cfg Config) askOwn(ctx context.Context, rec Recorder, list []ownYes, others string) ([]bool, error) {
+	a := cfg.boxAsker(ctx, rec)
+	if a.Approve == nil {
+		return nil, ErrNobodyToAsk
+	}
+	yes := make([]bool, len(list))
+	if len(list) == 1 {
+		ok, err := a.Approve(list[0].title, list[0].detail)
+		yes[0] = ok
+		return yes, err
+	}
+	q, groups := ownQuestion(list, others)
+	answer, err := cfg.askPlain(ctx, q)
+	if err == nil && answer.Cancelled {
+		err = context.Canceled
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, g := range q.KeptGroups(answer) {
+		for _, i := range groups[g] {
+			yes[i] = true
+		}
+	}
+	return yes, nil
+}
+
+// ownGroups puts the new databases of one top folder together, which a program
+// left there with up to three files each. Everything else stands alone. Each
+// group has the indexes of its entries in list, and name is "" for one alone.
+func ownGroups(list []ownYes) (groups [][]int, names []string, databases []int) {
+	var held []sandbox.Held
+	for _, o := range list {
+		if o.held != nil {
+			held = append(held, *o.held)
+		}
+	}
+	of, at := sandbox.Databases(held), map[string]int{}
+	for i, o := range list {
+		name := of[o.path]
+		if top, _, ok := strings.Cut(name, "/"); ok {
+			name = top + "/"
+		}
+		g, ok := at[name]
+		if name == "" || !ok {
+			g = len(groups)
+			groups, names, databases = append(groups, nil), append(names, name), append(databases, 0)
+			if name != "" {
+				at[name] = g
+			}
+		}
+		groups[g] = append(groups[g], i)
+		if name != "" && of[o.path] == o.path {
+			databases[g]++
+		}
+	}
+	return groups, names, databases
+}
+
+// unseen describes a change without a diff in a few words, such as "new, 0 -> 42
+// bytes". ok is false when there is a diff to look at.
+func unseen(h sandbox.Held) (words string, ok bool) {
+	lines := strings.Split(strings.TrimSuffix(h.Diff, "\n"), "\n")
+	last := len(lines) - 1
+	for _, prefix := range []string{"(not text: ", "(diff too large: "} {
+		if rest, found := strings.CutPrefix(lines[last], prefix); found {
+			lines[last] = strings.TrimSuffix(rest, ")")
+			return strings.Join(append([]string{changeKind(h.Change)}, lines...), ", "), true
+		}
+	}
+	return "", false
+}
+
+// ownQuestion names everything that needs a yes of its own, each with its reason
+// and what there is to see of it. groups has the entries of list behind each
+// number.
+func ownQuestion(list []ownYes, others string) (q interaction.Question, groups [][]int) {
+	groups, names, databases := ownGroups(list)
+	var labels []string
+	var detail, diffs strings.Builder
+	var rows []interaction.ReviewFile
+	for g, group := range groups {
+		if len(group) > 1 {
+			what := "a new database"
+			if databases[g] > 1 {
+				what = fmt.Sprintf("%d new databases", databases[g])
+			}
+			name := sandbox.ShownName(names[g])
+			labels = append(labels, fmt.Sprintf("%s · %s, %s: data that a program wrote, not code; no diff can show it", name, what, files(len(group))))
+			fmt.Fprintf(&detail, "%d. %s\n", g+1, name)
+			for _, i := range group {
+				fmt.Fprintf(&detail, "   %s  (%d bytes)\n", list[i].name(), len(list[i].held.After))
+			}
+			continue
+		}
+		o := list[group[0]]
+		label := o.name() + " · " + sandbox.VisibleName(o.why)
+		if o.held != nil && o.held.Show == "" {
+			if words, ok := unseen(*o.held); ok {
+				labels = append(labels, label+" ("+words+")")
+				continue
+			}
+			f := interaction.ReviewFile{Path: sandbox.ShownName(o.path), Kind: changeKind(o.held.Change), RunsLater: o.held.Late, Matters: sandbox.VisibleName(o.why)}
+			f.Added, f.Removed = sandbox.DiffCount(o.held.Diff)
+			rows = append(rows, f)
+			diffs.WriteString(o.held.Headed())
+		} else if o.detail != "" {
+			fmt.Fprintf(&detail, "%d. %s\n", g+1, o.name())
+			for _, l := range strings.Split(strings.TrimSuffix(o.detail, "\n"), "\n") {
+				detail.WriteString("   " + l + "\n")
+			}
+		}
+		labels = append(labels, label)
+	}
+	title := fmt.Sprintf("Which of these %d do you want to keep?", len(groups))
+	if len(groups) == 1 {
+		title = "Do you want to keep this?"
+	}
+	q = interaction.KeepFilesQuestion(strings.TrimSpace(title+" "+others), strings.TrimSuffix(detail.String(), "\n"), labels)
+	q.Matters, q.Diff = rows, diffs.String()
+	return q, groups
+}
+
+// arrange sorts what waits by the answers so far. open is what still needs one;
+// until then it counts as kept. With nobody it counts as left out, because nobody
+// could be asked.
+func (c *carry) arrange(p sandbox.Preview, nobody bool) (pr proposal, open []ownYes) {
+	pr = proposal{p: p, later: map[string]bool{}}
 	if len(p.Conflicts) > 0 {
 		pr.offers, pr.installs, pr.others = p.Offers, p.Installs, p.Others
 		return pr, nil // nothing can be copied, so there is nothing to ask yet
 	}
-	if c.yes == nil {
-		c.yes, c.no = map[string]string{}, map[string]string{}
-	}
-	ask := func(path, version, title, detail string) (bool, error) {
-		if c.yes[path] != version && c.no[path] != version {
-			if later {
-				pr.later[path] = true
-				return true, nil
-			}
-			ok, err := false, ErrNobodyToAsk
-			if a := cfg.boxAsker(ctx, rec); a.Approve != nil {
-				ok, err = a.Approve(title, detail)
-			}
-			if errors.Is(err, ErrNobodyToAsk) {
-				pr.out = append(pr.out, sandbox.Refusal{Path: path, Reason: "nobody could be asked"})
-				return false, nil
-			}
-			if err != nil {
-				return false, err
-			}
-			delete(c.yes, path)
-			delete(c.no, path)
-			if ok {
-				c.yes[path] = version
-			} else {
-				c.no[path] = version
-			}
+	ask := func(o ownYes) bool {
+		switch {
+		case c.yes[o.path] == o.version:
+			return true
+		case c.no[o.path] == o.version:
+			pr.out = append(pr.out, sandbox.Refusal{Path: o.path, Reason: "you did not approve it"})
+			return false
+		case nobody:
+			pr.out = append(pr.out, sandbox.Refusal{Path: o.path, Reason: "nobody could be asked"})
+			return false
 		}
-		if c.yes[path] == version {
-			return true, nil
-		}
-		pr.out = append(pr.out, sandbox.Refusal{Path: path, Reason: "you did not approve it"})
-		return false, nil
+		open = append(open, o)
+		return true
 	}
 	var short []sandbox.Held
-	single := func(h sandbox.Held, why string) error {
-		ok, err := ask(h.Path, seenAs(h), "keep "+sandbox.ShownName(h.Path)+": "+why, cmp.Or(h.Show, h.Diff))
-		if ok {
-			pr.take(h)
+	single := func(h sandbox.Held, why string) {
+		if ask(ownYes{h.Path, seenAs(h), "keep " + sandbox.ShownName(h.Path) + ": " + why, why, cmp.Or(h.Show, h.Diff), &h}) {
+			pr.offers = append(pr.offers, h)
 		}
-		return err
 	}
 	pr.installs = p.Installs
 	for _, h := range p.Offers {
@@ -550,34 +751,17 @@ func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandb
 			h.Install, h.Other = false, false // it gets a line of its own
 			short = append(short, h)
 		case h.Reason != "":
-			if err := single(h, h.Reason); err != nil {
-				return pr, err
-			}
-		case h.Install, built[h.Path]:
+			single(h, h.Reason)
+		case h.Install:
 			pr.offers = append(pr.offers, h)
 		case !h.Other:
 			short = append(short, h)
 		}
 	}
-	for _, f := range p.Folders {
-		if f.Built == nil {
-			continue
-		}
-		for _, h := range f.Built.Odd {
-			if h.Reason == "" || h.Late {
-				short = append(short, h)
-			} else if err := single(h, h.Reason); err != nil {
-				return pr, err
-			}
-		}
-	}
 	keepOthers := len(p.Others) == 0
 	if !keepOthers {
 		title, detail := p.Question()
-		var err error
-		if keepOthers, err = ask(otherPackages, p.Version, title, detail); err != nil {
-			return pr, err
-		}
+		keepOthers = ask(ownYes{path: otherPackages, version: p.Version, title: title, why: "no plain install brought them", detail: detail})
 	}
 	if keepOthers {
 		pr.others = p.Others
@@ -611,20 +795,14 @@ func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandb
 			if h.Late {
 				why = h.Reason + "; " + why
 			}
-			if err := single(h, why); err != nil {
-				return pr, err
-			}
+			single(h, why)
 			continue
 		}
 		size += len(h.Diff)
-		pr.take(h)
+		pr.offers = append(pr.offers, h)
 		pr.shown = append(pr.shown, h)
 	}
 	for _, f := range p.Folders {
-		if f.Built != nil {
-			pr.takeBuilt(f)
-			continue
-		}
 		if f.Packages {
 			if !keepOthers {
 				f.Files -= f.Others
@@ -644,21 +822,15 @@ func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandb
 		if len(f.Left) > 0 {
 			detail = append(append(detail, "Not copied with it:"), refusals(f.Left, maxListed)...)
 		}
-		ok, err := ask(f.Path+"/", f.Version, title, strings.Join(detail, "\n"))
-		if err != nil {
-			return pr, err
-		}
-		if ok {
+		why := "a new folder with " + with + "; git ignores it, so no diff shows what is in it, and it can run when you use the project"
+		if ask(ownYes{path: f.Path + "/", version: f.Version, title: title, why: why, detail: strings.Join(detail, "\n")}) {
 			pr.folders = append(pr.folders, f)
 		}
 	}
 	byPath := func(a, b sandbox.Held) int { return strings.Compare(a.Path, b.Path) }
 	slices.SortFunc(pr.offers, byPath)
 	slices.SortFunc(pr.shown, byPath)
-	slices.SortFunc(pr.odd, byPath)
-	slices.SortFunc(pr.built, func(a, b sandbox.Built) int { return strings.Compare(a.Folder, b.Folder) })
-	err := cfg.chooseLinks(ctx, &pr)
-	return pr, err
+	return pr, open
 }
 
 // chooseLinks leaves out the links to other packages in node_modules whose
@@ -729,6 +901,9 @@ func seenAs(h sandbox.Held) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// notWhole is what the question says of a turn that stopped early.
+const notWhole = "The turn stopped early, so nobody checked the whole."
+
 const maxListed = 30
 
 // refusals is a list for the user, cut after the first ones.
@@ -753,17 +928,20 @@ func files(n int) string {
 // names is the short list of a proposal for the history.
 func names(pr proposal) string {
 	var list []string
-	built := pr.builtFiles()
-	for _, h := range slices.Concat(pr.offers, pr.odd) {
-		if (!h.Install && !h.Other || safety.DependencyFolder(h.Path) == "") && !built[h.Path] {
+	for _, h := range pr.offers {
+		if (!h.Install && !h.Other || safety.DependencyFolder(h.Path) == "") && !h.Extra {
 			list = append(list, sandbox.ShownName(h.Path))
 		}
 	}
-	for _, b := range pr.built {
-		list = append(list, fmt.Sprintf("%s (%s)", sandbox.ShownName(b.Folder+"/"), files(len(b.Files))))
+	for _, x := range pr.also {
+		if x.Folder == "" {
+			list = append(list, x.Shown()...)
+			continue
+		}
+		list = append(list, fmt.Sprintf("%s (%s)", x.Name(), files(x.Files)))
 	}
 	for _, f := range pr.folders {
-		if !f.Packages && f.Built == nil {
+		if !f.Packages && !f.Extra {
 			list = append(list, sandbox.ShownName(f.Path+"/"))
 		}
 	}
@@ -820,7 +998,7 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (checke
 		note("", "The model named a check that did not run in this turn, or not to its end: "+oneLine(named.text))
 	}
 	ran := func(which func(commandRun) bool) bool {
-		return slices.ContainsFunc(c.state.runs, func(r commandRun) bool { return (r.check || r.unclear) && which(r) })
+		return slices.ContainsFunc(c.state.runs, func(r commandRun) bool { return (r.check || r.unclear) && named.counts(r) && which(r) })
 	}
 	more := ran(pr.sawMore)
 	run, ok := turnCheck(slices.DeleteFunc(slices.Clone(c.state.runs), pr.sawMore), named, pr.p.Mark)
@@ -837,14 +1015,14 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (checke
 		case ran(func(commandRun) bool { return true }):
 			b.WriteString("Not tested since the last edit: what ran with network or outside the sandbox did not see these changes, so it is no check of them.")
 		default:
-			b.WriteString("Not tested since the last edit: no test, build or script ran in this turn.")
+			b.WriteString("Not tested since the last edit: no test, build, type check or linter ran in this turn.")
 		}
 		return checked{text: b.String()}, nil
 	}
 	if more {
 		note("", "What ran with network is no check: it also saw files that are not kept.")
 	}
-	facts.Command, facts.Folder, facts.Result = wholeLine(run.cmd), run.folder, interaction.CheckUnclear
+	facts.Command, facts.Folder, facts.Result = wholeCommand(run.cmd), run.folder, interaction.CheckUnclear
 	show := func(exit int, output, what string) {
 		if exit != 0 || !strings.HasPrefix(what, "passed") {
 			what += fmt.Sprintf(", exit %d", exit)
@@ -854,11 +1032,11 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (checke
 			facts.Result = interaction.CheckFailed
 		}
 		cmd, in := facts.Command, run.where()
-		if in == "" && !strings.ContainsAny(cmd, "#\"'") && !strings.Contains(cmd, ": ") && len(cmd) <= 120 {
+		if in == "" && !strings.ContainsAny(cmd, "#\"'\n") && !strings.Contains(cmd, ": ") && len(cmd) <= 120 {
 			b.WriteString("  " + cmd + ": " + what + "\n")
 		} else {
 			// The command can look like a result, so that stands on a line of its own.
-			b.WriteString("  " + cmd + "\n")
+			b.WriteString("  " + strings.ReplaceAll(cmd, "\n", "\n  ") + "\n")
 			if in != "" {
 				b.WriteString(in + "\n")
 			}
@@ -914,9 +1092,92 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (checke
 
 	check := pr.recheck()
 	check.Line, check.Dir = run.run.Line, run.run.Dir
-	out := &tail{}
-	var tests safety.TestScan
-	check.Out = io.MultiWriter(out, &tests)
+	last := cfg.runCheck(ctx, check, run)
+	res, moved := last.res, last.moved
+	switch {
+	case ctx.Err() != nil:
+		return checked{}, ctx.Err()
+	case last.why != "":
+		return earlier(last.why), nil
+	}
+	read := safety.ReadCheck(run.cmd)
+	cut := last.tests.Cut(read.Tail)
+	noTests := last.tests.None() && !cut || read.Lists
+	// A check such as a start of the built app needs what is not kept.
+	built := ""
+	if res.ExitCode != 0 && run.exit == 0 {
+		if with, folders := pr.withBuilt(check); folders != "" {
+			second := cfg.runCheck(ctx, with, run)
+			if ctx.Err() != nil {
+				return checked{}, ctx.Err()
+			}
+			if second.why == "" && second.res.ExitCode == 0 {
+				built = folders
+			}
+		}
+	}
+	c.st.Check = fmt.Sprintf("exit %d", res.ExitCode)
+	if noTests {
+		c.st.Check += ", no tests ran"
+	}
+	c.st.LastCheck = &CheckRun{Cmd: run.cmd, ExitCode: res.ExitCode, Step: c.st.Steps, NoTests: noTests}
+	if cut && res.ExitCode == 0 || built != "" {
+		c.st.LastCheck = nil // it can have run no test, or it only misses the build
+	}
+	facts.Again, facts.Millis = true, last.took.Milliseconds()
+	if len(check.Stays) > 0 {
+		with := "with the new packages in " + sandbox.StayPaths(pr.p.Stays) + ", which are not copied"
+		b.WriteString("Check, run again on exactly these files, and " + with + ":\n")
+		facts.Notes = append(facts.Notes, "It ran "+with+".")
+	} else {
+		b.WriteString("Check, run again on exactly these files:\n")
+	}
+	how := howEnded(res.ExitCode, noTests, run.toFile, cut)
+	ended := fmt.Sprintf("%s in the sandbox, %.1f s", how, last.took.Seconds())
+	if how == interaction.CheckOK {
+		facts.Result = how
+		if facts.FailedBefore = c.state.failedRuns[proofKey(run)]; facts.FailedBefore {
+			ended += "; " + interaction.CheckFailedBefore
+		}
+	}
+	if res.ExitCode > 0 && built == "" {
+		c.state.noteFailed(run)
+	}
+	show(res.ExitCode, lastLines(last.out.String()), ended)
+	switch {
+	case built != "":
+		facts.Result = interaction.CheckUnclear
+		note("  ", "With the build output in "+built+", which is not kept unless you name it, it ended with exit 0. So it needs a build first.")
+	case res.ExitCode != 0 && run.exit == 0:
+		before := "passed"
+		if run.noTests || run.toFile || run.cut {
+			before = "ended with exit 0"
+		}
+		note("  ", "It "+before+" during the work. It may need something that is not part of these changes, such as a file in /tmp.")
+		if slices.ContainsFunc(c.state.runs, func(r commandRun) bool { return r.run.Place == tools.WithNetwork }) {
+			note("  ", "What this turn downloaded is not part of this check either.")
+		}
+	}
+	if len(moved) > 0 {
+		note("  ", "Your project changed during the check: "+shortList(moved))
+	}
+	return checked{strings.TrimSuffix(b.String(), "\n"), facts}, nil
+}
+
+// lastRun is one run of the last check. why says why it did not come to its end.
+type lastRun struct {
+	res   sandbox.Outcome
+	out   *tail
+	tests *safety.TestScan
+	moved []string
+	took  time.Duration
+	why   string
+}
+
+// runCheck runs the last check once. The user can skip it.
+func (cfg Config) runCheck(ctx context.Context, check sandbox.Check, run commandRun) (last lastRun) {
+	last.out, last.tests = &tail{}, &safety.TestScan{}
+	check.Out = io.MultiWriter(last.out, last.tests)
 	limited, cancel := context.WithTimeout(ctx, cfg.CheckLimit)
 	defer cancel()
 	skipped := make(chan bool, 1)
@@ -933,67 +1194,22 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (checke
 	}
 	busy := startBusy(cfg, "last-check", "running the check")
 	start := time.Now()
-	res, moved, err := cfg.Box.Recheck(limited, check)
-	took := time.Since(start)
+	var err error
+	last.res, last.moved, err = cfg.Box.Recheck(limited, check)
+	last.took = time.Since(start)
 	busy.Stop()
 	timedOut := errors.Is(limited.Err(), context.DeadlineExceeded)
 	cancel()
 	skip := <-skipped
 	switch {
-	case ctx.Err() != nil:
-		return checked{}, ctx.Err()
 	case err != nil && skip:
-		return earlier("you skipped it"), nil
+		last.why = "you skipped it"
 	case err != nil && timedOut:
-		return earlier("it ran longer than " + minutes(cfg.CheckLimit)), nil
+		last.why = "it ran longer than " + minutes(cfg.CheckLimit)
 	case err != nil:
-		return earlier(whyNoCheck(err)), nil
+		last.why = whyNoCheck(err)
 	}
-	read := safety.ReadCheck(run.cmd)
-	cut := tests.Cut(read.Tail)
-	noTests := tests.None() && !cut || read.Lists
-	c.st.Check = fmt.Sprintf("exit %d", res.ExitCode)
-	if noTests {
-		c.st.Check += ", no tests ran"
-	}
-	c.st.LastCheck = &CheckRun{Cmd: run.cmd, ExitCode: res.ExitCode, Step: c.st.Steps, NoTests: noTests}
-	if cut && res.ExitCode == 0 {
-		c.st.LastCheck = nil // it can have run no test
-	}
-	facts.Again, facts.Millis = true, took.Milliseconds()
-	if len(check.Stays) > 0 {
-		with := "with the new packages in " + sandbox.StayPaths(pr.p.Stays) + ", which are not copied"
-		b.WriteString("Check, run again on exactly these files, and " + with + ":\n")
-		facts.Notes = append(facts.Notes, "It ran "+with+".")
-	} else {
-		b.WriteString("Check, run again on exactly these files:\n")
-	}
-	how := howEnded(res.ExitCode, noTests, run.toFile, cut)
-	ended := fmt.Sprintf("%s in the sandbox, %.1f s", how, took.Seconds())
-	if how == interaction.CheckOK {
-		facts.Result = how
-		if facts.FailedBefore = c.state.failedRuns[proofKey(run)]; facts.FailedBefore {
-			ended += "; " + interaction.CheckFailedBefore
-		}
-	}
-	if res.ExitCode > 0 {
-		c.state.noteFailed(run)
-	}
-	show(res.ExitCode, lastLines(out.String()), ended)
-	if res.ExitCode != 0 && run.exit == 0 {
-		before := "passed"
-		if run.noTests || run.toFile || run.cut {
-			before = "ended with exit 0"
-		}
-		note("  ", "It "+before+" during the work. It may need something that is not part of these changes, such as a file in /tmp.")
-		if slices.ContainsFunc(c.state.runs, func(r commandRun) bool { return r.run.Place == tools.WithNetwork }) {
-			note("  ", "What this turn downloaded is not part of this check either.")
-		}
-	}
-	if len(moved) > 0 {
-		note("  ", "Your project changed during the check: "+shortList(moved))
-	}
-	return checked{strings.TrimSuffix(b.String(), "\n"), facts}, nil
+	return last
 }
 
 // quoted marks every line as output, so that it cannot pass for a line of
@@ -1048,6 +1264,10 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, pro
 	if check.facts == nil {
 		facts.NotTested = check.text
 	}
+	facts.SameAgain = c.again && !c.byUser
+	if reason != "" || c.byUser {
+		facts.NotWhole = notWhole
+	}
 	var b, diffs strings.Builder
 	part := func(title string, lines []string) {
 		if len(lines) == 0 {
@@ -1067,6 +1287,7 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, pro
 		line("Nothing was copied: " + problem)
 	}
 	line(check.text)
+	line(facts.NotWhole)
 	line(lookText(facts.Look))
 
 	shown := map[string]bool{}
@@ -1126,7 +1347,7 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, pro
 		}
 	}
 	for _, f := range pr.folders {
-		if !f.Packages && f.Built == nil {
+		if !f.Packages && !f.Extra {
 			fact := interaction.ReviewFile{Path: sandbox.ShownName(f.Path + "/"), Kind: "new", Files: f.Files, Approved: true, RunsLater: true}
 			said := "you approved it"
 			if pr.later[f.Path+"/"] {
@@ -1153,27 +1374,9 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, pro
 	for _, h := range pr.offers {
 		offered[h.Path] = h
 	}
-	var built []string
-	var builtDiffs strings.Builder
-	for _, f := range pr.built {
-		built = append(built, f.Line())
-		fact := interaction.ReviewBuilt{Folder: sandbox.ShownName(f.Folder), Files: len(f.Files), Command: f.Made(), Ignored: f.Ignored}
-		for _, rel := range f.Files {
-			fact.Names = append(fact.Names, sandbox.ShownName(rel))
-			if f.Ignored {
-				continue
-			}
-			if diff := offered[rel].Headed(); builtDiffs.Len()+len(diff) <= maxDiffBytes {
-				builtDiffs.WriteString(diff)
-			}
-		}
-		if builtDiffs.Len()+len(f.Diff) <= maxDiffBytes {
-			builtDiffs.WriteString(f.Diff)
-		}
-		facts.Built = append(facts.Built, fact)
+	if !conflict {
+		cfg.extraParts(pr, facts, part)
 	}
-	part("Build output:", built)
-	facts.BuiltDiff = builtDiffs.String()
 	for _, in := range pr.installs {
 		lines, fact := installLines(in, offered, pr.later)
 		part(in.Title()+":", lines)
@@ -1205,7 +1408,7 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, pro
 	})
 	noOthers, refused := sandbox.Packages{Others: pr.noOthers}, append(one, pr.p.Refused...)
 	part("Not kept in any case:", append(noOthers.OtherLines(maxListed), refusals(refused, maxListed)...))
-	facts.RefusedParts, facts.Refused = partFacts(noOthers), refusalFacts(refused)
+	facts.RefusedParts, facts.Refused = partFacts(noOthers), append(facts.Refused, refusalFacts(refused)...)
 	part("Links to other packages in node_modules that are left out:", refusals(pr.noLinks, sandbox.MaxLinks))
 	facts.LeftOut = append(facts.LeftOut, refusalFacts(pr.noLinks)...)
 	for _, rel := range pr.p.Conflicts {
@@ -1219,7 +1422,7 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, pro
 				more = "  (also files that are not kept)"
 			}
 			notes := r.where() + r.remark() + more
-			facts.Commands = append(facts.Commands, interaction.ReviewCommand{Command: oneLine(r.cmd), Place: placeWord(r.run.Place),
+			facts.Commands = append(facts.Commands, interaction.ReviewCommand{Command: shortCommand(r.cmd), Place: placeWord(r.run.Place),
 				Exit: r.exit, NoExit: r.noExit, Note: strings.TrimSpace(notes), Partly: partly})
 			if i == 12 {
 				out = append(out, fmt.Sprintf("and %d more", len(runs)-i))
@@ -1231,7 +1434,7 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, pro
 			if r.noExit {
 				exit = "?"
 			}
-			text := fmt.Sprintf("exit %-3s %s", exit, oneLine(r.cmd))
+			text := fmt.Sprintf("exit %-3s %s", exit, strings.ReplaceAll(shortCommand(r.cmd), "\n", "\n           "))
 			// On a line of its own, because a comment in the command can look the same.
 			if notes != "" {
 				text += "\n         " + notes
@@ -1244,12 +1447,16 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, pro
 	part("With network or outside the sandbox, so without these changes or some of them. None of them is a check:", cmds(true))
 
 	n := len(pr.offers) + len(pr.folders)
+	extras := len(facts.Extras) > 0
 	size := pr.size(fmt.Sprintf(" (+%d -%d)", facts.Added, facts.Removed))
 	title := "Keep these changes? " + size
 	choices := []interaction.Choice{interaction.ChoiceApprove, interaction.ChoiceChange}
 	switch {
 	case len(pr.p.Conflicts) > 0:
 		title = shortList(pr.p.Conflicts) + " also changed in your project, so nothing can be copied. Change something, or drop the changes?"
+		choices = choices[1:]
+	case n == 0 && extras:
+		title = "Only build output or what tests left is there. Keep any of it?"
 		choices = choices[1:]
 	case n == 0:
 		title = "No file is left to keep. Change something, or drop the changes?"
@@ -1259,6 +1466,9 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, pro
 	case reason != "":
 		title = "Stopped: " + sandbox.VisibleName(reason) + ". Keep the changes so far? " + size
 	}
+	if extras {
+		choices = append(choices, interaction.ChoiceKeepSome)
+	}
 	if goOn {
 		choices = append(choices, interaction.ChoiceContinue)
 	}
@@ -1266,6 +1476,56 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, pro
 	q := interaction.ReviewQuestion(title, strings.TrimSuffix(b.String(), "\n"), diffs.String(), choices)
 	q.Review = facts
 	return q
+}
+
+// extraParts says what is kept only when the user names it: build output, and what
+// test commands left. The number is the answer that keeps it.
+func (cfg Config) extraParts(pr proposal, facts *interaction.Review, part func(string, []string)) {
+	var built, tests, never []string
+	var diffs strings.Builder
+	n := 0
+	for _, x := range pr.p.Extras {
+		fact := interaction.ReviewExtra{Folder: x.Name(), Tests: x.Folder == "", Files: x.Files, NoDiff: x.NoDiff, Left: x.Left, Command: x.Made(), Network: x.Network, Ignored: x.Ignored, Names: x.Shown()}
+		if x.Why != "" {
+			never = append(never, x.Name()+", made by "+x.Made()+" ("+x.Why+")")
+			facts.Refused = append(facts.Refused, interaction.ReviewItem{Path: x.Name(), Text: "made by " + x.Made() + "; " + x.Why})
+			continue
+		}
+		n++
+		line := fmt.Sprintf("%d  %s", n, x.Line())
+		if fact.Tests {
+			tests = append(tests, line)
+		} else {
+			built = append(built, line)
+		}
+		if diffs.Len()+len(x.Diff) <= maxDiffBytes {
+			diffs.WriteString(x.Diff)
+		}
+		facts.Extras = append(facts.Extras, fact)
+	}
+	part("Build output, not kept unless you name its number, because the build makes it again:", built)
+	part("What test commands left, not kept unless you name its number:", tests)
+	part("Build output that cannot be kept:", never)
+	facts.ExtraDiff = diffs.String()
+}
+
+// notKept names the extras that the user did not ask for.
+func (pr proposal) notKept() string {
+	var out []string
+	for _, x := range pr.p.Extras {
+		if slices.ContainsFunc(pr.also, func(a sandbox.Extra) bool { return a.Folder == x.Folder }) {
+			continue
+		}
+		if x.Folder == "" {
+			out = append(out, x.Names...)
+		} else {
+			out = append(out, x.Folder)
+		}
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	return shortList(out)
 }
 
 // placeWord is where a command ran, in the word that a frontend gets.
@@ -1382,6 +1642,9 @@ func (cfg Config) keepProposal(ctx context.Context, rec Recorder, c *carry, pr p
 		c.st.Kept += max(1, ch.Files) // a folder is not one file
 	}
 	note := "kept. These files are in the project now: " + names(pr) + "."
+	if left := pr.notKept(); left != "" {
+		note += " Not kept, which is normal: " + left + ". A build makes its output again."
+	}
 	if len(pr.out) > 0 {
 		var out []string
 		for _, r := range pr.out {

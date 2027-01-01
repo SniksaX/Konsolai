@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -14,6 +15,8 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/rag"
+	"github.com/SniksaX/Konsolai/internal/repo"
+	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
@@ -76,8 +79,28 @@ func chatDecision() intent.Decision {
 	return intent.Decision{Intent: intent.Answer, Reason: "chat", Effort: intent.EffortLow, Task: intent.TaskOther}
 }
 
-// runChat runs a turn of a chat. Its tools come from tools.ChatRegistry and from
-// nowhere else: not from r.Tools, an MCP server, a scout or a sandbox.
+// chatFolder is what a chat of a project may do with the folder of the project: look at
+// it. It is empty without a folder, when the folder is not there, and when the user did
+// not let the host of the model see the files of the project.
+func (r *Runner) chatFolder(s *sharedTurn) (dir string, list []tools.Tool) {
+	if s == nil || s.project.Folder == "" || s.refused != "" {
+		return "", nil
+	}
+	dir = s.project.Folder
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return "", nil
+	}
+	g, err := safety.NewAt(dir, dir)
+	if err != nil {
+		return "", nil
+	}
+	g.SetExtraDeny(r.Profile.Safety.ExtraReadDeny, r.Profile.Safety.ExtraCommandDeny)
+	return dir, tools.ChatFolder(g, func(ctx context.Context) ([]string, error) { return repo.Files(ctx, dir) }, tools.Options{Config: r.Config, Busy: r.ToolBusy})
+}
+
+// runChat runs a turn of a chat. Its tools come from tools.ChatRegistry, the shared files
+// and the folder of its project, and from nowhere else: not from r.Tools, an MCP server, a
+// scout or a sandbox.
 func (r *Runner) runChat(ctx context.Context, client *llm.Client, req Request, dec *intent.Decision, c chatTurn) (int, string, int, bool) {
 	reg := registryForRAG(tools.ChatRegistry(memory.NewWebCache(c.mem), tools.Options{
 		Recall: func(ctx context.Context, query, _ string, k int) ([]rag.Hit, error) {
@@ -88,8 +111,9 @@ func (r *Runner) runChat(ctx context.Context, client *llm.Client, req Request, d
 		Busy:       r.ToolBusy,
 		Config:     r.Config,
 	}), r.Profile.RAGEnabled())
-	reg = reg.Add(req.shared.tools()...)
-	prompt := chatPrompt(req.shared) + "\n" + c.lang
+	folder, look := r.chatFolder(req.shared)
+	reg = reg.Add(append(req.shared.tools(), look...)...)
+	prompt := chatPrompt(req.shared, folder) + "\n" + c.lang
 	if _, ok := reg.Get(tools.WebSearchName); ok {
 		prompt += "\n" + agent.SearchRule
 	}

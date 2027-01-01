@@ -46,10 +46,10 @@ function question(kind: string, more: Partial<Question> = {}, decisions: readonl
 
 test("readReview: every fact of the server gets through", () => {
   const full = {
-    stopped: "time", problem: "disk", not_tested: "Not tested.", added: 3, removed: 1, packages: 2, links: "1 link", size: ["1 file"], conflicts: ["a.js: changed"],
+    stopped: "time", same_again: true, not_whole: "nobody", problem: "disk", not_tested: "Not tested.", added: 3, removed: 1, packages: 2, links: "1 link", size: ["1 file"], conflicts: ["a.js: changed"],
     check: { command: "npm test", folder: "web/", again: false, why: "network", result: "failed", text: "FAILED", exit: 2, millis: 5, output: "no", notes: ["n"] },
     files: [{ path: "a.js", kind: "new", added: 3, removed: 1, files: 4, deleted: 5, test: true, approved: true, runs_later: true, matters: "can run code later, 808 lines", why: "w", scripts: "s", hidden: "h" }],
-    built: [{ folder: "dist", files: 1, command: "npm run build", names: ["dist/a.js"] }],
+    extras: [{ folder: "dist", tests: true, files: 9, no_diff: 3, left: 2, network: true, ignored: true, command: "npm run build", names: ["dist/a.js"] }],
     installs: [{ command: "npm i", packages: 2, files: 3, programs: 1, replaced: 4, deleted: 5, folders: [{ path: "node_modules/", packages: 2, files: 3, programs: 1, old: 1, replaced: 4, deleted: 5 }], lock: [{ path: "lock", text: "t", added: 1, removed: 2, approved: true }] }],
     parts: [{ why: "w", what: "1 file", names: ["x"] }], locks: [{ path: "yarn.lock" }], stays: [{ path: "v", why: "w", text: "t", command: "c" }],
     left_out: [{ path: ".cache", text: "tool cache" }], refused: [{ path: ".env", text: "secret" }], refused_parts: [{ why: "w", what: "2 things" }],
@@ -221,11 +221,15 @@ test("a diff that no fact names gets a row", () => {
 });
 
 test("build output is one line for its folder, and its files are no rows", () => {
-  const built = [{ folder: "client/dist", files: 3, command: "npm run build", names: ["client/dist/index.html", "client/dist/assets/a.js"] }, { folder: "out", files: 1, command: "", names: ["out/x"], ignored: true }];
-  const facts = reviewFacts({ ...EMPTY, built }, true).built;
-  assert.deepEqual(facts.map((item) => [item.name, item.text, item.paths.length, item.more]), [["client/dist", "3 files, made by npm run build", 2, 1], ["out", "1 file, git ignores it", 1, 0]]);
+  const extras = [{ folder: "client/dist", files: 3, command: "npm run build", names: ["client/dist/index.html", "client/dist/assets/a.js"] }, { folder: "out", files: 1, command: "", names: ["out/x"], ignored: true, no_diff: 1 }, { folder: ".next", files: 11791, no_diff: 23, left: 2, network: true, command: "npm run build", names: [] }];
+  const facts = reviewFacts({ ...EMPTY, extras }, true).extras;
+  assert.deepEqual(facts.map((item) => [item.number, item.name, item.text, item.paths.length, item.more]), [
+    [1, "client/dist", "3 files, made by npm run build", 2, 1],
+    [2, "out", "1 file, git ignores it, no diff can show it", 1, 0],
+    [3, ".next", "11791 files, made by npm run build with network, no diff can show 23 of them, 2 more cannot be copied", 0, 11791],
+  ]);
   const diff = "diff --git a/out/x b/out/x\nnew file mode 100644\n--- /dev/null\n+++ b/out/x\n@@ -0,0 +1 @@\n+x\n";
-  assert.deepEqual(fileRows({ review: { ...EMPTY, files: [file()], built }, diff }).map((row) => row.name), ["a.js"]);
+  assert.deepEqual(fileRows({ review: { ...EMPTY, files: [file()], extras }, diff }).map((row) => row.name), ["a.js"]);
 });
 
 test("long lists of names end with a number", () => {
@@ -264,6 +268,8 @@ test("the facts of the last question", () => {
   assert.deepEqual(reviewFacts(stopped, true).alerts, []);
   assert.deepEqual(reviewFacts(stopped, false).alerts, ["Stopped: time is up."]);
   assert.deepEqual(reviewFacts({ ...stopped, conflicts: ["a.js"], problem: "a.js changed" }, true).alerts, ["Nothing was copied: a.js changed", "Stopped: time is up."]);
+  assert.equal(reviewFacts(stopped, true).notWhole, "");
+  assert.equal(reviewFacts({ ...stopped, not_whole: "nobody checked the whole" }, true).notWhole, "nobody checked the whole");
   const stay = { path: "v", why: "w", command: "npm ci" };
   assert.deepEqual(reviewFacts({ ...EMPTY, stays: [{ ...stay, text: "one" }, { ...stay, text: "two" }, { ...stay, text: "three", command: "go mod vendor" }] }, true).stays, {
     texts: ["one", "two", "three"], command: "npm ci && go mod vendor",
@@ -283,7 +289,8 @@ test("the title and the buttons: keeping is the main answer only when nothing sp
     [{ check: failed }, ALL, "bad", "The check failed. Keep the changes so far?", "Keep nothing, Change something, Keep anyway, Go on*"],
     [{ check: check(), stopped: "time is up" }, ALL, "bad", "Stopped: time is up. Keep the changes so far?", "Keep nothing, Change something, Keep anyway, Go on*"],
     [{ check: failed, stopped: "time is up" }, NO_GO, "bad", "Stopped: time is up. Keep the changes so far?", "Keep nothing, Keep anyway, Change something*"],
-    [{ conflicts: ["a.js"] }, NO_KEEP, "bad", "Your project changed too, so nothing can be copied. Change something, or drop the changes?", "Keep nothing, Change something*"],
+    [{ check: check(), stopped: "a circle", same_again: true }, ALL, "bad", "Stopped: a circle. Keep the changes so far?", "Keep nothing, Keep anyway, Go on, Change something*"],
+    [{ conflicts: ["a.js"] }, NO_KEEP, "bad", "Your project changed too, so nothing is copied yet. Put both together?", "Keep nothing, Change something, Put both together*"],
     [{}, NO_KEEP, "warn", "No file is left to keep. Change something, or drop the changes?", "Keep nothing, Change something*"],
     [null, NO_GO, "ask", "The title of the server", "Keep nothing, Change something, Keep all*"],
     // An older server that offers no no: dropping always works.
@@ -308,7 +315,10 @@ test("after a stop by the user: the title asks about the work, and the check did
   assert.deepEqual(head({ check: check({ again: false, result: "failed" }), stopped: "you stopped it" }), STOPPED);
   // What stops a yes counts more than the stop, which then stands on the card.
   const conflict = { conflicts: ["a.js"] };
-  assert.deepEqual(head(conflict, ["change", "continue", "reject"]).slice(0, 2), ["bad", "Your project changed too, so nothing can be copied. Change something, or drop the changes?"]);
+  assert.deepEqual(head(conflict, ["change", "continue", "reject"]).slice(0, 2), ["bad", "Your project changed too, so nothing is copied yet. Go on?"]);
+  const said = { ...EMPTY, problem: "a.js (it changed in the project meanwhile)" };
+  assert.deepEqual(reviewFacts({ ...said, ...conflict }, false).lists, [], "the same file is named once");
+  assert.equal(reviewFacts({ ...said, conflicts: ["a.js", "b.js"] }, false).lists.length, 1);
   assert.deepEqual(reviewFacts({ ...EMPTY, ...conflict, by_user: true }, false).alerts, ["You stopped it."]);
   assert.deepEqual(reviewFacts({ ...EMPTY, by_user: true }, true).alerts, []);
 
@@ -343,16 +353,32 @@ test("what a session waits for, in a few words", () => {
     ["keep_files", { review: { ...EMPTY, files: [file()] } }, "Waits for your yes"],
     ["host_command", { access: { command: "x", network: true } }, "Asks for the network"],
     ["host_command", { access: { command: "x", network: true, no_sandbox: true } }, "Asks for your machine"],
-    ["host_command", {}, "Asks about a command"],
+    ["host_command", {}, "Waits for your yes"],
     ["plan_approval", {}, "Asks about the plan"],
     ["clarify", {}, "Asks what you mean"],
     ["run_confirm", { title: "Run it?" }, "Asks to run a command"],
     ["remote_confirm", {}, "Asks about a remote model"],
     ["remote_confirm", { choices: [{ label: "Start it and retry", decision: "yes" }] }, "Asks about a service"],
     ["remote_confirm", { title: "Search the web with Exa?" }, "Asks to search the web"],
+    ["remote_confirm", { title: "Market researcher asks: Search the web with Exa?" }, "Asks to search the web"],
     ["a_new_kind", { title: "Something?" }, "Waits for your answer"],
   ];
   for (const [kind, more, want] of cases) {
     assert.equal(waitingText(question(kind, more)), want);
   }
+});
+
+test("a selected extra changes what the main button keeps, and it never counts by itself", () => {
+  const extras = [{ folder: ".next", files: 2, command: "npm run build", names: [] }];
+  const ask = (decisions: readonly Decision[], facts: object = {}, selected = ""): readonly unknown[] =>
+    reviewHead(question("keep_files", { review: { ...EMPTY, extras, ...facts } }, decisions), selected).buttons.map((button) => [button.label, button.decision, button.text ?? "", button.main]);
+  const all: readonly Decision[] = ["approve", "change", "keep_some", "reject"];
+  assert.deepEqual(ask(all), [["Keep nothing", "reject", "", false], ["Change something", "change", "", false], ["Keep all", "approve", "", true]]);
+  assert.deepEqual(ask(all, {}, "1").at(-1), ["Keep all, also what is selected", "keep_some", "1", true]);
+  assert.deepEqual(ask([...all, "continue"], { stopped: "time" }, "1").at(-1), ["Go on", "continue", "", true]);
+  // Only build output is there.
+  const only: readonly Decision[] = ["change", "keep_some", "reject"];
+  assert.deepEqual(ask(only).map((button) => (button as unknown[])[1]), ["reject", "change"]);
+  assert.deepEqual(ask(only, {}, "1").at(-1), ["Keep what is selected", "keep_some", "1", true]);
+  assert.match(reviewHead(question("keep_files", { review: { ...EMPTY, extras } }, only)).title, /^Only build output/);
 });

@@ -92,6 +92,12 @@ func (s *Server) agentSessionMessageHTTP(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusNotFound, "not_found", "session not found")
 		return
 	}
+	if sess.TeamID != nil {
+		// A sub-agent has other tools than the worker had, and what it read of strangers
+		// would come with it.
+		writeError(w, http.StatusConflict, "team", "Write to the lead of the team, or to this worker under Work.")
+		return
+	}
 	runs, err := s.opts.Sessions.ListAgentRuns(r.Context(), sessionID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "could not load the session agents")
@@ -127,7 +133,7 @@ func (s *Server) agentSessionMessageHTTP(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusConflict, "busy", "a turn is running in this session; stop it first")
 		return
 	}
-	if len(s.turns) >= s.maxTurns {
+	if s.fullLocked() {
 		s.turnMu.Unlock()
 		writeError(w, http.StatusTooManyRequests, "busy", "too many turns are running in this process")
 		return

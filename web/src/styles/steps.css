@@ -417,12 +417,15 @@ button.work__header:hover {
 /* ---- Copy and Regenerate --------------------------------------------------- */
 
 /* They stand below the message and always take their place. Pointing at the
-   message, or the focus, only makes them visible. */
+   message, or the focus, only makes the buttons visible. The time always is. */
 .message-actions {
   display: flex;
   gap: 2px;
   height: 32px;
   margin-top: 4px;
+}
+
+.message-actions .message-action {
   opacity: 0;
   transition: opacity 120ms;
 }
@@ -436,11 +439,25 @@ button.work__header:hover {
   margin-left: -10px;
 }
 
-.message-block:hover .message-actions,
-.answer:hover .message-actions,
-.message-actions:focus-within,
-.message-actions--busy {
+.message-block:hover .message-action,
+.answer:hover .message-action,
+.message-actions:focus-within .message-action,
+.message-actions--busy .message-action {
   opacity: 1;
+}
+
+.message-time {
+  align-self: center;
+  padding: 0 10px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* It ends in line with the message. */
+.message-actions--message .message-time {
+  order: 1;
+  padding-right: 0;
 }
 
 .message-action {
@@ -481,6 +498,7 @@ button.work__header:hover {
   flex: 1 1 200px;
   min-width: 0;
   font-weight: 500;
+  overflow-wrap: anywhere;
 }
 
 .turn-end--dropped .glyph,
@@ -504,7 +522,7 @@ button.work__header:hover {
 @media (hover: none) {
   .work-row .code-copy,
   .work-row__tool,
-  .message-actions {
+  .message-actions .message-action {
     opacity: 1;
   }
 }

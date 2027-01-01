@@ -31,9 +31,11 @@ type sharedProjectJSON struct {
 	ID   int64  `json:"id"`
 	Name string `json:"name"`
 	// Named is false for a folder that nobody gave a name.
-	Named       bool     `json:"named"`
-	Folder      string   `json:"folder"`
+	Named  bool   `json:"named"`
+	Folder string `json:"folder"`
+	// Rules is what sessions get: the notes, joined with one empty line.
 	Rules       string   `json:"rules"`
+	Notes       []string `json:"notes"`
 	RemoteHosts []string `json:"remote_hosts"`
 	Sessions    int      `json:"sessions"`
 	Files       int      `json:"files"`
@@ -55,7 +57,7 @@ type sharedFileJSON struct {
 }
 
 func newSharedProject(p store.SharedProject) sharedProjectJSON {
-	return sharedProjectJSON{ID: p.ID, Name: p.Title, Named: p.Name != "", Folder: p.Folder, Rules: p.Rules,
+	return sharedProjectJSON{ID: p.ID, Name: p.Title, Named: p.Name != "", Folder: p.Folder, Rules: p.Rules, Notes: append([]string{}, p.Notes...),
 		RemoteHosts: append([]string{}, p.RemoteHosts...), Sessions: p.Sessions, Files: p.Files, Bytes: p.Bytes,
 		UpdatedAt: p.UpdatedAt.UTC().Format(time.RFC3339)}
 }
@@ -73,6 +75,11 @@ func init() {
 		mux.HandleFunc("PATCH /api/projects/{project}", s.sharedRoute(s.changeShared))
 		mux.HandleFunc("DELETE /api/projects/{project}", s.sharedRoute(s.deleteShared))
 		mux.HandleFunc("/api/projects/{project}", fileMethodNotAllowed)
+		mux.HandleFunc("POST /api/projects/{project}/notes", s.sharedRoute(s.addSharedNote))
+		mux.HandleFunc("/api/projects/{project}/notes", fileMethodNotAllowed)
+		mux.HandleFunc("PATCH /api/projects/{project}/notes/{note}", s.sharedRoute(s.changeSharedNote))
+		mux.HandleFunc("DELETE /api/projects/{project}/notes/{note}", s.sharedRoute(s.removeSharedNote))
+		mux.HandleFunc("/api/projects/{project}/notes/{note}", fileMethodNotAllowed)
 		mux.HandleFunc("POST /api/projects/{project}/files", s.sharedRoute(s.addSharedFiles))
 		mux.HandleFunc("/api/projects/{project}/files", fileMethodNotAllowed)
 		mux.HandleFunc("GET /api/projects/{project}/files/{file}", s.sharedRoute(s.sharedFile))
@@ -111,15 +118,21 @@ var errSharedRequest = errors.New("invalid project request")
 
 func (s *Server) writeSharedError(w http.ResponseWriter, err error) {
 	var tooLarge *http.MaxBytesError
+	var refused teamRefused
+	var teams *store.ProjectTeamsError
 	text := session.ProjectErrorText(err)
 	switch {
+	case errors.As(err, &refused):
+		writeError(w, refused.status, refused.code, refused.text)
+	case errors.As(err, &teams):
+		writeError(w, http.StatusConflict, "teams", text)
 	case errors.Is(err, errSharedRequest):
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 	case errors.As(err, &tooLarge):
 		writeError(w, http.StatusRequestEntityTooLarge, "bad_request", session.ProjectErrorText(store.ErrSharedFull))
 	case errors.Is(err, store.ErrNoSharedProject), errors.Is(err, store.ErrNoSharedFile), errors.Is(err, store.ErrSessionNotFound):
 		writeError(w, http.StatusNotFound, "not_found", text)
-	case errors.Is(err, store.ErrSharedNameTaken), errors.Is(err, store.ErrSharedFolderTaken):
+	case errors.Is(err, store.ErrSharedNameTaken), errors.Is(err, store.ErrSharedFolderTaken), errors.Is(err, store.ErrSharedNoteChanged):
 		writeError(w, http.StatusConflict, "conflict", text)
 	case errors.Is(err, session.ErrSharedSize), errors.Is(err, pictures.ErrSize), errors.Is(err, pdftext.ErrSize), errors.Is(err, pdftext.ErrTooLong), errors.Is(err, store.ErrSharedFull):
 		writeError(w, http.StatusRequestEntityTooLarge, "bad_request", text)
@@ -257,6 +270,73 @@ func (s *Server) changeShared(svc session.ProjectsService, w http.ResponseWriter
 		return nil
 	}
 	if p, err = svc.UpdateSharedProject(r.Context(), s.opts.Profile, p.ID, c); err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, newSharedProject(p))
+	return nil
+}
+
+// sharedNoteBody names a note by the text that the page saw, and gives the new
+// text. What a request does not need is refused.
+type sharedNoteBody struct {
+	Was  *string `json:"was"`
+	Text *string `json:"text"`
+}
+
+func readNoteBody(r *http.Request, was, text bool) (b sharedNoteBody, at int, err error) {
+	if decodeProjectPrefsBody(r, &b) != nil || (b.Was != nil) != was || (b.Text != nil) != text {
+		return b, 0, errSharedRequest
+	}
+	if was {
+		if at, err = strconv.Atoi(r.PathValue("note")); err != nil {
+			return b, 0, errSharedRequest
+		}
+	}
+	return b, at, nil
+}
+
+func (s *Server) addSharedNote(svc session.ProjectsService, w http.ResponseWriter, r *http.Request) error {
+	p, err := s.sharedOf(svc, r)
+	if err != nil {
+		return err
+	}
+	b, _, err := readNoteBody(r, false, true)
+	if err != nil {
+		return err
+	}
+	if p, err = svc.AddSharedNote(r.Context(), s.opts.Profile, p.ID, *b.Text); err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusCreated, newSharedProject(p))
+	return nil
+}
+
+func (s *Server) changeSharedNote(svc session.ProjectsService, w http.ResponseWriter, r *http.Request) error {
+	p, err := s.sharedOf(svc, r)
+	if err != nil {
+		return err
+	}
+	b, at, err := readNoteBody(r, true, true)
+	if err != nil {
+		return err
+	}
+	if p, err = svc.ChangeSharedNote(r.Context(), s.opts.Profile, p.ID, at, *b.Was, *b.Text); err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, newSharedProject(p))
+	return nil
+}
+
+func (s *Server) removeSharedNote(svc session.ProjectsService, w http.ResponseWriter, r *http.Request) error {
+	p, err := s.sharedOf(svc, r)
+	if err != nil {
+		return err
+	}
+	b, at, err := readNoteBody(r, true, false)
+	if err != nil {
+		return err
+	}
+	if p, err = svc.RemoveSharedNote(r.Context(), s.opts.Profile, p.ID, at, *b.Was); err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusOK, newSharedProject(p))
@@ -407,6 +487,9 @@ func (s *Server) moveSession(svc session.ProjectsService, w http.ResponseWriter,
 		return errSharedRequest
 	}
 	session := r.PathValue("id")
+	if sess, err := s.opts.Sessions.SessionByID(r.Context(), session); err == nil && sess.TeamID != nil {
+		return badTeam("A conversation of a team stays in the project of the team.")
+	}
 	if err := svc.SetSessionSharedProject(r.Context(), s.opts.Profile, session, id); err != nil {
 		return err
 	}

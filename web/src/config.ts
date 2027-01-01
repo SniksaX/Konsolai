@@ -169,7 +169,8 @@ export function readSecrets(value: unknown): SecretsResponse | null {
       secrets.push(secret);
     }
   }
-  return { secrets };
+  const unused = record?.["unused"];
+  return Array.isArray(unused) ? { secrets, unused: unused.filter((name): name is string => typeof name === "string" && name.length > 0) } : { secrets };
 }
 
 /** readProfiles normalizes GET /api/config/profiles. */

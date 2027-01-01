@@ -82,7 +82,7 @@ test("a model without vision: one line above the box, a button for another model
   const sent: unknown[] = [];
   const picked: string[] = [];
   probe(Composer, props({ ...box, chosen: "main", onSend: () => void sent.push(1), onChoose: (model) => void picked.push(model) }), (all) => {
-    call(all.find((element) => element.type === "textarea"), "onKeyDown", { key: "Enter", shiftKey: false, preventDefault: nothing });
+    call(all.find((element) => element.type === "textarea"), "onKeyDown", { key: "Enter", shiftKey: false, nativeEvent: {}, preventDefault: nothing });
     call(all.find((element) => element.props["className"] === "button button--small"), "onClick");
   });
   assert.deepEqual([sent, picked], [[], ["eyes"]]);

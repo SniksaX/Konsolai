@@ -39,3 +39,20 @@ func TestProviderPresets(t *testing.T) {
 		t.Fatalf("applied %+v", m)
 	}
 }
+
+// A model of a provider with a known price gets it, and a price of the user stays.
+func TestFillPrices(t *testing.T) {
+	m := Model{Endpoint: "https://api.deepseek.com/v1", Model: "deepseek-flash"}
+	if !FillPrices(&m) || m.PriceIn != 0.30 || m.PriceOut != 1.20 || m.PriceCached == nil || *m.PriceCached != 0.006 {
+		t.Errorf("%+v", m)
+	}
+	for _, other := range []Model{
+		{Endpoint: "https://api.deepseek.com/v1", Model: "deepseek-flash", PriceIn: 1},
+		{Endpoint: "https://api.deepseek.com/v1", Model: "another"},
+		{Endpoint: "https://models.example/v1", Model: "deepseek-flash"},
+	} {
+		if was := other; FillPrices(&other) || other != was {
+			t.Errorf("%+v became %+v", was, other)
+		}
+	}
+}

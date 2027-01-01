@@ -21,6 +21,7 @@ import {
   unpricedText,
   usageDays,
 } from "../usage";
+import { ModelName } from "./ModelName";
 import type { UsageAnswer, UsageGroupBy, UsageMeasure, UsageRange } from "../usage";
 
 export interface UsagePageProps {
@@ -278,6 +279,8 @@ function Report({
                     <button type="button" className="usage__open">
                       {row.name}
                     </button>
+                  ) : group === "model" ? (
+                    <ModelName name={row.name} />
                   ) : (
                     row.name
                   )}

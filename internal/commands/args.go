@@ -107,6 +107,8 @@ var friendlyPaths = map[string]string{
 	"approve":       "agent.approve",
 	"flow":          "agent.flow",
 	"look":          "agent.look",
+	"team":          "agent.team",
+	"team_runs":     "agent.team_runs",
 	"plan":          "agent.plan.act_low",
 	"trace":         "ui.trace",
 	"stats":         "ui.stats",
@@ -296,6 +298,8 @@ func valueRange(k config.Key) string {
 		return "1+"
 	case config.CheckNonNeg:
 		return "0+"
+	case config.CheckTeamRuns:
+		return "1-4"
 	case config.CheckWarnPct:
 		return "1-99"
 	case config.CheckRatio:

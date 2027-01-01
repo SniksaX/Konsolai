@@ -1,0 +1,107 @@
+# Teams
+
+Teams are new. A team is a lead and up to eight workers that share one job: the lead splits it, the workers do the parts at the same time, the lead joins and checks them, and you get one question at the end.
+
+**A team costs more than one agent**, because every member reads and writes on its own, and the lead pays for splitting and joining. Whether the result is better depends on the job. For a small job, or one that cannot be split, use a normal session in Code.
+
+## What you need
+
+- The sandbox, so Linux with bubblewrap. Without it no team starts, only a general lead does, and the tab says what is missing.
+- A database for the teams of the page, like for projects. A YAML card in the terminal works without one.
+- A price in the config for every remote model that a team uses, because the money limit counts with it.
+
+`agent.team` is on by default. `/set team off` hides the tab; `/team` then starts nothing, but still lists the teams and drops open runs.
+
+## Make a team
+
+Open Teams, the third tab next to Chat and Code. A team belongs to one project, or to "No project".
+
+1. Say in your own words what the team should do. One call to your main model makes a card from it. A remote model gets these words, the names and prices of your models and the names of your MCP servers. You are asked first, unless you chose "Always for this host". This call belongs to no session, so it is not in Consumption.
+2. Check the card. Nothing is saved and nothing starts before you say so. "Fill in the card myself" skips the call. A card that is not saved, and your words, stay in this browser tab. After "Save the team" the words stand in the message box, so you can send them as the first job. When your words ask for files and there is no project yet, the workers still get "Changes files", and the card asks you to choose a project first.
+
+![The card of a team: the lead, three workers, what each may do, and the limits](assets/screens/team-card.png)
+
+The card has:
+
+| Field | Meaning |
+| --- | --- |
+| Name, goal | what the team is for; the lead reads the goal |
+| Your words | what you wrote when you made the team, up to 8,000 characters. The lead gets them with every message, before what it reads in the project. A worker never gets them, only its own task |
+| Project | one of your projects, "New project" with a folder on this machine, or "No project". The path of the folder stands next to it. It can change until the first conversation; after that, use "Copy to another project" |
+| Lead | its model and effort. It gets all tools below, except those of servers that strangers can write to |
+| Workers | the name, the job, the model, the effort, what each may do, and its MCP servers |
+| Money for one run | $5 when you do not change it, for the lead and all workers together |
+| Workers at most | 4 when you do not change it, 8 is the most. "Add a worker" raises it |
+| Failed tries before it stops | 3 when you do not change it, for each task |
+| The lead may change the team | only inside your limits. A new provider, more access or more money asks you |
+
+What a worker may do is one of three:
+
+- **Reads only**: it sees the project and writes notes.
+- **Changes files**: in a sealed copy of its own. Nothing reaches your project before your yes.
+- **Reads the web**: it never sees the project. Its notes count as text of strangers, and whoever reads them has no way out any more.
+
+A team without a folder has only workers that write notes. Its result is the report.
+
+**No builder?** When a job needs files and no worker of the team may change them, the lead asks "Add a builder?" before it begins. The builder works with the model of the lead, in a sealed copy like the others. After a yes it stays in the team card, where you can change it. In the terminal it is there for that run only. After a no the lead writes the files itself and does not ask again in this conversation, until Konsolai starts again. The lead never asks when "The lead may change the team" is off.
+
+Changes of a card are saved at once. While the team works, they count from the next run on; only a higher money limit counts right away. A run that is paused, was stopped or failed goes on with the card of now, and says so: "Goes on with the new card". The lead is told what changed, and what a worker made that is not there any more can still be joined. A new provider asks you first. "Copy to another project" copies the card, not the conversations.
+
+## MCP servers
+
+A worker can have MCP servers. What it may get depends on one question in the settings about each server: **"Can people you don't know write what this shows you?"**
+
+- **Yes** (the default), such as mail or public issues: only for a worker that does not see the project.
+- **No, only me or my team**, such as your own test database: only for a worker that sees the project.
+
+Reading runs without a question when the trust that you gave the server says so. Everything else, such as sending a message, asks you each time and shows the whole call. No "yes for all" answers it. See [mcp.md](mcp.md).
+
+## Work with it
+
+Each message is one run of the team. The card in the conversation shows who does what and what it costs, "Watch the work" shows the board with who waits for whom, and you can stop one worker or all of them. A message while the team works goes to the lead, which reads it before its next step. Workers start together. One waits for another only when it must read or run the real files of that one, or when you say so. The time of a run does not count the time that it waits for you.
+
+**The work.** "Work" shows who does what now. While no worker has a task, the lead shows its own newest step, and its steps stand below. "Last message" shows the work of your newest message, "All" that of every message of the conversation, the newest first.
+
+**One worker.** On "Work", a double click on a worker, or "Open conversation" below, shows all that it did in this conversation. While it works, you see what it thinks as it comes, or that it writes its next step. In the box there you write to this worker. While it works, it reads the message before its next step, and the lead gets the message too. When it has nothing to do while the team works, only the lead gets the message. While the question at the end is open, the message counts as a change to the work. When the team is done, it starts a new run: the lead gives the task to this worker, joins and checks it, and you get one question at the end. Your message can change the task, but not the rights, the tools or the limits of the worker.
+
+At the end the lead looks at a changed page in a browser, like a normal session. The pictures stand next to the question, and when it could not look, the reason stands in the card. Then you get a report of at most 150 words and one question about the files: keep all, some, or nothing. When somebody changed the same files in the meantime, for example another team, you are told, and "Put both together" lets the team join both versions. Nothing is overwritten without a question. After your yes, the line says where the files are, such as "Kept in ~/shop". With "Keep nothing" the run is over, and its report says so.
+
+![The question at the end: the check, the pictures of the page, and the files of each worker](assets/screens/team-question.png)
+
+**Run the app.** After you kept the files, ask the team to run the app. It starts as in Code: a question, the app on your machine, its link and the stop button. See [safety.md](safety.md#starting-an-app). When the files are not kept, nothing starts, and the lead says so. A lead that read text of strangers cannot start it; "Start it" on the page still can.
+
+**A model that does not answer.** When a model cannot be reached, its key is wrong, its provider has no money left or does not know it, the run pauses and says so in one sentence. "Edit team" opens the card, where you can choose another model, and "Go on" goes on. What the program said is behind "Details".
+
+**Limits.** At the limit of the run, or at the daily limit of a model, the run pauses and says which limit it was. That is no failed try. Give more money, or wait for the next day, and press "Go on". The same after Stop, or after Konsolai was closed. When the lead ends before all tasks are joined, the run waits too, and "Go on" continues it. What waits for you, in all projects, stands on the start screen of Teams under "Waiting for you", and a small square on the switch says that there is something. A run that you stopped yourself is not in that list. At most two teams work at the same time (`agent.team_runs`, 1 to 4), one more waits in a line. A team keeps its place while its question is open. When memory is short, a worker waits for another one to finish.
+
+**In the terminal** `/team` lists the teams of this folder and your YAML cards, `/team <name> <job>` starts one. When a file and a team of the page have the same name, the file counts. What a team does in the terminal is not shown under Teams in the page. See [commands.md](commands.md#teams).
+
+## The general lead
+
+Each project can have one general lead. It reads the reports of the teams that report to it, compares them and advises. It has no folder, no files, no shell, no network and no MCP server, and it never starts anything. It can offer up to three choices, each with a message for one team. A choice opens the conversation of that team with the message in the box, and you send it, or not.
+
+## What a team knows
+
+The notes and shared files of the project go to the lead and to every worker that sees the project, with the same question for remote models as in a session. Pictures in your message go to the lead only. Stored facts and project memory are not used, and what a team writes does not get into them.
+
+## What it cannot do
+
+- No worker installs packages. The lead does, after the usual question.
+- You cannot write to one worker in the terminal.
+- The general lead gives no work to teams, and there are no schedules.
+- A file cannot take the place of a folder with the same name. The folder stays, and the lead is told.
+- An answer of a team cannot be written again. Send a new message.
+
+## Going back
+
+v1.1.1 opens a database with teams. It does not know them, so their conversations stand between the normal sessions there. A message in one starts one agent, not the team. A project with teams cannot be deleted there. Going forward again, the teams are still there. When you let v1.1.1 write the last answer of such a conversation again, the card and the report of the team stay as they were.
+
+To take only the teams out, stop every Konsolai, make a copy of the database as in [projects.md](projects.md#update-from-v10), and run this. It deletes the teams and what their runs show. Their conversations stay as normal sessions:
+
+```sql
+BEGIN;
+ALTER TABLE sessions DROP COLUMN team_id;
+DROP TABLE team_runs, teams;
+DELETE FROM schema_migrations WHERE version = 27;
+COMMIT;
+```

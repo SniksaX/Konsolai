@@ -26,15 +26,23 @@ const QuestionTool = "question"
 // a turn, or that it was not allowed to. No tool has this name.
 const SharedTool = "shared_files"
 
+// KnownTool names the action row that says which project, and which text of it,
+// the model knew when it answered. No tool has this name, and no view shows it.
+const KnownTool = "known_project"
+
 // StoppedMeta is the meta of a command that was running when its turn was
 // stopped. It has no exit code.
 const StoppedMeta = "stopped"
+
+// RepeatedMeta is the meta of a command that already succeeded in its turn and
+// was not repeated.
+const RepeatedMeta = "repeated"
 
 // WithoutFlow leaves out the rows that no tool wrote, for a view of what a turn
 // did.
 func WithoutFlow(rows []ActionRow) []ActionRow {
 	return slices.DeleteFunc(slices.Clone(rows), func(r ActionRow) bool {
-		return r.Tool == FlowTool || r.Tool == ChoiceTool || r.Tool == QuestionTool || r.Tool == SharedTool
+		return r.Tool == FlowTool || r.Tool == ChoiceTool || r.Tool == QuestionTool || r.Tool == SharedTool || r.Tool == KnownTool
 	})
 }
 

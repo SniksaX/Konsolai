@@ -160,6 +160,11 @@
   border-radius: 10px;
   font-size: 13px;
   line-height: 20px;
+  white-space: pre;
+}
+
+.setup__note--key {
+  padding: 6px 0 12px;
 }
 
 .setup__actions {

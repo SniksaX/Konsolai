@@ -25,7 +25,7 @@ func (b *Box) late(ctx context.Context, groups []sandbox.Group) (out []sandbox.H
 			continue
 		}
 		looked = true
-		p, err := b.layer.Preview(ctx)
+		p, err := b.layer.Preview(ctx, false)
 		if err != nil {
 			continue
 		}

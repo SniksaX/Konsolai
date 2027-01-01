@@ -520,6 +520,37 @@ func TestStartWithinNeedsRoom(t *testing.T) {
 	}
 }
 
+// Something that may have much starts with less, and never gets more than the
+// setting and the free memory leave.
+func TestStartWithinOfMuch(t *testing.T) {
+	const most = 4096
+	for name, c := range map[string]struct{ max, free, want int64 }{
+		"all of it":          {8192, 2048 + 256 + most, most},
+		"the free memory":    {8192, 2048 + 256 + 1000, 1000},
+		"the setting":        {3000, 16000, 3000 - 256},
+		"just enough":        {8192, 2048 + 256 + 768, 768},
+		"too little is free": {8192, 2048 + 256 + 767, 0},
+		"a small setting":    {1000, 16000, 0},
+	} {
+		_, get := free(c.free)
+		g := New(Options{NoSystemd: true, Max: c.max << 20, Free: get})
+		cmd := command("true")
+		j, err := g.StartWithin(context.Background(), cmd, Sandboxed, most<<20)
+		if c.want == 0 {
+			if !errors.As(err, new(*NoRoom)) {
+				t.Errorf("%s: %+v %v", name, j, err)
+			}
+			continue
+		}
+		if err != nil || j.max != c.want<<20 {
+			t.Errorf("%s: %+v %v, want %d MB", name, j, err, c.want)
+			continue
+		}
+		_ = cmd.Wait()
+		j.End()
+	}
+}
+
 // Commands run one at a time then. The next one waits, also for a command that
 // started before, but not for an app.
 func TestLowMemoryOneAtATime(t *testing.T) {

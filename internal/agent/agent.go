@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/staging"
+	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
 
@@ -272,7 +274,10 @@ type Config struct {
 	RequirePlan bool
 	// Clarify offers ask_clarification before the plan is proposed: the main
 	// agent of an act or build turn only, never a scout or a sub-agent.
-	Clarify     bool
+	Clarify bool
+	// Waits is a turn whose message wants a yes before anything changes: it has
+	// no tool that changes something, and it ends with the answer.
+	Waits       bool
 	Prompt      string
 	Temperature float64
 	Recorder    Recorder
@@ -323,6 +328,9 @@ type Config struct {
 	// of a plan that the user is asked about at once, see StoppedPlan.
 	Auto, NewProject bool
 	PlanAgain        string
+	// Part says that the work is one part of a larger one: Run ends without the
+	// question about the changes, and the caller takes them from the Box.
+	Part bool
 	// WorkLimit ends a round of a try-first turn after this much time of the
 	// model and the tools.
 	WorkLimit time.Duration
@@ -332,6 +340,11 @@ type Config struct {
 	// that he is still asked about the work. atQuestion says that the question
 	// about all changes was open. nil or false ends the turn without a question.
 	AfterStop func(atQuestion bool) (context.Context, bool)
+	// BringIn takes the project's version of files that changed there meanwhile into
+	// the Box, together with the changes of the turn. note tells the model about it.
+	// It returns the files that it leaves alone: there the project's version counts,
+	// and the model makes its changes again, as without BringIn.
+	BringIn func(ctx context.Context, files []string) (note string, rest []string, err error)
 	// Hold takes over work that the user did not keep, so that it can come back.
 	// The caller then leaves the Box open.
 	Hold func(*Held)
@@ -344,6 +357,10 @@ type Config struct {
 	Git, CanUndo bool
 	// Look lets a try-first turn look at the page that it changed, or is nil.
 	Look *LookOptions
+	// Unfinished says that others still work on this turn: an app then waits for
+	// their changes too, and an answer without finish is asked about once. nil means
+	// nobody.
+	Unfinished func() bool
 	// Apps keeps the apps that start_app starts. nil starts none.
 	Apps *apps.Manager
 
@@ -425,8 +442,9 @@ type Stats struct {
 	Plans int
 	Plan  string
 	// LastCheck is the turn's last command that checked something (see
-	// safety.ReadCheck), or nil when nothing did since the last change.
-	LastCheck *CheckRun
+	// safety.ReadCheck), or nil when nothing did since the last change. lastRun is
+	// one that counts only when finish names it.
+	LastCheck, lastRun *CheckRun
 	// Start is how the user can start the app of this turn, or nil.
 	Start *tools.StartCommand
 }
@@ -446,10 +464,23 @@ func (c *CheckRun) Passed() bool { return c != nil && c.ExitCode == 0 && !c.NoTe
 // noteCheck keeps the last check of the work in LastCheck.
 func (s *Stats) noteCheck(cmd string, kind tools.ActionKind, r tools.Result, oldCode bool) {
 	// One whose output was cut before any test showed can have run none.
-	if c := safety.ReadCheck(cmd); c.Runs && c.Shown && !oldCode && !(r.Cut && *r.ExitCode == 0) {
-		s.LastCheck = &CheckRun{Cmd: cmd, ExitCode: *r.ExitCode, Step: s.Steps, NoTests: r.NoTests || c.Lists}
-	} else if kind != tools.ReadOnly {
-		s.LastCheck = nil // it may have changed what was checked
+	c := safety.ReadCheck(cmd)
+	ran := &CheckRun{Cmd: cmd, ExitCode: *r.ExitCode, Step: s.Steps, NoTests: r.NoTests || c.Lists}
+	switch counts := c.Runs && c.Shown && !oldCode && !(r.Cut && *r.ExitCode == 0); {
+	case counts && c.Known:
+		s.LastCheck, s.lastRun = ran, nil
+	case kind != tools.ReadOnly:
+		s.LastCheck, s.lastRun = nil, nil // it may have changed what was checked
+		if counts && !c.Inline {
+			s.lastRun = ran
+		}
+	}
+}
+
+// named takes the last command as the check when finish names it.
+func (s *Stats) named(check string) {
+	if s.lastRun != nil && foldSpace(s.lastRun.Cmd) == foldSpace(check) {
+		s.LastCheck, s.lastRun = s.lastRun, nil
 	}
 }
 
@@ -465,7 +496,7 @@ var (
 	ErrMaxSteps        = errors.New("agent: max steps exceeded")
 	ErrNoAnswer        = errors.New("agent: no answer")
 	ErrNoPlan          = errors.New("agent: the model did not call propose_plan after the nudge")
-	ErrRejected        = errors.New("agent: the same rejected call was repeated")
+	ErrRejected        = errors.New("agent: it goes round in circles")
 	ErrRefused         = errors.New("agent: the action was refused")
 	ErrContextOverflow = errors.New("konsolai: the conversation no longer fits the model's context; start a new session with `new`.")
 )
@@ -547,9 +578,15 @@ type runState struct {
 	markupNudged      bool
 	stall             int
 	seenResult        map[string]struct{}
-	// shellOK maps a run_shell command that succeeded this turn (whitespace
-	// normalized, with its cwd) to its step; a file change clears it.
-	shellOK map[string]int
+	// shellOK has the run_shell commands that ended with exit 0 in this turn
+	// (whitespace normalized, with their cwd); a file change clears it.
+	shellOK map[string]okRun
+	// did is what the turn did so far, for the summary of a long turn.
+	did journal
+	// stuckOn says to the model what it repeated when the round ended in a
+	// circle. closed says that the turn already ended with an answer.
+	stuckOn string
+	closed  bool
 	// kept maps files that commands changed in the project to their names.
 	kept map[string]string
 	// The rest is for a try-first turn. runs are its commands, and check is the
@@ -557,6 +594,8 @@ type runState struct {
 	runs  []commandRun
 	check string
 	acted bool
+	// openNudged says that the model heard once that others still work.
+	openNudged bool
 	// failedRuns are the commands that failed at least once in this turn, by
 	// proofKey.
 	failedRuns map[string]bool
@@ -565,6 +604,10 @@ type runState struct {
 	before string
 	// fails counts equal failures of the same command.
 	fails map[string]int
+	// built is the last build that passed, or nil. See Config.builtNow.
+	built *build
+	// failedWith has every failure that the model saw, see newFailure.
+	failedWith map[string]bool
 	// work is the time of the model and the tools in this round.
 	work time.Duration
 	// plans counts the plans of an Auto turn, and planCalls the requests that
@@ -615,7 +658,7 @@ func newRunState(cfg Config) *runState {
 		written:      make(map[string]string),
 		kept:         make(map[string]string),
 		seenFail:     make(map[string]struct{}),
-		shellOK:      make(map[string]int),
+		shellOK:      make(map[string]okRun),
 		seenRead:     make(map[string]struct{}),
 		planApproved: cfg.ResumePlan,
 		planFiles:    cfg.PlanFiles,
@@ -704,6 +747,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 		cfg.Box.SetPlan(state.planFiles)
 	}
 	st := &c.st
+	rec = noting{Recorder: rec, j: &state.did, st: st}
 
 	if cfg.PlanAgain != "" && state.plans == 0 && cfg.showPlanOffered(state) {
 		var err error
@@ -746,7 +790,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 		}
 		// Only a policy that never thinks says so to the provider. In the others
 		// a step without extra thinking keeps the model's own way.
-		opts := llm.ChatOptions{Thinking: think, ModelDecides: cfg.ThinkingPolicy != ThinkOff, Temperature: temp, TopP: cfg.TopP, Trace: cfg.CallTrace}
+		opts := llm.ChatOptions{Thinking: think, ModelDecides: cfg.ThinkingPolicy != ThinkOff, Temperature: temp, TopP: cfg.TopP, Trace: cfg.CallTrace, SmallSteps: cfg.Part}
 		state.shellFail = false
 		forcingPlan := state.toolsGone && cfg.RequirePlan && !state.planApproved
 		if forcingPlan && cfg.ThinkingPolicy == ThinkPlanStep {
@@ -834,12 +878,10 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 		if state.searchOff {
 			stepSpecs = slices.DeleteFunc(slices.Clone(stepSpecs), func(s llm.ToolSpec) bool { return s.Function.Name == tools.WebSearchName })
 		}
-		_, maxTok, elide, err := cfg.prepCall(msgs, stepSpecs, &state.readSpans, state.seenRead)
-		if err != nil {
+		var maxTok int
+		var err error
+		if msgs, userIdx, maxTok, err = cfg.prepFit(msgs, stepSpecs, userIdx, task, state); err != nil {
 			return err
-		}
-		if cfg.Trace && elide.Count > 0 {
-			fmt.Fprintln(cfg.Err, FormatElide(elide, cfg.Client.ContextWindow()))
 		}
 		opts.MaxTokens = maxTok
 		busy := startBusy(cfg, "agent-step", label)
@@ -855,11 +897,8 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			fmt.Fprintf(cfg.Err, "reasoning_effort not supported with tools; using %s for this model (retried once)\n", cfg.Client.LastReasoningFallback())
 		}
 		if errors.Is(err, llm.ErrTruncated) {
-			msgs = aggressiveTrim(msgs, userIdx)
-			userIdx = lastUserTask(msgs, task+cfg.Pick)
-			est := cfg.Client.EstimatePromptTokens(msgs, stepSpecs)
-			window := cfg.Client.ContextWindow()
-			room := window - est - contextSafety
+			msgs, userIdx = cfg.compact(msgs, userIdx, task, state)
+			room := MaxTokensFor(cfg.Client.ContextWindow(), cfg.Client.EstimatePromptTokens(msgs, stepSpecs), max(cfg.tokenCap(), retryOutputTokens))
 			if room < minOutputTokens {
 				return ErrContextOverflow
 			}
@@ -937,12 +976,8 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				stepSpecs = specs
 			}
 			label = "thinking"
-			_, maxTok, elide, err = cfg.prepCall(msgs, stepSpecs, &state.readSpans, state.seenRead)
-			if err != nil {
+			if msgs, userIdx, maxTok, err = cfg.prepFit(msgs, stepSpecs, userIdx, task, state); err != nil {
 				return err
-			}
-			if cfg.Trace && elide.Count > 0 {
-				fmt.Fprintln(cfg.Err, FormatElide(elide, cfg.Client.ContextWindow()))
 			}
 			opts.MaxTokens = maxTok
 			busy = startBusy(cfg, "agent-step", label)
@@ -955,11 +990,8 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			modelElapsed = time.Since(t0)
 			busy.Stop()
 			if errors.Is(err, llm.ErrTruncated) {
-				msgs = aggressiveTrim(msgs, userIdx)
-				userIdx = lastUserTask(msgs, task+cfg.Pick)
-				est := cfg.Client.EstimatePromptTokens(msgs, stepSpecs)
-				window := cfg.Client.ContextWindow()
-				room := window - est - contextSafety
+				msgs, userIdx = cfg.compact(msgs, userIdx, task, state)
+				room := MaxTokensFor(cfg.Client.ContextWindow(), cfg.Client.EstimatePromptTokens(msgs, stepSpecs), max(cfg.tokenCap(), retryOutputTokens))
 				if room < minOutputTokens {
 					return ErrContextOverflow
 				}
@@ -1042,6 +1074,14 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				_ = rec.Message(ctx, nudge)
 				continue
 			}
+			if cfg.Unfinished != nil && !state.openNudged && cfg.Unfinished() {
+				// Words alone end the turn, and the work of the others with it.
+				state.openNudged = true
+				nudge := llm.Message{Role: llm.RoleSystem, Content: unfinishedNote}
+				msgs = append(msgs, nudge)
+				_ = rec.Message(ctx, nudge)
+				continue
+			}
 			if cfg.Task == "docs" && state.planApproved && !state.wroteFile && !state.exportedDoc && !state.docsNudged {
 				state.docsNudged = true
 				note := DocsFileNote
@@ -1069,7 +1109,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				text = markupLine
 				leaked = true
 			}
-			if before, ok := cfg.answerStands(ctx, state); ok {
+			if before, ok := cfg.answerStands(ctx, state, text); ok {
 				storeFinishSummary(ctx, rec, &msgs, before)
 				return nil
 			}
@@ -1151,6 +1191,9 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				state.prepRejectKey = ""
 				state.prepRejects = 0
 				reason := "unknown tool " + call.Function.Name
+				if cfg.Waits {
+					reason = call.Function.Name + waitsReason
+				}
 				emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: reason})
 				st.Rejects++
 				tm := llm.Message{
@@ -1164,11 +1207,15 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				continue
 			}
 			action, err := tool.Prepare(call.Function.Arguments)
-			repeatedOK := false
+			if err == nil && copiesElided(call.Function.Name, call.Function.Arguments) {
+				err = errElidedArgs
+			}
+			repeatedOK, told := false, ""
 			if err == nil && call.Function.Name == "run_shell" {
-				if step, dup := state.shellOK[shellOKKey(action, cfg.Guard)]; dup {
-					err = fmt.Errorf("this command already succeeded at step %d with exit 0; if the task is done, call finish", step)
-					repeatedOK = true
+				if ran, dup := state.shellOK[shellOKKey(action, cfg.Guard)]; dup {
+					var reason string
+					reason, told = ran.repeated()
+					err, repeatedOK = errors.New(reason), true
 				}
 			}
 			if err != nil {
@@ -1200,9 +1247,12 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				} else if decodeErr {
 					cause = argumentError(tool.Spec(), call.Function.Arguments, err)
 				}
-				emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: cause, Args: shortArgSummary(call.Function.Arguments)})
+				emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: cause, Args: shortArgSummary(call.Function.Arguments), Repeated: repeatedOK})
 				st.Rejects++
-				content := "error: " + cause
+				content, meta := "error: "+cause, ""
+				if repeatedOK {
+					content, meta = "error: "+told, store.RepeatedMeta
+				}
 				failKey := call.Function.Name + "\x00" + call.Function.Arguments
 				if failKey == state.prepRejectKey {
 					state.prepRejects++
@@ -1222,9 +1272,15 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				}
 				msgs = append(msgs, tm)
 				_ = rec.Message(ctx, tm)
-				_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Decision: decision, IsError: true, Output: tm.Content, ToolCallID: call.ID})
+				_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Decision: decision, IsError: true, Meta: meta, Output: tm.Content, ToolCallID: call.ID})
 				if state.prepRejects >= identicalRejectLimit(cfg) {
-					return fmt.Errorf("%w: %s, %d times", ErrRejected, call.Function.Name, state.prepRejects)
+					what := shortArgSummary(call.Function.Arguments)
+					if repeatedOK {
+						return state.circle(fmt.Sprintf("the model asked %d more times for a command that had already run while nothing changed, %s", state.prepRejects, shownCmd(what)),
+							"You asked again and again for this command, although it had already run with exit 0 and nothing changed: "+inShort(what, deedWhatMax))
+					}
+					return state.circle(fmt.Sprintf("the model made the same call %d times, and it was refused each time: %s %s", state.prepRejects, call.Function.Name, shownCmd(what)),
+						fmt.Sprintf("You made the same call %d times, and it was refused each time: %s %s. The reason: %s", state.prepRejects, call.Function.Name, inShort(what, deedWhatMax), inShort(cause, deedResultMax)))
 				}
 				continue
 			}
@@ -1492,7 +1548,9 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 							state.userRejectKey, state.userRejects = rejectKey, 1
 						}
 						if state.userRejects >= identicalRejectLimit(cfg) {
-							return fmt.Errorf("%w: %s, rejected %d times", ErrRejected, call.Function.Name, state.userRejects)
+							what := shortArgSummary(call.Function.Arguments)
+							return state.circle(fmt.Sprintf("the model asked %d times for what you had refused: %s %s", state.userRejects, call.Function.Name, shownCmd(what)),
+								fmt.Sprintf("You asked %d times for something that the user refused: %s %s", state.userRejects, call.Function.Name, inShort(what, deedWhatMax)))
 						}
 						continue
 					case interaction.Quit:
@@ -1800,11 +1858,11 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 						// Any other command that is not only a look makes earlier checks
 						// new again: it may have changed files, caches or installed tools.
 						key := shellOKKey(action, cfg.Guard)
-						maps.DeleteFunc(state.shellOK, func(k string, _ int) bool { return k != key })
+						maps.DeleteFunc(state.shellOK, func(k string, _ okRun) bool { return k != key })
 					}
 					if *result.ExitCode == 0 && !result.IsError {
 						if _, seen := state.shellOK[shellOKKey(action, cfg.Guard)]; !seen {
-							state.shellOK[shellOKKey(action, cfg.Guard)] = st.Steps
+							state.shellOK[shellOKKey(action, cfg.Guard)] = okRun{step: st.Steps, tail: ranTail(result.Output)}
 						}
 					}
 				}
@@ -1815,13 +1873,13 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			if result.Change != nil && !result.IsError {
 				// A changed file makes the same command a new check.
 				clear(state.shellOK)
-				st.LastCheck = nil
+				st.LastCheck, st.lastRun = nil, nil
 			}
 			if result.Draft != "" && !result.IsError {
 				// The same command is a new check, and so is a listing.
 				clear(state.shellOK)
 				clear(state.seenRead)
-				st.LastCheck = nil
+				st.LastCheck, st.lastRun = nil, nil
 			}
 			if result.Change != nil {
 				change := *result.Change
@@ -1877,8 +1935,9 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			}
 			if result.Final {
 				state.finished(result)
+				st.named(cfg.namedCheck(result.Check).cmd)
 				text := trimLeadingBlanks(result.Output)
-				if before, ok := cfg.answerStands(ctx, state); ok {
+				if before, ok := cfg.answerStands(ctx, state, text); ok {
 					storeFinishSummary(ctx, rec, &msgs, before)
 					return nil
 				}
@@ -2002,28 +2061,26 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			}
 			if result.IsError {
 				state.consecFail++
+				cmd, _ := commandOf(action)
+				if state.newFailure(call.Function.Name, call.Function.Arguments, actionCwd(action, cfg.Guard), cmd, result.Output) {
+					stepProgress = true
+				}
 				sum := sha256.Sum256([]byte(result.Output))
 				key := call.Function.Name + call.Function.Arguments + string(sum[:])
-				_, mcpCall := tool.(tools.MCPBacked)
 				if cfg.TryFirst && call.Function.Name == "run_shell" && result.ExitCode != nil {
-					// After an edit the same failure is news, so it is counted, up
-					// to a limit. A missing network is no failure of the work.
-					cmd, _ := commandOf(action)
+					// After an edit the same failure is counted, up to a limit. A
+					// missing network is no failure of the work.
 					looks := kind == tools.ReadOnly // such as a grep that finds nothing
 					if !looks && !strings.Contains(result.Output, tools.OfflineNote) {
 						sameFails = max(sameFails, state.sameFailure(actionCwd(action, cfg.Guard), cmd, result.Output))
 					}
 					if sameFails >= sameFailNote {
-						content += fmt.Sprintf("\n\nnote: this command failed %d times with the same result. Change the approach. After %d times the turn stops.", sameFails, sameFailStop)
+						content += fmt.Sprintf("\n\nnote: this command failed %d times with the same result. Change the approach. After %d times the turn stops, and sooner when you change nothing in between.", sameFails, sameFailStop)
 					}
 				} else if _, dup := state.seenFail[key]; dup {
 					content += "\n\nnote: this exact call already failed with identical output. Do not retry it; inspect files or change approach."
 				} else {
 					state.seenFail[key] = struct{}{}
-					stepProgress = true
-				}
-				if !mcpCall && call.Function.Name != tools.MCPFindToolName {
-					stepProgress = true
 				}
 			} else {
 				state.consecFail = 0
@@ -2049,6 +2106,9 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			return err // before the model says that all is done
 		}
 		if sameFails >= sameFailStop {
+			if d := state.did.last("run_shell"); d.what != "" {
+				state.stuckOn = "This command failed the same way " + strconv.Itoa(sameFails) + " times: " + d.what + ". It ended with " + d.result
+			}
 			return fmt.Errorf("%w %d times", ErrSameFailure, sameFails)
 		}
 		if stepProgress {
@@ -2139,6 +2199,10 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 	msgs = append(msgs, llm.Message{Role: llm.RoleUser, Content: MaxStepsNote})
 	_ = rec.Message(ctx, llm.Message{Role: llm.RoleSystem, Content: MaxStepsNote})
 	_, maxTok, elide, prepErr := PrepareCall(cfg.Client, msgs, nil, cfg.Intent)
+	if errors.Is(prepErr, ErrContextOverflow) {
+		msgs, userIdx = cfg.compact(msgs, userIdx, task, state)
+		_, maxTok, elide, prepErr = PrepareCall(cfg.Client, msgs, nil, cfg.Intent)
+	}
 	if prepErr != nil {
 		return prepErr
 	}
@@ -2171,6 +2235,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				fmt.Fprintln(cfg.Out)
 			}
 			emit(cfg, event.AnswerEnded{Text: text, Kind: event.AnswerFinal})
+			state.closed = true
 			final := llm.Message{Role: llm.RoleAssistant, Content: text}
 			msgs = append(msgs, final)
 			_ = rec.Message(ctx, final)

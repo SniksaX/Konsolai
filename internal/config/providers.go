@@ -24,7 +24,13 @@ type ProviderPreset struct {
 	ThinkingOff string
 	// Thinks marks a provider whose models think unless told not to.
 	Thinks bool
+	// Prices are those of its models that are known, by the id of the model.
+	Prices map[string]ModelPrice
 }
+
+// ModelPrice is what a model costs, in USD per million tokens. Of a provider whose price
+// changes with the hour it is the highest one, so a money limit never counts too little.
+type ModelPrice struct{ In, Out, Cached float64 }
 
 var providerPresets = []ProviderPreset{
 	{Name: "openai", ThinkingOff: "effort", Endpoint: "https://api.openai.com/v1", APIKeyEnv: "OPENAI_API_KEY", Context: 128000, MaxTokensField: "max_completion_tokens", SendTemperature: false},
@@ -32,7 +38,8 @@ var providerPresets = []ProviderPreset{
 	{Name: "groq", ThinkingOff: "effort", Endpoint: "https://api.groq.com/openai/v1", APIKeyEnv: "GROQ_API_KEY", Context: 131072, MaxTokensField: "max_tokens", SendTemperature: true},
 	{Name: "together", ThinkingOff: "reasoning", Endpoint: "https://api.together.xyz/v1", APIKeyEnv: "TOGETHER_API_KEY", Context: 131072, MaxTokensField: "max_tokens", SendTemperature: true},
 	{Name: "mistral", ThinkingOff: "effort", Endpoint: "https://api.mistral.ai/v1", APIKeyEnv: "MISTRAL_API_KEY", Context: 128000, MaxTokensField: "max_tokens", SendTemperature: true},
-	{Name: "deepseek", Endpoint: "https://api.deepseek.com/v1", APIKeyEnv: "DEEPSEEK_API_KEY", Context: 128000, MaxTokensField: "max_tokens", SendTemperature: false, Note: "the reasoner may reject temperature", ToolChoiceMode: "auto", ThinkingOff: "thinking", Thinks: true},
+	{Name: "deepseek", Endpoint: "https://api.deepseek.com/v1", APIKeyEnv: "DEEPSEEK_API_KEY", Context: 400000, MaxTokensField: "max_tokens", SendTemperature: false, Note: "the reasoner may reject temperature", ToolChoiceMode: "auto", ThinkingOff: "thinking", Thinks: true,
+		Prices: map[string]ModelPrice{"deepseek-flash": {In: 0.30, Out: 1.20, Cached: 0.006}}},
 	{Name: "gemini", ThinkingOff: "effort", Endpoint: "https://generativelanguage.googleapis.com/v1beta/openai", APIKeyEnv: "GEMINI_API_KEY", Context: 1048576, MaxTokensField: "max_tokens", SendTemperature: true},
 	{Name: "anthropic", Endpoint: "https://api.anthropic.com/v1", APIKeyEnv: "ANTHROPIC_API_KEY", Context: 200000, MaxTokensField: "max_tokens", SendTemperature: true, Note: "OpenAI-compatible endpoint; auth header not verified"},
 }
@@ -87,6 +94,18 @@ func ProviderAt(endpoint string) (ProviderPreset, bool) {
 func (m Model) ProviderWindow() int {
 	p, _ := ProviderAt(m.Endpoint)
 	return p.Context
+}
+
+// FillPrices gives a model without any price the known one of its provider. It reports
+// whether it did. A price of the user is never changed.
+func FillPrices(m *Model) bool {
+	p, _ := ProviderAt(m.Endpoint)
+	price, known := p.Prices[m.Model]
+	if !known || m.PriceIn != 0 || m.PriceOut != 0 || m.PriceCached != nil {
+		return false
+	}
+	m.PriceIn, m.PriceOut, m.PriceCached = price.In, price.Out, &price.Cached
+	return true
 }
 
 // ApplyProvider folds a preset into a model entry.

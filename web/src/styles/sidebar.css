@@ -67,7 +67,7 @@
   display: block;
 }
 
-/* ---- the switch between Chat and Code ------------------------------------ */
+/* ---- the switch between Chat, Code and Teams ------------------------------------ */
 
 .side-switch {
   position: relative;
@@ -94,6 +94,32 @@
 
 .side-switch[data-side="code"] .side-switch__ground {
   transform: translateX(calc(100% + 20px));
+}
+
+/* Three sides: the open one is wider, because only it shows its name. */
+.side-switch--teams {
+  grid-template-columns: minmax(0, 1.9fr) 10px minmax(0, 1fr) 10px minmax(0, 1fr);
+}
+
+.side-switch--teams[data-side="code"] {
+  grid-template-columns: minmax(0, 1fr) 10px minmax(0, 1.9fr) 10px minmax(0, 1fr);
+}
+
+.side-switch--teams[data-side="team"] {
+  grid-template-columns: minmax(0, 1fr) 10px minmax(0, 1fr) 10px minmax(0, 1.9fr);
+}
+
+/* The ground has the width of the open one, so 100% is 1.9 parts. */
+.side-switch--teams .side-switch__ground {
+  width: calc((100% - 28px) / 3.9 * 1.9);
+}
+
+.side-switch--teams[data-side="code"] .side-switch__ground {
+  transform: translateX(calc(100% / 1.9 + 10px));
+}
+
+.side-switch--teams[data-side="team"] .side-switch__ground {
+  transform: translateX(calc(100% / 1.9 * 2 + 20px));
 }
 
 .side-switch__side {
@@ -179,6 +205,10 @@
     transition: transform 240ms cubic-bezier(0.3, 0.9, 0.3, 1);
   }
 
+  .shell--moves .side-switch--teams {
+    transition: grid-template-columns 240ms cubic-bezier(0.3, 0.9, 0.3, 1);
+  }
+
   .shell--moves .side-switch__side {
     transition: color 160ms;
   }
@@ -211,6 +241,7 @@
     animation: from-chat 200ms cubic-bezier(0.3, 0.9, 0.3, 1) both;
   }
 
+  .shell--moves .sb-list--team,
   .shell--moves .sb-list--code {
     animation: from-code 200ms cubic-bezier(0.3, 0.9, 0.3, 1) both;
   }
@@ -264,6 +295,49 @@
     opacity: 0;
     transform: translateX(14px);
   }
+}
+
+/* ---- the project of the teams -------------------------------------------- */
+
+.sb-place {
+  flex: none;
+  margin-top: -8px;
+}
+
+.sb-place .menu-button,
+.sb-place .menu-button__button {
+  width: 100%;
+}
+
+.sb-place .menu-button__button {
+  gap: 9px;
+  height: 40px;
+  padding: 0 12px;
+  color: var(--text);
+  border-radius: 9px;
+  box-shadow: inset 0 0 0 1px var(--border-soft);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.sb-place .menu-button__text {
+  flex: 1;
+  max-width: none;
+  text-align: left;
+}
+
+/* The project of a team that a search found. */
+.sb-place__of {
+  flex: none;
+  max-width: 45%;
+  margin-left: auto;
+  padding-left: 8px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---- New session, Search, Consumption, Settings -------------------------- */
@@ -456,6 +530,10 @@
 
 .sb-row__text--waiting {
   color: var(--warn);
+}
+
+.sb-row__text--quiet {
+  color: var(--muted);
 }
 
 /* The side of a session that a search found. */

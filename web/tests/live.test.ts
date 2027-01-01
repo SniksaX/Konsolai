@@ -100,6 +100,8 @@ test("reduceLive: every known frame type is accepted", () => {
     reasoning_delta: { delta: "thinking about it" },
     model_retry: { reason: "the connection to the provider dropped", attempt: 1, of: 3, wait_ms: 2000 },
     plan_progress: { step: 1, status: "in_progress" },
+    team_run: { board: { line: { state: "works", working: 1, workers: 2, spent: 0.1, money: 5 } } },
+    agent_now: { agent: "api", phase: "thinking", tokens: 4, text: "First the routes." },
     question: QUESTION,
     question_ended: { question_id: "q0" },
     context_reset: { reason: "stream restarted" },
@@ -114,6 +116,8 @@ test("reduceLive: every known frame type is accepted", () => {
   }
   assert.equal(state.turn, null);
   assert.equal(state.tryFirst, true, "turn_flow reaches the state");
+  assert.equal(state.teamBoard?.line.working, 1, "team_run reaches the state");
+  assert.equal(state.membersNow["api"]?.phase, "thinks", "agent_now reaches the state");
 });
 
 test("STREAM_EVENT_TYPES lets every frame type through that the reducer uses", () => {
@@ -279,6 +283,15 @@ test("reduceLive: a rejected tool is a compact rejected line", () => {
   const event = state.trajectory.find((item) => item.id === "live-tool-c9");
   assert.equal(event?.duration_ms, 0);
   assert.match(event?.result ?? "", /rejected/);
+  assert.equal(state.activity[0]?.repeated, undefined);
+});
+
+test("reduceLive: a command that already ran says that it was not repeated", () => {
+  const state = replay([
+    frame("turn_started", { session: "s1" }),
+    frame("tool_rejected", { id: "c9", tool: "run_shell", reason: "this command already ran at step 2 with exit 0, and it is not run again while nothing changed", args: "npm test", repeated: true }),
+  ]);
+  assert.equal(state.activity[0]?.repeated, true);
 });
 
 test("reduceLive: questions show, dedupe and survive a replay", () => {

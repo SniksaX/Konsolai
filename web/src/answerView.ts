@@ -265,7 +265,7 @@ function rowStatus(action: SessionAction, broke: boolean): WorkRowStatus {
   if (denied) {
     return "denied";
   }
-  if (action.decision === "invalid" && !broke) {
+  if (action.repeated === true || (action.decision === "invalid" && !broke)) {
     return "not_run";
   }
   if (action.is_error === true) {
@@ -280,6 +280,8 @@ export const WAITING_CHIP = "waiting for plan approval";
 export const ASKING_CHIP = "waiting for your answer";
 /** A refused try that the model solved by itself. */
 export const NOT_RUN_CHIP = "not run";
+/** A command that already ran with exit 0, and nothing changed since. */
+export const REPEATED_CHIP = "already ran, not repeated";
 
 /**
  * outcomeChip is the one status mapping for live and stored rows (0.7.1 A15):
@@ -346,7 +348,7 @@ function rowMeta(action: SessionAction, kind: ActionKind, status: WorkRowStatus)
   // synthetic); its chip says what happened instead.
   const exitCode = status === "blocked" || status === "denied" || status === "timeout" || status === "waiting" || status === "not_run" ? null : rawExit;
   const legacy = typeof action.started_at !== "string" && typeof action.call_id !== "string";
-  const chip = outcomeChip(kind, status, exitCode, legacy);
+  const chip = action.repeated === true ? REPEATED_CHIP : outcomeChip(kind, status, exitCode, legacy);
   if (kind === "run") {
     return { meta: "", chip, exitCode, reason };
   }
@@ -539,6 +541,7 @@ export interface LiveActivityLike {
   readonly tool: string;
   readonly summary: string;
   readonly status: string;
+  readonly repeated?: boolean;
   readonly reason: string | null;
   /** 0.7.1: the server display target and link path of the call. */
   readonly target?: string;
@@ -568,7 +571,7 @@ function rowFromActivity(item: LiveActivityLike, index: number, broke: boolean):
   // A refused call that fits no class (an argument error) did not run. The one
   // that ended the turn is an error and shows why.
   const rejected = item.status === "rejected";
-  const status: WorkRowStatus = LIVE_STATUSES.has(item.status) ? (item.status as WorkRowStatus) : rejected && !broke ? "not_run" : "error";
+  const status: WorkRowStatus = LIVE_STATUSES.has(item.status) ? (item.status as WorkRowStatus) : rejected && (!broke || item.repeated === true) ? "not_run" : "error";
   if (clarifyRowHidden(tool, status)) {
     return null;
   }
@@ -579,7 +582,8 @@ function rowFromActivity(item: LiveActivityLike, index: number, broke: boolean):
   const reasonText = typeof item.reason === "string" ? item.reason.trim() : "";
   // A plan-gate refusal carries the gate's reason; a call paused on a pending
   // question has none.
-  const chip = status === "waiting" && reasonText.length === 0 ? ASKING_CHIP : outcomeChip(kind, status, exitCode, legacy);
+  const chip =
+    item.repeated === true ? REPEATED_CHIP : status === "waiting" && reasonText.length === 0 ? ASKING_CHIP : outcomeChip(kind, status, exitCode, legacy);
   const reason = typeof item.reason === "string" ? item.reason.trim() : "";
   const refused = status === "blocked" || status === "waiting" || status === "denied";
   return {
@@ -592,7 +596,7 @@ function rowFromActivity(item: LiveActivityLike, index: number, broke: boolean):
     detail: rowDetail(kind, status, typeof item.output === "string" ? item.output : "", reason, isMCPTool(tool)),
     running: status === "running",
     ...(chip.length > 0 ? { chip } : {}),
-    ...((refused || (rejected && broke) || status === "timeout") && reason.length > 0 ? { reason } : {}),
+    ...((refused || (rejected && status === "error") || status === "timeout") && reason.length > 0 ? { reason } : {}),
     ...(exitCode !== null ? { exitCode } : {}),
     ...(path.path.length > 0 ? { filePath: path.path, ...(path.lineStart !== undefined ? { lineStart: path.lineStart } : {}), ...(path.lineEnd !== undefined ? { lineEnd: path.lineEnd } : {}) } : {}),
     ...(typeof item.id === "string" && item.id.length > 0 ? { callId: item.id } : {}),

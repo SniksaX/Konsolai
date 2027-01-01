@@ -17,7 +17,7 @@ import (
 )
 
 // Preview implements Layer.
-func (l *layer) Preview(ctx context.Context) (Preview, error) {
+func (l *layer) Preview(ctx context.Context, extras bool) (Preview, error) {
 	var p Preview
 	if err := l.mu.lock(ctx); err != nil {
 		return p, err
@@ -32,13 +32,19 @@ func (l *layer) Preview(ctx context.Context) (Preview, error) {
 	}
 	p.Mark = now.Mark
 	l.tracked = nil // the user can have changed it meanwhile
+	l.offered = l.offered || extras
 	sorted := l.sortPackages(ctx, now)
 	files, err := l.scan(ctx, "")
 	if err != nil {
 		return p, err
 	}
 	files = sorted.keep(ctx, files)
-	all, err := l.wholeFolders(ctx, files)
+	if extras {
+		if sorted.extras, err = l.findExtras(ctx, files); err != nil {
+			return p, err
+		}
+	}
+	all, err := l.wholeFolders(ctx, files, sorted.extras)
 	if err != nil {
 		return p, err
 	}
@@ -59,17 +65,29 @@ func (l *layer) Preview(ctx context.Context) (Preview, error) {
 	if err := sorted.place(ctx, files, all, count); err != nil {
 		return p, err
 	}
-	if err := l.builtFolders(ctx, all, sorted.without(nil)); err != nil {
-		return p, err
-	}
 	p.Packages = sorted.Packages
 	git := map[string]bool{}
 	used := 0
+	look := func(e Entry) (v verdict) {
+		if e.Kind == Linked {
+			v = l.prepareLink(root, e)
+		} else {
+			v = l.prepare(root, e.Path, KeepRequest{})
+		}
+		if v.write != nil {
+			if used += len(v.write.Before) + len(v.write.After); used > maxKeepBytes {
+				v = verdict{refuse: reasonBudget}
+			}
+		}
+		return v
+	}
 	for _, e := range all {
 		if err := ctx.Err(); err != nil {
 			return p, err
 		}
 		switch {
+		case sorted.extras.key(e) != "":
+			continue // after the others, which must not lose their room to them
 		case hasGitPart(e.Path):
 			repo := e.Path[:gitPartEnd(e.Path)]
 			if e.Path != repo+"/index" && !git[repo] {
@@ -87,17 +105,7 @@ func (l *layer) Preview(ctx context.Context) (Preview, error) {
 		case !l.named[e.Path] && count[e.Group] > MaxFolderFiles:
 			continue
 		}
-		var v verdict
-		if e.Kind == Linked {
-			v = l.prepareLink(root, e)
-		} else {
-			v = l.prepare(root, e.Path, KeepRequest{})
-		}
-		if v.write != nil {
-			if used += len(v.write.Before) + len(v.write.After); used > maxKeepBytes {
-				v = verdict{refuse: reasonBudget}
-			}
-		}
+		v := look(e)
 		switch {
 		case v.refuse == reasonConflict:
 			p.Conflicts = append(p.Conflicts, e.Path)
@@ -111,14 +119,10 @@ func (l *layer) Preview(ctx context.Context) (Preview, error) {
 			p.Offers = append(p.Offers, h)
 		}
 	}
-	sort.Slice(p.Offers, func(i, j int) bool { return p.Offers[i].Path < p.Offers[j].Path })
-	var plain []string
-	for _, h := range p.Offers {
-		if h.Reason == "" && !h.Existed && h.Link == "" && !h.Install && !h.Other {
-			plain = append(plain, h.Path)
-		}
+	if p.Extras, err = sorted.extras.group(ctx, l, all, look); err != nil {
+		return p, err
 	}
-	p.Built = l.builtFrom(plain)
+	sort.Slice(p.Offers, func(i, j int) bool { return p.Offers[i].Path < p.Offers[j].Path })
 	sort.Slice(p.Refused, func(i, j int) bool { return p.Refused[i].Path < p.Refused[j].Path })
 	sort.Strings(p.Conflicts)
 	return p, nil

@@ -18,9 +18,11 @@ import (
 
 const (
 	// MaxTime ends a look. MaxMemory is the most that the app and the browser get
-	// together: sandbox.Command.Memory, which the kernel holds.
+	// together: sandbox.Command.Memory, which the kernel holds. They get less when
+	// the limit of all commands or the free memory leaves less. A dev server alone
+	// can take 1 GB, and the page that it builds for the browser as much.
 	MaxTime   = 60 * time.Second
-	MaxMemory = 1536 << 20
+	MaxMemory = 4 << 30
 	// maxReport is the most that comes out of the box.
 	maxReport = 24 << 20
 	// Word is the hidden first argument that makes this program run Inside.

@@ -27,6 +27,9 @@ func ModelErrorLine(endpoint string, err error, trace bool) string {
 		}
 		return line
 	}
+	if llm.IsUnavailable(err) {
+		return unavailableLine(host, err)
+	}
 	var limit *llm.DayLimitError
 	if errors.As(err, &limit) {
 		return "konsolai: " + limit.Error() + ". Nothing was sent, and the work so far stays. Change it with /set model day_limit " + limit.Name + " <usd>|off."
@@ -81,6 +84,18 @@ func probeErrorLine(host string, probe *llm.ProbeError) string {
 	default:
 		return "konsolai: a model probe could not reach " + host + "; this turn made no chat call. Run /doctor to check the endpoint."
 	}
+}
+
+// unavailableLine reports a server that had a problem of its own at every try.
+// The first sentence is the one that the page shows.
+func unavailableLine(host string, err error) string {
+	var he *llm.HTTPError
+	errors.As(err, &he)
+	detail := redact.String(providerMessage(he.Body))
+	if detail == "" {
+		detail = "it sent no error message"
+	}
+	return fmt.Sprintf("konsolai: the model server is not available right now. The work so far stays. Send \"continue\" to go on. (HTTP %d at %s: %s)", he.Status, host, detail)
 }
 
 // httpErrorLine reports a rejected chat call with its HTTP status and the

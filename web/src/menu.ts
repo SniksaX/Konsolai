@@ -4,8 +4,12 @@ export interface MenuChoice<T extends string> {
   readonly value: T;
   readonly name: string;
   readonly note?: string;
+  /** The whole name, when name is only a part of it. */
+  readonly full?: string;
   /** Shown with its reason in note, but it cannot be picked. */
   readonly disabled?: boolean;
+  /** Looks like one that cannot be picked, but a click leads to what is missing. */
+  readonly quiet?: boolean;
 }
 
 export interface MenuPlace {

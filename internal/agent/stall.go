@@ -10,7 +10,8 @@ import (
 )
 
 // ErrStalled ends a turn whose last stallLimit steps produced no new tool
-// result and no plan.
+// result, no failure that the model had not seen, and no plan. A call that is
+// refused never ran, so it brings nothing.
 var ErrStalled = errors.New("agent: three steps in a row produced no new tool result or plan")
 
 // stallLimit is how many consecutive steps without progress end a turn.
@@ -55,6 +56,24 @@ func (s *runState) noteProgress(name, args, output string, kind tools.ActionKind
 		return false
 	}
 	s.seenResult[key] = struct{}{}
+	return true
+}
+
+// newFailure reports a failure that the model has not seen in this round: news,
+// such as a test that fails in another way. The same command with the same
+// result is none, and what differs only in a time or an address is the same.
+func (s *runState) newFailure(name, args, folder, cmd, output string) bool {
+	if cmd != "" {
+		args, output = folder+"\x00"+foldSpace(cmd), sameResult(output)
+	}
+	key := name + "\x00" + args + "\x00" + output
+	if s.failedWith[key] {
+		return false
+	}
+	if s.failedWith == nil {
+		s.failedWith = map[string]bool{}
+	}
+	s.failedWith[key] = true
 	return true
 }
 

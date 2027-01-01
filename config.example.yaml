@@ -83,6 +83,8 @@ defaults:
     approve: ask   # ask | in_plan | all_safe
     flow: auto   # show a plan for bigger work and ask at the end: auto | try_first | plan_first
     look: auto   # look at the page that a turn changed, in a browser in the sandbox: auto | off
+    team: true   # offer teams: a lead and workers share one job
+    team_runs: 2   # teams that may work at the same time, 1 to 4; one more waits
     plan:
       act_low: false   # require a plan for a low-effort act turn
       act_high: true   # require a plan for a high-effort act turn

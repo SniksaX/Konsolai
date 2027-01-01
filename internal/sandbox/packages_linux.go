@@ -31,6 +31,8 @@ type sorting struct {
 	caches map[string]bool
 	// part is the install of a path, or others.
 	part map[string]int
+	// extras are those of Preview, or nil.
+	extras *extras
 	Packages
 }
 
@@ -59,7 +61,7 @@ func (l *layer) toolCache(rel string) string {
 		return safety.ToolCache(rel)
 	}
 	for _, dir := range safety.BuildFolders(rel) {
-		if l.reports[dir] && !l.tracked[dir] {
+		if l.reports[dir] && !l.tracked[dir] && !l.offered {
 			return dir
 		}
 	}
@@ -259,7 +261,17 @@ func (s *sorting) waiting(e Entry) (Waiting, bool) {
 }
 
 // group names the folder whose files count together with rel.
-func (s *sorting) group(rel string) string { return cmp.Or(s.l.top(rel), topFolder(rel)) }
+func (s *sorting) group(rel string) string {
+	return cmp.Or(s.extra(rel), s.l.top(rel), topFolder(rel))
+}
+
+// extra is the key of the Extra that holds rel, or "".
+func (s *sorting) extra(rel string) string {
+	if s.extras == nil {
+		return ""
+	}
+	return s.extras.of[rel]
+}
 
 // stay finds the folders of packages in which too much changed: more files than
 // are kept from one folder, or more bytes than are kept at once. Only a part of
@@ -278,6 +290,9 @@ func (s *sorting) stay(files, whole []Entry, named map[string]bool) (_, _ []Entr
 		e.Group = s.group(e.Path)
 		if e.Never || named[e.Path] {
 			continue
+		}
+		if s.extra(e.Path) != "" {
+			continue // the Extra counts them
 		}
 		count[e.Group]++
 		if s.l.top(e.Path) == "" {
@@ -433,7 +448,7 @@ func (s *sorting) place(ctx context.Context, all, whole []Entry, count map[strin
 	sum := sha256.New()
 	for _, e := range all {
 		w, ok := s.waiting(e)
-		if !ok || e.Never {
+		if !ok || e.Never || s.extra(e.Path) != "" {
 			continue
 		}
 		top := s.l.top(e.Path)

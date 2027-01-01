@@ -104,11 +104,33 @@ test("the keep question has a checkbox per group and nothing chosen", () => {
   assert.equal((html.match(/type="checkbox"/g) ?? []).length, 2);
   assert.equal(html.includes('checked=""'), false);
   assert.match(html, /<button[^>]*disabled=""[^>]*>Keep selected</);
-  assert.match(html, />Keep all</);
-  assert.match(html, />Keep nothing</);
+  assert.match(html, />All of these</);
+  assert.match(html, />None of these</);
   assert.match(html, /file-0\.js/);
   assert.equal(html.includes("file-39.js"), false, "a long list starts collapsed");
   assert.match(html, /Show more/);
+});
+
+test("each group of the keep question stands there once, with its diff or its files below it", () => {
+  const diff = "diff --git a/lefthook.yml b/lefthook.yml\n--- a/lefthook.yml\n+++ b/lefthook.yml\n@@ -0,0 +1 @@\n+run: later\n";
+  const html = chat({
+    approvalMode: "all_safe",
+    question: {
+      question_id: "q", kind: "keep_files", title: "Which of these 2 do you want to keep? Your other changes come in the next question.", diff,
+      options: ["lefthook.yml · this file runs code later", "scratch/ · 2 new databases, 3 files: data that a program wrote, not code; no diff can show it"],
+      matters: [{ path: "lefthook.yml", kind: "new", added: 1, removed: 0, matters: "this file runs code later" }],
+      detail: "2. scratch/\n   scratch/a/app.db  (4096 bytes)\n   scratch/a/app.db-wal  (64 bytes)\n   scratch/b/app.db  (4096 bytes)",
+      choices: [{ label: "Yes", decision: "approve" }, { label: "Keep some", decision: "keep_some" }, { label: "No", decision: "reject" }],
+    },
+  });
+  assert.equal((html.match(/type="checkbox"/g) ?? []).length, 2);
+  assert.equal(html.includes('checked=""'), false);
+  assert.equal(html.includes("Look at these first"), false);
+  assert.equal((html.match(/this file runs code later/g) ?? []).length, 1);
+  for (const text of ["run: later", "scratch/a/app.db  (4096 bytes)", "scratch/a/app.db-wal  (64 bytes)", "scratch/b/app.db  (4096 bytes)"]) {
+    assert.equal(html.split(text).length, 2, text);
+  }
+  assert.ok(html.indexOf("run: later") < html.indexOf("scratch/ · 2 new databases"));
 });
 
 test("files that matter come first in the question, with the reason in words and in the warn color", () => {

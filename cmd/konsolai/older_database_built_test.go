@@ -38,9 +38,10 @@ func olderDatabase(t *testing.T, ctx context.Context, db *pgx.Conn, raw, name st
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, back, _ := strings.Cut(string(docs), "```sql\n")
+	_, back, _ := strings.Cut(string(docs), "To take all of the projects out")
+	_, back, _ = strings.Cut(back, "```sql\n")
 	back, _, ok := strings.Cut(back, "```")
-	if !ok || !strings.Contains(back, "WHERE version = 25") {
+	if !ok || !strings.Contains(back, "WHERE version IN (25, ") {
 		t.Fatal("docs/projects.md has no way back")
 	}
 	if _, err := db.Exec(ctx, "SET search_path TO "+schema+", public"); err != nil {

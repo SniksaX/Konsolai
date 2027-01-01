@@ -45,6 +45,9 @@ export function readMessage(value: unknown): Message | null {
   return {
     ...message,
     ...(contentTruncated !== null ? { content_truncated: contentTruncated } : {}),
+    ...(typeof record["created_at"] === "string" ? { created_at: record["created_at"] } : {}),
+    ...(Array.isArray(record["attachments"]) ? { attachments: record["attachments"] as NonNullable<Message["attachments"]> } : {}),
+    ...(record["picked"] !== undefined ? { picked: record["picked"] } : {}),
     ...(contentBytes !== null ? { content_bytes: Math.max(0, Math.trunc(contentBytes)) } : {}),
   };
 }
@@ -111,6 +114,24 @@ export function prependOlderPage(detail: SessionDetail, page: unknown): SessionD
     has_more: hasOlderMessages(page),
     next_cursor: readNextCursor(page),
   };
+}
+
+/**
+ * keepOlderPages puts a newer answer of the same session in place, with the older
+ * pages that the user loaded. The server sends only the newest page.
+ */
+export function keepOlderPages(previous: SessionDetail | null, detail: SessionDetail): SessionDetail {
+  const first = detail.messages?.[0]?.seq;
+  if (previous === null || previous.id !== detail.id || first === undefined) {
+    return detail;
+  }
+  const had = previous.messages ?? [];
+  const older = had.filter((message) => message.seq < first);
+  // Without a message of both pages something could be missing between them.
+  if (older.length === 0 || older.length === had.length) {
+    return detail;
+  }
+  return { ...detail, messages: [...older, ...detail.messages], has_more: hasOlderMessages(previous), next_cursor: readNextCursor(previous) };
 }
 
 /** canLoadOlder is true when the page should offer "Load older messages". */

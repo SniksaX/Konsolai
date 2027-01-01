@@ -52,6 +52,7 @@
 }
 
 .composer-dock {
+  position: relative;
   flex: none;
   box-sizing: border-box;
   width: 100%;
@@ -82,7 +83,7 @@
 .chat__jump {
   position: absolute;
   right: 24px;
-  bottom: 170px;
+  bottom: calc(100% + 12px);
   z-index: 3;
   display: inline-flex;
   align-items: center;
@@ -222,6 +223,119 @@
   min-width: 0;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+/* The part of an answer that a message asks about. */
+.message__quote {
+  max-height: 212px;
+  margin: 0;
+  padding: 8px 12px;
+  overflow-y: auto;
+  color: var(--text-soft);
+  background: var(--panel-2);
+  border-radius: 9px;
+  font-size: 14px;
+  line-height: 21px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.message__quote + .message__body {
+  margin-top: 10px;
+}
+
+/* ---- asking about a marked part of an answer ------------------------------ */
+
+.mention-ask,
+.mention-box {
+  position: fixed;
+  z-index: 14;
+  color: var(--text);
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--border-soft), 0 18px 44px -16px var(--shadow-strong);
+}
+
+.mention-ask {
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.mention-ask:hover {
+  background: var(--panel-2);
+}
+
+.mention-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(460px, calc(100vw - 16px));
+  padding: 12px;
+  border-radius: 14px;
+}
+
+.mention-box__quote {
+  max-height: 121px;
+  padding: 8px 12px;
+  overflow-y: auto;
+  color: var(--text-soft);
+  background: var(--panel-2);
+  border-radius: 9px;
+  font-size: 14px;
+  line-height: 21px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.mention-box__note {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.mention-box__field {
+  display: flex;
+  align-items: center;
+  padding-right: 6px;
+  background: var(--panel-3);
+  border-radius: 11px;
+}
+
+.mention-box__field label {
+  flex: 1;
+  min-width: 0;
+}
+
+.mention-box__field input {
+  width: 100%;
+  height: 46px;
+  padding: 0 14px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 11px;
+  font: inherit;
+  outline: 0;
+  box-shadow: none;
+}
+
+/* The ring is around the field and its button, not between them. */
+.mention-box__field:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+}
+
+.answer__body ::selection {
+  background-color: color-mix(in srgb, var(--accent) 34%, transparent);
+}
+
+/* The same mark while the field has the focus. */
+::highlight(mention) {
+  background-color: color-mix(in srgb, var(--accent) 34%, transparent);
 }
 
 .answer {

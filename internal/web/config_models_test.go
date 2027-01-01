@@ -394,3 +394,22 @@ func TestConfigModelsVision(t *testing.T) {
 		}
 	}
 }
+
+// A model that is added without a price has the known one, and a price in the body counts.
+func TestAddedModelHasTheKnownPrice(t *testing.T) {
+	ss := newKeysServer(t)
+	for body, want := range map[string]float64{
+		`{"name":"known","endpoint":"https://api.deepseek.com/v1","model":"deepseek-flash"}`:                0.30,
+		`{"name":"own","endpoint":"https://api.deepseek.com/v1","model":"deepseek-flash","price_in":2}`:     2,
+		`{"name":"free","endpoint":"https://api.deepseek.com/v1","model":"deepseek-flash","price_in":0}`:    0,
+		`{"name":"other","endpoint":"https://models.example/v1","model":"deepseek-flash","roles":["fast"]}`: 0,
+	} {
+		resp, raw := ss.do(t, http.MethodPost, "/api/config/models", body)
+		var row struct {
+			PriceIn float64 `json:"price_in"`
+		}
+		if err := json.Unmarshal(raw, &row); err != nil || resp.StatusCode != http.StatusOK || row.PriceIn != want {
+			t.Errorf("%s: %d %s", body, resp.StatusCode, raw)
+		}
+	}
+}

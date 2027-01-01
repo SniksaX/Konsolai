@@ -38,6 +38,9 @@ const (
 	// each with smallRoom, and no app starts.
 	leastRoom = 256 << 20
 	smallRoom = 256 << 20
+	// leastOwn is enough to start for something that may have more, see
+	// StartWithin.
+	leastOwn = 768 << 20
 	// leastFree is what must be free then, or nothing starts.
 	leastFree = 512 << 20
 	// LeastMax is the smallest limit that can be set.

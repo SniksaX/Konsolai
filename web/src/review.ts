@@ -12,9 +12,9 @@ import type {
   Decision,
   Question,
   Review,
-  ReviewBuilt,
   ReviewCheck,
   ReviewCommand,
+  ReviewExtra,
   ReviewFile,
   ReviewFolder,
   ReviewInstall,
@@ -104,10 +104,22 @@ function readParts(item: Record<string, unknown>): ReviewParts | null {
   return why.length + what.length === 0 ? null : { why, what, ...(names.length > 0 ? { names } : {}) };
 }
 
-function readBuilt(item: Record<string, unknown>): ReviewBuilt | null {
-  const folder = text(item["folder"]);
+/** One that cannot be read keeps its place, because the answer counts them. */
+function readExtra(item: Record<string, unknown>): ReviewExtra {
   const names = texts(item["names"]);
-  return folder.length === 0 ? null : { folder, files: Math.max(count(item["files"]), names.length), command: text(item["command"]), names, ...filled({ ignored: item["ignored"] === true }) };
+  return {
+    folder: text(item["folder"]) || "a folder",
+    files: Math.max(count(item["files"]), names.length),
+    command: text(item["command"]),
+    names,
+    ...filled({
+      tests: item["tests"] === true,
+      no_diff: count(item["no_diff"]) || undefined,
+      left: count(item["left"]) || undefined,
+      network: item["network"] === true,
+      ignored: item["ignored"] === true,
+    }),
+  };
 }
 
 function readFolder(item: Record<string, unknown>): ReviewFolder | null {
@@ -238,11 +250,13 @@ export function readReview(value: unknown): Review | null {
     ...(look !== null ? { look } : {}),
     ...filled({
       stopped: text(value["stopped"]),
+      same_again: value["same_again"] === true,
+      not_whole: text(value["not_whole"]),
       by_user: value["by_user"] === true,
       problem: text(value["problem"]),
       not_tested: text(value["not_tested"]),
       files: list(value["files"], readFile),
-      built: list(value["built"], readBuilt),
+      extras: list(value["extras"], readExtra),
       installs: list(value["installs"], readInstall),
       parts: list(value["parts"], readParts),
       locks: list(value["locks"], readItem),
@@ -358,8 +372,11 @@ function fileRow(file: ReviewFile): FactRow {
   return row(file.path, fileWords(file), { matters, added: file.added, removed: file.removed, files: file.files ?? 0, kind: file.kind, own });
 }
 
-/** One folder of build output: a line of the question, and its files on the Changes page. */
-export interface BuiltFacts {
+/** One extra: a line of the question with its own yes, and its files on the Changes page. */
+export interface ExtraFacts {
+  /** The answer keep_some names it with this number. */
+  readonly number: number;
+  readonly tests: boolean;
   readonly name: string;
   readonly text: string;
   /** Such as "client/dist/index.html". */
@@ -367,10 +384,19 @@ export interface BuiltFacts {
   readonly more: number;
 }
 
-export function builtFacts(built: readonly ReviewBuilt[] | undefined): readonly BuiltFacts[] {
-  return (built ?? []).map((item) => ({
+/** The words of sandbox.Extra.About. */
+export function extraFacts(extras: readonly ReviewExtra[] | undefined): readonly ExtraFacts[] {
+  return (extras ?? []).map((item, index) => ({
+    number: index + 1,
+    tests: item.tests === true,
     name: item.folder,
-    text: words(countOf(item.files, "file", "files"), item.command.length > 0 ? `made by ${item.command}` : "", item.ignored === true ? "git ignores it" : ""),
+    text: words(
+      countOf(item.files, "file", "files"),
+      item.command.length > 0 ? `made by ${item.command}${item.network === true ? " with network" : ""}` : "",
+      item.ignored === true ? "git ignores it" : "",
+      (item.no_diff ?? 0) === 0 ? "" : item.files === 1 ? "no diff can show it" : `no diff can show ${item.no_diff} of them`,
+      (item.left ?? 0) > 0 ? `${item.left} more cannot be copied` : "",
+    ),
     paths: item.names,
     more: item.files - item.names.length,
   }));
@@ -379,9 +405,9 @@ export function builtFacts(built: readonly ReviewBuilt[] | undefined): readonly 
 /** fileRows are the files of a question. A diff that no fact names gets a row too, so nothing is lost. */
 export function fileRows(question: Pick<Question, "review" | "matters" | "diff">): readonly FactRow[] {
   const rows = (question.review?.files ?? question.matters ?? []).map(fileRow);
-  // The files of build output have one line for their folder.
-  const built = builtFacts(question.review?.built).flatMap((item) => item.paths);
-  const names = new Set([...rows.map((item) => item.name), ...built].map(plainName));
+  // The files of an extra have one line for all of them.
+  const extras = extraFacts(question.review?.extras).flatMap((item) => item.paths);
+  const names = new Set([...rows.map((item) => item.name), ...extras].map(plainName));
   const others = splitDiffs(question.diff ?? "").filter((entry) => !names.has(entry.path));
   return [
     ...rows,
@@ -390,6 +416,50 @@ export function fileRows(question: Pick<Question, "review" | "matters" | "diff">
       return row(entry.path, diffWords(entry.diff), { added, removed, own: true });
     }),
   ];
+}
+
+/** One group of a question with groups: its words, its file with a diff if it has one, and its lines of the detail. */
+export interface KeepGroup {
+  readonly text: string;
+  readonly row: FactRow | null;
+  readonly lines: string;
+}
+
+export interface KeepGroups {
+  readonly groups: readonly KeepGroup[];
+  /** Files with a diff that belong to no single group. */
+  readonly first: readonly FactRow[];
+  /** What of the detail belongs to no group. */
+  readonly rest: string;
+}
+
+/**
+ * keepGroups puts what a question says about each group next to it, so that
+ * each file stands there once. In the detail a group begins with its number, as
+ * in "2. dist/", and its lines are indented.
+ */
+export function keepGroups(question: Pick<Question, "options" | "matters" | "diff" | "detail">): KeepGroups {
+  const options = question.options ?? [];
+  const rows = fileRows({ matters: question.matters ?? [], diff: question.diff ?? "" });
+  const rowOf = options.map((text) => rows.find((item) => text.startsWith(`${item.name} · `)) ?? null);
+  const lines: string[][] = options.map(() => []);
+  const rest: string[] = [];
+  let into = rest;
+  for (const line of question.detail.split("\n")) {
+    if (!line.startsWith(" ")) {
+      const [, number = "0", name = ""] = /^(\d+)\. (.+)$/.exec(line) ?? [];
+      into = lines[Number(number) - 1] ?? rest;
+      if (into !== rest && options[Number(number) - 1]?.startsWith(name) === true) {
+        continue; // the group itself says its name
+      }
+    }
+    into.push(into === rest ? line : line.trim());
+  }
+  return {
+    groups: options.map((text, index) => ({ text, row: rowOf[index] ?? null, lines: (lines[index] ?? []).join("\n") })),
+    first: rows.filter((item) => !rowOf.includes(item)),
+    rest: rest.join("\n").trimEnd(),
+  };
 }
 
 /** The files of one top folder, folded into one row. */
@@ -736,8 +806,11 @@ export interface ReviewFacts {
   readonly alerts: readonly string[];
   readonly check: CheckFacts | null;
   readonly notTested: string;
+  /** Says of a turn that stopped early that nobody checked the whole. */
+  readonly notWhole: string;
   readonly look: LookFacts | null;
-  readonly built: readonly BuiltFacts[];
+  /** What is kept only when the user selects it. */
+  readonly extras: readonly ExtraFacts[];
   readonly packages: readonly FactRow[];
   /** What stops or limits the yes: conflicts, and what is never kept. */
   readonly lists: readonly FactList[];
@@ -770,11 +843,12 @@ export function reviewFacts(review: Review, canKeep: boolean): ReviewFacts {
     alerts,
     check: review.check === undefined ? null : checkFacts(review.check, review.by_user === true),
     notTested: review.check === undefined ? (review.not_tested ?? "").trim() || (canKeep ? "Not tested." : "") : "",
+    notWhole: review.not_whole ?? "",
     look: review.look === undefined ? null : lookFacts(review.look),
-    built: builtFacts(review.built),
+    extras: extraFacts(review.extras),
     packages: packageRows(review),
     lists: filledLists([
-      { title: "These also changed in your project:", tone: "bad", lines: conflicts },
+      { title: "These also changed in your project:", tone: "bad", lines: conflicts.every((name) => (review.problem ?? "").includes(name)) ? [] : conflicts },
       { title: "Not kept in any case:", tone: null, lines: [...partLines(review.refused_parts), ...itemLines(review.refused ?? [])] },
     ]),
     stays:
@@ -794,11 +868,16 @@ export function reviewFacts(review: Review, canKeep: boolean): ReviewFacts {
   };
 }
 
+/** What "Put both together" says to the model. The sealed copy gets the project's version first. */
+const BOTH = "Keep both: what is in the project now, and your changes.";
+
 /** One answer of a card. Only one of them is the main button. */
 export interface AnswerButton {
   readonly decision: Decision;
   readonly label: string;
   readonly main: boolean;
+  /** What the answer says besides, such as the numbers of the selected extras. A change with a text goes out at once. */
+  readonly text?: string;
 }
 
 export interface ReviewHead {
@@ -810,9 +889,11 @@ export interface ReviewHead {
 /**
  * reviewHead picks the title, the edge and the buttons of the last question.
  * Keeping is never the main button after a failed check or a stopped turn, and
- * only an answer that the core offers gets a button. Keep nothing always works.
+ * going on is not after a turn that went on and stopped the same way. Only an
+ * answer that the core offers gets a button. Keep nothing always works. selected
+ * are the numbers of the extras that the user wants too, as in "1,3".
  */
-export function reviewHead(question: Question): ReviewHead {
+export function reviewHead(question: Question, selected = ""): ReviewHead {
   const review = question.review;
   const offers = (decision: Decision): boolean => question.choices.some((choice) => choice.decision === decision);
   const canKeep = offers("approve");
@@ -824,9 +905,11 @@ export function reviewHead(question: Question): ReviewHead {
   if (review !== undefined) {
     title = "Keep these changes?";
     if ((review.conflicts ?? []).length > 0) {
-      [tone, title] = ["bad", "Your project changed too, so nothing can be copied. Change something, or drop the changes?"];
+      [tone, title] = ["bad", `Your project changed too, so nothing is copied yet. ${offers("continue") ? "Go on" : "Put both together"}?`];
     } else if (!canKeep) {
-      [tone, title] = ["warn", "No file is left to keep. Change something, or drop the changes?"];
+      [tone, title] = offers("keep_some")
+        ? ["ask", "Only build output or what tests left is there. Keep any of it?"]
+        : ["warn", "No file is left to keep. Change something, or drop the changes?"];
     } else if (byUser) {
       [tone, title] = ["warn", "You stopped it. What about the work so far?"];
     } else if (stopped.length > 0) {
@@ -838,16 +921,22 @@ export function reviewHead(question: Question): ReviewHead {
     }
   }
   const anyway = failed || byUser || stopped.length > 0;
-  const main: Decision = canKeep && !anyway ? "approve" : offers("continue") ? "continue" : "change";
-  const order: readonly (readonly [Decision, string])[] = [
+  const some = offers("keep_some") && selected.length > 0;
+  const keep: Decision = some ? "keep_some" : "approve";
+  const main: Decision = (canKeep || some) && !anyway ? keep : offers("continue") && review?.same_again !== true ? "continue" : "change";
+  const keepAll = anyway ? "Keep anyway" : "Keep all";
+  // After a stop "Go on" does the same.
+  const both = main === "change" && (review?.conflicts ?? []).length > 0 && offers("change");
+  const order: readonly (readonly [Decision, string, string?])[] = [
     ["reject", "Keep nothing"],
     ["change", "Change something"],
-    ["approve", anyway ? "Keep anyway" : "Keep all"],
+    ...(both ? [["change", "Put both together", BOTH] as const] : []),
+    [keep, !some ? keepAll : canKeep ? `${keepAll}, also what is selected` : "Keep what is selected"],
     ["continue", "Go on"],
   ];
   const buttons = order
     .filter(([decision]) => decision === "reject" || offers(decision))
-    .map(([decision, label]) => ({ decision, label, main: decision === main }));
+    .map(([decision, label, text]) => ({ decision, label, main: decision === main && (!both || text !== undefined), ...(decision === "keep_some" ? { text: selected } : text !== undefined ? { text } : {}) }));
   return { title, tone, buttons: [...buttons.filter((button) => !button.main), ...buttons.filter((button) => button.main)] };
 }
 
@@ -926,7 +1015,7 @@ export function isLocalServiceQuestion(question: Pick<Question, "kind" | "choice
 
 /** A search asks with the kind of a remote model, but only its words leave this machine. */
 export function isWebSearchQuestion(question: Pick<Question, "kind" | "title">): boolean {
-  return question.kind === "remote_confirm" && question.title.startsWith("Search the web with ");
+  return question.kind === "remote_confirm" && /^(?:.{1,60} asks: )?Search the web with /u.test(question.title);
 }
 
 const WAITS: Readonly<Record<string, string>> = {
@@ -953,7 +1042,7 @@ export function waitingText(question: Question): string {
   if (question.kind === "host_command") {
     const access = question.access;
     if (access === undefined) {
-      return "Asks about a command";
+      return "Waits for your yes";
     }
     return access.network === true && access.host !== true && access.no_sandbox !== true ? "Asks for the network" : "Asks for your machine";
   }
