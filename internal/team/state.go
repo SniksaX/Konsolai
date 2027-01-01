@@ -162,6 +162,12 @@ type News struct {
 	Text string `json:"text"`
 }
 
+// Tokens is what the model of a member read and wrote.
+type Tokens struct {
+	In  int `json:"in"`
+	Out int `json:"out"`
+}
+
 // State is all that a run has to remember. Together with the private repository
 // and the talks it is enough to go on after a restart. It is one file here; what of
 // it belongs into the database is in docs/design/teams.md.
@@ -175,6 +181,7 @@ type State struct {
 	Tasks     []*Task            `json:"tasks,omitempty"`
 	News      []News             `json:"news,omitempty"`
 	Spent     map[string]float64 `json:"spent,omitempty"`
+	Used      map[string]Tokens  `json:"used,omitempty"`
 	// Strangers are the members that saw text of a stranger, also through a report
 	// or a file of another member. StrangeFiles says so of the joined files.
 	Strangers    map[string]bool `json:"strangers,omitempty"`
