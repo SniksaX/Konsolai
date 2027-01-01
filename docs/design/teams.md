@@ -75,11 +75,21 @@ no words of the lead: the name, the job and the rights of the new worker are alw
 same, because the lead can have read text of strangers and the card keeps what stands in
 it. Only a yes of the user adds the worker, also when the team runs unattended.
 
-**The pages of a worker.** A worker with `may: changes` also has `see_page`. That opens a page of its copy in the box of a look (`agent.Config.SeePage`),
+**The pages of a worker.** A worker with `may: changes` or `may: reads` also has `see_page`. That opens a page of its copy in the box of a look (`agent.Config.SeePage`),
 without network and on a layer that is thrown away. A tool can only answer with text, so the
 pictures come as a message before the next step of the model, and those of the look before go
 (`Config.PendingPictures`). The newest look stands in the state as text; the pictures of the
 last three are in memory (`Team.PagePicture`). The lead gets the last ones with the report.
+`look.Acts` are what the call can do on the page first: up to 12 steps (click, hover, type,
+press), one JavaScript expression whose value comes back as JSON, and one width in place of the
+two. They run in the same box. What a measure gives is text of the page: data, cut to 4000
+characters, and not shown at all when the page holds a secret value, because a script can write
+it in another way. A worker that only reads cannot name a command that starts the app.
+
+**A need that nobody said.** When a goal names a file that the agreement gives to another
+worker, and a task of that worker is still open, `team_give` gives nothing and asks the lead
+once for each pair of tasks (`Team.unsaid`). The same call goes through the second time: the
+goal can also say to leave the file alone.
 
 **Tasks.**
 
