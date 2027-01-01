@@ -190,7 +190,7 @@ When a turn that works first changed a page, Konsolai opens it in a browser befo
 
 **What it is.** One look opens one address at two widths, 390 like a phone and 1280, and makes a picture of each. It reads script errors, failed requests, pictures that do not show, what is outside or wider than the screen, cut text, an empty page. Nobody clicks anything. So the question says what was looked at and what was found, and never that the page works. "Nothing wrong was found" means only that.
 
-**When.** Only when a page, a style, a component, or a script or picture that a page uses changed. Never for tests, `docs/`, or the server alone. When a page changed and nobody looked, the question says "Nobody looked at the page" with the reason: it is turned off, no browser, too little memory, the app did not start, nobody knows how to start it, you stopped the turn.
+**When.** Only when a page, a style, a component, or a script or picture that a page uses changed. Never for tests or `docs/`. When only code of the server changed, no file says whether a page changed: then Konsolai looks when the model names the page in its answer. When the model named a page and nobody knows how to start the app, it is asked once for the command. When a page changed and nobody looked, the question says "Nobody looked at the page" with the reason: it is turned off, no browser, too little memory, the app did not start, nobody knows how to start it, you stopped the turn.
 
 **How often.** At most twice in a turn, and twice again after "Change something".
 
