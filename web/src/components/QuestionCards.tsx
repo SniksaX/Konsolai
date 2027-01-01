@@ -5,8 +5,8 @@ import { planPreviewAddsDetail, readPlan, readQuestionLoose } from "../live";
 import { CLARIFY_TEXT_MAX, clarifyKeyAction, clarifyOptions, clarifyText } from "../clarify";
 import { CHANGE_TEXT_MAX, groupNumbers, keepReviewDraft, onSelection, reviewDraft, selectExtra, selectedExtras } from "../answer";
 import { parseUnifiedDiff, plainName, splitDiffs } from "../diff";
-import { STILL_ASKS, accessFacts, countOf, fileRows, groupFiles, isLocalServiceQuestion, isWebSearchQuestion, reviewFacts, reviewHead } from "../review";
-import type { CheckFacts, ExtraFacts, FactList, FactRow, FileGroup, LookFacts, ReviewHead, Tone } from "../review";
+import { STILL_ASKS, accessFacts, countOf, fileRows, groupFiles, isLocalServiceQuestion, isWebSearchQuestion, keepGroups, reviewFacts, reviewHead } from "../review";
+import type { CheckFacts, ExtraFacts, FactList, FactRow, FileGroup, KeepGroup, LookFacts, ReviewHead, Tone } from "../review";
 import "../styles/ask.css";
 import { WithCode } from "./CodeBlock";
 import { CollapsibleText } from "./CollapsibleText";
@@ -623,10 +623,28 @@ function CheckRunningCard({ question, answering, onAnswer }: { readonly question
   );
 }
 
-/** KeepFilesCard asks which groups of files, changed outside the plan, to keep. */
+/** What one group of a KeepFilesCard is about: a diff that opens, or its lines. */
+function GroupFiles({ group, diffs }: { readonly group: KeepGroup; readonly diffs: ReturnType<typeof splitDiffs> }): React.ReactElement | null {
+  const { row, lines } = group;
+  const diff = row === null ? "" : diffs.find((entry) => entry.path === plainName(row.name))?.diff ?? "";
+  if (row === null || diff.trim().length === 0) {
+    return lines.length > 0 ? <CollapsibleText text={lines} label="files" className="keep-group" bodyClassName="card__detail" maxLines={6} /> : null;
+  }
+  return (
+    <details className="fact__file keep-group" open={diffs.length <= 5}>
+      <summary className="fact__row">
+        <span className="fact__text">{`${row.kind}, +${row.added} -${row.removed}`}</span>
+      </summary>
+      <DiffBlock diff={diff} path={row.name} />
+    </details>
+  );
+}
+
+/** KeepFilesCard asks which groups of files to keep. Each group has its diff or its files below it. */
 function KeepFilesCard({ question, answering, onAnswer }: { readonly question: Question; readonly answering: boolean; readonly onAnswer: OnAnswer }): React.ReactElement {
   const safe = readQuestionLoose(question);
-  const groups = safe.options ?? [];
+  const { groups, first, rest } = keepGroups(safe);
+  const diffs = splitDiffs(safe.diff ?? "");
   const [checked, setChecked] = React.useState<Record<number, boolean>>({});
   const numbers = groupNumbers(groups.map((_, index) => checked[index] === true));
   return (
@@ -637,10 +655,10 @@ function KeepFilesCard({ question, answering, onAnswer }: { readonly question: Q
       actions={
         <div className="question-actions">
           <button type="button" className="button button--ghost" disabled={answering} onClick={() => { onAnswer("reject"); }}>
-            Keep nothing
+            None of these
           </button>
           <button type="button" className="button button--ghost" disabled={answering} onClick={() => { onAnswer("approve"); }}>
-            Keep all
+            All of these
           </button>
           <button type="button" className="button button--primary" disabled={answering || numbers.length === 0} onClick={() => { onAnswer("keep_some", numbers); }}>
             Keep selected
@@ -648,10 +666,10 @@ function KeepFilesCard({ question, answering, onAnswer }: { readonly question: Q
         </div>
       }
     >
-      <DiffRows label="Look at these first" rows={fileRows({ matters: safe.matters ?? [], diff: safe.diff ?? "" })} diffs={splitDiffs(safe.diff ?? "")} />
+      <DiffRows label="Look at these first" rows={first} diffs={diffs.filter((entry) => first.some((item) => plainName(item.name) === entry.path))} />
       <ul className="clarify-options">
         {groups.map((group, index) => (
-          <li key={`${index}-${group}`}>
+          <li key={`${index}-${group.text}`}>
             <label className="clarify-option">
               <input
                 type="checkbox"
@@ -662,12 +680,13 @@ function KeepFilesCard({ question, answering, onAnswer }: { readonly question: Q
                   setChecked((previous) => ({ ...previous, [index]: on }));
                 }}
               />
-              <span>{group}</span>
+              <span>{group.text}</span>
             </label>
+            <GroupFiles group={group} diffs={diffs} />
           </li>
         ))}
       </ul>
-      {safe.detail.length > 0 ? <CollapsibleText text={safe.detail} label="files" bodyClassName="card__detail" maxLines={12} /> : null}
+      {rest.length > 0 ? <CollapsibleText text={rest} label="files" bodyClassName="card__detail" maxLines={12} /> : null}
     </AskCard>
   );
 }
