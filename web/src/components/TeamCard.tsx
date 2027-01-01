@@ -9,7 +9,7 @@ import { ENTRY_PREFIX, modelChoices } from "../composer";
 import { EFFORT_PRESETS, effortLabel, effortNote, readEffort } from "../effort";
 import { cx, shortModel } from "../format";
 import { IconClose } from "../icons";
-import { ACCESS, NAME_MAX, NEEDS_FOLDER, NO_PLACE, WORDS_MAX, cardGap, cardHosts, cardSaves, dollars, mayStart, placeName, readTeam, sentence, serverNote, teamsAt, withWorker } from "../teams";
+import { ACCESS, NAME_MAX, NEEDS_FOLDER, NO_PLACE, WORDS_MAX, cardGap, cardHosts, cardSaves, changesFiles, dollars, mayStart, placeName, readTeam, sentence, serverNote, teamsAt, withWorker } from "../teams";
 import type { Access, CardLead, CardWorker, Team, TeamCard, TeamPlace, TeamsState } from "../teams";
 import { newName, readSharedProject } from "../shared";
 import type { SharedProject } from "../shared";
@@ -190,7 +190,7 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
   const started = (team?.conversations ?? 0) > 0;
   const [choosing, setChoosing] = React.useState(false);
   // The worker that shall change files as soon as there is a folder.
-  const wants = React.useRef<number | null>(null);
+  const wants = React.useRef<{ readonly row: number; readonly may: Access } | null>(null);
   const others = teamsAt(state.teams, place).filter((one) => !one.general);
   const hasLead = state.teams.some((one) => one.general && (one.projectId ?? NO_PLACE) === place);
 
@@ -350,7 +350,7 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
   const settle = async (to: TeamPlace, hasFolder: boolean): Promise<void> => {
     const at = wants.current;
     wants.current = null;
-    const next = at !== null && hasFolder ? worker(at, { may: "changes" }) : typed.current;
+    const next = at !== null && hasFolder ? worker(at.row, { may: at.may }) : typed.current;
     if (latest.current.team === null) {
       show(next);
       setNote("");
@@ -368,7 +368,7 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
         caughtUp(next, moved);
       } else {
         // What was typed meanwhile, or cannot be saved yet, stays and is saved later.
-        show(at !== null && hasFolder ? worker(at, { may: "changes" }) : typed.current);
+        show(at !== null && hasFolder ? worker(at.row, { may: at.may }) : typed.current);
         saved.current = { card: moved.card, at: moved.updatedAt };
       }
     }
@@ -503,7 +503,7 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
   const outside = others.filter((one) => !shownTeams.includes(one));
   const full = card.workers.length >= state.maxWorkers;
   const firstModel = card.lead.model;
-  const gapOfFolder = !general && paper && card.workers.some((one) => one.may === "changes");
+  const gapOfFolder = !general && paper && card.workers.some((one) => changesFiles(one.may));
   return (
     <div className="team-page">
       <section className="team-card" aria-label="Team card">
@@ -657,10 +657,10 @@ export function TeamCardPage(props: TeamCardPageProps): React.ReactElement {
                         label={`What ${title} may do`}
                         text={ACCESS.find((access) => access.value === one.may)?.name ?? ""}
                         value={one.may}
-                        choices={ACCESS.map((access) => (access.value === "changes" && paper && one.may !== "changes" ? (started ? { ...access, note: "This team has no folder. Copy it to a project first", disabled: true } : { ...access, note: "Choose a project with a folder first", quiet: true }) : paper && access.value === "reads" ? { ...access, note: "Writes notes for the team" } : access))}
+                        choices={ACCESS.map((access) => (changesFiles(access.value) && paper && !changesFiles(one.may) ? (started ? { ...access, note: "This team has no folder. Copy it to a project first", disabled: true } : { ...access, note: "Choose a project with a folder first", quiet: true }) : paper && access.value === "reads" ? { ...access, note: "Writes notes for the team" } : access))}
                         onPick={(may) => {
-                          if (may === "changes" && paper) {
-                            wants.current = at;
+                          if (changesFiles(may) && paper) {
+                            wants.current = { row: at, may };
                             setChoosing(true);
                           } else {
                             setMay(at, may);
