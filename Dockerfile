@@ -15,7 +15,7 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH="${TARGETARCH:-$(go env GOARCH)}" go build -
 	-ldflags "-s -w -X main.version=${VERSION}" \
 	-o /out/konsolai ./cmd/konsolai
 
-FROM debian:stable-slim@sha256:eb593cf2c358cacef45ca0a424bbc7d30cfa3466265fc2662b9466a0ca6ba1c5 AS base
+FROM debian:stable-slim@sha256:09afc6087a444deec19abd798c3329eb75ced50e45e37455e4fe638ef4bc84db AS base
 
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends \
