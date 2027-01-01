@@ -215,6 +215,7 @@ export function TeamMember(props: TeamMemberProps): React.ReactElement {
             </div>
           ))}
           {doesNow !== null ? <MemberNowView now={doesNow} title={member.title} unread={last?.by === "you"} /> : null}
+          {member.state === "stopped" && last?.by !== "you" ? <p className="team-talk__none">It is stopped. Write what it should do, and it gets that as new work.</p> : null}
           {parts.length === 0 ? <p className="team-talk__none">{missing ? "What it did could not be loaded." : rows === null ? "Loading what it did" : "It did nothing yet."}</p> : null}
         </div>
       </div>
