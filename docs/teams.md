@@ -107,7 +107,7 @@ At the end the lead looks at a changed page in a browser, like a normal session.
 
 ## The general lead
 
-Each project can have one general lead. It reads the reports of the teams that report to it, compares them and advises. It has no folder, no files, no shell, no network and no MCP server, and it starts no team by itself. It can offer up to three choices, each with a message for one team. A choice shows the message first: change it, send it from there, or open the conversation of that team with it. When no team fits the work, it can offer a new one: "Make this team" opens New team with its words, and you check the card before anything is saved.
+Each project can have one general lead, also before its first team: New team, "Create the general lead". It reads the reports of the teams that report to it, compares them and advises. It has no folder, no files, no shell, no network and no MCP server, and it starts no team by itself. It can offer up to three choices, each with a message for one team. A choice shows the message first: change it, send it from there, or open the conversation of that team with it. When no team fits the work, it can offer a new one: "Make this team" opens New team with its words, and you check the card before anything is saved.
 
 **Ask it where the work is.** It sees each team that reports to it at that moment: who works on what and since when, the last step, what is done, what waits, why a team paused, and what it costs.
 
@@ -118,7 +118,7 @@ Each project can have one general lead. It reads the reports of the teams that r
 - When the team is over, the general lead reads the report and writes what came out. That is one more short answer of its model, with its cost.
 - After your Stop or a pause it writes nothing. Ask it, and it says why the team stands still.
 
-**In the sidebar** its teams stand inside it. An arrow folds a team; what works or waits for you stays visible. A right click or the three dots on a team give New conversation, Edit and Delete. "General lead" at the top of every team page leads back to its conversation.
+**In the sidebar** its teams stand inside it. An arrow folds a team, and its title then says what works or waits for you in it. A right click or the three dots on a team give New conversation, Edit and Delete. "General lead" at the top of every team page leads back to its conversation.
 
 **Work** shows all its teams with who does what. A click opens the work of a team or of one worker.
 
