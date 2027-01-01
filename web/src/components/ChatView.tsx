@@ -778,6 +778,7 @@ export function ChatView({
                     bringBack: turn.last && session.bring_back === true,
                     start: turn.last && !turnActive && onStart !== undefined ? (live?.outcome?.start ?? turn.flow?.start) : undefined,
                     atPlan: turn.shownPlans?.at(-1)?.answer === "stopped",
+                    teamPaused: teamParts?.[index]?.run?.board.line.state === "paused",
                   })
             }
             {...(turn.last && undoNote.length > 0 ? { undoNote } : {})}
