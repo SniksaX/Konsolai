@@ -2,17 +2,14 @@ package team
 
 import (
 	"context"
-	"encoding/hex"
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/look"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
@@ -49,8 +46,7 @@ type Page struct {
 	Views []PageView `json:"views,omitempty"`
 }
 
-// PageView is the page on one screen. Hash names its picture, which lies with the files of the
-// run and goes with them.
+// PageView is the page on one screen. Hash names its picture, see Team.PagePicture.
 type PageView struct {
 	Name   string `json:"name"`
 	Width  int    `json:"width"`
@@ -63,13 +59,22 @@ type PageView struct {
 // model.
 func (t *Team) pageTool(m Member, cfg agent.Config, pics *[]llm.Picture) tools.Tool {
 	return tool(seePageName, "Open a page of your app in a browser in the sandbox, as it is now, on a phone and on a desktop. You get what is wrong with it and, when you can read pictures, how it looks. Nothing that the app writes meanwhile stays.",
-		`{"type":"object","properties":{"page":{"type":"string","description":"The address in the app, such as /orders. Empty is the first page."},"start_command":{"type":"string","description":"The one command that starts the app, with what it needs first, such as node seed.js && node server.js. Leave it out for plain HTML files and when package.json has a start script."},"start_port":{"type":"integer","description":"The port where the app answers."}},"additionalProperties":false}`,
+		`{"type":"object","properties":{"page":{"type":"string","description":"The address in the app, such as /orders. Empty is the first page."},"start_command":{"type":"string","description":"The one command that starts the app, with what it needs first, such as node seed.js && node server.js. Leave it out for plain HTML files and when package.json has a start script."},"start_port":{"type":"integer","description":"The port where the app answers."},"login":{"type":"object","description":"Only for a page behind a sign-in: the test account that the app makes itself, never a real one.","properties":{"page":{"type":"string","description":"The address of the sign-in form, such as /login."},"user":{"type":"string"},"password":{"type":"string"}},"required":["user","password"],"additionalProperties":false}},"additionalProperties":false}`,
 		func(ctx context.Context, a struct {
 			Page  string `json:"page"`
 			Start string `json:"start_command"`
 			Port  int    `json:"start_port"`
+			Login *struct {
+				Page     string `json:"page"`
+				User     string `json:"user"`
+				Password string `json:"password"`
+			} `json:"login"`
 		}) (string, error) {
-			seen, err := cfg.SeePage(ctx, tools.LookAt{Page: a.Page, Start: tools.StartCommand{Command: strings.TrimSpace(a.Start), Port: a.Port}})
+			var login *look.Login
+			if a.Login != nil {
+				login = &look.Login{Path: a.Login.Page, User: a.Login.User, Password: a.Login.Password}
+			}
+			seen, err := cfg.SeePage(ctx, tools.LookAt{Page: a.Page, Start: tools.StartCommand{Command: strings.TrimSpace(a.Start), Port: a.Port}}, login)
 			if err != nil {
 				return "", err
 			}
@@ -88,56 +93,52 @@ func (t *Team) showPage(worker string, seen agent.PageSeen) error {
 	for _, line := range l.Notes {
 		page.Notes = append(page.Notes, redact.String(line))
 	}
-	dir := filepath.Join(t.o.Dir, pagesDir)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	for _, v := range l.Views {
-		if v.Hash != "" {
-			if err := os.WriteFile(filepath.Join(dir, v.Hash+".jpg"), v.Picture, 0o600); err != nil {
-				return err
-			}
-		}
+	var shots []pageShot
+	for i, v := range l.Views {
 		page.Views = append(page.Views, PageView{v.Name, v.Width, v.Hash, v.PictureWidth, v.PictureHeight})
+		if v.Hash != "" && i < len(seen.Parts) {
+			shots = append(shots, pageShot{v.Hash, v.Picture, seen.Parts[i]})
+		}
 	}
-	err := t.change(func(s *State) {
+	return t.change(func(s *State) {
 		if s.Pages == nil {
 			s.Pages = map[string]*Page{}
 		}
 		s.Pages[worker] = &page
 		if t.seen == nil {
-			t.seen = map[string][]llm.Picture{}
+			t.seen, t.shots = map[string][]llm.Picture{}, map[string][][]pageShot{}
 		}
 		t.seen[worker] = seen.Pictures
+		kept := append(t.shots[worker], shots)
+		t.shots[worker] = kept[max(0, len(kept)-keptLooks):]
 	})
-	t.dropPictures(dir)
-	return err
 }
 
-const pagesDir = "pages"
+// pageShot is a picture of a page with what it shows.
+type pageShot struct {
+	hash    string
+	picture []byte
+	parts   []look.Part
+}
 
-// dropPictures takes away the pictures that no page shows any more.
-func (t *Team) dropPictures(dir string) {
+// keptLooks is how many looks of a worker stay, so that one that the user has open does not go
+// with the next. They are in memory alone and never stored.
+const keptLooks = 3
+
+// PagePicture returns a picture of a page in this run, and what it shows.
+func (t *Team) PagePicture(hash string) (picture []byte, parts []look.Part) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	files, _ := os.ReadDir(dir)
-	for _, f := range files {
-		shown := false
-		for _, p := range t.st.Pages {
-			shown = shown || slices.ContainsFunc(p.Views, func(v PageView) bool { return v.Hash != "" && v.Hash+".jpg" == f.Name() })
-		}
-		if !shown {
-			_ = os.Remove(filepath.Join(dir, f.Name()))
+	for _, looks := range t.shots {
+		for _, shots := range looks {
+			for _, s := range shots {
+				if s.hash == hash {
+					return s.picture, s.parts
+				}
+			}
 		}
 	}
-}
-
-// PagePicture reads a picture of the run in dir.
-func PagePicture(dir, hash string) ([]byte, error) {
-	if b, err := hex.DecodeString(hash); err != nil || len(b) == 0 || len(hash) > 128 {
-		return nil, errors.New("no such picture")
-	}
-	return os.ReadFile(filepath.Join(dir, pagesDir, hash+".jpg"))
+	return nil, nil
 }
 
 // sawLast tells the lead with the report of a worker how its page looked last, and puts the
@@ -172,18 +173,22 @@ func (t *Team) picturesForLead() []llm.Message {
 	return out
 }
 
-// shownPage is the page of a member for the board. After the run its pictures are gone.
-func (s *State) shownPage(name string) *Page {
-	p := s.Pages[name]
-	if p == nil {
-		return nil
-	}
-	page := *p
-	page.Views = slices.Clone(p.Views)
-	for i := range page.Views {
-		if s.Closed {
-			page.Views[i].Hash = ""
+// showPages puts the pages of the designers on the board. A picture has a name there only
+// while it is in memory: not after the run, and not after a new start.
+func (t *Team) showPages(b *Board) {
+	for i, m := range b.Members {
+		p := t.st.Pages[m.Name]
+		if p == nil {
+			continue
 		}
+		page := *p
+		page.Views = slices.Clone(p.Views)
+		looks := t.shots[m.Name]
+		for j, v := range page.Views {
+			if t.st.Closed || len(looks) == 0 || !slices.ContainsFunc(looks[len(looks)-1], func(s pageShot) bool { return s.hash == v.Hash }) {
+				page.Views[j].Hash = ""
+			}
+		}
+		b.Members[i].Page = &page
 	}
-	return &page
 }
