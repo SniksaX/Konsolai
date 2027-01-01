@@ -99,7 +99,13 @@ func (l *layer) findExtras(ctx context.Context, files []Entry) (*extras, error) 
 			}
 		}
 	}
+	_, err = os.Lstat(filepath.Join(l.turn.Project, safety.ScratchFolder))
+	newScratch := errors.Is(err, os.ErrNotExist)
 	for _, e := range files {
+		if e.Kind == Added && newScratch && safety.InScratch(e.Path) && x.of[e.Path] == "" && !moved(e.Path) {
+			x.of[e.Path] = testLeft
+			continue
+		}
 		if e.Kind != Added || x.of[e.Path] != "" || l.named[e.Path] || l.top(e.Path) != "" {
 			continue
 		}
