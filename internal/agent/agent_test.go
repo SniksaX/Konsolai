@@ -1571,10 +1571,10 @@ func TestPromptNotes(t *testing.T) {
 	if !strings.Contains(AnswerPrompt, "Answer concisely.") || !strings.Contains(AnswerPrompt, "at most one short example") || !strings.Contains(AnswerPrompt, "explain in depth") {
 		t.Fatal("answer concise rule")
 	}
-	if ReplyInstruction("fr") != "Reply in French, the language of the user's latest message." {
+	if ReplyInstruction("fr") != "Reply in French, the language of this conversation, also when a message is short or in another one. Change it only when the user asks for it." {
 		t.Fatalf("fr %q", ReplyInstruction("fr"))
 	}
-	if ReplyInstruction("en") != "Reply in English, the language of the user's latest message." {
+	if ReplyInstruction("en") != "Reply in English, the language of this conversation, also when a message is short or in another one. Change it only when the user asks for it." {
 		t.Fatalf("en %q", ReplyInstruction("en"))
 	}
 	if strings.Contains(ReplyInstruction("es"), "Spanish") {
