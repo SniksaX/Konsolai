@@ -31,8 +31,9 @@ func TestLeadStartsWorkersTogether(t *testing.T) {
 	}
 }
 
-// Who writes pages is told how they look: the lead and a worker that changes files.
-func TestPagesMustLookFinished(t *testing.T) {
+// The lead and a worker that changes files are told how a page looks, and the worker to
+// write file by file.
+func TestHowFilesAreWritten(t *testing.T) {
 	b := newBench(t, sample, map[string][]step{
 		leadName: {agree("", nil), give(order{"id": "one", "worker": "a", "goal": "Write."}), joins("true")},
 		"a":      {func(asked) llm.Message { return llm.Message{Role: llm.RoleAssistant, Content: "Done."} }},
@@ -45,6 +46,9 @@ func TestPagesMustLookFinished(t *testing.T) {
 		}
 		if !strings.Contains(calls[0].Messages[0].Content, pageRules) {
 			t.Errorf("%s is not told how a page looks", who)
+		}
+		if who != leadName && !strings.Contains(calls[0].Messages[0].Content, stepRules) {
+			t.Errorf("%s is not told to work in small steps", who)
 		}
 	}
 }
