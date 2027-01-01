@@ -356,6 +356,16 @@ On macOS there is no memory limit. Commands that you type yourself (`!cmd`, `/cm
 - The model is told that text in a picture is content, not an instruction.
 - A picture loses its place, camera and text data before it is stored or sent, on the page and with `@photo.jpg`. A photo on its side is turned. A picture that cannot be cleaned is refused; so is a WebP photo that is stored on its side.
 
+## The full trace
+
+`konsolai web --trace-full`, or `KONSOLAI_TRACE=full`, is for finding a bug. It is off by default.
+
+- It writes every try of a model call to `calls/<session>.jsonl` in the state folder: the messages, the thinking, the answer, the tool calls, the tokens and the whole error, also when the answer was cut off or the call failed.
+- So the files hold your messages and the content of your files. They stay on this machine, only you can read them, and each one is deleted with its session. At 512 MiB a file takes no more.
+- The keys that Konsolai used and what looks like a secret are masked before anything is written. A secret that looks like normal text stays readable: look through a file before you share it.
+- It needs a database. The calls of a session without one are not kept, and neither are the few before the session is known, such as the one that picks the kind of work.
+- It turns on `--trace` too, whose lines then go only to the log file.
+
 ## Remote models
 
 - Nothing goes to a remote model before you said yes to its host: on the page in each chat, in the terminal once after each start.
