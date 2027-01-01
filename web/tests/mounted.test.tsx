@@ -423,27 +423,33 @@ test("the sound and who writes what a server shows count after Save", async () =
   assert.deepEqual(sent, [false, ["db", false]]);
 });
 
-test("a sent message is not in the next box, and an unsent one is", async () => {
-  const stored = new Map<string, string>();
-  const storage = { getItem: (name: string) => stored.get(name) ?? null, setItem: (name: string, text: string) => void stored.set(name, text), removeItem: (name: string) => void stored.delete(name) };
+test("each conversation keeps what is not sent, and a sent message is gone", async () => {
+  const storage = tab();
   const models = [{ name: "near", model: "near", remote: false, status: "online" }];
-  let replace: () => void = nothing;
-  const box = (key: string): React.ReactElement => React.createElement(Composer as never, { key, bootstrap: { models }, models, disabled: false, active: false, stopping: false, approvalMode: "ask", onApprovalChange: nothing, onSend: () => replace(), onStop: nothing, storage } as never);
-  const holder = page.createElement("div");
-  page.body.appendChild(holder);
-  const root = createRoot(holder as never);
-  root.render(box("one"));
-  await tick();
+  const sent: string[] = [];
+  let after: () => Promise<void> = async () => undefined;
+  const box = (owner: string, key = "box"): React.ReactElement => React.createElement(Composer as never, { key, owner, bootstrap: { models }, models, disabled: false, active: false, stopping: false, approvalMode: "ask", onApprovalChange: nothing, onSend: (text: string) => { sent.push(text); void after(); }, onStop: nothing, storage } as never);
+  const text = (): string => on(find("textarea")).value as string;
+  const view = await mount(box("draft"));
   await type(find("textarea"), "Build it");
-  root.render(box("two"));
-  await tick();
-  assert.equal(on(find("textarea")).value, "Build it");
-  replace = () => root.render(box("three"));
+  await view.show(box("s1"));
+  const other = text();
+  await type(find("textarea"), "A question");
+  await view.show(box("draft"));
+  const back = text();
+  await view.show(box("s1", "after a reload"));
+  const reloaded = text();
+  await view.show(box("draft", "again"));
+  after = () => view.show(box("optimistic:new-session", "again"));
   await click(find("button.composer__send"));
-  assert.equal(on(find("textarea")).value, "");
-  root.unmount();
-  await tick();
-  page.body.removeChild(holder);
+  const empty = text();
+  await type(find("textarea"), "And blue");
+  await view.show(box("s2", "again"));
+  const along = text();
+  await view.show(box("draft", "again"));
+  const home = text();
+  await view.end();
+  assert.deepEqual({ other, back, reloaded, empty, along, home, sent }, { other: "", back: "Build it", reloaded: "A question", empty: "", along: "And blue", home: "", sent: ["Build it"] });
 });
 
 test("the work of each message before is one line that a click opens", async () => {
