@@ -114,7 +114,7 @@ export interface TeamChat {
   /** Opens the page of a worker beside the chat; undefined when it is there, or nowhere. */
   readonly onOpenPage?: ((name?: string) => void) | undefined;
   /** Sends the message of a choice, and the user stays here. */
-  readonly onSendTo: (teamId: number, message: string) => Promise<void>;
+  readonly onSendTo: (teamId: number, message: string, title: string) => Promise<void>;
   /** Opens that conversation with the message in its box. */
   readonly onWrite: (teamId: number, message: string) => void;
   /** How the teams stand that the user wrote to from this answer. */
@@ -122,7 +122,7 @@ export interface TeamChat {
   /** The question of a team that a general lead shows. */
   readonly ask: React.ReactNode;
   /** Opens New team with these words in the box. */
-  readonly onNewTeam: (words: string) => void;
+  readonly onNewTeam: (words: string, title: string) => void;
   readonly onOpenReport: (sessionId: string) => void;
 }
 
