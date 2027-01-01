@@ -1,6 +1,7 @@
 // Typed client for docs/web-api.md (v1). Every request is same-origin and
 // carries the key of this page (key.ts).
 
+import type { Picked } from "./pick.ts";
 import type {
   ActiveTurn,
   AnswerRequest,
@@ -291,7 +292,9 @@ export interface WebClient {
   teamTalk?(sessionId: string, worker: string, turn: number): Promise<unknown>;
   tellLead?(sessionId: string, text: string): Promise<void>;
   /** The answer is the message as it stands in the conversation of the team. */
-  tellWorker?(sessionId: string, worker: string, text: string): Promise<string>;
+  tellWorker?(sessionId: string, worker: string, text: string, pick?: Picked): Promise<string>;
+  /** What a picture of the page of a designer shows. */
+  teamPageParts?(sessionId: string, hash: string): Promise<unknown>;
   stopWorker?(sessionId: string, worker: string): Promise<void>;
   mcpServers?(): Promise<unknown>;
   changeServer?(name: string, strangers: boolean): Promise<unknown>;
@@ -1011,8 +1014,12 @@ export class ApiClient implements WebClient {
     await this.requestEmpty(`/api/sessions/${encodeURIComponent(sessionId)}/team/message`, { method: "POST", body: JSON.stringify({ text }) });
   }
 
-  async tellWorker(sessionId: string, worker: string, text: string): Promise<string> {
-    const answer = await this.request<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/team/message`, { method: "POST", body: JSON.stringify({ text, worker }) });
+  async teamPageParts(sessionId: string, hash: string): Promise<unknown> {
+    return this.request<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/team/pages/${encodeURIComponent(hash)}/parts`);
+  }
+
+  async tellWorker(sessionId: string, worker: string, text: string, pick?: Picked): Promise<string> {
+    const answer = await this.request<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/team/message`, { method: "POST", body: JSON.stringify({ text, worker, ...(pick !== undefined ? { pick } : {}) }) });
     return isRecord(answer) ? String(answer["said"] ?? "") : "";
   }
 
