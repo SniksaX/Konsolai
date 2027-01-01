@@ -162,7 +162,7 @@ func (t *Team) Join(ctx context.Context, id string) (string, error) {
 			s.StrangeFiles, s.Strangers[leadName] = true, true
 		}
 	})
-	return fmt.Sprintf("%s is joined: %s.%s", id, cmp.Or(strings.Join(m.changed, ", "), "no file changed"), note), err
+	return fmt.Sprintf("%s is joined: %s.%s", id, cmp.Or(strings.Join(m.changed, ", "), "no file changed"), note) + t.compare(), err
 }
 
 // back gives a task to its worker again, on a new copy that has what is joined now.
@@ -522,7 +522,7 @@ func (t *Team) Wait(ctx context.Context) (string, error) {
 			} else if len(news) == 0 {
 				b.WriteString("Nobody is at work, so there is nothing to wait for.\n")
 			}
-			return b.String() + t.table(), err
+			return b.String() + t.table() + t.compare(), err
 		}
 		t.mu.Unlock()
 		t.leadWaits(true) // the first time it wakes changed too, so nothing is missed
