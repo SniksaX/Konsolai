@@ -127,6 +127,64 @@ func TestSharedPDF(t *testing.T) {
 	}
 }
 
+func TestNoteRoutes(t *testing.T) {
+	s := newSharedSite(t, Options{})
+	var p sharedProjectJSON
+	if raw := s.call("POST", "/api/projects", `{"name":"Shop"}`, 201, &p); !strings.Contains(raw, `"notes":[]`) {
+		t.Errorf("%s", raw)
+	}
+	path := fmt.Sprintf("/api/projects/%d", p.ID)
+	want := func(rules string, notes ...string) {
+		t.Helper()
+		var now struct{ Project sharedProjectJSON }
+		s.call("GET", path, "", 200, &now)
+		if strings.Join(now.Project.Notes, "|") != strings.Join(notes, "|") || now.Project.Rules != rules || p.Rules != rules {
+			t.Fatalf("%+v, the answer was %+v", now.Project, p)
+		}
+	}
+	s.call("POST", path+"/notes", `{"text":" A shop.\nFor books. "}`, 201, &p)
+	s.call("POST", path+"/notes", `{"text":"Use Bun."}`, 201, &p)
+	want("A shop.\nFor books.\n\nUse Bun.", "A shop.\nFor books.", "Use Bun.")
+	s.call("PATCH", path+"/notes/1", `{"was":"Use Bun.","text":"Use Go."}`, 200, &p)
+	want("A shop.\nFor books.\n\nUse Go.", "A shop.\nFor books.", "Use Go.")
+
+	// Another page was faster.
+	for _, c := range [][3]string{
+		{"PATCH", "/notes/1", `{"was":"Use Bun.","text":"Use Rust."}`},
+		{"PATCH", "/notes/7", `{"was":"Use Go.","text":"Use Rust."}`},
+		{"DELETE", "/notes/0", `{"was":"Use Go."}`},
+	} {
+		if raw := s.call(c[0], path+c[1], c[2], 409, nil); !strings.Contains(raw, `"conflict"`) {
+			t.Errorf("%s", raw)
+		}
+	}
+	for _, c := range [][3]string{
+		{"POST", "/notes", `{"text":" \n"}`}, {"POST", "/notes", `{}`}, {"POST", "/notes", `{"text":"a","was":"b"}`},
+		{"PATCH", "/notes/0", `{"text":"a"}`}, {"PATCH", "/notes/x", `{"was":"Use Go.","text":"a"}`},
+		{"DELETE", "/notes/0", ``}, {"DELETE", "/notes/0", `{}`},
+	} {
+		s.call(c[0], path+c[1], c[2], 400, nil)
+	}
+	if raw := s.call("POST", path+"/notes", `{"text":"`+strings.Repeat("a", 7990)+`"}`, 400, nil); !strings.Contains(raw, "All notes of a project together can have at most 8,000 characters.") {
+		t.Errorf("%s", raw)
+	}
+	s.call("POST", "/api/projects/999999/notes", `{"text":"a"}`, 404, nil)
+	s.call("GET", path+"/notes", "", 405, nil)
+	want("A shop.\nFor books.\n\nUse Go.", "A shop.\nFor books.", "Use Go.")
+
+	s.call("DELETE", path+"/notes/0", `{"was":"A shop.\nFor books."}`, 200, &p)
+	want("Use Go.", "Use Go.")
+	s.call("POST", path+"/notes", `{"text":"the password: hunter2xx"}`, 201, &p)
+	if strings.Contains(p.Rules+strings.Join(p.Notes, ""), "hunter2xx") {
+		t.Errorf("%+v", p)
+	}
+	// The old field replaces all notes with one.
+	s.call("PATCH", path, `{"rules":"One.\n\nTwo."}`, 200, &p)
+	want("One.\n\nTwo.", "One.\n\nTwo.")
+	s.call("PATCH", path, `{"rules":""}`, 200, &p)
+	want("")
+}
+
 func TestProjectRoutes(t *testing.T) {
 	s := newSharedSite(t, Options{})
 	folder := t.TempDir()
@@ -386,7 +444,7 @@ func TestQuestionCarriesTheSharedFiles(t *testing.T) {
 	if want := `"shared":{"project":"Calendar","host":"api.example.com","files":["notes.md","schema.sql"]}`; !strings.Contains(string(raw), want) {
 		t.Errorf("the question is %s, want %s in it", raw, want)
 	}
-	raw, err = json.Marshal(questionFields(&pendingQuestion{id: "q2", q: interaction.SearchQuestion("brave", "search.example.com")}))
+	raw, err = json.Marshal(questionFields(&pendingQuestion{id: "q2", q: interaction.SearchQuestion("brave", "search.example.com", "tea")}))
 	if err != nil {
 		t.Fatal(err)
 	}

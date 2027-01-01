@@ -366,6 +366,16 @@
     visibility: hidden;
   }
 
+  /* Nothing is right of the last day, so its name ends where the day ends. */
+  .usage__name:last-child {
+    justify-content: flex-end;
+  }
+
+  /* Of a month there is room for every second name. */
+  .usage__names:not(.usage__names--week) .usage__name:nth-last-child(10n + 6) {
+    visibility: hidden;
+  }
+
   .usage__table th,
   .usage__table td {
     padding-right: 4px;

@@ -95,7 +95,7 @@ func (a *WebSearchAction) Ask(ctx context.Context) (*interaction.Question, error
 		a.allowed = true
 		return nil, nil
 	}
-	q := interaction.SearchQuestion(name, host)
+	q := interaction.SearchQuestion(name, host, a.query)
 	return &q, nil
 }
 

@@ -65,6 +65,13 @@ type TurnRequest struct {
 	Kind string `json:"kind"`
 	// Project is the id of the project that a NEW session goes into, or 0.
 	Project int64 `json:"project"`
+	// Team is the id of the team that a NEW session is with, or 0. It decides the
+	// project, the folder and the models.
+	Team int64 `json:"team"`
+	// TeamRun or GeneralRun is what the server made of the team, and live hears it.
+	TeamRun    *turn.TeamRun    `json:"-"`
+	GeneralRun *turn.GeneralRun `json:"-"`
+	live       *liveTeam
 	// UpdateRouting marks a turn whose session row the server pre-created with
 	// a placeholder; the core writes the routed intent and serving model back.
 	UpdateRouting bool `json:"-"`
@@ -149,6 +156,9 @@ type Options struct {
 	// session (group 3f). Nil keeps POST
 	// /api/sessions/{session}/agents/{agent}/messages at 501.
 	StartAgentTurn AgentTurnFunc
+	// SuggestTeam makes a team card from the words of the user. Nil keeps its route
+	// at 501.
+	SuggestTeam func(ctx context.Context, words string, noFolder bool, offline []string) (turn.Suggestion, error)
 
 	// StatusProbe is the per-model probe behind GET /api/status. The entry
 	// wires it to the same endpoint probe the terminal welcome uses; a nil
@@ -617,6 +627,10 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 		payload["store_warning"] = warning
 	}
 	s.addSandbox(payload)
+	// The page writes a folder as "~/shop" with it.
+	if home, err := os.UserHomeDir(); err == nil {
+		payload["home"] = home
+	}
 	// Themes, appearance, the approval mode and other settings come from the
 	// feature files (R9/R11) without editing the bootstrap shape here.
 	for k, v := range s.bootstrapExtras() {
@@ -764,7 +778,11 @@ func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
 		}
 		return out[i].Name < out[j].Name
 	})
-	writeJSON(w, http.StatusOK, map[string]any{"projects": out})
+	body := map[string]any{"projects": out}
+	if q != "" {
+		body["team_sessions"] = s.findTeamSessions(r.Context(), q)
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 type messageJSON struct {
@@ -923,6 +941,9 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 	if project := s.projectOfSession(r.Context(), sess.ID); project != nil {
 		detail["project"] = project
 	}
+	if sess.TeamID != nil {
+		detail["team"] = s.teamOfSession(r.Context(), *sess.TeamID)
+	}
 	if moreChanges {
 		detail["file_changes_more"] = true
 	}
@@ -1067,6 +1088,12 @@ func (s *Server) waitTurns(limit time.Duration) bool {
 	case <-time.After(limit):
 		return false
 	}
+}
+
+func (s *Server) isClosing() bool {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	return s.closing
 }
 
 // refuseClosing answers a request for a turn while the server stops. The caller

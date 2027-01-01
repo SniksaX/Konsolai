@@ -14,6 +14,8 @@ import {
   formatVersion,
   humanKind,
   modelDisplayName,
+  modelFullName,
+  shortModel,
   reveal,
   sessionCountLabel,
 } from "../src/format.ts";
@@ -68,6 +70,11 @@ test("modelDisplayName falls back to the name and then a placeholder", () => {
   assert.equal(modelDisplayName({ name: "main", model: "" }), "main");
   assert.equal(modelDisplayName({ name: "main" }), "main");
   assert.equal(modelDisplayName({ name: "main", entry: "local-qwen", model: "", served: "/models/Qwen3-27B.gguf" }), "Qwen3-27B.gguf");
+  assert.equal(modelDisplayName({ name: "main", model: "/data/models/small-27B-Q4/" }), "small-27B-Q4");
+  assert.equal(modelFullName({ model: "/data/models/small-27B-Q4" }), "/data/models/small-27B-Q4");
+  assert.equal(modelFullName({ model: "", served: "/models/big" }), "/models/big");
+  assert.equal(modelFullName(null), "");
+  assert.equal(shortModel("/"), "/");
   assert.equal(modelDisplayName({ name: "main", entry: "local-qwen", model: "" }), "local-qwen");
   assert.equal(modelDisplayName({ name: "", model: "" }), "model");
   assert.equal(modelDisplayName(null), "model");

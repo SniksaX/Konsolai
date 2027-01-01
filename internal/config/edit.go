@@ -143,8 +143,24 @@ func encodeAtomic(doc *yaml.Node, path string) error {
 	return WriteAtomic(path, buf.Bytes())
 }
 
-// UpsertModel writes one named model into defaults.models.
+// ownModels are the models that a profile has besides the defaults, or nil.
+func ownModels(root *yaml.Node, profile string) *yaml.Node {
+	file := File{}
+	if d := mapValue(root, "default_profile"); d != nil {
+		file.DefaultProfile = d.Value
+	}
+	return mapValue(mapValue(mapValue(root, "profiles"), selectProfile(file, profile)), "models")
+}
+
+// UpsertModel is UpsertProfileModel for the profile that is chosen without a name.
 func UpsertModel(path, name string, m Model, remove bool) error {
+	return UpsertProfileModel(path, "", name, m, remove)
+}
+
+// UpsertProfileModel writes one named model where it stands: in the profile when that one
+// has its own, else in defaults.models. Removing takes it out of both, so that it does not
+// come back from the other place.
+func UpsertProfileModel(path, profile, name string, m Model, remove bool) error {
 	if path == "" {
 		path = DefaultPath()
 	}
@@ -162,12 +178,16 @@ func UpsertModel(path, name string, m Model, remove bool) error {
 	if root == nil {
 		return fmt.Errorf("config: %s: expected a mapping", path)
 	}
-	defaults := ensureMap(root, "defaults")
-	models := ensureMap(defaults, "models")
+	own := ownModels(root, profile)
+	models := ensureMap(ensureMap(root, "defaults"), "models")
 	if remove {
+		deleteKey(own, name)
 		deleteKey(models, name)
 	} else {
-		body := ensureMap(models, name)
+		body := mapValue(own, name)
+		if body == nil || body.Kind != yaml.MappingNode {
+			body = ensureMap(models, name)
+		}
 		setScalar(body, "endpoint", m.Endpoint)
 		setScalar(body, "model", m.Model)
 		setScalar(body, "api_key_env", m.APIKeyEnv)

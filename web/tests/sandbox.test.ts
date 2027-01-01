@@ -44,8 +44,9 @@ test("the group numbers are sent with keep_some only", () => {
 
 test("the answered line names what was kept", () => {
   assert.equal(answerLabel(KEEP, "keep_some", "1,3"), "keep dist, src");
-  assert.equal(answerLabel(KEEP, "approve"), "keep all");
-  assert.equal(answerLabel(KEEP, "reject"), "keep nothing");
+  assert.equal(answerLabel({ ...KEEP, options: ["scratch/ · 2 new databases, 6 files"] }, "keep_some", "1"), "keep scratch/");
+  assert.equal(answerLabel(KEEP, "approve"), "keep all of these");
+  assert.equal(answerLabel(KEEP, "reject"), "keep none of these");
   assert.equal(answerLabel({ ...KEEP, kind: "host_command" } as Question, "approve"), "Yes");
 });
 

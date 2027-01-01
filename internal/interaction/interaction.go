@@ -544,11 +544,22 @@ func SharedFilesQuestion(project, host string, files []string) Question {
 		Shared: &SharedCard{Project: project, Host: host, Files: files}}
 }
 
+// TeamReportsQuestion asks before the general lead sends the reports of the teams to
+// another computer.
+func TeamReportsQuestion(host string) Question {
+	return Question{Kind: RemoteConfirm, Choices: yesNoChoices(), Default: ChoiceNo, Title: "Send the reports of your teams to " + host + "?",
+		Detail: "The general lead works with a model there. It gets what the teams reported and what you write here, never the files. A yes counts for this conversation."}
+}
+
 // SearchQuestion asks before the first web search with a provider. host is who
-// gets the words.
-func SearchQuestion(provider, host string) Question {
+// gets the words, and query are those of the first search.
+func SearchQuestion(provider, host, query string) Question {
+	detail := "The words of each search go to " + host + ". Your files do not."
+	if query != "" {
+		detail += "\nThe first search: " + query
+	}
 	return Question{Kind: RemoteConfirm, Title: "Search the web with " + provider + "?",
-		Detail: "The words of each search go to " + host + ". Your files do not.", Choices: yesNoChoices(), Default: ChoiceNo}
+		Detail: detail, Choices: yesNoChoices(), Default: ChoiceNo}
 }
 
 // MCPPrivateQuestion asks to send a private MCP server's results to a remote model.

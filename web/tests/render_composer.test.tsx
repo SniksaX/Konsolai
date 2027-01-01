@@ -257,7 +257,7 @@ test("Send without a folder opens the folder menu and keeps the text", () => {
   const sent: string[] = [];
   const steps: ((all: AnyElement[]) => void)[] = [
     (all) => call(sendOf(all), "onClick"),
-    (all) => call(boxOf(all), "onKeyDown", { key: "Enter", shiftKey: false, preventDefault: nothing }),
+    (all) => call(boxOf(all), "onKeyDown", { key: "Enter", shiftKey: false, nativeEvent: {}, preventDefault: nothing }),
   ];
   for (const step of steps) {
     const html = probe(Composer, props({ folder: folder(), initialText: "Fix the test", onSend: (text) => sent.push(text) }), step);
@@ -284,7 +284,9 @@ test("Send gives the text and the model, and empties the box; an empty box sends
   assert.deepEqual(sent, [["go on", "main"]]);
   assert.match(html, /<textarea[^>]*><\/textarea>/);
   probe(Composer, props({ initialText: "  ", onSend }), (all) => call(sendOf(all), "onClick"));
-  probe(Composer, props({ initialText: "two", onSend }), (all) => call(boxOf(all), "onKeyDown", { key: "Enter", shiftKey: true, preventDefault: nothing }));
+  probe(Composer, props({ initialText: "two", onSend }), (all) => call(boxOf(all), "onKeyDown", { key: "Enter", shiftKey: true, nativeEvent: {}, preventDefault: nothing }));
+  // The Enter that ends a word of an input method.
+  probe(Composer, props({ initialText: "two", onSend }), (all) => call(boxOf(all), "onKeyDown", { key: "Enter", shiftKey: false, nativeEvent: { isComposing: true }, preventDefault: nothing }));
   assert.equal(sent.length, 1);
 });
 

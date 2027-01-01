@@ -19,7 +19,16 @@ import { Dialog } from "./Dialog";
 import { IconChevron, IconFolder, IconRefresh } from "../icons";
 import "../styles/picker.css";
 
+/** What the folder is for. */
+const FOR = {
+  session: "A new session starts in the folder that you open here.",
+  team: "The team works in the folder that you open here.",
+  project: "The project gets the folder that you open here.",
+} as const;
+
 export interface WorkspacePickerProps {
+  /** Who asks for the folder; a new session when it is missing. */
+  readonly asks?: keyof typeof FOR;
   /** Absolute directory the picker starts in (the dialog lists HOME by default). */
   readonly initialPath?: string;
   /** Test seam: pre-rendered list used before the first client load. */
@@ -59,7 +68,7 @@ function fsErrorText(error: unknown): string {
 }
 
 /**
- * WorkspacePicker is the "Select workspace directory" dialog. It shows exactly
+ * WorkspacePicker is the "Choose a folder" dialog. It shows exactly
  * two panes: the left lists the folder containing the selection (highlighted)
  * and the right lists the selected folder's subfolders. Selecting a folder
  * anywhere slides the panes one step and re-centres the breadcrumb; the root,
@@ -68,6 +77,7 @@ function fsErrorText(error: unknown): string {
  * (WEB-24 F3 /api/fs/workspace) keeps the dialog open with its plain reason.
  */
 export function WorkspacePicker({
+  asks = "session",
   initialPath = "",
   initialHome,
   initialEntries,
@@ -403,8 +413,8 @@ export function WorkspacePicker({
   const anyTruncated = truncated[panes.left] === true || truncated[panes.right] === true;
   return (
     <Dialog
-      title="Select workspace directory"
-      description="A new session starts in the directory you open here."
+      title="Choose a folder"
+      description={FOR[asks]}
       onClose={onCancel}
       footer={
         <>

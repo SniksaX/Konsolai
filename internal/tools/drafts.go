@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
@@ -98,6 +99,21 @@ func (v fileView) readDir(abs string) ([]string, error) {
 		rel, ok = "", true
 	}
 	if ok {
+		// Packages that another sandbox lent are no changes of this one.
+		if f, readErr := v.box.Read(context.Background(), cmp.Or(rel, ".")); readErr == nil && f.Dir && f.Path != "" {
+			if f.Alone {
+				clear(names)
+			}
+			lent, _ := os.ReadDir(f.Path)
+			for _, e := range lent {
+				if e.Type()&fs.ModeCharDevice != 0 {
+					delete(names, e.Name())
+				} else {
+					names[e.Name()] = e.IsDir()
+				}
+			}
+			err = nil
+		}
 		c, changesErr := v.box.Changes(context.Background())
 		if changesErr != nil {
 			return nil, draftError(changesErr)

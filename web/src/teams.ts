@@ -1,0 +1,619 @@
+// Teams: a lead and its workers on one project. The readers of the API and the
+// words of the page, without markup.
+
+import type { GlyphName } from "./glyphs.tsx";
+import { isRecord, readArray, readNumber, readStringList, readText, readTrimmed } from "./read.ts";
+import type { SharedProject } from "./shared.ts";
+
+/** What a worker may do. A web worker never sees the project. */
+export type Access = "reads" | "changes" | "web";
+
+export const ACCESS: readonly { readonly value: Access; readonly name: string; readonly note: string }[] = [
+  { value: "reads", name: "Reads only", note: "Sees your project and writes notes for the team" },
+  { value: "changes", name: "Changes files", note: "Works in its own copy of your project" },
+  { value: "web", name: "Reads the web", note: "Never sees your project, only the job that the lead gives it" },
+];
+
+export const NAME_MAX = 40;
+/** The longest text about a job, as the server takes it. */
+export const WORDS_MAX = 8000;
+
+export interface CardLead {
+  readonly title: string;
+  readonly role: string;
+  readonly model: string;
+  readonly effort: string;
+}
+
+export interface CardWorker extends CardLead {
+  /** The short name that the server made; "" for a new one. */
+  readonly name: string;
+  readonly may: Access;
+  readonly mcp: readonly string[];
+}
+
+export interface TeamLimits {
+  readonly money: number;
+  readonly workers: number;
+  readonly tries: number;
+}
+
+export interface TeamCard {
+  readonly title: string;
+  readonly goal: string;
+  /** What the user wrote when the team was made. Only the lead gets it. */
+  readonly words: string;
+  readonly lead: CardLead;
+  readonly workers: readonly CardWorker[];
+  readonly limits: TeamLimits;
+  /** The lead may not change the team. */
+  readonly fixed: boolean;
+}
+
+export type RunState = "queued" | "works" | "paused" | "over";
+
+/** A run in one line. */
+export interface TeamLine {
+  readonly state: RunState;
+  readonly working: number;
+  readonly workers: number;
+  readonly spent: number;
+  readonly money: number;
+  /** Which limit paused it. */
+  readonly why: string;
+  /** A model does not answer, so another one on the card can help. */
+  readonly trouble: boolean;
+  /** The error of the program, with addresses. */
+  readonly details: string;
+  readonly asks: string;
+  /** The teams in the choices of a general lead. */
+  readonly teams: readonly string[];
+}
+
+/** What waits for the user. */
+export type TeamNeed = "keep" | "yes" | "decision" | "go_on";
+
+export interface TeamConversation {
+  readonly id: string;
+  readonly title: string;
+  readonly updatedAt: string;
+  readonly line: TeamLine | null;
+  readonly needs: TeamNeed | null;
+}
+
+export interface Team {
+  readonly id: number;
+  /** null: "No project". */
+  readonly projectId: number | null;
+  readonly general: boolean;
+  /** Its reports go to the general lead of the project. */
+  readonly toGeneral: boolean;
+  readonly name: string;
+  readonly card: TeamCard;
+  readonly updatedAt: string;
+  readonly conversations: number;
+  readonly sessions: readonly TeamConversation[];
+}
+
+export interface McpServer {
+  readonly name: string;
+  readonly on: boolean;
+  /** People that the user does not know can write what it shows. */
+  readonly strangers: boolean;
+}
+
+export interface TeamsState {
+  readonly on: boolean;
+  /** Why no team can start here, and what helps. */
+  readonly why: string;
+  readonly fix: string;
+  readonly defaults: TeamLimits;
+  readonly maxWorkers: number;
+  readonly servers: readonly McpServer[];
+  /** The hosts of the models that are remote, by their name in the settings. */
+  readonly hosts: Readonly<Record<string, string>>;
+  readonly teams: readonly Team[];
+}
+
+const DEFAULT_LIMITS: TeamLimits = { money: 5, workers: 4, tries: 3 };
+
+function readLimits(value: unknown, missing: TeamLimits): TeamLimits {
+  const raw = isRecord(value) ? value : {};
+  return {
+    money: readNumber(raw["money"]) ?? missing.money,
+    workers: readNumber(raw["workers"]) ?? missing.workers,
+    tries: readNumber(raw["tries"]) ?? missing.tries,
+  };
+}
+
+export function readCard(value: unknown): TeamCard {
+  const raw = isRecord(value) ? value : {};
+  const member = (of: unknown): CardLead => {
+    const row = isRecord(of) ? of : {};
+    return { title: readText(row["title"]), role: readText(row["role"]), model: readText(row["model"]), effort: readText(row["effort"]) };
+  };
+  return {
+    title: readText(raw["title"]),
+    goal: readText(raw["goal"]),
+    words: readText(raw["words"]),
+    lead: member(raw["lead"]),
+    workers: readArray(raw["workers"])
+      .filter(isRecord)
+      .map((row) => ({
+        ...member(row),
+        name: readText(row["name"]),
+        may: ACCESS.find((access) => access.value === row["may"])?.value ?? "reads",
+        mcp: readStringList(row["mcp"]),
+      })),
+    limits: readLimits(raw["limits"], DEFAULT_LIMITS),
+    fixed: raw["fixed"] === true,
+  };
+}
+
+const STATES: readonly RunState[] = ["queued", "works", "paused", "over"];
+const NEEDS: readonly TeamNeed[] = ["keep", "yes", "decision", "go_on"];
+
+export function readLine(value: unknown): TeamLine | null {
+  const state = isRecord(value) ? STATES.find((known) => known === value["state"]) : undefined;
+  if (!isRecord(value) || state === undefined) {
+    return null;
+  }
+  return {
+    state,
+    working: readNumber(value["working"]) ?? 0,
+    workers: readNumber(value["workers"]) ?? 0,
+    spent: readNumber(value["spent"]) ?? 0,
+    money: readNumber(value["money"]) ?? 0,
+    why: readTrimmed(value["why"]),
+    trouble: value["trouble"] === true,
+    details: readTrimmed(value["details"]),
+    asks: readTrimmed(value["asks"]),
+    teams: readStringList(value["teams"]),
+  };
+}
+
+/** readTeam reads one team; null when it is none. */
+export function readTeam(value: unknown): Team | null {
+  const id = isRecord(value) ? readNumber(value["id"]) : null;
+  if (!isRecord(value) || id === null || id <= 0) {
+    return null;
+  }
+  const project = readNumber(value["project_id"]);
+  return {
+    id,
+    projectId: project !== null && project > 0 ? project : null,
+    general: value["general"] === true,
+    toGeneral: value["to_general"] === true,
+    name: readTrimmed(value["name"]),
+    card: readCard(value["card"]),
+    updatedAt: readText(value["updated_at"]),
+    conversations: readNumber(value["conversations"]) ?? 0,
+    sessions: readArray(value["sessions"]).flatMap((row): readonly TeamConversation[] => {
+      const session = isRecord(row) ? readTrimmed(row["id"]) : "";
+      return isRecord(row) && session.length > 0
+        ? [
+            {
+              id: session,
+              title: readTrimmed(row["title"]) || "New conversation",
+              updatedAt: readText(row["updated_at"]),
+              line: readLine(row["line"]),
+              needs: NEEDS.find((known) => known === row["needs"]) ?? null,
+            },
+          ]
+        : [];
+    }),
+  };
+}
+
+export function readServers(value: unknown): readonly McpServer[] {
+  return readArray(value).flatMap((row): readonly McpServer[] => {
+    const name = isRecord(row) ? readTrimmed(row["name"]) : "";
+    return isRecord(row) && name.length > 0 ? [{ name, on: row["on"] === true, strangers: row["strangers"] !== false }] : [];
+  });
+}
+
+/** readTeams reads GET /api/teams; null when it is no list. */
+export function readTeams(value: unknown): TeamsState | null {
+  if (!isRecord(value) || !Array.isArray(value["teams"])) {
+    return null;
+  }
+  return {
+    on: value["on"] === true,
+    why: readTrimmed(value["why"]),
+    fix: readTrimmed(value["fix"]),
+    defaults: readLimits(value["defaults"], DEFAULT_LIMITS),
+    maxWorkers: readNumber(value["max_workers"]) ?? 8,
+    servers: readServers(value["servers"]),
+    hosts: Object.fromEntries(Object.entries(isRecord(value["hosts"]) ? value["hosts"] : {}).filter((entry): entry is [string, string] => typeof entry[1] === "string")),
+    teams: value["teams"].map(readTeam).filter((team): team is Team => team !== null),
+  };
+}
+
+// ---- cards -------------------------------------------------------------------
+
+/** newCard is an empty card: a lead, and one worker for a team. */
+export function newCard(general: boolean, model: string, effort: string, limits: TeamLimits, goal = ""): TeamCard {
+  return general
+    ? {
+        title: "General lead",
+        goal: goal.length > 0 ? goal : "Read what the teams did, compare it, and say what I have to decide.",
+        words: "",
+        lead: { title: "", role: "", model, effort },
+        workers: [],
+        limits: { money: 1, workers: 0, tries: 0 },
+        fixed: false,
+      }
+    : { title: "", goal, words: goal, lead: { title: "", role: "", model, effort }, workers: [newWorker([], model, effort)], limits, fixed: false };
+}
+
+/** newWorker has a name that no other one of the team has. */
+export function newWorker(others: readonly CardWorker[], model: string, effort: string): CardWorker {
+  let number = others.length + 1;
+  while (others.some((other) => other.title.trim().toLowerCase() === `worker ${number}`)) {
+    number += 1;
+  }
+  return { name: "", title: `Worker ${number}`, role: "", model, effort, may: "reads", mcp: [] };
+}
+
+/** withWorker adds a worker. The number of workers grows with it, up to max. */
+export function withWorker(card: TeamCard, max: number, model: string): TeamCard {
+  if (card.workers.length >= max) {
+    return card;
+  }
+  const last = card.workers.at(-1);
+  const workers = [...card.workers, newWorker(card.workers, last?.model ?? model, last?.effort ?? "medium")];
+  return { ...card, workers, limits: { ...card.limits, workers: Math.max(card.limits.workers, workers.length) } };
+}
+
+/** What stands on a card whose workers write files while the team has no folder. */
+export const NEEDS_FOLDER = "These workers write files. Choose a project first.";
+
+/** cardGap says what a card still needs before it can be saved, or "". */
+export function cardGap(card: TeamCard, general: boolean, noFolder = false): string {
+  if (card.title.trim().length === 0) {
+    return "The team needs a name.";
+  }
+  if (general) {
+    return "";
+  }
+  if (card.goal.trim().length === 0) {
+    return "The team needs a goal.";
+  }
+  if (card.workers.length === 0) {
+    return "The team needs a worker.";
+  }
+  if (card.workers.some((worker) => worker.title.trim().length === 0)) {
+    return "Every worker needs a name.";
+  }
+  const names = card.workers.map((worker) => worker.title.trim().toLowerCase());
+  const twice = card.workers.find((worker, index) => names.indexOf(worker.title.trim().toLowerCase()) !== index);
+  if (twice !== undefined) {
+    return `Two workers have the name ${twice.title.trim()}.`;
+  }
+  return noFolder && card.workers.some((worker) => worker.may === "changes") ? NEEDS_FOLDER : "";
+}
+
+/** serverNote says whether a worker can have a server, in plain words. */
+export function serverNote(server: McpServer, may: Access): { readonly note: string; readonly blocked: boolean } {
+  if (!server.on) {
+    return { note: "Off in the settings", blocked: true };
+  }
+  if (server.strangers && may !== "web") {
+    return { note: "People you don't know can write what it shows, so only a worker that never sees your project can have it", blocked: true };
+  }
+  if (!server.strangers && may === "web") {
+    return { note: "It shows your own things, so a worker that reads the web cannot have it", blocked: true };
+  }
+  return { note: server.strangers ? "People you don't know can write what it shows" : "Only you or your team write what it shows", blocked: false };
+}
+
+let saving: Promise<unknown> = Promise.resolve();
+
+/** cardSaves notes a card that is on its way to the server. */
+export function cardSaves(work: Promise<unknown>): void {
+  saving = Promise.allSettled([saving, work]);
+}
+
+/** cardsSaved ends when no card is on its way, so that a turn starts with the newest one. */
+export async function cardsSaved(): Promise<void> {
+  await saving;
+}
+
+// ---- words -------------------------------------------------------------------
+
+/** dollars is "$1.13", and "$5" for a round amount. */
+export function dollars(amount: number): string {
+  if (amount > 0 && amount < 0.005) {
+    return "<$0.01";
+  }
+  const cents = Math.round(amount * 100);
+  return cents % 100 === 0 ? `$${cents / 100}` : `$${(cents / 100).toFixed(2)}`;
+}
+
+/** minutes is "11 minutes"; a run shorter than one says its seconds. */
+export function minutes(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) {
+    return seconds === 1 ? "1 second" : `${seconds} seconds`;
+  }
+  const whole = Math.round(seconds / 60);
+  if (whole < 60) {
+    return whole === 1 ? "1 minute" : `${whole} minutes`;
+  }
+  const rest = whole % 60;
+  return `${Math.floor(whole / 60)} h${rest > 0 ? ` ${rest} min` : ""}`;
+}
+
+export type Tone = "accent" | "warn" | "ok" | "bad" | "muted";
+
+export interface ConversationState {
+  readonly mark: GlyphName;
+  readonly tone: Tone;
+  /** Read out for the mark. */
+  readonly label: string;
+  /** The line below the title, or "". */
+  readonly text: string;
+}
+
+/** conversationState is what a row of the sidebar says. */
+export function conversationState(session: Pick<TeamConversation, "line" | "needs">, general: boolean): ConversationState {
+  const say = (mark: GlyphName, tone: Tone, text: string, shown = true): ConversationState => ({ mark, tone, label: text, text: shown ? text : "" });
+  const { line, needs } = session;
+  switch (needs) {
+    case "keep":
+      return say("warn", "warn", "Asks to keep the work");
+    case "yes":
+      return say("warn", "warn", "Waits for your yes");
+    case "decision":
+      return say("warn", "warn", "Needs a decision");
+    case "go_on":
+      return say("warn", "warn", "Paused, can go on");
+    default:
+  }
+  if (line === null) {
+    return say("dot", "muted", "No work yet", false);
+  }
+  switch (line.state) {
+    case "queued":
+      return say("sleep", "muted", "Waits for another team");
+    case "works":
+      return general
+        ? say("work", "accent", "Reads the reports")
+        : say("work", "accent", line.working === 0 ? "The lead works" : `${line.working} of ${line.workers} ${line.working === 1 ? "works" : "work"}`);
+    case "paused":
+      return say("dot", "muted", "Stopped", false);
+    default:
+      return say("ok", "muted", "Finished", false);
+  }
+}
+
+function count(many: number, one: string, more: string): string {
+  return `${many} ${many === 1 ? one : more}`;
+}
+
+/** teamWorks: one of its conversations is at work, or waits for its place. */
+export function teamWorks(team: Team): boolean {
+  return team.sessions.some((session) => session.line !== null && (session.line.state === "works" || session.line.state === "queued") && session.needs === null);
+}
+
+export function questionsOf(teams: readonly Team[]): number {
+  return teams.reduce((sum, team) => sum + team.sessions.filter((session) => session.needs !== null).length, 0);
+}
+
+/** projectLine is "2 teams work, 1 question for you". */
+export function projectLine(teams: readonly Team[], noProject: boolean): string {
+  if (teams.length === 0) {
+    return "No team yet";
+  }
+  const working = teams.filter(teamWorks).length;
+  const questions = questionsOf(teams);
+  const first = working > 0 ? count(working, "team works", "teams work") : count(teams.length, "team", "teams");
+  const last = questions > 0 ? `, ${count(questions, "question", "questions")} for you` : noProject ? ", texts only" : "";
+  return first + last;
+}
+
+/** The place of a team: a project, or 0 for "No project". */
+export type TeamPlace = number;
+export const NO_PLACE: TeamPlace = 0;
+
+export function teamsAt(teams: readonly Team[], place: TeamPlace): readonly Team[] {
+  return teams
+    .filter((team) => (team.projectId ?? NO_PLACE) === place)
+    .sort((a, b) => Number(b.general) - Number(a.general) || a.name.localeCompare(b.name));
+}
+
+/** findTeams looks for conversations. The name of a team finds all of its conversations. */
+export function findTeams(teams: readonly Team[], wanted: string): readonly Team[] {
+  const fits = (text: string): boolean => text.toLowerCase().includes(wanted);
+  return teams.map((team) => (fits(team.name) ? team : { ...team, sessions: team.sessions.filter((session) => fits(session.title)) })).filter((team) => fits(team.name) || team.sessions.length > 0);
+}
+
+export interface PlaceRow {
+  readonly place: TeamPlace;
+  readonly name: string;
+  readonly note: string;
+}
+
+export function placeName(place: TeamPlace, projects: readonly SharedProject[]): string {
+  return place === NO_PLACE ? "No project" : (projects.find((project) => project.id === place)?.name ?? "Project");
+}
+
+/** placeRows are the projects with teams, then "No project", then all others. */
+export function placeRows(teams: readonly Team[], projects: readonly SharedProject[]): readonly PlaceRow[] {
+  const row = (place: TeamPlace): PlaceRow => ({ place, name: placeName(place, projects), note: projectLine(teamsAt(teams, place), place === NO_PLACE) });
+  const sorted = [...projects].sort((a, b) => a.name.localeCompare(b.name));
+  const has = (project: SharedProject): boolean => teams.some((team) => team.projectId === project.id);
+  return [...sorted.filter(has).map((project) => row(project.id)), row(NO_PLACE), ...sorted.filter((project) => !has(project)).map((project) => row(project.id))];
+}
+
+const PLACE_KEY = "konsolai.teams.project";
+
+/** readPlace is the last project of this browser, else the first one with a team, else the first. */
+export function readPlace(teams: readonly Team[], projects: readonly SharedProject[], store: Pick<Storage, "getItem"> | null): TeamPlace {
+  let kept: string | null = null;
+  try {
+    kept = store?.getItem(PLACE_KEY) ?? null;
+  } catch {
+    // Storage is closed in some private windows.
+  }
+  const place = kept !== null && /^\d+$/.test(kept) ? Number(kept) : null;
+  if (place !== null && (place === NO_PLACE || projects.some((project) => project.id === place))) {
+    return place;
+  }
+  return placeRows(teams, projects).find((row) => teamsAt(teams, row.place).length > 0)?.place ?? projects[0]?.id ?? NO_PLACE;
+}
+
+export function writePlace(place: TeamPlace, store: Pick<Storage, "setItem"> | null): void {
+  try {
+    store?.setItem(PLACE_KEY, String(place));
+  } catch {
+    // The choice counts for this visit.
+  }
+}
+
+/** A card that is not saved yet, kept for this tab with its project. */
+export interface KeptCard {
+  readonly place: TeamPlace;
+  readonly general: boolean;
+  readonly card: TeamCard;
+  /** The words that the card was made of. They are the first message to the team. */
+  readonly job?: string;
+}
+
+type Kept = Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
+const CARD_KEY = "konsolai.web.team.card";
+
+export function readKeptCard(storage: Kept): KeptCard | null {
+  try {
+    const value: unknown = JSON.parse(storage?.getItem(CARD_KEY) ?? "null");
+    if (!isRecord(value) || !isRecord(value["card"])) {
+      return null;
+    }
+    const job = readTrimmed(value["job"]);
+    return { place: readNumber(value["place"]) ?? NO_PLACE, general: value["general"] === true, card: readCard(value["card"]), ...(job.length > 0 ? { job } : {}) };
+  } catch {
+    return null;
+  }
+}
+
+/** keepText keeps a text for this tab, and forgets an empty one. */
+function keepText(storage: Kept, key: string, text: string): void {
+  try {
+    if (text.length === 0) {
+      storage?.removeItem(key);
+    } else {
+      storage?.setItem(key, text);
+    }
+  } catch {
+    // Storage is closed in some private windows.
+  }
+}
+
+export function keepCard(storage: Kept, kept: KeptCard | null): void {
+  keepText(storage, CARD_KEY, kept === null ? "" : JSON.stringify(kept));
+}
+
+const wordsKey = (place: TeamPlace): string => `konsolai.web.team.new.${place}`;
+
+/** readTeamWords is what was typed for a new team in this project. */
+export function readTeamWords(storage: Kept, place: TeamPlace): string {
+  try {
+    return storage?.getItem(wordsKey(place)) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function keepTeamWords(storage: Kept, place: TeamPlace, text: string): void {
+  keepText(storage, wordsKey(place), text);
+}
+
+/** dropTeamWords forgets the words of a team that is saved now, in whichever project they were typed. */
+export function dropTeamWords(storage: Kept, places: readonly TeamPlace[], job: string): void {
+  for (const place of places) {
+    if (readTeamWords(storage, place).trim() === job.trim()) {
+      keepTeamWords(storage, place, "");
+    }
+  }
+}
+
+/** How much of the work of a team its page shows: that of the last message, or all. */
+export type WorkScope = "last" | "all";
+const SCOPE_KEY = "konsolai.web.team.work";
+
+export function readWorkScope(storage: Kept): WorkScope {
+  try {
+    return storage?.getItem(SCOPE_KEY) === "all" ? "all" : "last";
+  } catch {
+    return "last";
+  }
+}
+
+export function keepWorkScope(storage: Kept, scope: WorkScope): void {
+  keepText(storage, SCOPE_KEY, scope === "all" ? scope : "");
+}
+
+const BOX_KEY = "konsolai.web.box";
+
+/** readBoxText is what was typed in the message box and not sent, also after a reload of this tab. */
+export function readBoxText(storage: Kept): string {
+  try {
+    return storage?.getItem(BOX_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function keepBoxText(storage: Kept, text: string): void {
+  keepText(storage, BOX_KEY, text);
+}
+
+/** sentence begins with a capital letter and ends with a full stop. */
+export function sentence(text: string): string {
+  return text.length === 0 ? text : `${text[0]?.toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
+}
+
+/** One row of "Waiting for you". */
+export interface WaitingRow {
+  readonly sessionId: string;
+  readonly team: string;
+  readonly text: string;
+  readonly project: string;
+}
+
+export function waitingRows(teams: readonly Team[], projects: readonly SharedProject[]): readonly WaitingRow[] {
+  return teams
+    .flatMap((team) =>
+      team.sessions
+        .filter((session) => session.needs !== null)
+        .map((session) => {
+          const why = session.needs === "go_on" ? sentence(session.line?.why ?? "") : "";
+          return {
+            at: session.updatedAt,
+            row: {
+              sessionId: session.id,
+              team: team.name,
+              text: `${conversationState(session, team.general).text}: ${session.title}${why.length > 0 ? `${/[.!?\u2026]$/.test(session.title) ? "" : "."} ${why}` : ""}`,
+              project: placeName(team.projectId ?? NO_PLACE, projects),
+            },
+          };
+        }),
+    )
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .map(({ row }) => row);
+}
+
+/** teamOf is the team of a conversation in the list. */
+export function teamOf(teams: readonly Team[], sessionId: string | null): Team | null {
+  return sessionId === null ? null : (teams.find((team) => team.sessions.some((session) => session.id === sessionId)) ?? null);
+}
+
+/** anyTeamWorks says whether the list changes by itself. */
+export function anyTeamWorks(teams: readonly Team[]): boolean {
+  return teams.some((team) => team.sessions.some((session) => session.line !== null && (session.line.state === "works" || session.line.state === "queued")));
+}
+
+/** cardHosts are the providers that a card sends its work to. */
+export function cardHosts(card: TeamCard, hosts: Readonly<Record<string, string>>): readonly string[] {
+  return [...new Set([card.lead, ...card.workers].map((member) => hosts[member.model] ?? "").filter((host) => host.length > 0))];
+}

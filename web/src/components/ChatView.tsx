@@ -36,7 +36,13 @@ import "../styles/chat.css";
 import { CommandResults } from "./CommandResultView";
 import { Composer } from "./Composer";
 import type { ComposerDraft, ComposerFolder } from "./Composer";
+import { GeneralChoices, LeadWords, TeamRunCard, TeamTalk } from "./TeamRun";
+import { teamTurns } from "../teamTurns";
+import type { TeamTurn } from "../teamTurns";
+import { whoAsks } from "../teamBoard";
+import type { TeamRun } from "../teamBoard";
 import { Home } from "./Home";
+import { MentionBox } from "./MentionBox";
 import { PictureDialog } from "./Pictures";
 import type { Picked } from "../pick";
 import type { PickLevels } from "./PickCard";
@@ -45,11 +51,12 @@ import { AnsweredQuestionCard, PlanApprovedCard, PlanCard, QuestionCard, questio
 import type { AnsweredQuestionView } from "./QuestionCards";
 import { TurnView } from "./TurnView";
 import type { OpenAgent, TurnViewProps } from "./TurnView";
+import { homePath } from "../workspace";
 import { contextOf } from "../status";
 import { useFollow } from "../useFollow";
 import { DEFAULT_EFFORT } from "../effort";
 import type { EffortPreset } from "../effort";
-import { boxModel, modelKey, placeholderFor } from "../composer";
+import { boxModel, goneBlock, modelKey, placeholderFor } from "../composer";
 import type { SubAgentsMode } from "../subAgents";
 import { todoView } from "../todo";
 import type { LiveAgent } from "../agents";
@@ -75,6 +82,30 @@ function safeArray<T>(value: readonly T[] | null | undefined): readonly T[] {
   return Array.isArray(value) ? value : [];
 }
 
+/** TeamChat is what a conversation with a team has in place of steps and menus. */
+export interface TeamChat {
+  readonly name: string;
+  readonly general: boolean;
+  readonly runs: readonly TeamRun[];
+  /** Messages to the lead that the history does not have yet. */
+  readonly said: readonly string[];
+  /** A message that a general lead wrote for this team. The user sends it. */
+  readonly write?: ComposerDraft | undefined;
+  /** The start screen. */
+  readonly menu: React.ReactNode;
+  readonly money: string;
+  readonly below: React.ReactNode;
+  readonly missing: React.ReactNode;
+  /** Nothing can start here. */
+  readonly blocked: boolean;
+  readonly onGoOn: () => void;
+  /** Opens the card of the team. */
+  readonly onEdit: () => void;
+  readonly onWatch: () => void;
+  readonly onWrite: (teamId: number, message: string) => void;
+  readonly onOpenReport: (sessionId: string) => void;
+}
+
 export interface ChatViewProps {
   readonly bootstrap: Bootstrap;
   /** R7: the composer is the only place models are shown, with live status. */
@@ -91,6 +122,8 @@ export interface ChatViewProps {
   readonly streamText: string;
   /** WEB-32: workspace root so answer file references become clickable. */
   readonly workspaceRoot?: string;
+  /** The home folder, to write where the files were kept. */
+  readonly home?: string;
   /** WEB-32: App opens the resolved file position in the editor. */
   readonly onOpenFile?: (path: string, lineStart: number | null, lineEnd: number | null) => void;
   /** WEB-32: optional server-backed resolver for file references. */
@@ -115,12 +148,16 @@ export interface ChatViewProps {
   readonly sandboxWhy?: string;
   readonly sandboxFix?: string;
   readonly onSend: (text: string, model: string, pictures?: readonly Picture[]) => void;
+  /** Sends a question about a marked part of an answer. What waits in the box stays there. */
+  readonly onMention?: (text: string, model: string) => void;
   /** The model of the box; the page holds it, because every way to send uses it. */
   readonly chosenModel?: string | null;
   readonly onChooseModel?: (model: string) => void;
   readonly onStop: () => void;
   /** text is the typed answer of a clarifying question's option_4 (v0.8.2). */
   readonly onAnswer: (decision: Decision, text?: string) => void;
+  /** Keeps the text of the message box that is not sent, for this tab. */
+  readonly storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
   readonly onRegenerate: () => void;
   /** R2: a regenerate request/dialog is in flight. */
   readonly regenerating?: boolean;
@@ -199,6 +236,8 @@ export interface ChatViewProps {
   /** When the turns of this session may use sub-agents. */
   readonly subAgents?: SubAgentsMode | null;
   readonly onSubAgentsChange?: (mode: SubAgentsMode) => void;
+  /** Set when a team works in this conversation. */
+  readonly team?: TeamChat | null;
 }
 
 function NoticeList({ notices }: { readonly notices: readonly NoticeData[] }): React.ReactElement | null {
@@ -271,6 +310,7 @@ export function ChatView({
   streamText,
   busyLabel,
   workspaceRoot = "",
+  home = "",
   onOpenFile,
   resolveFileLinks,
   plan,
@@ -294,10 +334,12 @@ export function ChatView({
   sandboxWhy = "",
   sandboxFix = "",
   onSend,
+  onMention,
   chosenModel = null,
   onChooseModel,
   onStop,
   onAnswer,
+  storage = null,
   onRegenerate,
   regenerating = false,
   commands,
@@ -344,6 +386,7 @@ export function ChatView({
   chat = false,
   subAgents = null,
   onSubAgentsChange,
+  team = null,
 }: ChatViewProps): React.ReactElement {
   const [starter, setStarter] = React.useState<ComposerDraft>({ text: "", nonce: 0 });
   const clock = typeof now === "number" && Number.isFinite(now) ? now : live?.nowMs ?? Date.now();
@@ -366,7 +409,9 @@ export function ChatView({
           stats: stats !== null && typeof stats === "object" ? stats : null,
         }
       : undefined);
-  const turns = session !== null ? buildConversation({ session, live: liveState, turnActive, now: clock }) : [];
+  const built = session !== null ? buildConversation({ session, live: liveState, turnActive, now: clock }) : [];
+  const teamParts: readonly TeamTurn[] | null = team === null ? null : teamTurns(built, team.runs, team.said, session?.messages ?? []);
+  const turns = teamParts?.map((part) => part.turn) ?? built;
   // v0.8.3: the approved plan's to-do panel, docked above the composer.
   const todo =
     liveState !== undefined && Array.isArray(liveState.planProgress)
@@ -387,10 +432,18 @@ export function ChatView({
     }
   }, [askedId]);
   const sessionId = session !== null ? safeText(session.id) : "";
-  const inBox = boxModel(models ?? bootstrap.models, chosenModel).model;
+  const { model: inBox, gone } = boxModel(models ?? bootstrap.models, chosenModel);
   // The picture of a message that is shown large.
   const [opened, setOpened] = React.useState<{ readonly picture: ShownPicture; readonly session: string } | null>(null);
-  const { ref: logRef, behind, follow: jumpToLatest } = useFollow(turnViews === undefined ? sessionId : `${sessionId} agent`);
+  const { ref: followRef, behind, follow: jumpToLatest } = useFollow(turnViews === undefined ? sessionId : `${sessionId} agent`);
+  const logElement = React.useRef<HTMLElement | null>(null);
+  const logRef = React.useCallback(
+    (node: HTMLDivElement | null): void => {
+      logElement.current = node;
+      followRef(node);
+    },
+    [followRef],
+  );
 
   if (loading) {
     return (
@@ -489,7 +542,7 @@ export function ChatView({
     <Composer
       bootstrap={bootstrap}
       models={models ?? bootstrap.models}
-      disabled={composerDisabled ?? turnActive}
+      disabled={composerDisabled ?? (team === null ? turnActive : team.blocked || (team.general && turnActive))}
       active={turnActive}
       stopping={stopping}
       approvalMode={approvalMode}
@@ -500,21 +553,34 @@ export function ChatView({
         onSend(text, model, ...pictures);
       }}
       owner={sessionId}
-      takesPictures={turnViews === undefined}
+      takesPictures={turnViews === undefined && (team === null || (!team.general && !turnActive))}
+      {...(team !== null
+        ? {
+            team: {
+              label: isHome ? `Message to ${team.name}` : team.general ? "Message to the general lead" : `Message to the lead of ${team.name}`,
+              start: isHome,
+              ...(isHome ? { menu: team.menu, note: team.money } : {}),
+            },
+          }
+        : {})}
       picked={turnViews === undefined ? picked : null}
       pickLevels={turnViews === undefined ? pickLevels : null}
       {...(onRemovePick !== undefined ? { onRemovePick } : {})}
       onStop={onStop}
       chat={chat}
       {...(isHome ? { placeholder: placeholderFor({ home: true, chat, active: false, disabled: false }), autoFocus: true, ...(folder !== undefined ? { folder } : {}) } : {})}
+      {...(team !== null
+        ? { placeholder: team.general ? "Ask about your teams" : isHome ? "Say what you want. The lead splits it for the workers." : `Write to the lead of ${team.name}` }
+        : {})}
       {...(several ? { placeholder: "Open one sub-agent to write to it" } : {})}
       noSandbox={noSandbox}
       sandboxWhy={sandboxWhy}
       sandboxFix={sandboxFix}
-      context={contextOf(liveState)}
+      context={team === null ? contextOf(liveState) : null}
       chosen={chosenModel}
       {...(onChooseModel !== undefined ? { onChoose: onChooseModel } : {})}
-      starter={starter}
+      starter={team?.write ?? starter}
+      storage={turnViews === undefined ? storage : null}
       {...(onFlowChange !== undefined && turnViews === undefined ? { flow, flowSaving, onFlowChange } : {})}
       {...(onSubAgentsChange !== undefined && turnViews === undefined ? { subAgents, onSubAgentsChange } : {})}
       {...(draft !== undefined ? { draft } : {})}
@@ -530,6 +596,40 @@ export function ChatView({
   const historyLine =
     history === "not-saved" ? <p className="history-line">History is not saved. It is gone when Konsolai restarts.</p> : null;
 
+  /** What a turn of a team has in place of the steps, and after the report. */
+  const teamProps = (index: number): Pick<TurnViewProps, "team"> => {
+    const part = teamParts?.[index];
+    if (team === null || part === undefined) {
+      return {};
+    }
+    const { run, turn } = part;
+    const paused = run !== null && turn.last && !turnActive && run.board.line.state === "paused";
+    return {
+      team: {
+        work: (
+          <>
+            <LeadWords text={part.first} />
+            {run === null || (team.general && !turn.running) ? null : (
+              <TeamRunCard
+                run={run}
+                steps={part.steps}
+                now={clock}
+                live={turn.live && turnActive}
+                stopping={stopping}
+                asks={turn.live ? whoAsks(run.board, pendingQuestion === null ? null : safeText(pendingQuestion.title)) : ""}
+                {...(turn.live ? { onStop } : {})}
+                {...(!team.general && turn.last ? { onWatch: team.onWatch } : {})}
+                {...(paused ? { onGoOn: team.onGoOn, onEdit: team.onEdit } : {})}
+              />
+            )}
+            <TeamTalk words={part.then} />
+          </>
+        ),
+        after: run === null ? null : <GeneralChoices board={run.board} onWrite={team.onWrite} onOpenReport={team.onOpenReport} />,
+      },
+    };
+  };
+
   if (isHome) {
     return (
       <div className="chat-column chat-column--home">
@@ -537,10 +637,12 @@ export function ChatView({
           composer={
             <>
               {historyLine}
+              {team?.missing}
               {composer}
             </>
           }
-          starters={starters}
+          {...(team !== null ? { title: team.general ? "What do you want to know?" : "What should your team do?", below: team.below } : {})}
+          starters={starters && team === null}
           startersHidden={chat}
           onStarter={(text: string) => {
             setStarter((previous) => ({ text, nonce: previous.nonce + 1 }));
@@ -551,6 +653,12 @@ export function ChatView({
     );
   }
 
+  // Over the box and all that stands above it, or at the top while a question is open.
+  const jump = behind ? (
+    <button type="button" className="chat__jump" onClick={jumpToLatest}>
+      <IconChevron className="chevron chevron--open" /> Jump to latest
+    </button>
+  ) : null;
   return (
     <div className={cx("chat-column", pendingQuestion !== null && "chat-column--asking")}>
       <div
@@ -587,7 +695,8 @@ export function ChatView({
             index={index}
             noSandbox={noSandbox.trim().length > 0}
             todo={turn.live ? todo : null}
-            agents={agents}
+            agents={team === null ? agents : []}
+            {...teamProps(index)}
             hasOlder={hasOlder}
             approvalMode={approvalMode}
             regenerating={regenerating}
@@ -599,8 +708,8 @@ export function ChatView({
             workNotes={workNotes}
             linkProps={linkProps}
             {...(onOpenAgent !== undefined ? { onOpenAgent } : {})}
-            {...(onRetry !== undefined ? { onRetry } : {})}
-            {...(turn.last && !turnActive && onGoOn !== undefined && (live?.outcome?.goOn ?? session.go_on) === true ? { onGoOn } : {})}
+            {...(onRetry !== undefined && (teamParts === null || teamParts[index]?.run === null) ? { onRetry } : {})}
+            {...(turn.last && !turnActive && team === null && onGoOn !== undefined && (live?.outcome?.goOn ?? session.go_on) === true ? { onGoOn } : {})}
             {...(turn.last && !turnActive && onUseModel !== undefined ? { onUseModel, useModel: live?.outcome?.useModel ?? readUseModel(session.use_model) } : {})}
             {...(onOpenMention !== undefined ? { onOpenMention } : {})}
             {...(onOpenProject !== undefined ? { onOpenProject } : {})}
@@ -614,6 +723,7 @@ export function ChatView({
                 ? null
                 : turnEnd({
                     flow: turn.flow,
+                    folder: homePath(workspaceRoot, home),
                     kept: turn.last ? (live?.kept ?? null) : null,
                     decision: turn.last ? (live?.review?.decision ?? null) : null,
                     pageUndo: turn.last ? pageUndo : null,
@@ -628,9 +738,13 @@ export function ChatView({
             {...(turn.last && bringError.length > 0 ? { bringError } : {})}
             {...(turn.last && !turnActive
               ? {
-                  onCommit: () => {
-                    onSend("commit these changes", inBox !== null ? modelKey(inBox) : (chosenModel ?? ""));
-                  },
+                  ...(team === null
+                    ? {
+                        onCommit: () => {
+                          onSend("commit these changes", inBox !== null ? modelKey(inBox) : (chosenModel ?? ""));
+                        },
+                      }
+                    : {}),
                   ...(onUndo !== undefined ? { onUndo } : {}),
                   ...(onStart !== undefined ? { onStart } : {}),
                   ...(onBringBack !== undefined ? { onBringBack } : {}),
@@ -645,22 +759,36 @@ export function ChatView({
         ) : null}
         {extras}
       </div>
-      {behind ? (
-        <button type="button" className="chat__jump" onClick={jumpToLatest}>
-          <IconChevron className="chevron chevron--open" /> Jump to latest
-        </button>
-      ) : null}
+      {pendingQuestion !== null ? jump : null}
       {pendingQuestion !== null ? (
         <div className="ask-dock" ref={askDock} tabIndex={-1}>
-          <QuestionCard key={pendingQuestion.question_id} question={pendingQuestion} plan={plan} answering={answering} onAnswer={onAnswer} onCancel={onStop} {...(onOpenChange !== undefined ? { onOpenFile: onOpenChange } : {})} />
+          <QuestionCard key={pendingQuestion.question_id} question={pendingQuestion} plan={plan} answering={answering} onAnswer={onAnswer} onCancel={onStop} {...(team !== null ? { board: teamParts?.at(-1)?.run?.board ?? null } : {})} {...(onOpenChange !== undefined ? { onOpenFile: onOpenChange } : {})} />
         </div>
       ) : null}
       {/* The box stays mounted, so a draft in it is not lost. */}
       <div className="composer-dock" ref={composerDock} hidden={asking && turnActive}>
+        {pendingQuestion === null ? jump : null}
         {historyLine}
         {chat ? null : appBar}
         {composer}
       </div>
+      {onMention !== undefined ? (
+        <MentionBox
+          key={sessionId}
+          log={logElement}
+          blocked={
+            (composerDisabled ?? turnActive)
+              ? team !== null
+                ? "The team works. Write to the lead in the box."
+                : placeholderFor({ home: false, chat, active: turnActive, disabled: true })
+              : (goneBlock(safeArray(models ?? bootstrap.models), gone)?.text ?? "")
+          }
+          onSend={(text: string) => {
+            jumpToLatest();
+            onMention(text, inBox !== null ? modelKey(inBox) : (chosenModel ?? ""));
+          }}
+        />
+      ) : null}
       {opened !== null && opened.session === sessionId ? <PictureDialog picture={opened.picture} onClose={() => setOpened(null)} /> : null}
       <p className="sr-only" role="status">
         {pendingQuestion !== null ? waitingText(pendingQuestion) : ""}

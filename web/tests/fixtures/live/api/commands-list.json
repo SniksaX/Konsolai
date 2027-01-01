@@ -248,6 +248,13 @@
             "summary": "Share files and rules between sessions"
           },
           {
+            "args_usage": "team [card] [job] | team drop \u003ccard\u003e",
+            "class": "interactive",
+            "name": "team",
+            "runnable": false,
+            "summary": "Let a team do a job, or list the team cards and open runs"
+          },
+          {
             "args_usage": "forget user|project \u003cid\u003e",
             "class": "data",
             "name": "forget",

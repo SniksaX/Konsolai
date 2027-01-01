@@ -27,6 +27,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/staging"
 	"github.com/SniksaX/Konsolai/internal/tools"
+	"github.com/SniksaX/Konsolai/internal/trace"
 )
 
 // Defaults of one scout run.
@@ -390,7 +391,7 @@ func Run(ctx context.Context, cfg Config) (res Result) {
 		Stats:           &agent.Stats{},
 		Now:             cfg.Now,
 	}
-	err := agent.Run(ctx, acfg, cfg.System, cfg.Task)
+	err := agent.Run(trace.ByCaller(ctx, "", cfg.ID), acfg, cfg.System, cfg.Task)
 	_, _, overBudget := use.totals()
 	answer := out.Answer()
 	switch {

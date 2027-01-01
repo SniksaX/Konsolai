@@ -246,7 +246,7 @@ func TestWebSearchConsent(t *testing.T) {
 		t.Fatalf("searched without a yes: %+v", res)
 	}
 	q, err := a.Ask(ctx)
-	if err != nil || q.Title != "Search the web with Exa?" || q.Detail != "The words of each search go to exa.ai. Your files do not." || !q.NeverAutoAnswered() {
+	if err != nil || q.Title != "Search the web with Exa?" || q.Detail != "The words of each search go to exa.ai. Your files do not.\nThe first search: x" || !q.NeverAutoAnswered() {
 		t.Fatalf("%+v %v", q, err)
 	}
 	a.Answered(false)

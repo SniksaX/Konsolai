@@ -23,7 +23,7 @@ import (
 
 const (
 	reasonGit      = "git metadata is never kept"
-	reasonConflict = "you changed it in the project meanwhile"
+	reasonConflict = "it changed in the project meanwhile"
 	reasonLink     = "it became a link"
 	reasonBadDir   = "a folder on its path became a link"
 	reasonOutside  = "it is outside the project"

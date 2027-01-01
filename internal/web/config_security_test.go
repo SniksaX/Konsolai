@@ -37,6 +37,7 @@ func TestConfigRoutesStayBehindTheSecurityMiddleware(t *testing.T) {
 		{http.MethodPost, "/api/config"},
 		{http.MethodGet, "/api/config/secrets"},
 		{http.MethodPost, "/api/config/secrets"},
+		{http.MethodDelete, "/api/config/secrets/old"},
 		{http.MethodGet, "/api/config/models"},
 		{http.MethodPost, "/api/config/models"},
 		{http.MethodPatch, "/api/config/models/default"},

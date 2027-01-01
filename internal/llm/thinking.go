@@ -29,6 +29,9 @@ const strayReasoning = 64
 // answerNow asks for the answer when a model cannot be told not to think.
 const answerNow = "Answer now. Keep any reasoning to a few sentences."
 
+// stepNow is for a model that planned all its work in its thoughts.
+const stepNow = "Your last try used all its room for thinking, and nothing of it was kept. Do not plan the whole work and do not write code in your thoughts. Take one small step now with one tool call, such as writing the first small file."
+
 // SetThinkingOff sets how this provider switches thinking off for one request.
 // An empty style means that there is no known way.
 func (c *Client) SetThinkingOff(style string) {
@@ -90,8 +93,15 @@ func refusesRoom(err error) bool {
 	return errors.As(err, &he) && he.Status == http.StatusBadRequest || errors.As(err, &limit) && limit.Err == nil
 }
 
+// reasonedMessage is an answer that has the reasoning field also when it is empty.
+type reasonedMessage struct {
+	Message
+	ReasoningContent string `json:"reasoning_content"`
+}
+
 // wantsReasoningBack reports a provider that asks for the reasoning of earlier
-// tool calls, which a call without thinking never had.
+// answers. One that was made without thinking has none, and neither has one that
+// was read from the history.
 func wantsReasoningBack(err error) bool {
 	var he *HTTPError
 	return errors.As(err, &he) && he.Status == http.StatusBadRequest && strings.Contains(strings.ToLower(he.Body), "reasoning_content")
@@ -146,7 +156,8 @@ func cutByReasoning(finish string, msg Message, usage Usage, reasoningModel, thi
 }
 
 // roomTries is how many tries follow a reply that was cut off during its
-// reasoning: one with much more room and one without thinking.
+// reasoning: one with much more room, or with the word to take a small step, and one
+// without thinking.
 const roomTries = 2
 
 // nextAfterCut prepares the options of the next try after such a reply, and the
@@ -157,7 +168,12 @@ func (c *Client) nextAfterCut(msgs []Message, tools []ToolSpec, opts ChatOptions
 	}
 	var ce *cutError
 	empty := errors.As(cut, &ce) && ce.empty
-	if !opts.moreRoom && !empty {
+	if opts.SmallSteps && !opts.stepTold && !opts.moreRoom && ce == nil && len(tools) > 0 && errors.Is(cut, ErrReasoningTruncated) {
+		step := opts
+		step.stepTold = true
+		return step, withWord(msgs, stepNow), true
+	}
+	if !opts.moreRoom && !opts.stepTold && !empty {
 		more := opts
 		more.moreRoom = true
 		if c.outputTokens(msgs, tools, more) > c.outputTokens(msgs, tools, opts) {
@@ -175,6 +191,10 @@ func (c *Client) nextAfterCut(msgs []Message, tools []ToolSpec, opts ChatOptions
 	}
 	// The model cannot be told not to think, or thinks all the same.
 	last.moreRoom = true
-	msgs = Normalize(append(append([]Message(nil), msgs...), Message{Role: RoleUser, Content: answerNow}))
-	return last, msgs, true
+	return last, withWord(msgs, answerNow), true
+}
+
+// withWord adds a word of Konsolai for one try.
+func withWord(msgs []Message, text string) []Message {
+	return Normalize(append(append([]Message(nil), msgs...), Message{Role: RoleUser, Content: text}))
 }

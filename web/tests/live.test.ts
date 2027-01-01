@@ -100,6 +100,8 @@ test("reduceLive: every known frame type is accepted", () => {
     reasoning_delta: { delta: "thinking about it" },
     model_retry: { reason: "the connection to the provider dropped", attempt: 1, of: 3, wait_ms: 2000 },
     plan_progress: { step: 1, status: "in_progress" },
+    team_run: { board: { line: { state: "works", working: 1, workers: 2, spent: 0.1, money: 5 } } },
+    agent_now: { agent: "api", phase: "thinking", tokens: 4, text: "First the routes." },
     question: QUESTION,
     question_ended: { question_id: "q0" },
     context_reset: { reason: "stream restarted" },
@@ -114,6 +116,8 @@ test("reduceLive: every known frame type is accepted", () => {
   }
   assert.equal(state.turn, null);
   assert.equal(state.tryFirst, true, "turn_flow reaches the state");
+  assert.equal(state.teamBoard?.line.working, 1, "team_run reaches the state");
+  assert.equal(state.membersNow["api"]?.phase, "thinks", "agent_now reaches the state");
 });
 
 test("STREAM_EVENT_TYPES lets every frame type through that the reducer uses", () => {

@@ -16,7 +16,7 @@ import type {
 import { isRecord, readArray, readNumber, readText, readTrimmed } from "./read.ts";
 
 /** SettingsSection is the top-level navigation of the settings page. */
-export type SettingsSection = "config" | "models" | "secrets" | "profiles" | "appearance" | "notifications" | "about";
+export type SettingsSection = "config" | "models" | "secrets" | "servers" | "profiles" | "appearance" | "notifications" | "about";
 
 /** One editable control value: the JSON shape the control edits. */
 export type FieldDraft = string | boolean | readonly string[];

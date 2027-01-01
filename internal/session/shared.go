@@ -25,7 +25,7 @@ const (
 	// MaxSharedFile is the largest file that anybody can share.
 	MaxSharedFile = pdftext.MaxBytes
 	// MaxRules is the most the rules of a project can have, in characters.
-	MaxRules       = 8000
+	MaxRules       = store.MaxSharedRules
 	maxProjectName = 80
 	maxFileName    = 120
 )
@@ -33,14 +33,15 @@ const (
 // The texts are for the user.
 var (
 	ErrProjectName   = errors.New("A project needs a name of 1 to 80 characters on one line.")
-	ErrProjectRules  = errors.New("The rules of a project can have at most 8000 characters.")
+	ErrProjectRules  = errors.New("All notes of a project together can have at most 8,000 characters.")
+	ErrProjectNote   = errors.New("A note needs some text.")
 	ErrProjectFolder = errors.New("The folder of a project must be an existing folder with its full path.")
 	ErrSharedName    = errors.New("This is not a file name.")
 	ErrSharedType    = errors.New("Only text, Markdown, code, pictures and PDF files can be shared. Save a Word file as PDF first.")
 	ErrSharedNoPDF   = errors.New("This file has the name of a PDF, but it is not a PDF.")
 	ErrSharedSecret  = errors.New("Files such as .env or a private key are not shared: every session would send them to its model.")
 	ErrSharedSize    = errors.New("A shared text file can have at most 1 MB.")
-	ErrNoProjects    = errors.New("Projects need a database. Set one with /set database.")
+	ErrNoProjects    = errors.New("Projects need a database. Set one in a terminal with konsolai /set database, then start Konsolai again. docs/install.md shows how, under Keep your sessions.")
 )
 
 // ProjectsService is the optional extension for projects: sessions that share
@@ -50,6 +51,11 @@ type ProjectsService interface {
 	SharedProject(ctx context.Context, profile string, id int64) (store.SharedProject, error)
 	CreateSharedProject(ctx context.Context, profile, name, folder string) (store.SharedProject, error)
 	UpdateSharedProject(ctx context.Context, profile string, id int64, c store.SharedProjectChange) (store.SharedProject, error)
+	// AddSharedNote, ChangeSharedNote and RemoveSharedNote change one note. at
+	// counts from 0, and was is the text that the user saw there.
+	AddSharedNote(ctx context.Context, profile string, id int64, text string) (store.SharedProject, error)
+	ChangeSharedNote(ctx context.Context, profile string, id int64, at int, was, text string) (store.SharedProject, error)
+	RemoveSharedNote(ctx context.Context, profile string, id int64, at int, was string) (store.SharedProject, error)
 	DeleteSharedProject(ctx context.Context, profile string, id int64) error
 	AllowSharedHost(ctx context.Context, id int64, host string) error
 	ForbidSharedHost(ctx context.Context, profile string, id int64, host string) (store.SharedProject, error)
@@ -77,7 +83,7 @@ func Projects(svc Service) (ProjectsService, error) {
 // ProjectErrorText is an error of ProjectsService in words for the user, or ""
 // for one that is not the user's.
 func ProjectErrorText(err error) string {
-	for _, known := range []error{ErrProjectName, ErrProjectRules, ErrProjectFolder, ErrSharedName, ErrSharedType, ErrSharedNoPDF, ErrSharedSecret, ErrSharedSize, ErrNoProjects,
+	for _, known := range []error{ErrProjectName, ErrProjectRules, ErrProjectNote, ErrProjectFolder, ErrSharedName, ErrSharedType, ErrSharedNoPDF, ErrSharedSecret, ErrSharedSize, ErrNoProjects,
 		pictures.ErrType, pictures.ErrSize, pictures.ErrClean, pictures.ErrTurn} {
 		if errors.Is(err, known) {
 			return known.Error()
@@ -87,6 +93,10 @@ func ProjectErrorText(err error) string {
 		if errors.Is(err, known) {
 			return known.Error()
 		}
+	}
+	var teams *store.ProjectTeamsError
+	if errors.As(err, &teams) {
+		return projectTeams(teams)
 	}
 	var noSandbox *pdftext.NoSandboxError
 	if errors.As(err, &noSandbox) {
@@ -101,6 +111,10 @@ func ProjectErrorText(err error) string {
 		return "Another project has this name."
 	case errors.Is(err, store.ErrSharedFolderTaken):
 		return "Another project has this folder."
+	case errors.Is(err, store.ErrSharedNoteChanged):
+		return "This note was changed somewhere else meanwhile."
+	case errors.Is(err, store.ErrSharedNotesFull):
+		return ErrProjectRules.Error()
 	case errors.Is(err, store.ErrSharedFull):
 		return fmt.Sprintf("A project can have at most %d files and %d MB.", store.MaxSharedFiles, store.MaxSharedBytes>>20)
 	case errors.Is(err, store.ErrSessionNotFound):
@@ -119,9 +133,9 @@ func cleanProject(c store.SharedProjectChange) (store.SharedProjectChange, error
 		c.Name = &name
 	}
 	if c.Rules != nil {
-		rules := strings.TrimSpace(strings.ReplaceAll(*c.Rules, "\r\n", "\n"))
-		if !utf8.ValidString(rules) || strings.ContainsRune(rules, 0) || utf8.RuneCountInString(rules) > MaxRules {
-			return c, ErrProjectRules
+		rules, err := cleanRules(*c.Rules)
+		if err != nil {
+			return c, err
 		}
 		c.Rules = &rules
 	}
@@ -138,6 +152,22 @@ func cleanProject(c store.SharedProjectChange) (store.SharedProjectChange, error
 		c.Folder = &folder
 	}
 	return c, nil
+}
+
+func cleanRules(text string) (string, error) {
+	text = strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
+	if !utf8.ValidString(text) || strings.ContainsRune(text, 0) || utf8.RuneCountInString(text) > MaxRules {
+		return "", ErrProjectRules
+	}
+	return text, nil
+}
+
+func cleanNote(text string) (string, error) {
+	text, err := cleanRules(text)
+	if err == nil && text == "" {
+		err = ErrProjectNote
+	}
+	return text, err
 }
 
 // sharedPDF is a file whose text is not read yet.
@@ -229,6 +259,36 @@ func (p *Postgres) UpdateSharedProject(ctx context.Context, profile string, id i
 		}
 	}
 	return s.UpdateSharedProject(ctx, profile, id, c)
+}
+
+func (p *Postgres) AddSharedNote(ctx context.Context, profile string, id int64, text string) (store.SharedProject, error) {
+	s, err := p.store()
+	if err != nil {
+		return store.SharedProject{}, err
+	}
+	if text, err = cleanNote(text); err != nil {
+		return store.SharedProject{}, err
+	}
+	return s.AddSharedNote(ctx, profile, id, text)
+}
+
+func (p *Postgres) ChangeSharedNote(ctx context.Context, profile string, id int64, at int, was, text string) (store.SharedProject, error) {
+	s, err := p.store()
+	if err != nil {
+		return store.SharedProject{}, err
+	}
+	if text, err = cleanNote(text); err != nil {
+		return store.SharedProject{}, err
+	}
+	return s.ChangeSharedNote(ctx, profile, id, at, was, text)
+}
+
+func (p *Postgres) RemoveSharedNote(ctx context.Context, profile string, id int64, at int, was string) (store.SharedProject, error) {
+	s, err := p.store()
+	if err != nil {
+		return store.SharedProject{}, err
+	}
+	return s.RemoveSharedNote(ctx, profile, id, at, was)
 }
 
 func (p *Postgres) DeleteSharedProject(ctx context.Context, profile string, id int64) error {

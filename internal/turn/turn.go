@@ -186,6 +186,8 @@ type Runner struct {
 	scoutMu   sync.Mutex
 	scoutTurn *scout.Turn
 	scoutLast []scout.Result
+	// teamAsk lets one question about a private server of a team stand at a time.
+	teamAsk sync.Mutex
 	// scoutIssued counts the scout names each session used in this runner, for
 	// a session whose runs are not stored; scoutSession is the running turn's.
 	scoutIssued  map[string]int
@@ -273,6 +275,10 @@ type Request struct {
 	// StartDev is with StartApp the id of an app whose dev version is asked about
 	// instead.
 	StartDev string
+	// Team lets a team do the work instead of one agent, or is nil.
+	Team *TeamRun
+	// General lets the general lead of a project answer, in a chat, or is nil.
+	General *GeneralRun
 	// Pictures belong to the message. With ReuseUserMessage they may come
 	// without their bytes.
 	Pictures []llm.Picture
@@ -302,7 +308,8 @@ type Result struct {
 	// UseModel is set when the turn failed because the saved model id is not on
 	// the server and one other is.
 	UseModel *UseModel
-	// GoOn is set when the turn failed because of the connection to the model:
+	// GoOn is set when the turn failed because of the connection to the model, or
+	// because the model only thought:
 	// the work so far stays, and the same work can go on.
 	GoOn         bool
 	Answer       string

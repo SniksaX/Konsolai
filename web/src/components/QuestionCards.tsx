@@ -5,8 +5,8 @@ import { planPreviewAddsDetail, readPlan, readQuestionLoose } from "../live";
 import { CLARIFY_TEXT_MAX, clarifyKeyAction, clarifyOptions, clarifyText } from "../clarify";
 import { CHANGE_TEXT_MAX, groupNumbers, keepReviewDraft, onSelection, reviewDraft, selectExtra, selectedExtras } from "../answer";
 import { parseUnifiedDiff, plainName, splitDiffs } from "../diff";
-import { STILL_ASKS, accessFacts, countOf, fileRows, groupFiles, isLocalServiceQuestion, isWebSearchQuestion, reviewFacts, reviewHead } from "../review";
-import type { CheckFacts, ExtraFacts, FactList, FactRow, FileGroup, LookFacts, ReviewHead, Tone } from "../review";
+import { STILL_ASKS, accessFacts, countOf, fileRows, groupFiles, isLocalServiceQuestion, isWebSearchQuestion, keepGroups, reviewFacts, reviewHead } from "../review";
+import type { CheckFacts, ExtraFacts, FactList, FactRow, FileGroup, KeepGroup, LookFacts, ReviewHead, Tone } from "../review";
 import "../styles/ask.css";
 import { WithCode } from "./CodeBlock";
 import { CollapsibleText } from "./CollapsibleText";
@@ -16,8 +16,10 @@ import { PlanOutline } from "./ShownPlan";
 import { Glyph } from "../glyphs";
 import type { GlyphName } from "../glyphs";
 import type { ShownPicture } from "../pictures";
+import { caughtLine, filesLine, workersOf } from "../teamBoard";
+import type { Board } from "../teamBoard";
 import { askReason } from "../shownPlan";
-import { IconInfo, IconWarning } from "../icons";
+import { IconChevron, IconInfo, IconWarning } from "../icons";
 
 type OnAnswer = (decision: Decision, text?: string) => void;
 /** Opens the Changes page at the diff of this file. */
@@ -469,12 +471,12 @@ export function ReviewAnswers({ head, change, answering, onAnswer }: { readonly 
     <AnswerButtons
       answering={answering}
       buttons={head.buttons.map((button) => ({
-        key: button.decision,
+        key: button.decision === "change" && button.text !== undefined ? "both" : button.decision,
         label: button.label,
         main: button.main,
-        change: button.decision === "change",
+        change: button.decision === "change" && button.text === undefined,
         onClick: () => {
-          if (button.decision === "change") {
+          if (button.decision === "change" && button.text === undefined) {
             change.show(true);
           } else {
             onAnswer(button.decision, button.text);
@@ -482,6 +484,22 @@ export function ReviewAnswers({ head, change, answering, onAnswer }: { readonly 
         },
       }))}
     />
+  );
+}
+
+/** TeamRows is what each worker leaves, over the files. */
+function TeamRows({ board }: { readonly board: Board }): React.ReactElement | null {
+  const workers = workersOf(board).filter((member) => member.files.length > 0);
+  return workers.length === 0 ? null : (
+    <ul className="team-kept" aria-label="Who changed what">
+      {workers.map((member) => (
+        <li key={member.name}>
+          <span className="team-kept__name">{member.title}</span>
+          <span className="team-kept__files">{filesLine(member)}</span>
+          <Lines added={member.added} removed={member.removed} />
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -494,7 +512,9 @@ function ReviewCard({
   answering,
   onAnswer,
   onOpenFile,
+  board,
 }: {
+  readonly board: Board | null;
   readonly question: Question;
   readonly answering: boolean;
   readonly onAnswer: OnAnswer;
@@ -505,10 +525,16 @@ function ReviewCard({
   const head = reviewHead(safe, useSelected(question.question_id));
   const canKeep = safe.choices.some((choice) => choice.decision === "approve");
   const facts = safe.review !== undefined ? reviewFacts(safe.review, canKeep) : null;
+  const caught = board === null ? "" : caughtLine(board);
+  const files = groupFiles(fileRows(safe));
+  // The files of a team are one line for each worker. What can run code later stays in sight.
+  const team = board !== null && workersOf(board).some((member) => member.files.length > 0);
+  const inSight = team ? files.filter((row) => !("matters" in row) || row.matters.length > 0) : files;
+  const folded = files.filter((row) => !inSight.includes(row));
   return (
     <AskCard
       label="Keep the changes"
-      title={head.title}
+      title={board !== null && head.title === "Keep these changes?" ? "Keep the work of the team?" : head.title}
       tone={head.tone}
       busy={answering}
       actions={
@@ -534,7 +560,7 @@ function ReviewCard({
             </p>
           ))}
           <FactLists lists={facts.lists.filter((list) => list.tone === "bad")} />
-          {facts.check !== null ? <CheckRow check={facts.check} /> : null}
+          {facts.check !== null ? <CheckRow check={caught.length > 0 ? { ...facts.check, notes: [`On the way ${caught}.`, ...facts.check.notes] } : facts.check} /> : null}
           {facts.notTested.length > 0 ? (
             <div className="check check--warn">
               <div className="check__head">
@@ -545,7 +571,17 @@ function ReviewCard({
           ) : null}
           {facts.notWhole.length > 0 ? <p className="card__alert">{facts.notWhole}</p> : null}
           {facts.look !== null ? <LookRow look={facts.look} question={question.question_id} /> : null}
-          <PlainRows label="Files and packages" rows={[...groupFiles(fileRows(safe)), ...facts.packages]} onOpen={onOpenFile} />
+          {team && board !== null ? <TeamRows board={board} /> : null}
+          <PlainRows label="Files and packages" rows={[...inSight, ...facts.packages]} onOpen={onOpenFile} />
+          {folded.length > 0 ? (
+            <details className="fact__group">
+              <summary className="fact__row team-kept__all">
+                <IconChevron size={10} className="chevron" />
+                <span className="fact__name">{folded.length === files.length ? "All files" : "The other files"}</span>
+              </summary>
+              <PlainRows label="Files" rows={folded} onOpen={onOpenFile} />
+            </details>
+          ) : null}
           <ExtraRows id={question.question_id} extras={facts.extras} answering={answering} onOpen={onOpenFile} />
           {facts.stays !== null ? (
             <div className="fact-list fact-list--warn">
@@ -587,10 +623,28 @@ function CheckRunningCard({ question, answering, onAnswer }: { readonly question
   );
 }
 
-/** KeepFilesCard asks which groups of files, changed outside the plan, to keep. */
+/** What one group of a KeepFilesCard is about: a diff that opens, or its lines. */
+function GroupFiles({ group, diffs }: { readonly group: KeepGroup; readonly diffs: ReturnType<typeof splitDiffs> }): React.ReactElement | null {
+  const { row, lines } = group;
+  const diff = row === null ? "" : diffs.find((entry) => entry.path === plainName(row.name))?.diff ?? "";
+  if (row === null || diff.trim().length === 0) {
+    return lines.length > 0 ? <CollapsibleText text={lines} label="files" className="keep-group" bodyClassName="card__detail" maxLines={6} /> : null;
+  }
+  return (
+    <details className="fact__file keep-group" open={diffs.length <= 5}>
+      <summary className="fact__row">
+        <span className="fact__text">{`${row.kind}, +${row.added} -${row.removed}`}</span>
+      </summary>
+      <DiffBlock diff={diff} path={row.name} />
+    </details>
+  );
+}
+
+/** KeepFilesCard asks which groups of files to keep. Each group has its diff or its files below it. */
 function KeepFilesCard({ question, answering, onAnswer }: { readonly question: Question; readonly answering: boolean; readonly onAnswer: OnAnswer }): React.ReactElement {
   const safe = readQuestionLoose(question);
-  const groups = safe.options ?? [];
+  const { groups, first, rest } = keepGroups(safe);
+  const diffs = splitDiffs(safe.diff ?? "");
   const [checked, setChecked] = React.useState<Record<number, boolean>>({});
   const numbers = groupNumbers(groups.map((_, index) => checked[index] === true));
   return (
@@ -601,10 +655,10 @@ function KeepFilesCard({ question, answering, onAnswer }: { readonly question: Q
       actions={
         <div className="question-actions">
           <button type="button" className="button button--ghost" disabled={answering} onClick={() => { onAnswer("reject"); }}>
-            Keep nothing
+            None of these
           </button>
           <button type="button" className="button button--ghost" disabled={answering} onClick={() => { onAnswer("approve"); }}>
-            Keep all
+            All of these
           </button>
           <button type="button" className="button button--primary" disabled={answering || numbers.length === 0} onClick={() => { onAnswer("keep_some", numbers); }}>
             Keep selected
@@ -612,10 +666,10 @@ function KeepFilesCard({ question, answering, onAnswer }: { readonly question: Q
         </div>
       }
     >
-      <DiffRows label="Look at these first" rows={fileRows({ matters: safe.matters ?? [], diff: safe.diff ?? "" })} diffs={splitDiffs(safe.diff ?? "")} />
+      <DiffRows label="Look at these first" rows={first} diffs={diffs.filter((entry) => first.some((item) => plainName(item.name) === entry.path))} />
       <ul className="clarify-options">
         {groups.map((group, index) => (
-          <li key={`${index}-${group}`}>
+          <li key={`${index}-${group.text}`}>
             <label className="clarify-option">
               <input
                 type="checkbox"
@@ -626,12 +680,13 @@ function KeepFilesCard({ question, answering, onAnswer }: { readonly question: Q
                   setChecked((previous) => ({ ...previous, [index]: on }));
                 }}
               />
-              <span>{group}</span>
+              <span>{group.text}</span>
             </label>
+            <GroupFiles group={group} diffs={diffs} />
           </li>
         ))}
       </ul>
-      {safe.detail.length > 0 ? <CollapsibleText text={safe.detail} label="files" bodyClassName="card__detail" maxLines={12} /> : null}
+      {rest.length > 0 ? <CollapsibleText text={rest} label="files" bodyClassName="card__detail" maxLines={12} /> : null}
     </AskCard>
   );
 }
@@ -665,11 +720,83 @@ function choiceButtons(question: Question, onAnswer: OnAnswer, labels: Partial<R
   }));
 }
 
+const USE_LABEL: Partial<Record<Decision, string>> = { approve: "Yes, use it", reject: "Don't use it", quit: "Stop the team" };
+const PROVIDER = /^The team (.+) wants to use (\S+)\. (The files, .+)$/;
+
+/** ProviderCard asks before the members of a team send their work to another computer. */
+function ProviderCard({ question, answering, onAnswer }: { readonly question: Question; readonly answering: boolean; readonly onAnswer: OnAnswer }): React.ReactElement {
+  const [, team = "", host = "", rest = ""] = PROVIDER.exec(question.title) ?? [];
+  const title = `May ${team} use ${host}?`;
+  return (
+    <AskCard label={title} title={title} tone="warn" busy={answering} actions={<AnswerButtons answering={answering} buttons={choiceButtons(question, onAnswer, USE_LABEL)} />}>
+      <p>{rest}</p>
+      <pre className="card__command">{question.detail}</pre>
+    </AskCard>
+  );
+}
+
+const BUILDER = /^The team (.+) has no worker that may change files\. Add a builder\?$/;
+const BUILDER_LABEL: Partial<Record<Decision, string>> = { approve: "Add the builder", reject: "No, the lead builds", quit: "Stop the team" };
+
+/** BuilderCard asks whether a team without one gets a worker that changes files. */
+function BuilderCard({ question, answering, onAnswer }: { readonly question: Question; readonly answering: boolean; readonly onAnswer: OnAnswer }): React.ReactElement {
+  const title = `Add a builder to ${BUILDER.exec(question.title)?.[1] ?? "the team"}?`;
+  return (
+    <AskCard label={title} title={title} tone="ask" busy={answering} actions={<AnswerButtons answering={answering} buttons={choiceButtons(question, onAnswer, BUILDER_LABEL)} />}>
+      <p>No worker of this team may change files, and this job needs files.</p>
+      {question.detail.split("\n").map((line) => (
+        <p key={line} className="card__quiet">
+          {line}
+        </p>
+      ))}
+    </AskCard>
+  );
+}
+
+const OUTSIDE = "it acts outside the sandbox";
+const SEND_LABEL: Partial<Record<Decision, string>> = { approve: "Send", reject: "Do not send", quit: "Stop the team" };
+const PAGE_LABEL: Partial<Record<Decision, string>> = { approve: "Open it", reject: "Do not open", quit: "Stop the team" };
+const CALL_LABEL: Partial<Record<Decision, string>> = { approve: "Allow this call", reject: "Refuse", quit: "Stop the team" };
+
+/** ActCard asks before a worker of a team does something outside, such as a message. The whole call stands in it. */
+function ActCard({ question, answering, onAnswer }: { readonly question: Question; readonly answering: boolean; readonly onAnswer: OnAnswer }): React.ReactElement {
+  const tool = / wants to use (\S+)\. /.exec(question.title)?.[1] ?? "";
+  const sends = /send|post|mail|message|reply|notify/i.test(tool.split("__").at(-1) ?? "");
+  const title = sends ? "Send this message?" : "Allow this call?";
+  return (
+    <AskCard label={title} title={title} tone="warn" busy={answering} actions={<AnswerButtons answering={answering} buttons={choiceButtons(question, onAnswer, sends ? SEND_LABEL : CALL_LABEL)} />}>
+      <p>{question.title.replace(/^\S+ asks: /, "")}</p>
+      <pre className="card__command">{question.access?.command ?? question.detail}</pre>
+    </AskCard>
+  );
+}
+
+const PAGE = /^\S+ asks: (.+ wants to open a page of .+)$/s;
+
+/** PageCard asks before a web worker of a team opens a page. */
+function PageCard({ question, answering, onAnswer }: { readonly question: Question; readonly answering: boolean; readonly onAnswer: OnAnswer }): React.ReactElement {
+  return (
+    <AskCard label="Open this page?" title="Open this page?" tone="warn" busy={answering} actions={<AnswerButtons answering={answering} buttons={choiceButtons(question, onAnswer, PAGE_LABEL)} />}>
+      <p>{PAGE.exec(question.title)?.[1]}</p>
+      <pre className="card__command">{question.detail}</pre>
+    </AskCard>
+  );
+}
+
 /** AccessCard asks about one command that wants the network or your machine. */
 function AccessCard({ question, answering, onAnswer }: { readonly question: Question; readonly answering: boolean; readonly onAnswer: OnAnswer }): React.ReactElement {
   const access = question.access;
   if (access === undefined) {
-    return <GenericCard question={question} answering={answering} onAnswer={onAnswer} />;
+    if (PAGE.test(question.title)) {
+      return <PageCard question={question} answering={answering} onAnswer={onAnswer} />;
+    }
+    if (BUILDER.test(question.title)) {
+      return <BuilderCard question={question} answering={answering} onAnswer={onAnswer} />;
+    }
+    return PROVIDER.test(question.title) ? <ProviderCard question={question} answering={answering} onAnswer={onAnswer} /> : <GenericCard question={question} answering={answering} onAnswer={onAnswer} />;
+  }
+  if (access.why === OUTSIDE && question.title.includes(" wants to use ")) {
+    return <ActCard question={question} answering={answering} onAnswer={onAnswer} />;
   }
   const facts = accessFacts(access);
   const diff = safeText(question.diff);
@@ -1293,7 +1420,10 @@ export function QuestionCard({
   onAnswer,
   onCancel,
   onOpenFile,
+  board = null,
 }: {
+  /** The work of the team, when a team asks. */
+  readonly board?: Board | null;
   readonly question: Question;
   readonly plan: PlanData | null;
   readonly answering: boolean;
@@ -1311,7 +1441,7 @@ export function QuestionCard({
   }
   if (question.kind === "keep_files") {
     return (question.options ?? []).length === 0 ? (
-      <ReviewCard question={question} answering={answering} onAnswer={onAnswer} onOpenFile={onOpenFile} />
+      <ReviewCard question={question} answering={answering} onAnswer={onAnswer} onOpenFile={onOpenFile} board={board} />
     ) : (
       <KeepFilesCard question={question} answering={answering} onAnswer={onAnswer} />
     );

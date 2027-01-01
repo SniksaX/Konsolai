@@ -16,8 +16,13 @@ type LLMPolicy struct {
 	reasoning map[string]string
 	// reasons marks the models seen spending an output budget on reasoning.
 	reasons map[string]struct{}
+	// wantsReasoning marks the models that want the reasoning field on every
+	// earlier answer, also on those that have no reasoning.
+	wantsReasoning map[string]struct{}
 	// alwaysThinks marks the models that cannot be told not to think.
 	alwaysThinks map[string]struct{}
+	// maxOutput is the largest output cap that a provider accepts, once it refused one.
+	maxOutput map[string]int
 	// limiters and shared hold the per-endpoint request limiters and shared
 	// values (the llm package keeps one HTTP client per endpoint there). They
 	// exist only while agents are enabled and are never reset: a limiter
@@ -34,7 +39,9 @@ func NewLLMPolicy() *LLMPolicy {
 		reasoning: map[string]string{},
 		reasons:   map[string]struct{}{},
 
-		alwaysThinks: map[string]struct{}{},
+		alwaysThinks:   map[string]struct{}{},
+		wantsReasoning: map[string]struct{}{},
+		maxOutput:      map[string]int{},
 	}
 }
 
@@ -138,6 +145,30 @@ func (p *LLMPolicy) MarkReasons(key string) {
 	p.reasons[key] = struct{}{}
 }
 
+// WantsReasoning reports whether the key's provider asked for the reasoning field
+// on every earlier answer.
+func (p *LLMPolicy) WantsReasoning(key string) bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, ok := p.wantsReasoning[key]
+	return ok
+}
+
+// MarkWantsReasoning records that, and reports whether it is new.
+func (p *LLMPolicy) MarkWantsReasoning(key string) bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, known := p.wantsReasoning[key]
+	p.wantsReasoning[key] = struct{}{}
+	return !known
+}
+
 // AlwaysThinks reports whether the key's model refused or ignored the word not
 // to think.
 func (p *LLMPolicy) AlwaysThinks(key string) bool {
@@ -160,6 +191,32 @@ func (p *LLMPolicy) MarkAlwaysThinks(key string) {
 	p.alwaysThinks[key] = struct{}{}
 }
 
+// MaxOutput is the largest output cap that the key's provider accepts, or 0 when
+// it never refused one.
+func (p *LLMPolicy) MaxOutput(key string) int {
+	if p == nil {
+		return 0
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.maxOutput[key]
+}
+
+// LowerMaxOutput records a smaller cap. It reports false when the key already
+// has one that is as small, so a caller never tries the same cap twice.
+func (p *LLMPolicy) LowerMaxOutput(key string, tokens int) bool {
+	if p == nil || tokens <= 0 {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if known := p.maxOutput[key]; known > 0 && known <= tokens {
+		return false
+	}
+	p.maxOutput[key] = tokens
+	return true
+}
+
 // Reset forgets every llm policy memory.
 func (p *LLMPolicy) Reset() {
 	if p == nil {
@@ -171,6 +228,8 @@ func (p *LLMPolicy) Reset() {
 	p.reasoning = map[string]string{}
 	p.reasons = map[string]struct{}{}
 	p.alwaysThinks = map[string]struct{}{}
+	p.wantsReasoning = map[string]struct{}{}
+	p.maxOutput = map[string]int{}
 	p.mu.Unlock()
 }
 

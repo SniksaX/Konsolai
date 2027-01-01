@@ -1,0 +1,1379 @@
+/* The pages of the teams: the start, a new team, its card, the card of a run in
+   the conversation, and the board of its work. */
+
+/* ---- what is missing here ------------------------------------------------- */
+
+.team-missing {
+  margin: 0 0 8px;
+  padding: 9px 14px;
+  background: var(--warn-soft);
+  border-radius: 10px;
+  font-size: 14px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.team-link {
+  padding: 0;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  font: inherit;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* ---- a new team ----------------------------------------------------------- */
+
+.team-new {
+  display: flex;
+  justify-content: center;
+  height: 100%;
+  padding: 72px 24px 32px;
+  overflow-y: auto;
+}
+
+.team-new__column {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: 100%;
+  min-width: 0;
+  max-width: 680px;
+}
+
+.team-new__title {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 36px;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.team-new__box .composer__text {
+  min-height: 124px;
+  padding: 18px 20px 8px;
+  font-size: 16px;
+  line-height: 26px;
+}
+
+.team-new__buttons,
+.team-new__ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 12px;
+}
+
+.team-new__ask p {
+  flex: 1 1 260px;
+  margin: 0;
+  padding-left: 8px;
+  font-size: 14px;
+  line-height: 21px;
+  overflow-wrap: anywhere;
+}
+
+.team-new__line {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 14px;
+  line-height: 21px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.team-new__line--warn {
+  color: var(--warn);
+}
+
+/* ---- the card ------------------------------------------------------------- */
+
+.team-page {
+  height: 100%;
+  padding: 12px 24px 32px;
+  overflow-y: auto;
+}
+
+.team-page__gone {
+  padding: 36px 32px;
+  color: var(--text-soft);
+}
+
+.team-card {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  box-sizing: border-box;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 20px 26px 16px;
+  background: var(--panel-2);
+  border-radius: 16px;
+}
+
+.team-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px 24px;
+}
+
+.team-card__head > .button {
+  min-height: 40px;
+}
+
+.team-card__what {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+/* A field that looks like text until it is used. */
+.team-field {
+  display: block;
+  box-sizing: border-box;
+  width: calc(100% + 20px);
+  margin-left: -10px;
+  padding: 0 10px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  text-overflow: ellipsis;
+}
+
+.team-field:hover {
+  background: var(--panel-3);
+}
+
+.team-field::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.team-member__name--lead::placeholder {
+  color: var(--text);
+}
+
+.team-card__name {
+  height: 38px;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.team-card__goal {
+  min-height: 52px;
+  max-height: 200px;
+  padding: 2px 10px;
+  color: var(--text-soft);
+  line-height: 24px;
+  resize: none;
+  field-sizing: content;
+}
+
+.team-card__project {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  font-size: 13.5px;
+}
+
+.team-card__path {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-card__needs {
+  color: var(--warn);
+}
+
+.team-card__note {
+  margin: 0;
+  color: var(--warn);
+  font-size: 13.5px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.team-member {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 9px 0;
+  border-top: 1px solid var(--border-soft);
+}
+
+.team-member__who {
+  flex: 1 1 240px;
+  min-width: 0;
+  padding-right: 20px;
+}
+
+.team-member__name {
+  height: 26px;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.team-member__job {
+  min-height: 24px;
+  max-height: 124px;
+  line-height: 20px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  resize: none;
+  field-sizing: content;
+  color: var(--text-soft);
+  font-size: 13.5px;
+}
+
+.team-member__menus {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-width: 0;
+  font-size: 13.5px;
+}
+
+.team-member__menus > span {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.team-member__model {
+  width: 176px;
+}
+
+.team-member__effort {
+  width: 106px;
+}
+
+.team-member__may {
+  width: 142px;
+}
+
+.team-member__tools {
+  width: 168px;
+}
+
+.team-member__said {
+  padding: 0 10px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.team-member__end {
+  width: 36px;
+}
+
+.team-remove {
+  color: var(--muted);
+}
+
+.team-menu__none {
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.team-under {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 36px;
+  align-items: center;
+  gap: 4px 14px;
+  min-height: 62px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border-soft);
+}
+
+.team-under__name {
+  overflow: hidden;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-under__goal {
+  overflow: hidden;
+  color: var(--text-soft);
+  font-size: 13.5px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-under__many {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.team-card__below {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  padding-top: 8px;
+}
+
+.team-card__below > .button {
+  margin-left: -14px;
+}
+
+.team-card__status {
+  flex: 1 1 260px;
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 13.5px;
+  line-height: 20px;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.team-card__limits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 24px;
+}
+
+.team-step {
+  flex: 1 1 180px;
+}
+
+.team-step__name {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.team-step__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: -10px;
+}
+
+.team-step__button {
+  width: 36px;
+  height: 36px;
+  color: var(--text-soft);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.team-step__button:hover:not([aria-disabled="true"]) {
+  color: var(--text);
+  background: var(--panel-3);
+}
+
+.team-step__button[aria-disabled="true"] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.team-step__value {
+  min-width: 44px;
+  font-size: 17px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.team-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  padding: 12px 0 0;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--border-soft);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.team-switch__name,
+.team-switch__note {
+  display: block;
+}
+
+.team-switch__name {
+  font-size: 14.5px;
+  font-weight: 500;
+  line-height: 22px;
+}
+
+.team-switch__note {
+  color: var(--text-soft);
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.team-card__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-soft);
+  font-size: 13.5px;
+}
+
+.team-card__words {
+  display: block;
+  margin-top: 8px;
+}
+
+.team-card__words .team-card__label {
+  display: block;
+}
+
+.team-card__label {
+  font-size: 14.5px;
+  font-weight: 500;
+}
+
+.team-card__you {
+  padding: 0 10px;
+  color: var(--text-soft);
+}
+
+.team-card__more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 0 -14px 0 auto;
+}
+
+/* ---- waiting for you ------------------------------------------------------ */
+
+.team-waiting__title {
+  margin: 0 0 4px;
+  padding: 0 12px;
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.team-waiting ul,
+.team-run__rows,
+.team-choices,
+.team-kept,
+.team-board__rows,
+.team-board__time {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-waiting__row {
+  display: grid;
+  grid-template-columns: 12px 130px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 12px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 14.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.team-waiting__row:hover {
+  background: var(--panel-2);
+}
+
+.team-waiting__row > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-waiting__name {
+  font-weight: 600;
+}
+
+/* A reason can need a second line. */
+.team-waiting__row > .team-waiting__text {
+  display: -webkit-box;
+  padding: 6px 0;
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.team-waiting__of {
+  max-width: 160px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* ---- the run in the conversation ------------------------------------------ */
+
+.turn > .message--user,
+.team-member-talk__part > .message--user {
+  align-self: flex-end;
+}
+
+.team-run {
+  padding: 6px 18px;
+  background: var(--panel-2);
+  border-radius: 14px;
+  font-size: 14.5px;
+}
+
+/* Only the lead worked: the line with the cost and the time stands alone. */
+.team-run--alone {
+  padding: 0;
+  background: transparent;
+}
+
+.team-run__row {
+  display: grid;
+  grid-template-columns: 12px 84px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.team-run__name,
+.team-run__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-run__name {
+  font-weight: 600;
+}
+
+.team-run__text {
+  color: var(--text-soft);
+}
+
+.team-run__text--quiet {
+  color: var(--muted);
+}
+
+.team-run__cost {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.team-run__note {
+  margin: 0;
+  padding: 10px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.team-run__why {
+  margin: 0;
+  padding: 10px 0 4px;
+  color: var(--warn);
+  font-size: 14px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.team-run__details {
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.team-run__details summary {
+  width: fit-content;
+  min-height: 30px;
+  padding-right: 8px;
+  border-radius: 8px;
+  line-height: 30px;
+  cursor: pointer;
+}
+
+.team-run__details p {
+  margin: 0;
+  padding-bottom: 6px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.team-run__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-height: 48px;
+  margin-right: -10px;
+}
+
+.team-run__sum {
+  flex: 1 1 180px;
+  color: var(--muted);
+  font-size: 13.5px;
+}
+
+.team-kept li {
+  display: grid;
+  grid-template-columns: minmax(64px, auto) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 34px;
+  font-size: 14px;
+}
+
+.team-kept__name {
+  max-width: 160px;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-kept__files {
+  overflow: hidden;
+  color: var(--text-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fact__row.team-kept__all {
+  gap: 8px;
+  justify-content: flex-start;
+  color: var(--text-soft);
+  cursor: pointer;
+}
+
+details[open] > .team-kept__all .chevron {
+  transform: rotate(90deg);
+}
+
+/* ---- what a general lead offers ------------------------------------------- */
+
+.team-choices__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 20px;
+  padding: 14px 0;
+  border-top: 1px solid var(--border-soft);
+}
+
+.team-choices__row:last-child {
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.team-choices__what {
+  flex: 1 1 300px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.team-choices__title,
+.team-choices__line {
+  margin: 0;
+}
+
+.team-choices__title {
+  font-weight: 600;
+}
+
+.team-choices__line {
+  color: var(--text-soft);
+  font-size: 14px;
+  line-height: 21px;
+}
+
+.team-choices__button {
+  min-height: 40px;
+  max-width: 100%;
+  background: var(--panel-3);
+}
+
+.team-from {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13.5px;
+}
+
+.team-from__report {
+  padding: 4px 8px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  font: inherit;
+  font-weight: 500;
+}
+
+button.team-from__report {
+  cursor: pointer;
+}
+
+button.team-from__report:hover {
+  background: var(--panel-3);
+}
+
+/* ---- the work ------------------------------------------------------------- */
+
+.team-work {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.team-work--empty {
+  padding: 36px 32px;
+  color: var(--text-soft);
+}
+
+.team-work__scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 0 24px;
+  overflow-y: auto;
+}
+
+.team-work__body {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  max-width: 1060px;
+  margin: 0 auto;
+  padding: 16px 0 28px;
+}
+
+.team-work__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.team-work__head .button {
+  min-height: 40px;
+}
+
+.team-work__what {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.team-work__what h2 {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 34px;
+}
+
+.team-work__what p {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 14.5px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+
+.team-work__before {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border);
+}
+
+.team-work__before .team-work__what {
+  flex: none;
+}
+
+.team-work__before .team-work__what h3 {
+  margin: 0;
+  overflow: hidden;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 24px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-board {
+  margin: 0 -8px;
+  padding: 0 8px;
+  overflow-x: auto;
+}
+
+.team-board__in {
+  position: relative;
+  min-width: 720px;
+}
+
+.team-board__links {
+  position: absolute;
+  top: 0;
+  left: 224px;
+  width: calc(100% - 224px);
+  overflow: visible;
+}
+
+.team-board__links path {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+
+.team-board__link {
+  stroke: var(--border);
+  stroke-width: 1.5;
+}
+
+.team-board__lead {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+
+.team-board__row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 72px;
+}
+
+.team-board__member {
+  display: grid;
+  flex: 0 0 auto;
+  grid-template-columns: 13px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 11px;
+  box-sizing: border-box;
+  width: 212px;
+  height: 58px;
+  padding: 0 12px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  font: inherit;
+  text-align: left;
+  /* A double click opens the conversation; it must not mark the name. */
+  user-select: none;
+  cursor: pointer;
+}
+
+.team-board__member:hover {
+  background: var(--panel-2);
+}
+
+.team-board__member[aria-pressed="true"] {
+  background: var(--panel-3);
+}
+
+.team-board__who {
+  min-width: 0;
+}
+
+.team-board__name,
+.team-board__state,
+.team-board__task {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-board__name {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.team-board__state,
+.team-board__task {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+/* The time line says it while there is one. */
+.team-board__task {
+  display: none;
+}
+
+.team-board__cost {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.team-board__time {
+  position: absolute;
+  inset: 0 0 0 224px;
+}
+
+.team-bar {
+  position: absolute;
+  top: 19px;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-width: 6px;
+  height: 34px;
+  padding: 0 11px;
+  overflow: hidden;
+  background: var(--panel-3);
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.team-bar__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-bar--now {
+  background: color-mix(in srgb, var(--accent) 26%, var(--panel));
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.team-bar--waits {
+  color: var(--muted);
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.team-bar--failed {
+  background: color-mix(in srgb, var(--bad) 18%, var(--panel));
+  box-shadow: inset 0 0 0 1px var(--bad);
+}
+
+.team-join {
+  position: absolute;
+  top: 24px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-left: -12px;
+  color: var(--ok);
+  background: var(--panel);
+  border-radius: 7px;
+  box-shadow: 0 0 0 1.5px var(--ok);
+}
+
+.team-join--bad {
+  color: var(--bad);
+  box-shadow: 0 0 0 1.5px var(--bad);
+}
+
+.team-join--runs {
+  color: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--accent);
+}
+
+.team-board__axis {
+  position: relative;
+  height: 22px;
+  margin-left: 224px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 22px;
+}
+
+.team-tick {
+  position: absolute;
+  display: flex;
+  justify-content: center;
+  width: 0;
+  white-space: nowrap;
+}
+
+.team-tick--first {
+  justify-content: flex-start;
+}
+
+.team-tick--last {
+  justify-content: flex-end;
+}
+
+.team-tick--now {
+  color: var(--text);
+}
+
+/* ---- the work of one ------------------------------------------------------ */
+
+.team-talk {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 18px 22px 20px;
+  background: var(--panel-2);
+  border-radius: 14px;
+}
+
+.team-talk__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 14px;
+  min-height: 36px;
+}
+
+.team-talk__head h3 {
+  margin: 0;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.team-talk__model {
+  flex: 1 1 200px;
+  color: var(--muted);
+  font-size: 13.5px;
+}
+
+.team-talk__head .button {
+  margin-right: -14px;
+}
+
+.team-talk__job,
+.team-talk__none {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 14px;
+  line-height: 21px;
+  overflow-wrap: anywhere;
+}
+
+.team-talk__none {
+  color: var(--muted);
+}
+
+.team-talk__step {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+  font-size: 14.5px;
+}
+
+/* ---- the conversation with one worker ------------------------------------- */
+
+.team-member-talk {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  max-width: 752px;
+  margin: 0 auto;
+  padding: 16px 0 28px;
+}
+
+.team-member-talk__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+}
+
+.team-member-talk__back {
+  flex: 0 0 auto;
+  margin-left: -10px;
+}
+
+.team-member-talk__title {
+  display: flex;
+  flex: 1 1 260px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  min-width: 0;
+}
+
+.team-member-talk__title h2 {
+  margin: 0;
+  min-width: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 28px;
+  overflow-wrap: anywhere;
+}
+
+.team-member-talk__part {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.team-member-talk__lead {
+  padding: 12px 18px;
+  background: var(--panel-2);
+  border-radius: 14px;
+}
+
+.team-member-talk__who {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+/* What a worker does right now. The newest thought stays in view. */
+.team-now {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.team-now > p {
+  margin: 0;
+}
+
+.team-now__text {
+  display: flex;
+  flex-direction: column-reverse;
+  max-height: 200px;
+  padding: 10px 14px;
+  overflow: auto;
+  color: var(--text-soft);
+  background: var(--well);
+  border-radius: 10px;
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.team-now__text p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.team-tell__note {
+  margin: 0;
+  padding: 0 18px 8px;
+  color: var(--text-soft);
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.team-work__dock {
+  flex: none;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 0 24px 16px;
+}
+
+.team-tell {
+  display: flex;
+  align-items: center;
+  padding-right: 7px;
+  background: var(--panel-3);
+  border-radius: 16px;
+  box-shadow: 0 0 0 1px var(--border-soft), 0 16px 40px -20px var(--shadow-strong);
+}
+
+.team-tell:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+}
+
+.team-tell input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.team-tell label {
+  flex: 1;
+  min-width: 0;
+}
+
+.team-tell input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 54px;
+  padding: 0 18px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 16px;
+  font: inherit;
+}
+
+.team-tell input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+/* ---- a small window: the board is a list ---------------------------------- */
+
+@media (max-width: 760px) {
+  .team-new {
+    padding: 32px 16px 24px;
+  }
+
+  .team-page {
+    padding: 8px 12px 24px;
+  }
+
+  .team-card {
+    padding: 16px 16px 12px;
+  }
+
+  .team-member__menus {
+    flex: 1 1 100%;
+  }
+
+  .team-member__menus > .team-member__said:empty,
+  .team-member__menus > .team-member__end:empty {
+    display: none;
+  }
+
+  /* The button that takes a worker away stands next to its name. */
+  .team-member {
+    position: relative;
+  }
+
+  .team-member__end {
+    position: absolute;
+    top: 6px;
+    right: -8px;
+  }
+
+  .team-member__name {
+    max-width: calc(100% - 32px);
+  }
+
+  .team-card__status {
+    text-align: left;
+  }
+
+  .team-card__more {
+    margin-left: -14px;
+  }
+
+  .team-waiting__row {
+    grid-template-columns: 12px minmax(0, 1fr) auto;
+    gap: 0 12px;
+    padding: 8px 12px;
+  }
+
+  .team-waiting__text {
+    grid-row: 2;
+    grid-column: 2 / -1;
+  }
+
+  .team-run {
+    padding: 6px 14px;
+  }
+
+  .team-run__row {
+    grid-template-columns: 12px minmax(0, 1fr) auto;
+    gap: 0 12px;
+    padding: 6px 0;
+  }
+
+  .team-run__foot {
+    padding-top: 6px;
+    justify-content: flex-end;
+  }
+
+  .team-run__sum {
+    flex-basis: 100%;
+  }
+
+  .team-run__text {
+    grid-row: 2;
+    grid-column: 2 / -1;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .team-work__scroll {
+    padding: 0 16px;
+  }
+
+  .team-board__in {
+    min-width: 0;
+  }
+
+  .team-board__links,
+  .team-board__time,
+  .team-board__axis {
+    display: none;
+  }
+
+  .team-board__row {
+    height: auto;
+    min-height: 60px;
+  }
+
+  .team-board__member {
+    width: 100%;
+    height: auto;
+    min-height: 58px;
+    padding: 8px 12px;
+  }
+
+  .team-board__task {
+    display: block;
+    color: var(--text-soft);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .team-talk {
+    padding: 14px 16px 16px;
+  }
+
+  .team-work__dock {
+    padding: 0 16px 16px;
+  }
+}

@@ -445,8 +445,22 @@ func (cfg Config) goOn(ctx context.Context, rec Recorder, c *carry, conflicts []
 		note = "The user saw the changes and wants something changed. All changes still wait in the sandbox, and nothing is in the project yet."
 	}
 	note = stopped + note
-	if len(conflicts) > 0 {
+	moved := len(conflicts) > 0
+	if moved {
 		c.st.LastCheck = nil // it saw the other version
+		for _, f := range conflicts {
+			delete(c.yes, f)
+			delete(c.no, f)
+		}
+		if cfg.BringIn != nil {
+			said, rest, err := cfg.BringIn(ctx, conflicts)
+			if err != nil {
+				sinkWarnLine(cfg, "the versions of the project could not be brought in: "+err.Error())
+			}
+			note, conflicts = note+said, rest
+		}
+	}
+	if len(conflicts) > 0 {
 		// The project's version counts. The model still has its own edit in
 		// the conversation.
 		if err := cfg.Box.Sync(conflicts...); err != nil {
@@ -454,8 +468,6 @@ func (cfg Config) goOn(ctx context.Context, rec Recorder, c *carry, conflicts []
 		}
 		var list []string
 		for _, f := range conflicts {
-			delete(c.yes, f)
-			delete(c.no, f)
 			list = append(list, sandbox.ShownName(f))
 		}
 		note += " These files changed in the project meanwhile, so the sandbox now has the project's version, without your changes: " + strings.Join(list, ", ") + ". Read them again and make your changes again."
@@ -468,7 +480,7 @@ func (cfg Config) goOn(ctx context.Context, rec Recorder, c *carry, conflicts []
 		c.userIdx = len(c.msgs) - 1
 	}
 	clear(c.state.seenRead)
-	if text != "" || len(conflicts) > 0 || c.stuck != ErrRejected {
+	if text != "" || moved || c.stuck != ErrRejected {
 		// After a circle nothing changed, so the same command stays refused.
 		clear(c.state.shellOK)
 	}
@@ -525,7 +537,7 @@ func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandb
 		}
 		return pr, cfg.chooseLinks(ctx, &pr)
 	}
-	yes, err := cfg.askOwn(ctx, rec, open)
+	yes, err := cfg.askOwn(ctx, rec, open, pr.otherChanges(open, c.byUser))
 	if err != nil && !errors.Is(err, ErrNobodyToAsk) {
 		return pr, err
 	}
@@ -560,9 +572,27 @@ func (o ownYes) name() string {
 	return sandbox.ShownName(o.path)
 }
 
+// otherChanges says where the changes are that the question about open leaves
+// out, so that nobody takes a no to it for a no to all the work. agreed says
+// that the user already said yes to them.
+func (pr proposal) otherChanges(open []ownYes, agreed bool) string {
+	asked := map[string]bool{}
+	for _, o := range open {
+		asked[o.path] = true
+	}
+	if !slices.ContainsFunc(pr.offers, func(h sandbox.Held) bool { return !h.Other && !asked[h.Path] }) &&
+		!slices.ContainsFunc(pr.folders, func(f sandbox.Entry) bool { return !asked[f.Path+"/"] }) {
+		return ""
+	}
+	if agreed {
+		return "You already said yes to your other changes."
+	}
+	return "Your other changes come in the next question."
+}
+
 // askOwn asks once about all of list and returns the answer to each. One thing
-// alone has the question that it always had.
-func (cfg Config) askOwn(ctx context.Context, rec Recorder, list []ownYes) ([]bool, error) {
+// alone has the question that it always had. others is what otherChanges says.
+func (cfg Config) askOwn(ctx context.Context, rec Recorder, list []ownYes, others string) ([]bool, error) {
 	a := cfg.boxAsker(ctx, rec)
 	if a.Approve == nil {
 		return nil, ErrNobodyToAsk
@@ -573,7 +603,7 @@ func (cfg Config) askOwn(ctx context.Context, rec Recorder, list []ownYes) ([]bo
 		yes[0] = ok
 		return yes, err
 	}
-	q := ownQuestion(list)
+	q, groups := ownQuestion(list, others)
 	answer, err := cfg.askPlain(ctx, q)
 	if err == nil && answer.Cancelled {
 		err = context.Canceled
@@ -581,38 +611,108 @@ func (cfg Config) askOwn(ctx context.Context, rec Recorder, list []ownYes) ([]bo
 	if err != nil {
 		return nil, err
 	}
-	for _, i := range q.KeptGroups(answer) {
-		yes[i] = true
+	for _, g := range q.KeptGroups(answer) {
+		for _, i := range groups[g] {
+			yes[i] = true
+		}
 	}
 	return yes, nil
 }
 
+// ownGroups puts the new databases of one top folder together, which a program
+// left there with up to three files each. Everything else stands alone. Each
+// group has the indexes of its entries in list, and name is "" for one alone.
+func ownGroups(list []ownYes) (groups [][]int, names []string, databases []int) {
+	var held []sandbox.Held
+	for _, o := range list {
+		if o.held != nil {
+			held = append(held, *o.held)
+		}
+	}
+	of, at := sandbox.Databases(held), map[string]int{}
+	for i, o := range list {
+		name := of[o.path]
+		if top, _, ok := strings.Cut(name, "/"); ok {
+			name = top + "/"
+		}
+		g, ok := at[name]
+		if name == "" || !ok {
+			g = len(groups)
+			groups, names, databases = append(groups, nil), append(names, name), append(databases, 0)
+			if name != "" {
+				at[name] = g
+			}
+		}
+		groups[g] = append(groups[g], i)
+		if name != "" && of[o.path] == o.path {
+			databases[g]++
+		}
+	}
+	return groups, names, databases
+}
+
+// unseen describes a change without a diff in a few words, such as "new, 0 -> 42
+// bytes". ok is false when there is a diff to look at.
+func unseen(h sandbox.Held) (words string, ok bool) {
+	lines := strings.Split(strings.TrimSuffix(h.Diff, "\n"), "\n")
+	last := len(lines) - 1
+	for _, prefix := range []string{"(not text: ", "(diff too large: "} {
+		if rest, found := strings.CutPrefix(lines[last], prefix); found {
+			lines[last] = strings.TrimSuffix(rest, ")")
+			return strings.Join(append([]string{changeKind(h.Change)}, lines...), ", "), true
+		}
+	}
+	return "", false
+}
+
 // ownQuestion names everything that needs a yes of its own, each with its reason
-// and what there is to see of it.
-func ownQuestion(list []ownYes) interaction.Question {
+// and what there is to see of it. groups has the entries of list behind each
+// number.
+func ownQuestion(list []ownYes, others string) (q interaction.Question, groups [][]int) {
+	groups, names, databases := ownGroups(list)
 	var labels []string
 	var detail, diffs strings.Builder
 	var rows []interaction.ReviewFile
-	for i, o := range list {
-		labels = append(labels, o.name()+" · "+sandbox.VisibleName(o.why))
+	for g, group := range groups {
+		if len(group) > 1 {
+			what := "a new database"
+			if databases[g] > 1 {
+				what = fmt.Sprintf("%d new databases", databases[g])
+			}
+			name := sandbox.ShownName(names[g])
+			labels = append(labels, fmt.Sprintf("%s · %s, %s: data that a program wrote, not code; no diff can show it", name, what, files(len(group))))
+			fmt.Fprintf(&detail, "%d. %s\n", g+1, name)
+			for _, i := range group {
+				fmt.Fprintf(&detail, "   %s  (%d bytes)\n", list[i].name(), len(list[i].held.After))
+			}
+			continue
+		}
+		o := list[group[0]]
+		label := o.name() + " · " + sandbox.VisibleName(o.why)
 		if o.held != nil && o.held.Show == "" {
-			f := interaction.ReviewFile{Path: sandbox.ShownName(o.path), Kind: changeKind(o.held.Change), RunsLater: true, Matters: sandbox.VisibleName(o.why)}
+			if words, ok := unseen(*o.held); ok {
+				labels = append(labels, label+" ("+words+")")
+				continue
+			}
+			f := interaction.ReviewFile{Path: sandbox.ShownName(o.path), Kind: changeKind(o.held.Change), RunsLater: o.held.Late, Matters: sandbox.VisibleName(o.why)}
 			f.Added, f.Removed = sandbox.DiffCount(o.held.Diff)
 			rows = append(rows, f)
 			diffs.WriteString(o.held.Headed())
-			continue
+		} else if o.detail != "" {
+			fmt.Fprintf(&detail, "%d. %s\n", g+1, o.name())
+			for _, l := range strings.Split(strings.TrimSuffix(o.detail, "\n"), "\n") {
+				detail.WriteString("   " + l + "\n")
+			}
 		}
-		if o.detail == "" {
-			continue
-		}
-		fmt.Fprintf(&detail, "%d. %s\n", i+1, o.name())
-		for _, l := range strings.Split(strings.TrimSuffix(o.detail, "\n"), "\n") {
-			detail.WriteString("   " + l + "\n")
-		}
+		labels = append(labels, label)
 	}
-	q := interaction.KeepFilesQuestion(fmt.Sprintf("Which of these %d do you want to keep? Each of them needs a yes of its own.", len(list)), strings.TrimSuffix(detail.String(), "\n"), labels)
+	title := fmt.Sprintf("Which of these %d do you want to keep?", len(groups))
+	if len(groups) == 1 {
+		title = "Do you want to keep this?"
+	}
+	q = interaction.KeepFilesQuestion(strings.TrimSpace(title+" "+others), strings.TrimSuffix(detail.String(), "\n"), labels)
 	q.Matters, q.Diff = rows, diffs.String()
-	return q
+	return q, groups
 }
 
 // arrange sorts what waits by the answers so far. open is what still needs one;

@@ -141,6 +141,7 @@ type Client struct {
 	// observer) and the last reasoning fallback note. The web frontend shares
 	// one client across concurrent turns, and each turn installs its own hooks.
 	hookMu            sync.RWMutex
+	onFail            func(error)
 	lastReasoningNote string
 	traceProfile      string
 	traceModel        string
@@ -646,6 +647,7 @@ func (c *Client) authorize(req *http.Request) (string, error) {
 		return "", fmt.Errorf("%w (%s)", errPlainHTTPKey, req.URL.Hostname())
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
+	trace.AddSecret(key)
 	return key, nil
 }
 
@@ -830,6 +832,12 @@ func (c *Client) SetIdleTimeout(d time.Duration) {
 // An ambiguous or mismatched list fails with the served ids instead of making
 // up an id the server does not serve.
 func (c *Client) ResolveModel(ctx context.Context) (string, error) {
+	id, err := c.resolveModel(ctx)
+	c.failed(err)
+	return id, err
+}
+
+func (c *Client) resolveModel(ctx context.Context) (string, error) {
 	if policy := c.preRequestPolicy(); policy != nil {
 		if err := policy(); err != nil {
 			return "", err
@@ -1038,8 +1046,15 @@ type ChatOptions struct {
 	// ReasoningRetryTokens is the smallest total cap of the try with much more
 	// room after a reply that was cut off during its reasoning.
 	ReasoningRetryTokens int
-	// moreRoom marks that try, and lastTry the one without thinking.
-	moreRoom, lastTry bool
+	// SmallSteps is for a call in the middle of long work: when its reasoning leaves
+	// no room for a word, the next try is told to take one small step. Much more room
+	// would only let it plan the whole work again.
+	SmallSteps bool
+	// moreRoom marks the try with much more room, stepTold the one that was told to
+	// take a small step, and lastTry the one without thinking.
+	moreRoom, stepTold, lastTry bool
+	// got is filled for the trace of whole calls, and nil without it.
+	got *arrived
 	// Trace observes one completed model call (F9 deeper trajectory). It is
 	// called once per successful completion, after the response is read; a nil
 	// callback disables the measurement. It must never affect the call result.
@@ -1104,6 +1119,8 @@ type chatRequest struct {
 	ResponseFormat     *responseFormat     `json:"response_format,omitempty"`
 	StreamOptions      *streamOptions      `json:"stream_options,omitempty"`
 	IDSlot             *int                `json:"id_slot,omitempty"`
+	// reasoned puts the reasoning field on every answer, see reasonedMessage.
+	reasoned bool
 }
 
 type completeChoice struct {
@@ -1196,18 +1213,20 @@ func estimateReasoningTokens(chars int, ratio float64) int {
 
 // Complete sends a streaming chat completion and returns the assembled assistant message.
 func (c *Client) Complete(ctx context.Context, msgs []Message, tools []ToolSpec, opts ChatOptions) (Message, Usage, error) {
-	return c.complete(ctx, msgs, tools, opts, nil)
+	return c.StreamTools(ctx, msgs, tools, opts, nil)
 }
 
 // Stream sends a chat completion request and invokes onDelta for each content token.
 func (c *Client) Stream(ctx context.Context, msgs []Message, opts ChatOptions, onDelta func(string) error) (Usage, error) {
-	_, usage, err := c.complete(ctx, msgs, nil, opts, onDelta)
+	_, usage, err := c.StreamTools(ctx, msgs, nil, opts, onDelta)
 	return usage, err
 }
 
 // StreamTools streams content deltas and returns the full assistant message, including tool calls.
 func (c *Client) StreamTools(ctx context.Context, msgs []Message, tools []ToolSpec, opts ChatOptions, onDelta func(string) error) (Message, Usage, error) {
-	return c.complete(ctx, msgs, tools, opts, onDelta)
+	msg, usage, err := c.complete(ctx, msgs, tools, opts, onDelta)
+	c.failed(err)
+	return msg, usage, err
 }
 
 // chatPayload builds the request body, omitting temperature when the provider
@@ -1240,7 +1259,7 @@ func payloadMessages(msgs []Message, withTools bool) []Message {
 func (c *Client) chatPayload(r chatRequest) map[string]any {
 	m := map[string]any{
 		"model":    r.Model,
-		"messages": wireMessages(r.Messages, c.ReadsPictures()),
+		"messages": wireMessages(r.Messages, c.ReadsPictures(), r.reasoned),
 		"stream":   r.Stream,
 	}
 	if c.sendTemperature {
@@ -1344,7 +1363,12 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 			}
 		}
 		off := c.switchesOff(opts)
+		if opts.got = nil; trace.KeepsCall(ctx) {
+			opts.got = &arrived{}
+		}
+		began := time.Now()
 		msg, usage, err = c.completeAttempt(ctx, msgs, tools, opts, onDelta)
+		c.keepCall(ctx, began, attempt, msgs, tools, opts, opts.got, msg, usage, err)
 		if lim != nil {
 			// The slot is released before any retry wait.
 			lim.Release()
@@ -1430,10 +1454,24 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 			skipWait = true
 			continue
 		}
+		if off == "" && len(tools) > 0 && wantsReasoningBack(err) && c.llmPolicy().MarkWantsReasoning(c.policyKey()) {
+			// An earlier answer has no reasoning. Remember to say so with an empty
+			// field, and make the same call again.
+			attempt--
+			skipWait = true
+			continue
+		}
 		if off == "" && !opts.lastTry && c.offStyle() != "" && wantsReasoningBack(err) {
-			// Earlier tool calls of this conversation were made without thinking.
+			// The empty field is refused too, so this call goes on without thinking.
 			opts.lastTry, opts.Thinking, opts.ModelDecides, opts.ThinkingBudget = true, false, false, 0
 			c.llmPolicy().MarkReasons(c.policyKey())
+			attempt--
+			skipWait = true
+			continue
+		}
+		if most, ok := acceptedOutput(err, c.outputTokens(msgs, tools, opts)); ok && c.llmPolicy().LowerMaxOutput(c.policyKey(), most) {
+			// The provider gives less output than asked for. Remember it, and make
+			// the same call with what it takes.
 			attempt--
 			skipWait = true
 			continue
@@ -1749,11 +1787,14 @@ func (c *Client) completeAttempt(ctx context.Context, msgs []Message, tools []To
 			return Message{}, Usage{}, err
 		}
 	}
-	model, err := c.ResolveModel(ctx)
+	model, err := c.resolveModel(ctx)
 	if err != nil {
 		return Message{}, Usage{}, err
 	}
 	maxTok := c.outputTokens(msgs, tools, opts)
+	if opts.got != nil {
+		opts.got.maxTokens = maxTok
+	}
 	if guard := c.spending(); guard != nil {
 		done, err := guard(model, c.EstimatePromptTokens(msgs, tools), cmp.Or(maxTok, unknownOutput))
 		if err != nil {
@@ -1784,7 +1825,7 @@ func (c *Client) completeAttempt(ctx context.Context, msgs []Message, tools []To
 		case ThinkingOffEffort:
 			reqBody.ReasoningEffort = "none"
 		}
-	} else if opts.lastTry && reqBody.ReasoningEffort != "" && reqBody.ReasoningEffort != "none" && reqBody.ReasoningEffort != "minimal" {
+	} else if reqBody.reasoned = len(tools) > 0 && c.llmPolicy().WantsReasoning(c.policyKey()); opts.lastTry && reqBody.ReasoningEffort != "" && reqBody.ReasoningEffort != "none" && reqBody.ReasoningEffort != "minimal" {
 		reqBody.ReasoningEffort = "low"
 	}
 	choice := toolChoicePayload(opts.ToolChoice, c.forcedToolChoiceOff(c.ModelID()))
@@ -1929,6 +1970,9 @@ func decodeJSONCompletion(r io.Reader, opts ChatOptions, ratio float64) (Message
 		return Message{}, Usage{}, errors.New("llm: no choices")
 	}
 	msg := body.Choices[0].Message
+	if opts.got != nil {
+		opts.got.finish = body.Choices[0].FinishReason
+	}
 	msg.Role, msg.Pictures = RoleAssistant, nil
 	usage := usageOf(body.Usage)
 	// Reasoning is trace-only: it counts in think tokens and never becomes the
@@ -1974,6 +2018,9 @@ func reasoningContentText(data []byte) string {
 
 func readSSE(parent, reqCtx context.Context, r io.Reader, opts ChatOptions, onDelta func(string) error, ratio float64, reasoningModel bool, tt traceTiming) (Message, Usage, error) {
 	acc := newAccum()
+	if opts.got != nil {
+		opts.got.acc = acc
+	}
 	prog := newProgress(opts.OnProgress)
 	defer prog.flush()
 

@@ -56,7 +56,7 @@ func (cfg Config) startAppCall(ctx context.Context, state *runState, st *Stats, 
 			return reply("error: " + reason), false, nil
 		}
 	}
-	if cfg.TryFirst && cfg.Box.Waiting(ctx) > 0 {
+	if cfg.TryFirst && (cfg.Box.Waiting(ctx) > 0 || cfg.Unfinished != nil && cfg.Unfinished()) {
 		asked = state.appArgs != call.Function.Arguments
 		state.appArgs = call.Function.Arguments
 		return reply(appLater), asked, nil
@@ -281,6 +281,9 @@ func (cfg Config) offeredStart(start *tools.StartCommand) *tools.StartCommand {
 	tool, ok := cfg.Tools.Get(tools.StartAppName)
 	if !ok {
 		return nil
+	}
+	if own, ok := tool.(interface{ ForUser() tools.Tool }); ok {
+		tool = own.ForUser()
 	}
 	if _, err := tool.Prepare(tools.StartAppCall(*start)); err != nil {
 		return nil
