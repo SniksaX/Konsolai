@@ -343,45 +343,84 @@ test("a question of the team is answered on its Work page", async () => {
   await view.end();
 });
 
-/** A project page on a server that remembers what it was asked. */
-async function projectPage(detail: Record<string, unknown>, refuses = false): Promise<{ readonly calls: string[]; readonly name: () => string; readonly end: () => Promise<void> }> {
-  const calls: string[] = [];
-  const project = { ...SHOP, folder: "" };
+test("the name of a project counts after Save, and one that is not saved waits in its tab", async () => {
+  const stored = new Map<string, string>();
+  const storage = { getItem: (name: string) => stored.get(name) ?? null, setItem: (name: string, text: string) => void stored.set(name, text), removeItem: (name: string) => void stored.delete(name) };
+  const sent: unknown[] = [];
+  let project = { ...SHOP, folder: "" };
   const client = {
-    getProject: async () => ({ project, files: [], sessions: [], tokens: 0, ...detail }),
-    changeProject: async () => { calls.push("change"); return project; },
-    deleteProject: async () => {
-      calls.push("delete");
-      if (refuses) {
-        throw new ApiError("conflict", "It has teams.", 409);
-      }
-    },
+    getProject: async () => ({ project, files: [], sessions: [], tokens: 0 }),
+    changeProject: async (_id: number, change: { readonly name: string }) => { sent.push(change.name); project = { ...project, ...change }; return project; },
+    createProject: async (made: { readonly name: string }) => { sent.push(`new ${made.name}`); return { ...project, id: 8, ...made }; },
+    deleteProject: async () => { sent.push("delete"); },
   };
-  const view = await mount(React.createElement(ProjectPage as never, { client, open: { id: 7, folder: "" }, projects: [], live: new Map(), stamp: 0, sidebarOpen: true, onOpenSidebar: nothing, onCreated: nothing, onOpenProject: nothing, onChanged: nothing, onDeleted: () => calls.push("gone"), onOpenSession: nothing, onStart: nothing, onPickFolder: nothing, onMove: nothing, onClose: nothing } as never));
+  const show = (id: number | null): Promise<Awaited<ReturnType<typeof mount>>> => mount(React.createElement(ProjectPage as never, { client, open: { id, folder: "" }, projects: [], live: new Map(), stamp: 0, sidebarOpen: true, storage, onOpenSidebar: nothing, onCreated: nothing, onOpenProject: nothing, onChanged: nothing, onDeleted: nothing, onOpenSession: nothing, onStart: nothing, onPickFolder: nothing, onMove: nothing, onClose: nothing } as never));
   const field = (): any => find('input[placeholder="Name of the project"]');
-  await type(field(), "");
-  on(field()).onBlur({ relatedTarget: null });
+  let view = await show(7);
   await tick(20);
-  return { calls, name: () => on(field()).value, end: view.end };
-}
-
-test("a project whose name is made empty goes when nothing is in it", async () => {
-  const view = await projectPage({});
-  assert.deepEqual(view.calls, ["delete", "gone"]);
+  const clean = has("button", "Save");
+  await type(field(), "Bakery");
+  await tick(700);
   await view.end();
+  assert.deepEqual({ clean, sent: [...sent] }, { clean: false, sent: [] });
+  view = await show(7);
+  await tick(20);
+  assert.equal(on(field()).value, "Bakery");
+  await click(find("button", "Discard"));
+  assert.deepEqual([on(field()).value, has("button", "Save"), stored.size], ["Shop", false, 0]);
+  await type(field(), "");
+  assert.equal(on(find("button", "Save")).disabled, true);
+  await type(field(), "Bakery");
+  await click(find("button", "Save"));
+  await tick(20);
+  assert.deepEqual([sent, has("button", "Save"), stored.size], [["Bakery"], false, 0]);
+  await view.end();
+  view = await show(null);
+  assert.equal(on(find("button", "Create the project")).disabled, true);
+  await type(field(), "Garden");
+  await click(find("button", "Create the project"));
+  await tick(20);
+  await view.end();
+  assert.deepEqual(sent, ["Bakery", "new Garden"]);
 });
 
-test("a project with something in it gets its name back", async () => {
-  for (const detail of [{ sessions: [{ id: "s1" }] }, { files: [{ id: 1, name: "a.txt", size: 1, use: "always", pdf: false }] }, { project: { ...SHOP, folder: "/work/shop" } }, { project: { ...SHOP, folder: "", notes: ["A note."] } }]) {
-    const view = await projectPage(detail);
-    assert.deepEqual(view.calls, [], JSON.stringify(detail));
-    assert.equal(view.name(), "Shop");
-    await view.end();
-  }
-  const teams = await projectPage({}, true);
-  assert.deepEqual(teams.calls, ["delete"]);
-  assert.equal(teams.name(), "Shop");
-  await teams.end();
+test("a look is shown at once and saved with Save, and leaving brings the saved one back", async () => {
+  const saved: unknown[] = [];
+  const tried: unknown[] = [];
+  const props = { section: "appearance", themes: [], themeName: "amber", appearance: "dark", appearanceOptions: ["auto", "dark", "light"], onSaveLook: (look: unknown) => { saved.push(look); }, onTryLook: (look: any) => { tried.push(look === null ? null : look.appearance); } };
+  const view = await mount(settings(props));
+  await click(find("button", "Light"));
+  assert.deepEqual([saved, tried.at(-1)], [[], "light"]);
+  await click(find("button", "Discard"));
+  assert.deepEqual([has("button", "Save"), tried.at(-1)], [false, null]);
+  await click(find("button", "Light"));
+  await click(find("button", "Save"));
+  assert.deepEqual(saved, [{ appearance: "light" }]);
+  await view.show(settings({ ...props, appearance: "light" }));
+  assert.deepEqual([has("button", "Save"), tried.at(-1)], [false, null]);
+  await click(find("button", "Auto"));
+  await view.end();
+  assert.equal(tried.at(-1), null);
+});
+
+test("the sound and who writes what a server shows count after Save", async () => {
+  const sent: unknown[] = [];
+  let view = await mount(settings({ section: "notifications", dingEnabled: true, onToggleDing: (next: boolean) => { sent.push(next); } }));
+  on(find('input[role="switch"]')).onChange({ target: { checked: false } });
+  await tick();
+  assert.deepEqual(sent, []);
+  await click(find("button", "Save"));
+  await view.end();
+  let strangers = true;
+  const serversClient = { mcpServers: async () => ({ servers: [{ name: "db", on: true, strangers }] }), changeServer: async (name: string, next: boolean) => { strangers = next; sent.push([name, next]); } };
+  view = await mount(settings({ section: "servers", serversClient }));
+  await click(find("button", "No, only me or my team"));
+  assert.deepEqual(sent, [false]);
+  await click(find("button", "Save"));
+  await tick(20);
+  assert.equal(has("button", "Save"), false);
+  await view.end();
+  assert.deepEqual(sent, [false, ["db", false]]);
 });
 
 test("a sent message is not in the next box, and an unsent one is", async () => {
