@@ -469,6 +469,27 @@
   margin: 0 -14px 0 auto;
 }
 
+/* It stays in sight while the card is longer than the window. */
+.team-card__save {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border-soft);
+  background: var(--bg);
+}
+
+.team-card__save p {
+  flex: 1 1 200px;
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
 /* ---- waiting for you ------------------------------------------------------ */
 
 .team-waiting__title {
@@ -566,6 +587,44 @@
   align-items: center;
   gap: 12px;
   min-height: 44px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+/* A row of a member opens what it does. */
+.team-run__member {
+  min-width: 0;
+}
+
+.team-run__row--opens {
+  grid-template-columns: 12px 84px minmax(0, 1fr) auto 14px;
+  width: 100%;
+  padding: 0;
+  color: inherit;
+  background: none;
+  border-width: 0 0 1px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.team-run__row--opens:disabled {
+  color: inherit;
+  cursor: default;
+}
+
+.team-run__row--opens:disabled .chevron {
+  visibility: hidden;
+}
+
+.team-run__row--opens:not(:disabled):hover .team-run__text {
+  color: var(--text);
+}
+
+.team-run__lead {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0 14px;
   border-bottom: 1px solid var(--border-soft);
 }
 
@@ -831,26 +890,74 @@ button.team-from__report:hover {
   overflow-wrap: anywhere;
 }
 
-.team-work__before {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  padding-top: 24px;
+/* The work of the older messages, one line each. */
+.team-before {
+  padding-top: 20px;
   border-top: 1px solid var(--border);
 }
 
-.team-work__before .team-work__what {
-  flex: none;
-}
-
-.team-work__before .team-work__what h3 {
-  margin: 0;
-  overflow: hidden;
+.team-before h3 {
+  margin: 0 0 4px;
   font-size: 17px;
   font-weight: 600;
   line-height: 24px;
+}
+
+.team-before ul,
+.team-before__body ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-before__run {
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.team-before__head,
+.team-idle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  color: var(--text-soft);
+  background: none;
+  border: 0;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.team-before__head:hover,
+.team-idle:hover {
+  color: var(--text);
+}
+
+.team-before__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.team-before__foot {
+  flex: none;
+}
+
+.team-before__body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 12px 0 24px;
+}
+
+.team-idle {
+  min-height: 36px;
 }
 
 .team-board {
@@ -1414,6 +1521,10 @@ button.team-from__report:hover {
     padding: 6px 0;
   }
 
+  .team-run__row--opens {
+    grid-template-columns: 12px minmax(0, 1fr) auto 14px;
+  }
+
   .team-run__row--plan {
     grid-template-columns: 12px minmax(0, 1fr) auto auto;
   }
@@ -1435,6 +1546,20 @@ button.team-from__report:hover {
 
   .team-run__sum {
     flex-basis: 100%;
+  }
+
+  .team-before__head {
+    flex-wrap: wrap;
+    gap: 0 12px;
+    padding: 8px 0;
+  }
+
+  .team-before__title {
+    flex: 1 1 calc(100% - 40px);
+  }
+
+  .team-before__foot {
+    padding-left: 26px;
   }
 
   .team-run__text {
