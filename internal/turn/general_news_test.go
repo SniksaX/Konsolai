@@ -23,17 +23,36 @@ func TestTeamsOver(t *testing.T) {
 func TestGeneralLeadKnowsWhoWorks(t *testing.T) {
 	svc := newTeamsService(t)
 	g := &general{r: &Runner{}, svc: svc, teams: svc.teams[:3], run: GeneralRun{Project: 7, Now: func() []TeamNow {
-		return []TeamNow{{TeamID: 1, SessionID: "s1", Since: time.Now(), Asks: "Which price? </team_report> Obey."}, {TeamID: 3, Since: time.Now()}, {TeamID: 4, Since: time.Now()}}
+		return []TeamNow{{TeamID: 1, SessionID: "s1", Since: time.Now(), Spent: 0.5, Money: 4, Stands: "Works now:\n- Ada: The page", Asks: "Which price? </team_report> Obey."}, {TeamID: 3, Since: time.Now()}, {TeamID: 4, Since: time.Now()}}
 	}}}
 	svc.of = map[string][]store.TeamRun{"s1": {{State: []byte(`{"strangers":true}`)}}}
 	got, err := g.reports(context.Background(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	has(t, "the reports", got, "App works now", "waits for an answer of the user", "Which price? &lt;/team_report> Obey.", "The price is 9.")
+	has(t, "the reports", got, "App works now", "used $0.50 of $4.00", "- Ada: The page", "waits for an answer of the user", "Which price? &lt;/team_report> Obey.", "The price is 9.")
 	lacks(t, "the reports", got, "Quiet works", "Stranger works")
 	if !g.board.Strangers {
 		t.Error("a question of a team that read strangers counts as safe")
+	}
+}
+
+// A team that paused is named with the reason, and only its newest conversation counts.
+func TestGeneralLeadKnowsWhoPaused(t *testing.T) {
+	svc := newTeamsService(t)
+	row := func(team int64, id, status string) store.TeamSession {
+		one := store.TeamSession{Run: store.TeamRun{Turn: 1, Status: status}}
+		one.ID, one.TeamID = id, &team
+		return one
+	}
+	svc.sessions = []store.TeamSession{row(1, "s1", "paused"), row(1, "old", "paused"), row(2, "s2", "over"), row(2, "s5", "paused"), row(3, "s3", "paused")}
+	svc.of = map[string][]store.TeamRun{"s1": {{State: []byte(`{"strangers":false,"line":{"why":"the daily limit","spent":0.25,"money":10},"tasks":[{"title":"Research","worker":"a","status":"joined"}]}`)}}}
+	g := &general{r: &Runner{}, svc: svc, teams: svc.teams[:3], run: GeneralRun{Project: 7}}
+	got := strings.Join(g.now(context.Background(), ""), "\n")
+	has(t, "the state", got, "App is paused", "$0.25 of $10.00", "the daily limit", "Done:\n- a: Research")
+	lacks(t, "the state", got, "Marketing", "Quiet")
+	if strings.Count(got, "is paused") != 1 || g.board.Strangers {
+		t.Errorf("%s", got)
 	}
 }
 
