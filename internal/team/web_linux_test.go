@@ -160,3 +160,29 @@ func TestLongNotesAndTheWordsOfTheUser(t *testing.T) {
 		t.Errorf("the questions: %q", titles)
 	}
 }
+
+// Two workers that want the same host at once: the yes to the first is enough.
+func TestOneQuestionForAHost(t *testing.T) {
+	const far = "https://203.0.113.7/docs"
+	look := []step{do("web_fetch", obj{"url": far}), done("Read.")}
+	b := newBench(t, map[string]string{"README.md": "A tea shop.\n"}, map[string][]step{
+		leadName: {agree("", nil), give(order{"id": "one", "worker": "a", "goal": "Look."}, order{"id": "two", "worker": "b", "goal": "Look too."}), do("team_wait", obj{}), do("team_wait", obj{}), done("Done.")},
+		"a":      slices.Clone(look), "b": slices.Clone(look),
+	})
+	b.opts.WebCache = pages{far: "A page."}
+	asked := 0
+	b.user.answer = func(string, interaction.Question) interaction.Answer {
+		asked++
+		time.Sleep(300 * time.Millisecond) // the other one asks meanwhile
+		return interaction.Answer{Choice: interaction.ChoiceApprove}
+	}
+	c := card("a", "b")
+	c.Workers[0].Tools, c.Workers[1].Tools = []string{"web_fetch"}, []string{"web_fetch"}
+	team := b.run(c)
+	if asked != 1 || !strings.Contains(strings.Join(append(b.model.results("a"), b.model.results("b")...), "\n"), "A page.") {
+		t.Errorf("%d questions, a %q, b %q", asked, b.model.results("a"), b.model.results("b"))
+	}
+	if used := team.Snapshot().Used["a"]; used.In == 0 || used.Out == 0 {
+		t.Errorf("the tokens of a: %+v", used)
+	}
+}
