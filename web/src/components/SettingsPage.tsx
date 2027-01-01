@@ -108,6 +108,9 @@ export interface SettingsPageProps {
   readonly onTryLook?: (look: Look | null) => void;
   /** WEB-24 F11: question ding on/off (page storage, no config key). */
   readonly dingEnabled?: boolean;
+  /** Notifications of the system. onNotices gives the reason when the browser refuses, or "". */
+  readonly noticesOn?: boolean;
+  readonly onNotices?: (on: boolean) => Promise<string>;
   readonly onToggleDing?: (enabled: boolean) => void;
   readonly onSaveSecret: (name: string, value: string) => void;
   readonly onDeleteSecret?: (name: string) => void;
@@ -735,6 +738,7 @@ function ModelCard({
                 placeholder="tokens, not set"
                 aria-label={`Context window of ${name}`}
                 aria-invalid={badContext !== null}
+                aria-describedby={badContext !== null ? `sx-bad-${domId(name)}-context` : undefined}
                 onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
                   const value = event.target.value;
                   setDraft((previous) => ({ ...previous, context: value }));
@@ -742,7 +746,7 @@ function ModelCard({
               />
             </label>
             {badContext !== null ? (
-              <p className="sx-row-error">{badContext}</p>
+              <p className="sx-row-error" id={`sx-bad-${domId(name)}-context`}>{badContext}</p>
             ) : draft.context.trim().length === 0 ? (
               <p className={cx("sx-note", windowNote.guess ? "sx-note--warn" : "sx-note--muted")}>{windowNote.text}</p>
             ) : null}
@@ -760,16 +764,20 @@ function ModelCard({
                     placeholder="not set"
                     aria-label={`${label} of ${name}`}
                     aria-invalid={priceProblem(draft[field]) !== null}
+                    aria-describedby={priceProblem(draft[field]) !== null ? `sx-bad-${domId(name)}-${field}` : undefined}
                     onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
                       const value = event.target.value;
                       setDraft((previous) => ({ ...previous, [field]: value }));
                     }}
                   />
+                  {priceProblem(draft[field]) !== null ? (
+                    <span className="sx-row-error" id={`sx-bad-${domId(name)}-${field}`}>
+                      {priceProblem(draft[field])}
+                    </span>
+                  ) : null}
                 </label>
               ))}
-              {problem !== null ? (
-                <p className="sx-row-error">{problem}</p>
-              ) : (
+              {problem !== null ? null : (
                 <p className="sx-note sx-note--muted">USD per million tokens. While the cached price is empty, cached tokens cost the input price.</p>
               )}
               <label className="sx-field">
@@ -782,6 +790,7 @@ function ModelCard({
                   placeholder="USD, no limit"
                   aria-label={`Daily limit of ${name}`}
                   aria-invalid={badLimit !== null}
+                  aria-describedby={badLimit !== null ? `sx-bad-${domId(name)}-limit` : undefined}
                   onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
                     const value = event.target.value;
                     setDraft((previous) => ({ ...previous, day_limit: value }));
@@ -789,7 +798,7 @@ function ModelCard({
                 />
               </label>
               {badLimit !== null ? (
-                <p className="sx-row-error">{badLimit}</p>
+                <p className="sx-row-error" id={`sx-bad-${domId(name)}-limit`}>{badLimit}</p>
               ) : draft.day_limit.trim().length > 0 ? (
                 <p className="sx-note sx-note--muted">
                   USD in a day. Konsolai stops before a call that could pass it, and keeps the work. It counts what the Consumption page shows for this model id at this address.
@@ -1366,6 +1375,20 @@ function AppearanceView({ props }: { readonly props: SettingsPageProps }): React
 function NotificationsView({ props }: { readonly props: SettingsPageProps }): React.ReactElement {
   const saved = props.dingEnabled !== false;
   const [enabled, setEnabled] = React.useState(saved);
+  const savedNotices = props.noticesOn === true;
+  const [notices, setNotices] = React.useState(savedNotices);
+  const [why, setWhy] = React.useState("");
+  const [asking, setAsking] = React.useState(false);
+  const save = async (): Promise<void> => {
+    if (enabled !== saved) {
+      props.onToggleDing?.(enabled);
+    }
+    if (notices !== savedNotices && props.onNotices !== undefined) {
+      setAsking(true);
+      setWhy(await props.onNotices(notices));
+      setAsking(false);
+    }
+  };
   return (
     <div className="sx-view sx-view--notifications">
       <section className="sx-block" aria-label="Notifications">
@@ -1384,8 +1407,41 @@ function NotificationsView({ props }: { readonly props: SettingsPageProps }): Re
           <span className="sx-switch__track" aria-hidden="true" />
           <span className="sx-switch__label">Play a short sound when a question needs you</span>
         </label>
+        <h3 className="sx-block__title">When you look at something else</h3>
+        <label className="sx-switch sx-switch--labelled">
+          <input
+            type="checkbox"
+            role="switch"
+            className="sx-switch__input"
+            checked={notices}
+            aria-label="Show a notification when a conversation needs you or its work is over"
+            aria-describedby={why.length > 0 ? "sx-notices-why" : undefined}
+            onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+              setWhy("");
+              setNotices(event.target.checked);
+            }}
+          />
+          <span className="sx-switch__track" aria-hidden="true" />
+          <span className="sx-switch__label">Show a notification when a conversation needs you or its work is over</span>
+        </label>
+        {why.length > 0 ? (
+          <p className="sx-row-error" role="alert" id="sx-notices-why">
+            {why}
+          </p>
+        ) : null}
+        <p className="sx-note sx-note--muted">It shows the name of the conversation, and comes while this page is open, also behind another window.</p>
         <p className="sx-note sx-note--muted">It counts for this browser only.</p>
-        {enabled !== saved ? <SaveRow busy={false} onSave={() => props.onToggleDing?.(enabled)} onDiscard={() => setEnabled(saved)} /> : null}
+        {enabled !== saved || notices !== savedNotices ? (
+          <SaveRow
+            busy={asking}
+            onSave={() => void save()}
+            onDiscard={() => {
+              setEnabled(saved);
+              setNotices(savedNotices);
+              setWhy("");
+            }}
+          />
+        ) : null}
       </section>
     </div>
   );
