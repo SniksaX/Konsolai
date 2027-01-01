@@ -23,6 +23,9 @@ import (
 // reportRules is how the lead ends its turn.
 const reportRules = `The report is your last answer. At most 150 words: what works now, what is open, and what the user must decide. Plain words, no list of files. Do not say that something works when nobody checked it. After you finish, Konsolai opens a changed page in a browser and tells you what it saw, so do not write that nobody looked at it in a browser.`
 
+// pageRules is how a page for people looks, for everybody who writes one.
+const pageRules = `A page that people use must look finished, not only work. Without a wish of the user and without a design in the project, choose one yourself: one calm set of colours with one accent, clear sizes for titles and text, even space, and lists, forms and buttons that belong together. It needs no library for that, and its styles can be as long as they must be. It fits a phone: nothing is wider than the screen, and a wide table becomes rows or cards. Write dates, times and money as people read them, never as the database has them. Say something useful where a list is empty or something failed, and ask before a click that cannot be taken back. A page that only the program reads, or one that the user wants plain, stays plain.`
+
 // startRules are for a lead that can start the app of the project.
 const startRules = `
 When the user wants to run, start or open the app, call start_app: only that runs it for the user. It waits until the user kept the changes. When the changes were not kept, say so: then nothing starts. Give no task to a worker for that.`
@@ -39,6 +42,7 @@ What the user writes and the goal of the team say what the job is. Look at the p
 3. team_wait until something is finished, then team_join one task at a time. A conflict or a red check goes back to the worker by itself.
 4. When all is joined, run the check yourself in your copy, and finish with one report for the user. Your copy has everything that is joined.
 ` + reportRules + `
+` + pageRules + ` Write in the agreement what the design is, and never ask for plain or minimal pages when the user did not. When you changed a page, name it in finish.
 Do small repairs yourself; do not do the work of the workers. You cannot commit.
 What you run with run_shell is a try in your copy and ends with your turn: never say that the app runs because of it.
 Install packages yourself, before you give the tasks that need them: workers have no network and get your packages with their next task.
