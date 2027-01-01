@@ -12,6 +12,7 @@ import type { Board, BoardMember, TeamPlan, TeamRun } from "../teamBoard";
 import { dollars, sentence } from "../teams";
 import type { WaitingRow } from "../teams";
 import type { WorkRow } from "../answerView";
+import { saidText } from "../teamMember";
 import type { TeamWords as Said } from "../teamTurns";
 import { MemberNowView } from "./MemberNow";
 import { TeamWords } from "./TeamWords";
@@ -32,7 +33,7 @@ export function TeamTalk({ words }: { readonly words: readonly Said[] }): React.
         ) : (
           <article key={index} className="message message--user" aria-label="Your message to the lead">
             <div className="message__body">
-              <p>{word.text}</p>
+              <p>{saidText(word.text)}</p>
             </div>
           </article>
         ),
@@ -64,7 +65,7 @@ export interface TeamRunCardProps {
   readonly noSandbox?: boolean;
   /** Opens the conversation of a worker. */
   readonly onOpenMember?: ((name: string) => void) | undefined;
-  /** Opens the page of the designer beside the chat, when it is not there. */
+  /** Opens the page of a worker beside the chat, when it is not there. */
   readonly onOpenPage?: (() => void) | undefined;
   readonly now: number;
   /** Its turn works in this page. */
