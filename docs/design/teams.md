@@ -70,6 +70,11 @@ task. A section can be about some workers only. When the agreement changes, the
 workers it touches are told: at once when they work, otherwise with their next round.
 The lead is told which finished tasks were made with the old one.
 
+**A builder.** A lead whose workers all read only has the tool `team_builder`. It takes
+no words of the lead: the name, the job and the rights of the new worker are always the
+same, because the lead can have read text of strangers and the card keeps what stands in
+it. Only a yes of the user adds the worker, also when the team runs unattended.
+
 **Tasks.**
 
 | State | Meaning |
