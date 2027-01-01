@@ -296,6 +296,9 @@ func (i *Interactor) askMCPPrivate(ctx context.Context, q interaction.Question) 
 // question, options 1 to 3, option 4 "something else", then skip and cancel.
 func ClarifyBlock(q interaction.Question) string {
 	var b strings.Builder
+	if q.Detail != "" {
+		b.WriteString(q.Detail + "\n\n")
+	}
 	b.WriteString("? " + q.Title + "\n")
 	for n, opt := range q.Options {
 		fmt.Fprintf(&b, "  %d) %s\n", n+1, opt)
