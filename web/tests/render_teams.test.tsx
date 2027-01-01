@@ -296,7 +296,7 @@ test("card: the project stands near the top, and workers that write files need o
   const none = cardPage({ team: null, draft, place: 0 });
   assert.match(none, /aria-label="Project: No project"/);
   assert.match(words(none), /These workers write files\. Choose a project first\./);
-  assert.match(none, /What API may do: Changes files/, "it is not turned into something else");
+  assert.match(none, /What API may do: Builds and designs/, "it is not turned into something else");
   const shop = cardPage({ team: null, draft });
   assert.match(shop, /aria-label="Project: Shop"/);
   assert.match(words(shop), /\|\/work\/shop\|/);
