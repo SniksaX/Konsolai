@@ -1,7 +1,9 @@
 package team
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -89,6 +91,8 @@ type PageView struct {
 	Hash   string `json:"hash,omitempty"`
 	Across int    `json:"picture_width,omitempty"`
 	Down   int    `json:"picture_height,omitempty"`
+	// Old says that the picture is of a look before the newest, which did not show this screen.
+	Old bool `json:"old,omitempty"`
 }
 
 // pageTool opens the page of a worker. pics gets its pictures for the next step of the
@@ -143,7 +147,7 @@ func (t *Team) showPage(worker string, seen agent.PageSeen) error {
 	}
 	var shots []pageShot
 	for i, v := range l.Views {
-		page.Views = append(page.Views, PageView{v.Name, v.Width, v.Hash, v.PictureWidth, v.PictureHeight})
+		page.Views = append(page.Views, PageView{Name: v.Name, Width: v.Width, Hash: v.Hash, Across: v.PictureWidth, Down: v.PictureHeight})
 		if v.Hash != "" && i < len(seen.Parts) {
 			shots = append(shots, pageShot{v.Hash, v.Picture, seen.Parts[i]})
 		}
@@ -152,6 +156,7 @@ func (t *Team) showPage(worker string, seen agent.PageSeen) error {
 		if s.Pages == nil {
 			s.Pages = map[string]*Page{}
 		}
+		shots = t.otherScreens(s.Pages[worker], &page, worker, shots)
 		s.Pages[worker] = &page
 		if t.seen == nil {
 			t.seen = map[string][]llm.Picture{}
@@ -163,6 +168,60 @@ func (t *Team) showPage(worker string, seen agent.PageSeen) error {
 		kept := append(t.shots[worker], shots)
 		t.shots[worker] = kept[max(0, len(kept)-keptLooks):]
 	})
+}
+
+// otherScreens keeps the pictures of the screens that the newest look at the same page did not
+// show. A look at one width would else take the phone or the desktop away from the user. It
+// runs with mu held.
+func (t *Team) otherScreens(before, page *Page, worker string, shots []pageShot) []pageShot {
+	looks := t.shots[worker]
+	if before == nil || before.Path != page.Path || len(looks) == 0 {
+		return shots
+	}
+	for _, v := range before.Views {
+		if slices.ContainsFunc(page.Views, func(now PageView) bool { return now.Name == v.Name && now.Hash != "" }) {
+			continue
+		}
+		last := looks[len(looks)-1]
+		if i := slices.IndexFunc(last, func(s pageShot) bool { return s.hash == v.Hash }); i >= 0 {
+			page.Views = slices.DeleteFunc(page.Views, func(now PageView) bool { return now.Name == v.Name })
+			v.Old = true
+			page.Views, shots = append(page.Views, v), append(shots, last[i])
+		}
+	}
+	return shots
+}
+
+// pageReady notes a page that was joined while others still work, so that the user is asked
+// about it now and not only when the slowest task is over. It runs with mu held.
+func (t *Team) pageReady(s *State, k *Task, changed []string) {
+	page := s.Pages[k.Worker]
+	works := slices.ContainsFunc(s.Tasks, func(o *Task) bool { return o.Status == Working || o.Status == Paused || o.Status == Waiting })
+	if !works || page == nil || page.Why != "" || !slices.ContainsFunc(changed, look.IsPage) {
+		return
+	}
+	m, _ := s.Card.member(k.Worker)
+	t.readyPage = fmt.Sprintf("%s is ready, the others go on.", cmp.Or(k.Title, "The page of "+m.Shown()))
+}
+
+// showReady is agent.Config.ShowNow.
+func (t *Team) showReady() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	ready := t.readyPage
+	t.readyPage = ""
+	return ready
+}
+
+// keptPart takes what the user kept of a run that goes on as the version of the project.
+// Nobody works: voice paused them, and the next step of the lead lets them go on.
+func (t *Team) keptPart(ctx context.Context) error {
+	t.Pause()
+	if err := t.caughtUp(ctx); err != nil {
+		return err
+	}
+	t.leadKeep.head = ""
+	return nil
 }
 
 // pageShot is a picture of a page with what it shows.
@@ -222,7 +281,7 @@ func (t *Team) picturesForLead() []llm.Message {
 }
 
 // showPages puts the pages of the workers on the board. A picture has a name there only
-// while it is in memory: not after the run, and not after a new start.
+// while it is in memory: not after a new start of Konsolai.
 func (t *Team) showPages(b *Board) {
 	for i, m := range b.Members {
 		p := t.st.Pages[m.Name]
@@ -233,7 +292,7 @@ func (t *Team) showPages(b *Board) {
 		page.Views = slices.Clone(p.Views)
 		looks := t.shots[m.Name]
 		for j, v := range page.Views {
-			if t.st.Closed || len(looks) == 0 || !slices.ContainsFunc(looks[len(looks)-1], func(s pageShot) bool { return s.hash == v.Hash }) {
+			if len(looks) == 0 || !slices.ContainsFunc(looks[len(looks)-1], func(s pageShot) bool { return s.hash == v.Hash }) {
 				page.Views[j].Hash = ""
 			}
 		}
