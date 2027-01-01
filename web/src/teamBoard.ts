@@ -9,6 +9,8 @@ import { isRecord, readArray, readNumber, readStringList, readText, readTrimmed 
 import { dollars, minutes, readLine, sentence } from "./teams.ts";
 import type { TeamLine, Tone } from "./teams.ts";
 import { modelFullName } from "./format.ts";
+import { readPage } from "./memberPage.ts";
+import type { MemberPage } from "./memberPage.ts";
 import type { ModelInfo } from "./types.ts";
 
 export const LEAD = "lead";
@@ -29,6 +31,8 @@ export interface BoardMember {
   readonly removed: number;
   /** It changes no files. */
   readonly notes: boolean;
+  /** The page of a designer as its last look saw it. */
+  readonly page?: MemberPage | null;
 }
 
 export interface BoardSpan {
@@ -171,6 +175,7 @@ export function readBoard(value: unknown): Board | null {
         added: readNumber(row["added"]) ?? 0,
         removed: readNumber(row["removed"]) ?? 0,
         notes: row["notes"] === true,
+        page: readPage(row["page"]),
       })),
     tasks: readArray(value["tasks"])
       .filter(isRecord)
