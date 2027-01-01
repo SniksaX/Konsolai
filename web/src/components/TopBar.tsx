@@ -5,6 +5,7 @@ import { IconChevron, IconSidebar } from "../icons";
 import { knowsText } from "../shared";
 import type { SharedProject } from "../shared";
 import { FolderMenu } from "./FolderMenu";
+import { LeadButton } from "./LeadButton";
 import { MenuButton } from "./Menu";
 import { TitleText } from "./TitleText";
 
@@ -37,6 +38,8 @@ export interface TopBarProps {
   readonly project?: ChatProject | undefined;
   /** The team of the conversation. */
   readonly team?: BarTeam | undefined;
+  /** The way back to the general lead of the project; null on its own pages and without one. */
+  readonly lead?: LeadWay | null;
   /** What waits on the hidden sides of the sidebar, such as "Code: 1 session waits for you". */
   readonly waiting?: string;
   /** The button with the pages and files of the conversation. */
@@ -49,6 +52,12 @@ export interface BarTeam {
   /** It changes no files. */
   readonly noFolder: boolean;
   /** Opens its card. */
+  readonly onOpen: () => void;
+}
+
+export interface LeadWay {
+  readonly name: string;
+  /** Opens its last conversation, or a new one. */
   readonly onOpen: () => void;
 }
 
@@ -102,11 +111,12 @@ export function TopBar({
   chat = false,
   project,
   team,
+  lead = null,
   waiting = "",
   shelf = null,
 }: TopBarProps): React.ReactElement | null {
   const title = barTitle(session, titleOverride);
-  if (title.length === 0 && sidebarOpen && connection === null && project === undefined) {
+  if (title.length === 0 && sidebarOpen && connection === null && project === undefined && lead === null) {
     return null;
   }
   const openLabel = waiting.length > 0 ? `Open the sidebar. ${waiting}` : "Open the sidebar";
@@ -134,6 +144,7 @@ export function TopBar({
             Back to chat
           </button>
         ) : null}
+        {lead !== null ? <LeadButton name={lead.name} onClick={lead.onOpen} /> : null}
         {title.length > 0 ? (
           <div className="topbar__heading">
             {team !== undefined ? (
