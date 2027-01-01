@@ -36,13 +36,13 @@ test("a conversation keeps its open file and where the user was reading", () => 
   const storage = memory();
   keepLook(storage, "s1", { file: FILE });
   keepLook(storage, "s1", { reading: { seq: 7, into: 120 } });
-  assert.deepEqual(readLook(storage, "s1"), { file: FILE, reading: { seq: 7, into: 120 }, opened: [] });
+  assert.deepEqual(readLook(storage, "s1"), { file: FILE, reading: { seq: 7, into: 120 }, opened: [], tabs: [], hidden: false });
   keepLook(storage, "s1", { file: null });
-  assert.deepEqual(readLook(storage, "s1"), { file: null, reading: { seq: 7, into: 120 }, opened: [] });
+  assert.deepEqual(readLook(storage, "s1"), { file: null, reading: { seq: 7, into: 120 }, opened: [], tabs: [], hidden: false });
   for (let n = 0; n <= MAX_LOOKS; n += 1) {
     keepLook(storage, `t${n}`, { reading: { seq: 1, into: n } });
   }
   assert.deepEqual([readLook(storage, "s1").reading, readLook(storage, "t0").reading, readLook(storage, "t1").reading], [null, null, { seq: 1, into: 1 }]);
   storage.setItem("konsolai.web.looks", '[["a",{"file":{"path":3},"reading":{"seq":"x"}}],4]');
-  assert.deepEqual(readLook(storage, "a"), { file: null, reading: null, opened: [] });
+  assert.deepEqual(readLook(storage, "a"), { file: null, reading: null, opened: [], tabs: [], hidden: false });
 });
