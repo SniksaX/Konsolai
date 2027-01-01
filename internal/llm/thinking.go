@@ -90,8 +90,15 @@ func refusesRoom(err error) bool {
 	return errors.As(err, &he) && he.Status == http.StatusBadRequest || errors.As(err, &limit) && limit.Err == nil
 }
 
+// reasonedMessage is an answer that has the reasoning field also when it is empty.
+type reasonedMessage struct {
+	Message
+	ReasoningContent string `json:"reasoning_content"`
+}
+
 // wantsReasoningBack reports a provider that asks for the reasoning of earlier
-// tool calls, which a call without thinking never had.
+// answers. One that was made without thinking has none, and neither has one that
+// was read from the history.
 func wantsReasoningBack(err error) bool {
 	var he *HTTPError
 	return errors.As(err, &he) && he.Status == http.StatusBadRequest && strings.Contains(strings.ToLower(he.Body), "reasoning_content")
