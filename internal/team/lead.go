@@ -65,6 +65,7 @@ const leftOpen = "The lead ended its turn before all tasks were joined. The work
 // question at the end. After a restart it goes on where it was. afterStop is
 // agent.Config.AfterStop.
 func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion bool) (context.Context, bool)) error {
+	ctx = t.as(ctx, leadName)
 	if err := t.Begin(ctx); err != nil {
 		return err
 	}
