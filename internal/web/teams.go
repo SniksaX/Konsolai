@@ -611,9 +611,15 @@ func (s *Server) startTeam(w http.ResponseWriter, r *http.Request, req *TurnRequ
 	}
 	// The lead is the agent of the turn. Nothing else of the message box counts.
 	req.Model, req.Intent, req.Effort, req.SubAgents, req.Approval = EntryPrefix+card.Lead.Model, "", "", "", ""
-	live := &liveTeam{id: t.ID}
+	live := &liveTeam{id: t.ID, most: req.money}
+	if req.money > 0 {
+		card.Limits.Money = min(card.Limits.Money, req.money)
+	}
 	if t.General {
 		req.GeneralRun = &turn.GeneralRun{Card: card, Project: t.ProjectID, Board: live.general}
+		if card.Starts {
+			req.GeneralRun.Start = s.startOrdered
+		}
 	} else {
 		req.TeamRun = &turn.TeamRun{Card: card, Stored: true, Turn: live.works, Board: live.board, Closing: s.isClosing,
 			Keep: func(m team.Member) error { return s.keepWorker(svc, t.ID, m) }}

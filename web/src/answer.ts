@@ -63,7 +63,7 @@ export function answerRequest(question: Question, decision: Decision, text?: str
   const takesText =
     (question.kind === "clarify" && decision === "option_4") ||
     (question.kind === "keep_files" && (decision === "keep_some" || decision === "change")) ||
-    (question.kind === "show_plan" && decision === "change");
+    ((question.kind === "show_plan" || question.kind === "start_teams") && decision === "change");
   return {
     question_id: question.question_id,
     decision,
@@ -94,7 +94,7 @@ export function answerLabel(question: Question, decision: Decision, text?: strin
     }
     return decision === "approve" ? "keep all" : "keep nothing";
   }
-  if (question.kind === "show_plan" && decision === "change") {
+  if ((question.kind === "show_plan" || question.kind === "start_teams") && decision === "change") {
     return `change: ${text ?? ""}`;
   }
   return question.choices.find((choice) => choice.decision === decision)?.label ?? decisionLabel(decision);

@@ -224,9 +224,31 @@ test("a model is deleted with its key only when the user says so", async () => {
   assert.deepEqual(sent, [["far", true], ["far", false]]);
 });
 
+test("a click beside the settings closes them, but not while something is typed", async () => {
+  let closed = 0;
+  const models = { models: [{ name: "far", model: "m", endpoint: "https://models.example/v1", remote: true, key_set: true, roles: [] }], roles: { main: "", fast: null } };
+  const saved: unknown[] = [];
+  const view = await mount(settings({ section: "models", models, onClose: () => { closed += 1; }, onSaveSecret: (name: string, value: string) => { saved.push([name, value]); } }));
+  const beside = (): void => {
+    const back = find(".sx-settings");
+    (on(back) as unknown as { onMouseDown: (event: unknown) => void }).onMouseDown({ target: back, currentTarget: back });
+  };
+  await click(find('button[aria-label="Replace key far"]'));
+  on(find('input[aria-label="New API key for far"]')).onChange({ target: { value: "typed" } });
+  await tick();
+  beside();
+  assert.equal(closed, 0);
+  (on(find("form.sx-secret-form")) as unknown as { onSubmit: (event: unknown) => void }).onSubmit({ preventDefault: nothing });
+  await tick();
+  beside();
+  await view.end();
+  assert.deepEqual(saved, [["far", "typed"]]);
+  assert.equal(closed, 1);
+});
+
 test("a key without a model is deleted after one question", async () => {
   const sent: string[] = [];
-  const view = await mount(settings({ section: "secrets", secrets: { secrets: [], unused: ["old"] }, onDeleteSecret: (name: string) => { sent.push(name); } }));
+  const view = await mount(settings({ section: "models", secrets: { secrets: [], unused: ["old"] }, onDeleteSecret: (name: string) => { sent.push(name); } }));
   await click(find('button[aria-label="Delete key old"]'));
   assert.deepEqual(sent, []);
   await click(find("button", "Confirm delete"));

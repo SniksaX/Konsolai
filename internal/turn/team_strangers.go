@@ -27,7 +27,12 @@ func (r *Runner) heardStrangers(ctx context.Context, req Request, tt teamTurn) b
 	if err != nil {
 		return true
 	}
-	runs, err := teams.TeamRuns(ctx, tt.sessionID)
+	return storedStrangers(ctx, teams, tt.sessionID)
+}
+
+// storedStrangers reports whether a stored conversation can hold text of a stranger.
+func storedStrangers(ctx context.Context, teams session.TeamsService, sessionID string) bool {
+	runs, err := teams.TeamRuns(ctx, sessionID)
 	if err != nil || len(runs) == 0 {
 		return true
 	}

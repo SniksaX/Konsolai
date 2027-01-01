@@ -252,6 +252,9 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 		fallback = nil // the turn before has the answer
 	}
 	lt.publishEnded(end, fallback)
+	if req.over != nil {
+		defer func() { req.over <- res }() // the slot is free by then
+	}
 	// Free the session's active slot before the final frame is published: once a
 	// client has seen stream_closed, a session stream request must already
 	// answer 204 instead of replaying the finished turn.
@@ -824,6 +827,9 @@ func questionFields(p *pendingQuestion) map[string]any {
 	}
 	if p.q.App != nil {
 		fields["app"] = p.q.App
+	}
+	if p.q.Teams != nil {
+		fields["teams"] = p.q.Teams
 	}
 	if p.q.Shared != nil {
 		fields["shared"] = p.q.Shared
@@ -1543,6 +1549,9 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 	trace.Info("turn", "create", "turn", lt.id, "session", sessionID, "workspace", sessionCWD,
 		"profile", s.opts.Profile, "model", s.turnTraceModelID(req.Model))
 	s.registerTurnLocked(lt)
+	if req.began != nil {
+		req.began(lt)
+	}
 	s.turnsRun.Go(func() { s.runTurn(tctx, req, lt) })
 	s.turnMu.Unlock()
 	writeJSON(w, http.StatusCreated, map[string]any{"turn_id": lt.id, "session_id": sessionID})

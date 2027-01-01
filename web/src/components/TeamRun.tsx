@@ -5,8 +5,8 @@ import * as React from "react";
 import "../styles/teams.css";
 import { cx } from "../format";
 import { Glyph } from "../glyphs";
-import { LEAD, WAITS_FOR_USER, busyWorkers, leadLine, memberLine, memberState, runFoot } from "../teamBoard";
-import type { Board, BoardMember, TeamRun } from "../teamBoard";
+import { LEAD, WAITS_FOR_USER, busyWorkers, leadLine, memberLine, memberState, planFoot, planState, runFoot } from "../teamBoard";
+import type { Board, BoardMember, TeamPlan, TeamRun } from "../teamBoard";
 import { dollars, sentence } from "../teams";
 import type { WaitingRow } from "../teams";
 import type { WorkRow } from "../answerView";
@@ -142,8 +142,48 @@ export function TeamRunCard({ run, steps = [], now, live, stopping, asks = "", o
   );
 }
 
+/** TeamPlanCard is what a general lead started: one line for each team, which opens its conversation. */
+export function TeamPlanCard({ board, plan, live, stopping, onStop, onOpen }: { readonly board: Board; readonly plan: TeamPlan; readonly live: boolean; readonly stopping: boolean; readonly onStop?: (() => void) | undefined; readonly onOpen: (sessionId: string) => void }): React.ReactElement {
+  return (
+    <section className="team-run" aria-label="The teams of this plan">
+      <ul className="team-run__rows">
+        {plan.rows.map((row) => {
+          const state = planState(row);
+          return (
+            <li key={row.team} className="team-run__row team-run__row--plan">
+              <Glyph name={state.mark} label={state.text} className={`tone--${state.tone}`} />
+              <span className="team-run__name" title={row.team}>
+                {row.team}
+              </span>
+              <span className="team-run__text" title={state.text}>
+                {state.text}
+              </span>
+              <span className="team-run__cost">{dollars(row.spent)}</span>
+              {row.sessionId.length > 0 ? (
+                <button type="button" className={cx("button", state.tone === "warn" ? "button--primary" : "button--ghost", "team-run__open")} aria-label={`Open the conversation of ${row.team}`} onClick={() => onOpen(row.sessionId)}>
+                  Open
+                </button>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+      <div className="team-run__foot">
+        <span className="team-run__sum" aria-live="off">
+          {planFoot(board, plan)}
+        </span>
+        {live && onStop !== undefined ? (
+          <button type="button" className="button button--ghost" disabled={stopping} aria-busy={stopping} onClick={onStop}>
+            {stopping ? "Stopping…" : "Stop all"}
+          </button>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
 /** GeneralChoices are the ways that a general lead offers. A click writes a message, and never sends it. */
-export function GeneralChoices({ board, onWrite, onOpenReport }: { readonly board: Board; readonly onWrite: (teamId: number, message: string) => void; readonly onOpenReport: (sessionId: string) => void }): React.ReactElement | null {
+export function GeneralChoices({ board, onWrite, onNewTeam, onOpenReport }: { readonly board: Board; readonly onWrite: (teamId: number, message: string) => void; readonly onNewTeam: (words: string) => void; readonly onOpenReport: (sessionId: string) => void }): React.ReactElement | null {
   const { choices, reports } = board;
   if (choices.length === 0 && reports.length === 0) {
     return null;
@@ -158,9 +198,15 @@ export function GeneralChoices({ board, onWrite, onOpenReport }: { readonly boar
                 <p className="team-choices__title">{choice.title}</p>
                 <p className="team-choices__line">{choice.line}</p>
               </div>
-              <button type="button" className="button button--ghost team-choices__button" title="Opens its conversation with a message to check. Nothing is sent." onClick={() => onWrite(choice.teamId, choice.message)}>
-                Write to {choice.team}
-              </button>
+              {choice.team.length > 0 ? (
+                <button type="button" className="button button--ghost team-choices__button" title="Opens its conversation with a message to check. Nothing is sent." onClick={() => onWrite(choice.teamId, choice.message)}>
+                  Write to {choice.team}
+                </button>
+              ) : (
+                <button type="button" className="button button--ghost team-choices__button" title="Opens New team with these words to check. Nothing is saved." onClick={() => onNewTeam(choice.message)}>
+                  Make this team
+                </button>
+              )}
             </li>
           ))}
         </ul>

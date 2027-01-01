@@ -1,4 +1,4 @@
-/* The settings page: the sections on the background, the page in one panel.
+/* The settings: a window over the page, the sections on its background and one panel.
    Colors come only from the shared variables. The theme swatches get the colors
    of their own theme from the server, as --sx-swatch-* set by the component. */
 
@@ -7,11 +7,24 @@
   inset: 0;
   /* Above the narrow side panel (50), below menus and dialogs (60). */
   z-index: 55;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--overlay);
+}
+
+.sx-window {
   display: flex;
   flex-direction: column;
+  width: min(1120px, 100%);
+  height: min(820px, 100%);
   min-height: 0;
+  overflow: hidden;
   background: var(--bg);
   color: var(--text);
+  border-radius: var(--radius);
+  outline: none;
+  box-shadow: 0 0 0 1px var(--border), 0 28px 80px var(--shadow-strong);
 }
 
 /* ---- header -------------------------------------------------------------- */
@@ -164,7 +177,7 @@
 .sx-subnav {
   position: sticky;
   top: 0;
-  max-height: calc(100dvh - 112px);
+  max-height: calc(min(820px, 100dvh - 48px) - 112px);
   overflow-y: auto;
 }
 
@@ -590,7 +603,7 @@
 }
 
 .sx-model-card,
-.sx-add-card--secret,
+.sx-model-more__body,
 .sx-add-card__body {
   display: flex;
   flex-direction: column;
@@ -655,6 +668,21 @@
   font-size: 13.5px;
 }
 
+.sx-model-more__summary {
+  width: fit-content;
+  color: var(--muted);
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.sx-model-more__summary:hover {
+  color: var(--text);
+}
+
+.sx-model-more__body {
+  padding-top: 12px;
+}
+
 /* On a card the planes go one step up. */
 .sx-model-card .button:not(.button--primary, .button--danger, .button--ghost),
 .sx-model-card .button--ghost:hover:not(:disabled),
@@ -688,10 +716,6 @@
 
 .sx-add-card__body {
   padding-top: 14px;
-}
-
-.sx-add-card--secret {
-  margin-top: 8px;
 }
 
 .sx-add-card__title {
@@ -738,8 +762,17 @@
   border-radius: 10px;
 }
 
+.sx-model-card .sx-secret-form {
+  padding: 0;
+  background: none;
+}
+
 .sx-secret-form .sx-field {
   flex: 1 1 240px;
+}
+
+.sx-secret-form .sx-note {
+  flex-basis: 100%;
 }
 
 .sx-secret-form .button--ghost:hover:not(:disabled) {
@@ -971,6 +1004,14 @@
 }
 
 @media (max-width: 640px) {
+  .sx-settings {
+    padding: 0;
+  }
+
+  .sx-window {
+    border-radius: 0;
+  }
+
   .sx-main {
     padding: 18px 16px;
   }

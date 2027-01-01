@@ -24,7 +24,7 @@ import { whoAsks, withLive, withModelNames } from "./teamBoard";
 import type { BoardMember, TeamRun } from "./teamBoard";
 import { teamTurns } from "./teamTurns";
 import { toMember } from "./teamMember";
-import { NO_PLACE, cardsSaved, dollars, dropTeamWords, keepCard, newCard, newWorker, placeName, questionsOf, readKeptCard, readPlace, readTeams, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
+import { NO_PLACE, cardsSaved, dollars, dropTeamWords, keepCard, keepTeamWords, newCard, newWorker, placeName, questionsOf, readKeptCard, readPlace, readTeams, readTeamWords, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
 import type { KeptCard, Team, TeamPlace } from "./teams";
 import { useTeamRuns, useTeams } from "./useTeams";
 import { apiFetch } from "./key";
@@ -1387,7 +1387,7 @@ export function App(): React.ReactElement {
   );
 
   const addModelHandler = React.useCallback(
-    (input: { readonly name: string; readonly model: string; readonly endpoint: string }): void => {
+    (input: { readonly name: string; readonly model: string; readonly endpoint: string }, apiKey: string): void => {
       if (client === null || client.addModel === undefined) {
         setConfigError("This server does not expose model adds.");
         return;
@@ -1395,6 +1395,9 @@ export function App(): React.ReactElement {
       void client
         .addModel(input)
         .then(() => {
+          if (apiKey.trim().length > 0) {
+            saveSecretHandler(input.name, apiKey);
+          }
           loadSettings();
           return refreshModels();
         })
@@ -1402,7 +1405,7 @@ export function App(): React.ReactElement {
           setConfigError(describeError(error));
         });
     },
-    [client, loadSettings, refreshModels],
+    [client, loadSettings, refreshModels, saveSecretHandler],
   );
 
   // Bootstrap: the production client is ApiClient; the dev-only mock module is
@@ -2388,6 +2391,13 @@ export function App(): React.ReactElement {
     },
     [selectSession, startWithTeam],
   );
+  /** A team that a general lead misses: its words stand in New team, below those that are there. */
+  const describeTeam = (words: string): void => {
+    const storage = safeSessionStorage();
+    const typed = readTeamWords(storage, shownPlace).trim();
+    keepTeamWords(storage, shownPlace, typed.includes(words.trim()) ? typed : [typed, words.trim()].filter((part) => part.length > 0).join("\n\n"));
+    openTeamPage({ kind: "new" });
+  };
   const openUsage = React.useCallback((): void => {
     setProjectPage(null);
     setTeamPage(null);
@@ -3552,6 +3562,7 @@ export function App(): React.ReactElement {
           onEdit: editTeam,
           onWatch: () => setTab("work"),
           onWrite: writeToTeam,
+          onNewTeam: describeTeam,
           onOpenReport: selectSession,
         }
       : null;

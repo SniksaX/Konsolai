@@ -38,6 +38,7 @@ func (t *Team) follow(ctx context.Context, now Card) error {
 	}
 	told := differs(s.Card, next)
 	t.forget(s.Card, next)
+	s.leave(next, "")
 	s.Card, s.File = next, now
 	for _, k := range s.Tasks {
 		m, there := next.member(k.Worker)

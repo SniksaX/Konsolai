@@ -1,10 +1,12 @@
 version: 2
 # The space at the end of the prefix matters: without it Dependabot adds a colon,
 # and the title check in test.yml fails. A group takes minor and patch updates
-# together; a major update gets a pull request of its own.
+# together; a major update gets a pull request of its own. Work lands in dev first, and
+# prod only takes releases.
 updates:
   - package-ecosystem: gomod
     directory: /
+    target-branch: dev
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
@@ -17,6 +19,7 @@ updates:
 
   - package-ecosystem: npm
     directory: /web
+    target-branch: dev
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
@@ -29,6 +32,7 @@ updates:
 
   - package-ecosystem: github-actions
     directory: /
+    target-branch: dev
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
@@ -41,6 +45,7 @@ updates:
 
   - package-ecosystem: docker
     directory: /
+    target-branch: dev
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
