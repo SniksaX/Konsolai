@@ -160,6 +160,8 @@ type teamSessionJSON struct {
 	// Line is the last run in one line, or null.
 	Line  *team.Line `json:"line"`
 	Needs string     `json:"needs,omitempty"`
+	// AsksFor are the conversations of its teams whose question the general lead shows.
+	AsksFor []string `json:"asks_for,omitempty"`
 }
 
 // teamSessions puts the conversations under their teams, with what each run does now.
@@ -444,6 +446,8 @@ func (s *Server) tellTeam(svc session.TeamsService, w http.ResponseWriter, r *ht
 		Worker string `json:"worker"`
 		// Pick is the element of a picture that the words are about.
 		Pick *design.Picked `json:"pick"`
+		// FromGeneral is TurnRequest.FromGeneral.
+		FromGeneral string `json:"from_general"`
 	}
 	if decodeProjectPrefsBody(r, &body) != nil || strings.TrimSpace(body.Text) == "" {
 		return badTeam("text is missing")
@@ -473,6 +477,9 @@ func (s *Server) tellTeam(svc session.TeamsService, w http.ResponseWriter, r *ht
 	}
 	if !t.Tell(text) {
 		return idle
+	}
+	if sess, of, err := s.teamSession(svc, r); err == nil {
+		s.follow(r.Context(), sess.ID, of.ID, body.FromGeneral)
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
