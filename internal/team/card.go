@@ -261,7 +261,7 @@ func (c Card) Check(k Known) error {
 		case !(m.Money >= 0):
 			return bad("the money of %s is below 0", m.Shown())
 		case m.May != "" && mayTools[m.May] == nil:
-			return bad("may of %s must be reads, changes or web", m.Shown())
+			return bad("may of %s must be reads, changes, designs or web", m.Shown())
 		case m.May != "" && len(m.Tools) > 0:
 			return bad("%s has may and tools; take one of them", m.Shown())
 		case bothSides(m.tools(), k.Reach):
