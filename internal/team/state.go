@@ -205,6 +205,10 @@ type State struct {
 	Closed bool `json:"closed,omitempty"`
 	// Halted says which limit paused the whole run, or is "".
 	Halted string `json:"halted,omitempty"`
+	// Limit says which money paused it: LimitTeam, LimitLead, LimitDay, or "".
+	Limit string `json:"limit,omitempty"`
+	// Asked is what the user wrote in this run, the oldest first.
+	Asked []string `json:"asked,omitempty"`
 	// UserStop says that the user stopped the run, which waits for an answer now.
 	UserStop bool `json:"user_stop,omitempty"`
 	// Trouble says that a model does not answer, and Details is the error of the program.
