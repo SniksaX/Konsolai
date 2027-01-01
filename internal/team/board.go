@@ -79,8 +79,10 @@ type BoardMember struct {
 	Model  string  `json:"model"`
 	Effort string  `json:"effort,omitempty"`
 	Spent  float64 `json:"spent"`
-	// State is working, waiting, done, failed, stopped, paused or idle.
+	// State is working, waiting, done, failed, stopped, paused, idle, or gone for a worker
+	// that is not in the team any more. Why says the reason of the lead then.
 	State string `json:"state"`
+	Why   string `json:"why,omitempty"`
 	// Task is the one it has now, or had last.
 	Task string `json:"task,omitempty"`
 	// Files are the names of what it changed, and Notes says that it changes none.
@@ -148,7 +150,11 @@ func (s *State) board(paper bool, tight map[string]bool, reach map[string]Reach)
 		b.Tasks = append(b.Tasks, BoardTask{ID: k.ID, Title: title, Worker: k.Worker, Status: k.Status, Needs: slices.Clone(k.Needs), Why: clip(k.Why, boardText),
 			Memory: tight[k.ID], Tries: k.Tries, Caught: k.Caught, Notes: k.Notes, Spans: append([]Span{}, k.Spans...)})
 	}
-	for _, m := range s.Card.members() {
+	members, gone := s.Card.members(), map[string]string{}
+	for _, g := range s.Gone {
+		members, gone[g.Name] = append(members, g.Member), g.Why
+	}
+	for _, m := range members {
 		row := BoardMember{Name: m.Name, Title: m.Shown(), Role: clip(m.Role, boardText), Model: m.Model, Effort: m.Effort, Spent: s.Spent[m.Name], State: "idle"}
 		if m.Name == leadName {
 			row.State = "working"
@@ -187,6 +193,9 @@ func (s *State) board(paper bool, tight map[string]bool, reach map[string]Reach)
 			if r > rank || r == rank && r == 1 {
 				rank, row.State, row.Task = r, state, k.ID
 			}
+		}
+		if why, left := gone[m.Name]; left {
+			row.State, row.Why = "gone", why
 		}
 		if row.State == "working" {
 			b.Line.Working++
