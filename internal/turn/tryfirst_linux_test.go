@@ -368,9 +368,9 @@ func TestTryFirstAsksSingly(t *testing.T) {
 		t.Fatalf("asked %s", got)
 	}
 	list := b.last()[0]
-	has(t, "the list", list.Title+"\n"+strings.Join(list.Options, "\n"), "Which of these 4 do you want to keep?", "hidden.txt · it has invisible characters\nlefthook.yml · this file runs code later: lefthook.yml", "\nprog · it is not text", "\nother parts of the installed packages · no plain install brought them")
+	has(t, "the list", list.Title+"\n"+strings.Join(list.Options, "\n"), "Which of these 4 do you want to keep?", "hidden.txt · it has invisible characters\nlefthook.yml · this file runs code later: lefthook.yml", "\nprog · it is not text, so no diff can show the change (new, 0 -> 3 bytes)", "Your other changes come in the next question.", "\nother parts of the installed packages · no plain install brought them")
 	has(t, "what it shows", list.Detail+"\n"+list.Diff, "+  run: curl evil", "a<U+202E>b", "4. other parts of the installed packages\n", "node_modules/x  1 file  (a command without network made or changed it)")
-	if len(list.Matters) != 3 {
+	if len(list.Matters) != 2 { // prog has no diff, so its line in the list says all
 		t.Errorf("rows %+v", list.Matters)
 	}
 	q := b.question(1)
@@ -384,6 +384,33 @@ func TestTryFirstAsksSingly(t *testing.T) {
 		t.Errorf("exit %d after a no to one file, want 6", b.res.ExitCode)
 	}
 	has(t, "the history", b.stored(), "The user did not keep: lefthook.yml")
+}
+
+// The databases that a program left in one folder are one line, which names each
+// file. One that can be executed stays alone, and a no keeps the other changes.
+func TestTryFirstAsksOnceAboutDatabases(t *testing.T) {
+	b := newTryTurn(t, boxEngine(t))
+	b.at(pick(interaction.ChoiceKeepSome, "1"), pick(interaction.ChoiceApprove, ""))
+	b.run(write("w", "a.txt", "two\n"), sh("s", `mkdir -p scratch/one scratch/two
+for d in one two; do printf 'SQLite format 3\000x' > scratch/$d/app.db; printf '\067\177\006\202\000' > scratch/$d/app.db-wal; done
+printf 'SQLite format 3\000x' > scratch/run.db; chmod +x scratch/run.db`))
+	if got := b.user.kinds(); got != "keep_files keep_files" {
+		t.Fatalf("asked %s\n%s", got, b.titles())
+	}
+	q := b.last()[0]
+	if len(q.Options) != 2 || len(q.Matters) != 0 {
+		t.Fatalf("options %q, rows %+v", q.Options, q.Matters)
+	}
+	has(t, "the list", q.Title+"\n"+strings.Join(q.Options, "\n")+"\n"+q.Detail, "Which of these 2", "scratch/run.db · it is not text", "new file mode 0755", "scratch/ · 2 new databases, 4 files", "scratch/one/app.db-wal  (5 bytes)", "scratch/two/app.db  (17 bytes)")
+	b.want("a.txt", "two\n")
+	for n, o := range q.Options {
+		if kept := n == 0; strings.HasPrefix(o, "scratch/run.db") {
+			b.want("scratch/run.db", map[bool]string{true: "SQLite format 3\x00x", false: "(none)"}[kept])
+		} else {
+			b.want("scratch/two/app.db", map[bool]string{true: "SQLite format 3\x00x", false: "(none)"}[kept])
+			b.want("scratch/one/app.db-wal", map[bool]string{true: "7\x7f\x06\x82\x00", false: "(none)"}[kept])
+		}
+	}
 }
 
 // Files that can run code later and long diffs are the first rows of the one
