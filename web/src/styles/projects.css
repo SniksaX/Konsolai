@@ -104,6 +104,13 @@
   padding: 0 16px;
 }
 
+.project-page__save {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 4px;
+}
+
 .project-page__note {
   color: var(--warn);
   font-size: 13px;
