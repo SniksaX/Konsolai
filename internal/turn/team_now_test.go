@@ -6,13 +6,14 @@ import (
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/team"
 )
 
 // A page gets what a worker thinks and writes as one state, not too often and without old
 // thoughts, and its steps as they are.
 func TestWhatAWorkerDoesNow(t *testing.T) {
 	page := &lockedLog{}
-	sink := newWorkerSink(page, "api").(*workerSink)
+	sink := newMemberSink(page, "api").(*memberSink)
 	at := time.Unix(0, 0)
 	sink.clock = func() time.Time { return at }
 	wants := func(what string, want ...event.Event) {
@@ -48,13 +49,20 @@ func TestWhatAWorkerDoesNow(t *testing.T) {
 	sink.Emit(event.ModelStatus{Phase: event.ModelWaitingFirstToken})
 	wants("the next call", event.AgentNow{Agent: "api", Phase: event.ModelWaitingFirstToken})
 
+	// The page gets all of the lead, as in a turn without a team, and its state too.
+	lead := newMemberSink(page, team.LeadName)
+	thinks := event.ModelStatus{Phase: event.ModelThinking, Tokens: 1}
+	lead.Emit(thinks)
+	lead.Emit(event.ReasoningDelta{Delta: "I wait."})
+	wants("the lead", event.AgentNow{Agent: team.LeadName, Phase: event.ModelThinking, Tokens: 1}, thinks, event.ReasoningDelta{Delta: "I wait."})
+
 	if got := lastText("x" + strings.Repeat("é", nowText/2)); got != strings.Repeat("é", nowText/2) {
 		t.Errorf("a long thought has %d bytes", len(got))
 	}
 	if got := lastText(strings.Repeat("é", nowText) + "x"); len(got) != nowText-1 || !strings.HasPrefix(got, "é") {
 		t.Errorf("a cut thought has %d bytes and begins with %q", len(got), got[:2])
 	}
-	if sink := newWorkerSink(&event.Recorder{}, "api"); event.WantsLiveEvents(sink) {
+	if sink := newMemberSink(&event.Recorder{}, "api"); event.WantsLiveEvents(sink) {
 		t.Error("the terminal gets live states")
 	}
 }
