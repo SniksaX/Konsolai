@@ -59,6 +59,8 @@ type ModelRetry struct {
 	Attempt int   `json:"attempt"`
 	Of      int   `json:"of"`
 	WaitMS  int64 `json:"wait_ms"`
+	// Offline says that the call waits until the connection is back, at most WaitMS.
+	Offline bool `json:"offline,omitempty"`
 	// Agent is the scout id when a child agent makes the call.
 	Agent string `json:"agent,omitempty"`
 }
