@@ -699,7 +699,11 @@ export function Sidebar({
         teams={looking ? foundTeams : placeTeams}
         openCard={page === "team" ? team.openCard : null}
         onOpenCard={team.onOpenCard}
-        {...(looking ? { project: (one: Team) => placeName(one.projectId ?? 0, team.projects) } : {})}
+        onStart={team.onStart}
+        onDelete={team.onDelete}
+        folded={collapsedProjects}
+        isOpen={isOpen}
+        {...(looking ? { project: (one: Team) => placeName(one.projectId ?? 0, team.projects) } : { onFold: onToggleProject })}
         row={teamRow}
       />
     );
