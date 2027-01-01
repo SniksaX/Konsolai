@@ -1325,6 +1325,20 @@ button.team-from__report:hover {
   overflow-wrap: anywhere;
 }
 
+.team-now__command {
+  max-height: 120px;
+  margin: 0;
+  padding: 10px 14px;
+  overflow: auto;
+  color: var(--text-soft);
+  background: var(--well);
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* The page that a worker makes, and a large picture of it that takes a click. */
 .member-page {
   display: flex;
