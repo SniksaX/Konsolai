@@ -75,6 +75,13 @@ no words of the lead: the name, the job and the rights of the new worker are alw
 same, because the lead can have read text of strangers and the card keeps what stands in
 it. Only a yes of the user adds the worker, also when the team runs unattended.
 
+**A designer.** A worker with `may: designs` has the tools of one that changes files, and
+`see_page`. That opens a page of its copy in the box of a look (`agent.Config.SeePage`),
+without network and on a layer that is thrown away. A tool can only answer with text, so the
+pictures come as a message before the next step of the model, and those of the look before go
+(`Config.PendingPictures`). The newest look stands in the state as text; the pictures of the
+last three are in memory (`Team.PagePicture`). The lead gets the last ones with the report.
+
 **Tasks.**
 
 | State | Meaning |
