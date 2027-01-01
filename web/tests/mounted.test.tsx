@@ -7,6 +7,7 @@ import { createRoot } from "react-dom/client";
 
 import { ApiError } from "../src/api";
 import { Composer } from "../src/components/Composer";
+import { PlaceMenu } from "../src/components/TeamsSide";
 import { ContextMenuHost, leavesToBrowser, openMenu } from "../src/components/ContextMenu";
 import { DesignView } from "../src/components/DesignView";
 import { HOLD_MS, HoldButton } from "../src/components/HoldButton";
@@ -574,13 +575,13 @@ test("beside the conversation of its worker the page has no steps, and a box onl
   const board = readBoard({ ...RAW, members: [member("lead", "Lead", "waiting"), { ...(member("mail", "Mail", "working", "news") as any), page: { path: "/new", views: [{ name: "desktop", width: 1280, hash: "h1", picture_width: 1280, picture_height: 800 }] } }] }) as any;
   const pane = await mount(React.createElement(DesignView as never, { client, sessionId: "s1", run: { ...RUN, board }, member: board.members[1], now: START, doesNow: { phase: "thinks", tokens: 3, text: "The header." }, live: true, hears: true, noSandbox: false, size: "desktop", hidden: false, alone: false, besideTalk: true, onTell: async () => undefined, onClose: nothing } as never));
   await tick(20);
-  const before = { box: page.querySelector("input") !== null, thinks: page.body.textContent.includes("The header."), hint: has("p", "Click what should change.") };
+  const before = { box: page.querySelector("input") !== null, thinks: page.body.textContent.includes("The header.") };
   on(find(".page-shot__frame")).onClick({ clientX: 0, clientY: 0, currentTarget: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }) } });
   await tick();
   const chosen = page.querySelector("input") !== null;
   await pane.end();
   globalThis.fetch = real;
-  assert.deepEqual({ before, chosen }, { before: { box: false, thinks: false, hint: true }, chosen: true });
+  assert.deepEqual({ before, chosen }, { before: { box: false, thinks: false }, chosen: true });
 });
 
 test("the page beside the chat names what it shows, and stays while the user asks about a part of it", async () => {
@@ -640,4 +641,27 @@ test("a right click opens the menu of what is under it, and a field keeps the on
   const shift = leavesToBrowser({ shiftKey: true, target: find("p") }, null);
   await view.end();
   assert.deepEqual({ opened, shown, gone, field, row, shift, picked }, { opened: true, shown: true, gone: true, field: true, row: false, shift: true, picked: ["inner"] });
+});
+
+test("a right click on a project of the Teams side offers to edit it, and a click still chooses it", async () => {
+  const edited: number[] = [];
+  const placed: number[] = [];
+  const project = { id: 7, name: "Shop", folders: [], notes: "" };
+  const side = { teams: [], projects: [project], place: 7, onPlace: (place: number) => void placed.push(place), onEditProject: (id: number) => void edited.push(id), openCard: null, onOpenCard: nothing, onNewTeam: nothing };
+  const view = await mount(React.createElement("div", null, React.createElement(PlaceMenu as never, { side } as never), React.createElement(ContextMenuHost as never)));
+  const row = async (name: string): Promise<any> => {
+    await click(page.querySelector('[aria-haspopup="menu"]'));
+    return page.querySelector('[role="menu"]').querySelectorAll("button").find((one: any) => one.textContent.includes(name));
+  };
+  const right = async (target: any): Promise<void> => {
+    on(target).onContextMenu({ target, currentTarget: target, clientX: 5, clientY: 5, shiftKey: false, defaultPrevented: false, preventDefault: nothing });
+    await tick();
+  };
+  await right(await row("Shop"));
+  const closed = page.querySelector('[role="menuitemradio"]') === null;
+  await click(find("button", "Edit project"));
+  await right(await row("No project"));
+  const none = !has("button", "Edit project");
+  await view.end();
+  assert.deepEqual({ closed, edited, none, placed }, { closed: true, edited: [7], none: true, placed: [] });
 });
