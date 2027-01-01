@@ -65,11 +65,11 @@ The page opens in your browser. If it does not, open the link from the terminal;
 
 ## A team for one job
 
-A lead splits the job, up to eight workers do the parts at the same time, each in a sealed copy of its own, and you are asked once at the end. You see who works and who waits, and you can write to one of them.
+A lead splits the job, up to eight workers do the parts at the same time, each in a sealed copy of its own, and you are asked at the end, or earlier for a page that is ready. You see who works and who waits, and you can write to one of them.
 
 ![A team at work: who does what, who waits for whom, and what it costs](docs/assets/screens/team.png)
 
-**Teams are new, and a team costs more than one agent**, because every member reads and writes on its own. For a small job use a normal session. Teams need Linux with the sandbox, and in the page a [database](docs/install.md#keep-your-sessions). [How teams work](docs/teams.md)
+**Teams is in beta: it works, and it is still being worked on.** A team costs more than one agent, because every member reads and writes on its own. For a small job use a normal session. Teams need Linux with the sandbox, and in the page a [database](docs/install.md#keep-your-sessions). [How teams work](docs/teams.md)
 
 ## What else it does
 
