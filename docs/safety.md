@@ -304,7 +304,12 @@ are, and [the design](design/teams.md) how they work. What holds for them:
   choices. It has no files, no shell, no network and no MCP server, and nothing it writes is
   sent. A choice shows you its message, and you send it. A report can repeat text of a
   stranger, so read the message before you send it.
-- When a team that you wrote to from there is over, Konsolai lets the general lead read its
+- The general lead also sees where each team stands: tasks, last steps, costs and names of
+  files. Its teams wrote much of that, so it gets it as data, and it counts as text of a
+  stranger when somebody in that team read one.
+- A file that one team writes is refused to the other teams of the project until you kept or
+  refused the work. This keeps work apart. It is no protection from a program.
+- When a team that reports to it is over, Konsolai lets the general lead read its
   report and answer. It can only do that, and its questions and those of its teams are
   answered by you.
 - What you typed or changed and did not save stays in the storage of this browser. A key, a
