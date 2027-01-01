@@ -1,3 +1,12 @@
+## v1.3.0
+
+### Added
+- A worker of a team can design pages. "Designs pages" on its row lets it change files like a builder, choose the style, and open its pages in a browser in the sandbox while it works. It repairs what it sees and looks again. A model that cannot read pictures gets what is wrong as text. "Describe your team" suggests such a worker for pages.
+- You see the page of the designer while it works, on a phone and on a desktop. Click a part of the picture and write what should change: the designer gets both before its next step. The pictures are in memory only and go with the run.
+- The designer can look behind a sign-in with the test account that the app makes itself.
+- The lead gets the last pictures of the page with the work of the designer.
+- New card value `may: designs`, `page` in the board of a member, `pick` in the message to a worker, and the routes `/api/sessions/{id}/team/pages/{hash}`. Details in docs/web-api.md. There is no migration.
+
 ## v1.2.1
 
 ### Added
