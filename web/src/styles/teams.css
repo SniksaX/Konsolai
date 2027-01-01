@@ -592,7 +592,23 @@
 
 /* A row of a member opens what it does. */
 .team-run__member {
+  position: relative;
   min-width: 0;
+}
+
+/* Over the arrow of the row, while the pointer or the focus is there. */
+.team-run__dots {
+  position: absolute;
+  top: 6px;
+  right: -8px;
+  background: var(--bg);
+  border-radius: 8px;
+  opacity: 0;
+}
+
+.team-run__member:hover .team-run__dots,
+.team-run__member:focus-within .team-run__dots {
+  opacity: 1;
 }
 
 .team-run__row--opens {
