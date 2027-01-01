@@ -80,8 +80,16 @@ export function useTeams(client: Pick<WebClient, "teams"> | null): TeamsList {
       },
       works ? WORKS_MS : QUIET_MS,
     );
+    // Something can have happened while the window was hidden.
+    const back = (): void => {
+      if (document.visibilityState === "visible") {
+        refresh();
+      }
+    };
+    document.addEventListener("visibilitychange", back);
     return () => {
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", back);
     };
   }, [on, works, refresh]);
   return { state, asked, refresh, show };
@@ -89,8 +97,8 @@ export function useTeams(client: Pick<WebClient, "teams"> | null): TeamsList {
 
 const RUNS_MS = 4000;
 
-/** useTeamRuns loads the runs of a conversation; turn is the one that works now, "" without one. */
-export function useTeamRuns(client: Pick<WebClient, "teamRuns"> | null, sessionId: string | null, turn: string): TeamRuns | null {
+/** useTeamRuns loads the runs of a conversation; turn is the one that works now, "" without one. A new number in again loads them again. */
+export function useTeamRuns(client: Pick<WebClient, "teamRuns"> | null, sessionId: string | null, turn: string, again = 0): TeamRuns | null {
   const [got, setGot] = React.useState<{ readonly id: string; readonly runs: TeamRuns } | null>(null);
   React.useEffect(() => {
     if (client === null || client.teamRuns === undefined || sessionId === null) {
@@ -115,6 +123,6 @@ export function useTeamRuns(client: Pick<WebClient, "teamRuns"> | null, sessionI
       here = false;
       window.clearInterval(timer);
     };
-  }, [client, sessionId, turn]);
+  }, [client, sessionId, turn, again]);
   return got !== null && got.id === sessionId ? got.runs : null;
 }
