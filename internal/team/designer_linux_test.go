@@ -25,7 +25,7 @@ func designBench(t *testing.T, reads bool, scripts map[string][]step) (*bench, C
 	b := newBench(t, map[string]string{"README.md": "A shop.\n"}, scripts)
 	found, why := look.Find(docrender.FindChrome)
 	b.opts.Configure = func(m Member, cfg *agent.Config) {
-		if m.Name != leadName && m.May != MayDesign {
+		if m.Name != leadName && m.May != MayChange {
 			return
 		}
 		cfg.Look = &agent.LookOptions{Tools: found, Why: why, NoPicture: func() string {
@@ -43,7 +43,7 @@ func designBench(t *testing.T, reads bool, scripts map[string][]step) (*bench, C
 		return m, err
 	}
 	c := card("ada")
-	c.Workers[0].May = MayDesign
+	c.Workers[0].May = MayChange
 	return b, c
 }
 
@@ -84,10 +84,10 @@ func TestDesignerSeesItsPage(t *testing.T) {
 			if got := calls[len(calls)-1].Pictures; got != want {
 				t.Errorf("the designer has %d pictures, want %d: only those of the last look", got, want)
 			}
-			if !strings.Contains(calls[0].Messages[0].Content, "You are the designer") {
-				t.Error("it does not know that it is the designer")
+			if !strings.Contains(calls[0].Messages[0].Content, "you are their designer too") {
+				t.Error("it does not know that it designs the pages")
 			}
-			if !strings.Contains(b.model.calls(leadName)[0].Messages[0].Content, "opens its pages in a real browser itself") {
+			if !strings.Contains(b.model.calls(leadName)[0].Messages[0].Content, "opens it in a real browser itself") {
 				t.Error("the lead does not know that the designer checks its pages")
 			}
 			p := during.Members[1].Page
@@ -140,4 +140,31 @@ func TestPagePictures(t *testing.T) {
 	if p := team.Board().Members[1].Page; p == nil || p.Views[0].Hash != "" || p.Path != "/" {
 		t.Errorf("after a new start the board has %+v", p)
 	}
+}
+
+// Pages go to somebody who sees them, and to one worker when more than one builds.
+func TestPagesRule(t *testing.T) {
+	team := &Team{}
+	reads, one, two := Member{Name: "reader", May: MayRead}, Member{Name: "api", May: MayChange}, Member{Name: "page", May: MayChange}
+	if got := team.pagesRule(Card{Workers: []Member{reads}}); got != "" {
+		t.Errorf("without a builder: %q", got)
+	}
+	if got := team.pagesRule(Card{Workers: []Member{reads, one}}); !strings.Contains(got, "go to a worker that builds") || strings.Contains(got, "one of") {
+		t.Errorf("with one: %q", got)
+	}
+	if got := team.pagesRule(Card{Workers: []Member{one, two}}); !strings.Contains(got, "the one of api, page whose job fits best") {
+		t.Errorf("with two: %q", got)
+	}
+	if newBuilder(Card{}).May != MayChange {
+		t.Error("a new builder does not see its pages")
+	}
+}
+
+// Some models name the worker once, beside the tasks.
+func TestGiveNamesTheWorkerOnce(t *testing.T) {
+	b := newBench(t, sample, map[string][]step{
+		leadName: {agree("", nil), do("team_give", obj{"worker": "a", "tasks": []obj{{"id": "one", "goal": "Write it."}}}), do("team_wait", obj{}), do("team_join", obj{"task": "one"}), done("Done.")},
+		"a":      {write("a.txt", "a\n"), done("a.txt is there.")},
+	})
+	b.status(b.run(card("a")), map[string]Status{"one": Joined})
 }
