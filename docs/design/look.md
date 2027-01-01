@@ -14,6 +14,8 @@ Goal: after a change to a page, Konsolai starts the app in the sandbox, opens it
 6. **What it cannot check.** Fonts, scripts and data from other computers. They are listed as not checked, never as an error.
 7. **The page is data.** Its texts are quoted on one line, without control characters, at most 300 characters each and 30 lines together. A picture must be a JPEG of the expected size.
 
+8. **What lies where.** `page.js` also returns the visible elements with their places, at most 600 for a width. The page of Konsolai finds with them what the user clicked in a picture. They are text of the page like all else, and a secret in them is hidden.
+
 ## 2. Limits
 
 | What | Limit |
@@ -66,7 +68,7 @@ Allowing user namespaces would weaken the box for every command, so it stays for
 - **A project's `.env` is readable in the box**, as for every command today. An app can show a key on its page. Konsolai compares the text of the page with these values and with the stored keys, and no picture leaves the computer then (`Report.Hide`). For the picture the page is held still over the pipe: scripts off, animations at speed 0, and the debugger paused, which also stops a script that waits for a request. The text is read before and after the picture. When it differs, or a step of the hold fails, no picture leaves the computer. `watch.js` also tells every text that was there earlier in the look. A value inside a picture or on a canvas is not found. All frames run in one process, so that their text can be read too; a frame that could not be read counts as "not known", and no picture leaves.
 - **Without systemd the memory limit comes late.** In the proof the fastest page went 700 MB over it.
 - **An app that needs a database or another service** does not start, or shows its error page.
-- **Behind a login** nobody looks.
+- **Behind a login** only the designer of a team looks. It names a test account of the app (`look.Login`), and `signin.js` fills the form before the page opens. One step only: no code by mail, no captcha.
 - **Chromium as a snap** cannot run in the box. Then nobody looks.
 - **One address for each look.** The model can name it with `page` when it ends its work. Without a name it is the changed page or the start page.
 
