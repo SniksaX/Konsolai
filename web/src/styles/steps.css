@@ -133,6 +133,61 @@ button.work__header:hover {
   font-size: 15px;
 }
 
+/* What a worker said, and below it the steps that it did then. */
+.work-parts {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.work-part {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.work-part__said {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  line-height: 23px;
+}
+
+.work-part__fold {
+  display: flex;
+  align-items: baseline;
+  align-self: flex-start;
+  gap: 10px;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 3px 0;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 22px;
+  text-align: left;
+}
+
+.work-part__fold:hover {
+  color: var(--text);
+}
+
+.work-part__fold .chevron {
+  flex: none;
+}
+
+.work-part__folded {
+  padding-left: 20px;
+}
+
 .work-row__toggle {
   position: relative;
   display: grid;
