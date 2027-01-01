@@ -298,7 +298,7 @@ func TestDayLimitPauses(t *testing.T) {
 	if k := team.Snapshot().task("one"); k.Status != Paused || k.Tries != 0 {
 		t.Errorf("%+v", k)
 	}
-	if line := team.Board().Line; line.State != RunPaused || !strings.Contains(line.Why, "the daily limit of small") {
+	if line := team.Board().Line; line.State != RunPaused || line.Limit != LimitDay || !strings.Contains(line.Why, "the daily limit of small") || !strings.Contains(line.Why, "more money for the team does not help") {
 		t.Errorf("%+v", line)
 	}
 	if got := b.user.kinds(); got != "" {
