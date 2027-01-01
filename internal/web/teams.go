@@ -157,6 +157,9 @@ func (s *Server) listTeams(w http.ResponseWriter, r *http.Request) {
 	}
 	body["defaults"], body["max_workers"], body["servers"] = team.DefaultLimits, team.MaxWorkers, mcpServers(cfg)
 	body["hosts"] = remoteModels(cfg)
+	if days := s.limitsToday(r.Context(), cfg); len(days) > 0 {
+		body["day_limits"] = days
+	}
 	if why, fix := s.teamsMissing(); why != "" {
 		body["why"], body["fix"] = why, fix
 	}
@@ -190,6 +193,31 @@ func (s *Server) listTeams(w http.ResponseWriter, r *http.Request) {
 	}
 	body["teams"] = out
 	writeJSON(w, http.StatusOK, body)
+}
+
+// dayLimitsFor is how long the page sees the same spending of today.
+const dayLimitsFor = 10 * time.Second
+
+// limitsToday are the daily limits of the models, so that the page can say before a run that
+// one is nearly used up. Without an answer of the database it says nothing.
+func (s *Server) limitsToday(ctx context.Context, cfg config.Config) map[string]turn.DayLimit {
+	if s.opts.Sessions == nil {
+		return nil
+	}
+	s.dayMu.Lock()
+	defer s.dayMu.Unlock()
+	same := len(s.dayLimits) > 0 && time.Since(s.dayRead) < dayLimitsFor
+	for name, m := range cfg.Models {
+		same = same && m.DayLimit == s.dayLimits[name].Limit // a new limit counts at once
+	}
+	if !same {
+		days, err := turn.DayLimits(ctx, s.opts.Sessions, cfg, s.opts.Profile)
+		if err != nil {
+			return nil
+		}
+		s.dayLimits, s.dayRead = days, time.Now()
+	}
+	return s.dayLimits
 }
 
 // remoteModels are the hosts of the models that run elsewhere, by the name of the model
