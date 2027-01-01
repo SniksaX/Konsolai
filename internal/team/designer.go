@@ -23,9 +23,17 @@ When your task has pages that people see, you are their designer too: how they l
 // seeRules are for a worker that can open its page.
 const seeRules = ` After each page, and after each change that one can see, call see_page and look at the phone and the desktop like a strict customer: what is too narrow, cut off, uneven, hard to read or unfinished, you repair, and you look again. The user sees the same pictures while you work.`
 
+// checkRules are for a worker that only reads and can open the page.
+const checkRules = `
+When your task is about pages that people see, open them with see_page instead of judging them by their code.`
+
+// onlyBrowser keeps a worker from building a browser of its own, which costs most of its time.
+const onlyBrowser = `
+see_page is the only browser here. It clicks, types, presses keys and measures: give it steps, and a measure for sizes, contrast, focus or what a click changed. Look for no other browser, install none and write no script that starts one, also when your task names Playwright, Puppeteer or another one: do that check with see_page. What see_page cannot do, you name in finish as not checked.`
+
 // eyesRule tells the lead that its builders check the pages themselves, so that nobody writes
 // a tool for that first.
-const eyesRule = ` Who makes a page opens it in a real browser itself, on a phone and on a desktop, and repairs what is wrong there. So give no task for a tool, a script or a check of how the pages look.`
+const eyesRule = ` Who makes a page opens it in a real browser itself, on a phone and on a desktop, and repairs what is wrong there. So give no task for a tool, a script or a check of how the pages look. Workers reach only Konsolai's own browser, with the tool see_page: it clicks, types, presses keys, uses any width and measures with JavaScript. Never install a browser, Playwright, Puppeteer or the like for the team, and name none in a goal. Say what must work for the user, not how to measure it, and keep a check as small as the change.`
 
 // pagesRule is for a lead with a worker that can make pages. Two styles in one app look
 // like two apps, so one worker has the pages.
@@ -52,6 +60,8 @@ type Page struct {
 	// Path is the address in the app. Why says why nobody saw it, or is "".
 	Path string `json:"path,omitempty"`
 	Why  string `json:"why,omitempty"`
+	// Did are the steps that were done on it, in words, or "".
+	Did string `json:"did,omitempty"`
 	// Found is what can be wrong, and Notes is what was not checked.
 	Found []string   `json:"found,omitempty"`
 	Notes []string   `json:"notes,omitempty"`
@@ -70,13 +80,20 @@ type PageView struct {
 // pageTool opens the page of a worker. Its pictures wait in pics for the next step of the
 // model.
 func (t *Team) pageTool(m Member, cfg agent.Config, pics *[]llm.Picture) tools.Tool {
-	return tool(seePageName, "Open a page of your app in a browser in the sandbox, as it is now, on a phone and on a desktop. You get what is wrong with it and, when you can read pictures, how it looks. Nothing that the app writes meanwhile stays.",
-		`{"type":"object","properties":{"page":{"type":"string","description":"The address in the app, such as /orders. Empty is the first page."},"start_command":{"type":"string","description":"The one command that starts the app, with what it needs first, such as node seed.js && node server.js. Leave it out for plain HTML files and when package.json has a start script."},"start_port":{"type":"integer","description":"The port where the app answers."},"login":{"type":"object","description":"Only for a page behind a sign-in: the test account that the app makes itself, never a real one.","properties":{"page":{"type":"string","description":"The address of the sign-in form, such as /login."},"user":{"type":"string"},"password":{"type":"string"}},"required":["user","password"],"additionalProperties":false}},"additionalProperties":false}`,
+	start := `"start_command":{"type":"string","description":"The one command that starts the app, with what it needs first, such as node seed.js && node server.js. Leave it out for plain HTML files and when package.json has a start script."},"start_port":{"type":"integer","description":"The port where the app answers."},`
+	if m.May != MayChange {
+		start = "" // it runs no command of its own
+	}
+	return tool(seePageName, "Open a page of your app in a browser in the sandbox, as it is now, on a phone and on a desktop. steps does on it what a user does, and measure reads from it what you want to know. You get what is wrong with it and, when you can read pictures, how it looks. Nothing that the app writes meanwhile stays.",
+		strings.Replace(`{"type":"object","properties":{"page":{"type":"string","description":"The address in the app, such as /orders. Empty is the first page."},START"steps":{"type":"array","maxItems":12,"description":"What a user does on the page before you see it, in this order.","items":{"type":"object","properties":{"do":{"type":"string","enum":["click","hover","type","press"]},"on":{"type":"string","description":"The element: a CSS selector, or the words on it. press works without it."},"text":{"type":"string","description":"For type the new text of the field, for press the key: Tab, Shift+Tab, Enter, Escape, Space, Backspace, an arrow such as ArrowDown, or one character."}},"required":["do"],"additionalProperties":false}},"measure":{"type":"string","description":"One JavaScript expression or function that runs in the page after the steps. You get what it gives as JSON, for each screen. Ask for all you want to know at once, as an object."},"width":{"type":"integer","description":"One width of the screen from 240 to 1920, in place of the phone and the desktop."},"login":{"type":"object","description":"Only for a page behind a sign-in: the test account that the app makes itself, never a real one.","properties":{"page":{"type":"string","description":"The address of the sign-in form, such as /login."},"user":{"type":"string"},"password":{"type":"string"}},"required":["user","password"],"additionalProperties":false}},"additionalProperties":false}`, "START", start, 1),
 		func(ctx context.Context, a struct {
-			Page  string `json:"page"`
-			Start string `json:"start_command"`
-			Port  int    `json:"start_port"`
-			Login *struct {
+			Page    string      `json:"page"`
+			Start   string      `json:"start_command"`
+			Port    int         `json:"start_port"`
+			Steps   []look.Step `json:"steps"`
+			Measure string      `json:"measure"`
+			Width   int         `json:"width"`
+			Login   *struct {
 				Page     string `json:"page"`
 				User     string `json:"user"`
 				Password string `json:"password"`
@@ -86,7 +103,7 @@ func (t *Team) pageTool(m Member, cfg agent.Config, pics *[]llm.Picture) tools.T
 			if a.Login != nil {
 				login = &look.Login{Path: a.Login.Page, User: a.Login.User, Password: a.Login.Password}
 			}
-			seen, err := cfg.SeePage(ctx, tools.LookAt{Page: a.Page, Start: tools.StartCommand{Command: strings.TrimSpace(a.Start), Port: a.Port}}, login)
+			seen, err := cfg.SeePage(ctx, tools.LookAt{Page: a.Page, Start: tools.StartCommand{Command: strings.TrimSpace(a.Start), Port: a.Port}}, login, look.Acts{Steps: a.Steps, Measure: strings.TrimSpace(a.Measure), Width: a.Width})
 			if err != nil {
 				return "", err
 			}
@@ -98,7 +115,7 @@ func (t *Team) pageTool(m Member, cfg agent.Config, pics *[]llm.Picture) tools.T
 // showPage keeps the newest look of a worker, for the user and for the lead.
 func (t *Team) showPage(worker string, seen agent.PageSeen) error {
 	l := seen.Look
-	page := Page{At: time.Now(), Path: l.Page, Why: redact.String(l.Why)}
+	page := Page{At: time.Now(), Path: l.Page, Why: redact.String(l.Why), Did: redact.String(seen.Did)}
 	for _, line := range l.Found {
 		page.Found = append(page.Found, redact.String(line))
 	}
@@ -166,10 +183,16 @@ func (t *Team) sawLast(worker string) string {
 		t.forLead = append(t.forLead, agent.PagePictures("the page of "+worker, pics))
 	}
 	delete(t.seen, worker)
-	said := "\n\nKonsolai opened its page " + p.Path + " last with this result: "
+	after := ""
+	if p.Did != "" {
+		after = ", did this on it: " + p.Did + ","
+	}
+	said := "\n\nKonsolai opened its page " + p.Path + after + " last with this result: "
 	switch {
 	case p.Why != "":
 		return "\n\nKonsolai could not open its page: " + p.Why + "."
+	case len(p.Found) == 0 && p.Did != "":
+		return said + "nothing wrong was found."
 	case len(p.Found) == 0:
 		return said + "nothing wrong was found, and nobody clicked anything."
 	}
