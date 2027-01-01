@@ -201,7 +201,7 @@ func (t *Team) round(ctx context.Context, id string, r *round) error {
 	}
 	switch {
 	case m.May == MayChange && sees:
-		cfg.Prompt += designRules + exampleRules + seeRules + shotRules + onlyBrowser
+		cfg.Prompt += designRules + exampleRules + seeRules + firstLookRules + shotRules + onlyBrowser
 	case m.May == MayChange:
 		cfg.Prompt += designRules + exampleRules
 	case m.May == MayRead && sees:
