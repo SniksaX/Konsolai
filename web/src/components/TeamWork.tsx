@@ -2,20 +2,18 @@
 import * as React from "react";
 
 import "../styles/teams.css";
-import { readAgentRuns } from "../agents";
-import type { LiveAgent } from "../agents";
 import type { WebClient } from "../api";
 import { storedAgentAnswerView } from "../conversation";
 import { effortLabel, readEffort } from "../effort";
 import { cx } from "../format";
 import { Glyph } from "../glyphs";
 import { IconChevron } from "../icons";
-import { isRecord } from "../read";
 import { LEAD, ROW, WAITS_FOR_USER, boardTitle, busyWorkers, hasJob, leadLine, memberLine, memberState, runFoot, timeLine } from "../teamBoard";
 import type { Bar, Board, BoardMember, BoardSpan, Join, TeamRun, TimeLine } from "../teamBoard";
 import { typedTo } from "../teamMember";
 import { dollars } from "../teams";
 import { stepsOf, thinksOf } from "../teamTurns";
+import { useTalk } from "../useTalk";
 import type { TeamTurn } from "../teamTurns";
 import type { MembersNow } from "../memberNow";
 import type { Picked } from "../pick";
@@ -42,6 +40,8 @@ export interface TeamWorkProps {
   /** The worker whose conversation is open at first, or null. */
   readonly opens?: string | null;
   readonly onOpened?: () => void;
+  /** Opens the page of a worker beside the chat. */
+  readonly onOpenPage?: (member: string, size: string) => void;
   /** Messages of this page that the history does not have yet. */
   readonly said: readonly string[];
   /** The member whose question is open, by its name, or "". */
@@ -127,48 +127,6 @@ function LeadSteps({ board, live }: { readonly board: Board; readonly live: bool
   );
 }
 
-/** useTalk loads what one member did, again and again while it works. */
-function useTalk(client: TeamWorkProps["client"], sessionId: string, member: BoardMember, turn: number, live: boolean): { readonly talk: LiveAgent | null; readonly missing: boolean } {
-  const [state, setState] = React.useState<{ readonly key: string; readonly talk: LiveAgent | null; readonly missing: boolean }>({ key: "", talk: null, missing: false });
-  const key = `${sessionId} ${turn} ${member.name}`;
-  const works = live && member.state === "working";
-  React.useEffect(() => {
-    if (member.name === LEAD || turn <= 0 || client.teamTalk === undefined) {
-      return;
-    }
-    let here = true;
-    let timer = 0;
-    const load = (): void => {
-      client
-        .teamTalk?.(sessionId, member.name, turn)
-        .then((body) => {
-          if (here) {
-            // The reader knows sub-agents by their number; a worker has a name.
-            const talk = isRecord(body) && isRecord(body["talk"]) ? { ...body["talk"], agent: "a1" } : null;
-            setState({ key, talk: readAgentRuns([talk])[0] ?? null, missing: false });
-          }
-        })
-        .catch(() => {
-          if (here) {
-            setState((before) => (before.key === key ? before : { key, talk: null, missing: true }));
-          }
-        })
-        .finally(() => {
-          if (here && works) {
-            timer = window.setTimeout(load, 2000);
-          }
-        });
-    };
-    load();
-    return () => {
-      here = false;
-      window.clearTimeout(timer);
-    };
-    // A task that is over is read once more, so its last step is there.
-  }, [key, works, member.task, client]);
-  return state.key === key ? state : { talk: null, missing: false };
-}
-
 const NO_TURNS: readonly TeamTurn[] = [];
 
 function MemberPanel({ props, run, member, live, onOpen }: { readonly props: TeamWorkProps; readonly run: TeamRun; readonly member: BoardMember; readonly live: boolean; readonly onOpen: () => void }): React.ReactElement {
@@ -209,7 +167,7 @@ function MemberPanel({ props, run, member, live, onOpen }: { readonly props: Tea
         <>
           <p className="team-talk__job">{line.text}</p>
           {page !== null ? (
-            <MemberPageView client={props.client} sessionId={props.sessionId} page={page} title={member.title} box={`${props.sessionId} ${member.name} page`} hears={live && props.asks === "" && member.state !== "gone"} onTell={(text, pick) => props.onTellWorker(member, text, pick ?? undefined)} />
+            <MemberPageView sessionId={props.sessionId} page={page} title={member.title} onOpen={(size) => props.onOpenPage?.(member.name, size)} />
           ) : null}
           {now}
           {rows.length > 0 ? <StepRows rows={rows} noSandbox={props.noSandbox} /> : doesNow !== undefined ? null : <p className="team-talk__none">{missing ? "What it did could not be loaded." : member.state === "working" ? "It begins." : "It did nothing yet."}</p>}
@@ -359,6 +317,7 @@ export function TeamWork(props: TeamWorkProps): React.ReactElement {
         question={props.question}
         asksForWork={props.asksForWork === true}
         onBack={() => setOpened(null)}
+        onOpenPage={props.onOpenPage}
         onOpenQuestion={props.onChat}
         onStopWorker={props.onStopWorker}
         onTell={props.onTellWorker}
