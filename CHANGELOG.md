@@ -29,6 +29,7 @@
 - The card that a model makes gives nobody a model that is offline, takes the most capable one for the lead, and sets the effort by how hard each part is.
 - Web page: a project with nothing in it goes when you make its name empty. With a session, note, file, host, folder or team it gets its name back.
 - Web page, Code and Teams: the header shows the path of the folder from your home folder. A click shows the whole path and "Copy path". After the files are kept, the line says where, such as "Kept in ~/shop". The project page, the folder menu and the team card write paths the same way. `GET /api/bootstrap` has `home`.
+- A worker of a team works file by file. When it thinks until its limit, it is told to take one small step, and does not plan everything again.
 - Konsolai also looks at a page that only the code of the server writes, when the model names it. When nobody knows how to start the app, the model is asked once for the command.
 - "Run the app" also works for a folder with only an HTML page: Konsolai shows the folder on this machine, after the usual question.
 - When a file changed in your project while Konsolai worked on it, the question has the button "Put both together". Before, you had to find the words for it.
@@ -41,6 +42,7 @@
 - `/project` says in one line when something in a note was stored as `[REDACTED]`.
 
 ### Fixed
+- When a file is too long for one answer, the model hears that and writes it in parts. Before, it was told that its JSON is wrong, and sent the same file again.
 - After one try without thinking, a DeepSeek model thinks again in the next step. Before, DeepSeek refused every later call with thinking in that run, so each step cost a refused call and the work went on without thinking.
 - A model that stands in the chosen profile is changed and deleted there. Before, only the defaults changed, so it came back after each delete.
 - Deleting a model together with its key works also when another profile or config file needs the key: the model goes, the key stays, and a line says so. Before, nothing was deleted.
