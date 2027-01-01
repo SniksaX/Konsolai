@@ -119,9 +119,9 @@ func suggestRules(prof config.Config, known team.Known, noFolder bool, offline [
 			servers = append(servers, fmt.Sprintf("%q (%s)", name, who))
 		}
 	}
-	may := `"changes" (sees the project, runs commands and changes files in its own copy), "reads" (sees the project and writes notes), "web" (reads web pages and writes notes, and sees nothing of the project)`
+	may := `"changes" (sees the project, runs commands and changes files in its own copy), "designs" (the same, and chooses how the pages look and looks at them in a browser: for the one worker that makes the pages of an app or a site), "reads" (sees the project and writes notes), "web" (reads web pages and writes notes, and sees nothing of the project)`
 	if noFolder {
-		may = `"changes" (writes files and runs commands: for every worker whose result is a file, a page, an app or code; the user then chooses a folder), "reads" (thinks and writes texts, without files), "web" (reads web pages and writes notes)`
+		may = `"changes" (writes files and runs commands: for every worker whose result is a file, an app or code; the user then chooses a folder), "designs" (the same, and chooses how the pages look: for the one worker that makes pages), "reads" (thinks and writes texts, without files), "web" (reads web pages and writes notes)`
 	}
 	none := "there is none"
 	d := team.DefaultLimits
