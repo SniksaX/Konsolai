@@ -48,10 +48,17 @@ export function PlaceMenu({ side }: { readonly side: TeamsSide }): React.ReactEl
         value={String(side.place)}
         choices={placeRows(side.teams, side.projects).map((row) => ({ value: String(row.place), name: row.name, note: row.note }))}
         onPick={(place) => side.onPlace(Number(place))}
-        onChoiceMenu={(event, value) => {
+        onChoiceMenu={(event, value, close) => {
           const place = Number(value);
           if (place !== NO_PLACE && side.onEditProject !== undefined) {
-            openMenu(event, { label: `Menu of ${placeName(place, side.projects)}`, things: [{ value: "edit", name: "Edit project", Icon: Pencil }], onPick: () => side.onEditProject?.(place) });
+            openMenu(event, {
+              label: `Menu of ${placeName(place, side.projects)}`,
+              things: [{ value: "edit", name: "Edit project", Icon: Pencil }],
+              onPick: () => {
+                close();
+                side.onEditProject?.(place);
+              },
+            });
           }
         }}
       />
