@@ -5,6 +5,7 @@
 The link has a token behind `#`. The page takes it out of the address at once and swaps it for a key, which it sends with every request in a header. No cookie gives access. The API contract is [docs/web-api.md](web-api.md).
 
 - A reload and a second tab of the same browser need nothing: the key is kept in the storage of the page, which belongs to this host name and port.
+- Each page has its own address, such as `/code/<id>`, `/teams/<id>/work` or `/project/4`. It works after a reload, in the history and in another tab, and holds no folder, file or key. Nothing loads again when you go from one to the next.
 - A link works once, so one that is left in the history of the browser opens nothing. After each use the terminal shows a new link, for another browser.
 - When `konsolai web` is started again, an open page says "Open the link from your terminal". Open the new link; on the same port the other tabs go on by themselves.
 
@@ -156,7 +157,7 @@ Stop is in the message box, on the card of a question that lets something leave 
 
 Before the first web search of a chat the page asks "Search the web with Exa?" and shows the words of the first one. Only the words of each search leave your machine, not your files. One yes counts for the conversation, also for all workers of a team in it.
 
-What you typed in the message box and did not send is still there after a reload of the tab.
+What you typed and did not send is still there when you come back, also after you closed the tab: messages, answers to a question, cards, and settings. A changed setting has a mark until you save or discard it. Keys and passwords are never kept.
 
 Questions arrive on the stream in the versioned envelope with kind, title, detail, choices and default; the card has one button for each answer the server offers, and the answer sends the question id and the stable decision id. A plan shows its numbered steps, then its files, commands and MCP tools; "Run it and ask less" runs it and lists what is still asked. Characters that a page would not draw are named in the text of a question, as `<U+202E>`. A malformed body or a choice the question did not offer is refused and leaves the question pending. The plan, outside-plan, ordinary per-action, code-running write, run-after-write, remote-model and MCP private-server questions are the same core questions the terminal asks. The code-running write question offers no approve-all, and it and the run-after-write (plus the remote confirmation) are never auto-answered whatever the approval mode says. A remote model asks once in each chat, unless you answered Always for this host; `privacy.allow_remote: false` refuses before any question.
 
