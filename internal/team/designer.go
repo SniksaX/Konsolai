@@ -25,7 +25,12 @@ const shotRules = `
 A page about a product shows the real product. Look first whether the project has pictures of it, such as in docs or assets, and use them. When its app can start here, open it with see_page and save a picture of its best screen. Never draw an imitation of the app with boxes and text. When there is no real picture, leave the place out and say in finish which one is missing.`
 
 // seeRules are for a worker that can open its page.
-const seeRules = ` After each page, and after each change that one can see, call see_page and look at the phone and the desktop like a strict customer: what is too narrow, cut off, uneven, hard to read or unfinished, you repair, and you look again. The user sees the same pictures while you work.`
+const seeRules = ` Write the whole page first, then call see_page and look at the phone and the desktop like a strict customer: what is too narrow, cut off, uneven, hard to read or unfinished. Repair all that you saw in one go, and look again. The user sees the same pictures while you work.`
+
+// firstLookRules keep tests away from a page that the user can still refuse: a new
+// design would throw them away. They are about looks only, so a check of what
+// computes, saves or sends stays as it is.
+const firstLookRules = ` As long as the user has not seen a new page and said that it is good, write no test and no script about its looks, its words or its layout, and do not measure every detail: it must open without an error, its main button must work, and it must look right on the phone and the desktop. Then finish. What computes, saves or sends something you test as always.`
 
 // checkRules are for a worker that only reads and can open the page.
 const checkRules = `
@@ -38,6 +43,11 @@ see_page is the only browser here. It clicks, types, presses keys and measures: 
 // eyesRule tells the lead that its builders check the pages themselves, so that nobody writes
 // a tool for that first.
 const eyesRule = ` Who makes a page opens it in a real browser itself, on a phone and on a desktop, and repairs what is wrong there. So give no task for a tool, a script or a check of how the pages look. Workers reach only Konsolai's own browser, with the tool see_page: it clicks, types, presses keys, uses any width and measures with JavaScript. Never install a browser, Playwright, Puppeteer or the like for the team, and name none in a goal. Say what must work for the user, not how to measure it, and keep a check as small as the change.`
+
+// showFirstRule tells the lead to show a new page before anybody polishes or tests it.
+// It counts only where the builder can open the page.
+const showFirstRule = `
+The first version of a page is there to be shown. When it opens and its main button works, join it and end with your report: the user looks at it and says what to change. Until then give no task to polish, audit or test its looks, and agree on no check that somebody has to write for them. What the user asked for by name, such as links that must be right, is checked once, in the same task. When the user says that the page is good, the tests for it are the next task. What computes, saves or sends something is tested as always, and so is every change to a page that was there before.`
 
 // pagesRule is for a lead with a worker that can make pages. Two styles in one app look
 // like two apps, so one worker has the pages.
