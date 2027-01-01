@@ -588,6 +588,30 @@ func TestTruncationRecovery(t *testing.T) {
 	}
 }
 
+// With a large context the second try asks for more, but not for all of it.
+func TestTruncationRetryKeepsToAnOutputCap(t *testing.T) {
+	g, err := safety.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, rep := newReplay(t, []llm.Message{
+		{Role: llm.RoleAssistant, Content: "cut off"},
+		{Role: llm.RoleAssistant, Content: "full answer after retry"},
+	})
+	client.PinContext(1000000)
+	rep.truncates = []bool{true}
+	err = testRun(context.Background(), Config{
+		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
+		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard, MaxSteps: 5, Intent: "act",
+	}, "sys", "task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.maxTokens) != 2 || rep.maxTokens[1] <= rep.maxTokens[0] || rep.maxTokens[1] > retryOutputTokens {
+		t.Fatalf("max_tokens %v", rep.maxTokens)
+	}
+}
+
 func TestTruncationTwiceOverflows(t *testing.T) {
 	root := t.TempDir()
 	g, err := safety.New(root)

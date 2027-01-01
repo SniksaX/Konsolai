@@ -418,6 +418,50 @@ export function fileRows(question: Pick<Question, "review" | "matters" | "diff">
   ];
 }
 
+/** One group of a question with groups: its words, its file with a diff if it has one, and its lines of the detail. */
+export interface KeepGroup {
+  readonly text: string;
+  readonly row: FactRow | null;
+  readonly lines: string;
+}
+
+export interface KeepGroups {
+  readonly groups: readonly KeepGroup[];
+  /** Files with a diff that belong to no single group. */
+  readonly first: readonly FactRow[];
+  /** What of the detail belongs to no group. */
+  readonly rest: string;
+}
+
+/**
+ * keepGroups puts what a question says about each group next to it, so that
+ * each file stands there once. In the detail a group begins with its number, as
+ * in "2. dist/", and its lines are indented.
+ */
+export function keepGroups(question: Pick<Question, "options" | "matters" | "diff" | "detail">): KeepGroups {
+  const options = question.options ?? [];
+  const rows = fileRows({ matters: question.matters ?? [], diff: question.diff ?? "" });
+  const rowOf = options.map((text) => rows.find((item) => text.startsWith(`${item.name} · `)) ?? null);
+  const lines: string[][] = options.map(() => []);
+  const rest: string[] = [];
+  let into = rest;
+  for (const line of question.detail.split("\n")) {
+    if (!line.startsWith(" ")) {
+      const [, number = "0", name = ""] = /^(\d+)\. (.+)$/.exec(line) ?? [];
+      into = lines[Number(number) - 1] ?? rest;
+      if (into !== rest && options[Number(number) - 1]?.startsWith(name) === true) {
+        continue; // the group itself says its name
+      }
+    }
+    into.push(into === rest ? line : line.trim());
+  }
+  return {
+    groups: options.map((text, index) => ({ text, row: rowOf[index] ?? null, lines: (lines[index] ?? []).join("\n") })),
+    first: rows.filter((item) => !rowOf.includes(item)),
+    rest: rest.join("\n").trimEnd(),
+  };
+}
+
 /** The files of one top folder, folded into one row. */
 export interface FileGroup {
   readonly name: string;
@@ -804,7 +848,7 @@ export function reviewFacts(review: Review, canKeep: boolean): ReviewFacts {
     extras: extraFacts(review.extras),
     packages: packageRows(review),
     lists: filledLists([
-      { title: "These also changed in your project:", tone: "bad", lines: conflicts },
+      { title: "These also changed in your project:", tone: "bad", lines: conflicts.every((name) => (review.problem ?? "").includes(name)) ? [] : conflicts },
       { title: "Not kept in any case:", tone: null, lines: [...partLines(review.refused_parts), ...itemLines(review.refused ?? [])] },
     ]),
     stays:
@@ -824,12 +868,15 @@ export function reviewFacts(review: Review, canKeep: boolean): ReviewFacts {
   };
 }
 
+/** What "Put both together" says to the model. The sealed copy gets the project's version first. */
+const BOTH = "Keep both: what is in the project now, and your changes.";
+
 /** One answer of a card. Only one of them is the main button. */
 export interface AnswerButton {
   readonly decision: Decision;
   readonly label: string;
   readonly main: boolean;
-  /** What the answer says besides, such as the numbers of the selected extras. */
+  /** What the answer says besides, such as the numbers of the selected extras. A change with a text goes out at once. */
   readonly text?: string;
 }
 
@@ -858,7 +905,7 @@ export function reviewHead(question: Question, selected = ""): ReviewHead {
   if (review !== undefined) {
     title = "Keep these changes?";
     if ((review.conflicts ?? []).length > 0) {
-      [tone, title] = ["bad", "Your project changed too, so nothing can be copied. Change something, or drop the changes?"];
+      [tone, title] = ["bad", `Your project changed too, so nothing is copied yet. ${offers("continue") ? "Go on" : "Put both together"}?`];
     } else if (!canKeep) {
       [tone, title] = offers("keep_some")
         ? ["ask", "Only build output or what tests left is there. Keep any of it?"]
@@ -878,15 +925,18 @@ export function reviewHead(question: Question, selected = ""): ReviewHead {
   const keep: Decision = some ? "keep_some" : "approve";
   const main: Decision = (canKeep || some) && !anyway ? keep : offers("continue") && review?.same_again !== true ? "continue" : "change";
   const keepAll = anyway ? "Keep anyway" : "Keep all";
-  const order: readonly (readonly [Decision, string])[] = [
+  // After a stop "Go on" does the same.
+  const both = main === "change" && (review?.conflicts ?? []).length > 0 && offers("change");
+  const order: readonly (readonly [Decision, string, string?])[] = [
     ["reject", "Keep nothing"],
     ["change", "Change something"],
+    ...(both ? [["change", "Put both together", BOTH] as const] : []),
     [keep, !some ? keepAll : canKeep ? `${keepAll}, also what is selected` : "Keep what is selected"],
     ["continue", "Go on"],
   ];
   const buttons = order
     .filter(([decision]) => decision === "reject" || offers(decision))
-    .map(([decision, label]) => ({ decision, label, main: decision === main, ...(decision === "keep_some" ? { text: selected } : {}) }));
+    .map(([decision, label, text]) => ({ decision, label, main: decision === main && (!both || text !== undefined), ...(decision === "keep_some" ? { text: selected } : text !== undefined ? { text } : {}) }));
   return { title, tone, buttons: [...buttons.filter((button) => !button.main), ...buttons.filter((button) => button.main)] };
 }
 
@@ -965,7 +1015,7 @@ export function isLocalServiceQuestion(question: Pick<Question, "kind" | "choice
 
 /** A search asks with the kind of a remote model, but only its words leave this machine. */
 export function isWebSearchQuestion(question: Pick<Question, "kind" | "title">): boolean {
-  return question.kind === "remote_confirm" && question.title.startsWith("Search the web with ");
+  return question.kind === "remote_confirm" && /^(?:.{1,60} asks: )?Search the web with /u.test(question.title);
 }
 
 const WAITS: Readonly<Record<string, string>> = {
@@ -992,7 +1042,7 @@ export function waitingText(question: Question): string {
   if (question.kind === "host_command") {
     const access = question.access;
     if (access === undefined) {
-      return "Asks about a command";
+      return "Waits for your yes";
     }
     return access.network === true && access.host !== true && access.no_sandbox !== true ? "Asks for the network" : "Asks for your machine";
   }

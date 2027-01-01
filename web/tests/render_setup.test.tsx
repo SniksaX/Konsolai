@@ -129,3 +129,9 @@ test("one main button: Test model until the model answered, then Save and open c
   assert.deepEqual(main(render({ detection: TWO, choice: CHOICE, test: { phase: "ok", latencyMs: 1 } })), ["Save and open chat"]);
   assert.deepEqual(main(render({ detection: { phase: "failed", message: "offline" } })), ["Retry"]);
 });
+
+test("the way with an API key is told, and stays closed", () => {
+  const html = render({ detection: { phase: "done", servers: [server("ollama", false, [])] } });
+  assert.match(html, /<details class="setup__manual"><summary>Use a provider with an API key/);
+  assert.match(html, /konsolai \/set key gpt/);
+});

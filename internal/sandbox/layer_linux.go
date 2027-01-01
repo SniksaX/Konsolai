@@ -459,6 +459,18 @@ func (l *layer) options(c Command, overlays []overlay) []string {
 	for _, o := range l.folders {
 		mountAt(o)
 	}
+	if git := filepath.Join(l.turn.Project, ".git"); l.turn.SealGit {
+		// A link is left out: it can lead to a place that the box does not have.
+		if fi, err := os.Lstat(git); err == nil && fi.Mode()&os.ModeSymlink == 0 {
+			a = append(a, "--ro-bind", git, git)
+			// The real folder lies above the cleaned copies now, so they come again.
+			for _, rel := range slices.Sorted(maps.Keys(l.cleaned)) {
+				if _, copied := l.cleanAt(rel); copied && strings.HasPrefix(rel, ".git/") {
+					a = append(a, "--ro-bind", l.cleanPath(rel), filepath.Join(l.turn.Project, rel))
+				}
+			}
+		}
+	}
 	hidden := l.hidden()
 	if c.NoEnvFiles {
 		hidden = append(hidden, l.envFiles(hidden)...)
@@ -491,7 +503,9 @@ func (l *layer) options(c Command, overlays []overlay) []string {
 }
 
 func (l *layer) projectOverlay() overlay {
-	return overlay{lower: l.withClean("", l.turn.Project), dir: l.dir, at: l.turn.Project}
+	lower := l.withClean("", l.turn.Project)
+	at := len(lower) - 1 // above the project's own folder
+	return overlay{lower: slices.Insert(lower, at, l.packages(sharedProject)...), dir: l.dir, at: l.turn.Project}
 }
 
 type hiddenPath struct {

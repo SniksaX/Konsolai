@@ -1,6 +1,6 @@
 import * as React from "react";
 import { readFlow } from "./home";
-import { onSide, readSide, sideOf, waitingBySide, waitingWords, writeSide } from "./side";
+import { SIDES, onSide, readSide, sideOf, waitingBySide, waitingWords, writeSide } from "./side";
 import { nowRows } from "./sessionRows";
 import { readSubAgents } from "./subAgents";
 import type { SubAgentsMode } from "./subAgents";
@@ -11,6 +11,22 @@ import { readFileChanges } from "./diff";
 import { lastTurnSeq, ofLastTurn } from "./undo";
 import { ApiClient, ApiError, describeApiError, isApprovalWriteUnsupported, isExpiredQuestionError, isUnsupportedEndpoint } from "./api";
 import type { WebClient } from "./api";
+import type { Side } from "./side";
+import { MenuButton } from "./components/Menu";
+import { PageBar } from "./components/PageBar";
+import { TeamCardPage } from "./components/TeamCard";
+import type { CardDraft, TeamsClient } from "./components/TeamCard";
+import { MissingLine, TeamNew } from "./components/TeamNew";
+import { WaitingList } from "./components/TeamRun";
+import { TeamWork } from "./components/TeamWork";
+import { buildConversation } from "./conversation";
+import { whoAsks, withLive, withModelNames } from "./teamBoard";
+import type { BoardMember, TeamRun } from "./teamBoard";
+import { teamTurns } from "./teamTurns";
+import { toMember } from "./teamMember";
+import { NO_PLACE, cardsSaved, dollars, dropTeamWords, keepCard, newCard, newWorker, placeName, questionsOf, readKeptCard, readPlace, readTeams, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
+import type { KeptCard, Team, TeamPlace } from "./teams";
+import { useTeamRuns, useTeams } from "./useTeams";
 import { apiFetch } from "./key";
 import { changedFileCount } from "./changeCount";
 import { ChatView } from "./components/ChatView";
@@ -23,7 +39,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ClearHistoryDialog, DeleteSessionDialog } from "./components/HistoryDialogs";
 import { RegenerateDialog } from "./components/RegenerateDialog";
 import { RightPanel } from "./components/RightPanel";
-import { DEFAULT_EFFORT } from "./effort";
+import { readTabEffort, writeTabEffort } from "./effort";
 import type { EffortPreset } from "./effort";
 import { markAgentRenamed, markAgentStopping, mergeAgents, readAgentRuns } from "./agents";
 import { workspaceFetchFile } from "./components/FileView";
@@ -41,6 +57,7 @@ import type { ViewTab } from "./components/TopBar";
 import type { UsageAnswer } from "./usage";
 import { UsagePage } from "./components/UsagePage";
 import { ProjectPage } from "./components/ProjectPage";
+import { QuestionCard } from "./components/QuestionCards";
 import type { ProjectsClient } from "./components/ProjectPage";
 import { readRemoteHosts } from "./settings";
 import { hearTabs, readOpenProject, readSharedProjects, writeOpenProject } from "./shared";
@@ -111,10 +128,11 @@ import {
   validateTitle,
   writeLastSession,
 } from "./history";
-import { canLoadOlder, prependOlderPage, truncateAfterLastUserPrompt } from "./session";
+import { canLoadOlder, keepOlderPages, prependOlderPage, truncateAfterLastUserPrompt } from "./session";
 import { DEFAULT_THEME_NAME, effectiveThemeName, readAppearance, readThemePreference, readThemes, resolveTheme, isLightAppearance, themeVariables } from "./theme";
 import {
   basename,
+  homePath,
   chatsGroup,
   withChats,
   workspacesToProjects,
@@ -264,6 +282,11 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return tag === "input" || tag === "textarea" || tag === "select" || target.isContentEditable;
 }
 
+/** settingsError leaves the reason of a refused delete as the server says it. */
+function settingsError(error: unknown): string {
+  return error instanceof ApiError && error.status === 409 && error.message.length > 0 ? error.message : describeError(error);
+}
+
 function describeError(error: unknown): string {
   if (error instanceof ApiError) {
     // 0.7.1 A11: method, path, status and reason; a network failure says the
@@ -338,6 +361,13 @@ function safeLocalStorage(): Storage | null {
     return null;
   }
 }
+
+const NO_TEAMS: readonly Team[] = [];
+const NO_RUNS: readonly TeamRun[] = [];
+const NO_MESSAGES: readonly Message[] = [];
+
+/** The card of a team, a new team, or a card that is not saved yet. */
+type TeamPage = { readonly kind: "card"; readonly id: number } | { readonly kind: "new" } | { readonly kind: "draft"; readonly draft: CardDraft; readonly nonce: number };
 
 export function App(): React.ReactElement {
   const [retryKey, setRetryKey] = React.useState(0);
@@ -428,8 +458,9 @@ export function App(): React.ReactElement {
   const [bringErrors, setBringErrors] = React.useState<Readonly<Record<string, { readonly turns: number; readonly text: string }>>>({});
   const [statusFailed, setStatusFailed] = React.useState(false);
   const [approvalMode, setApprovalMode] = React.useState<ApprovalPolicy>("ask");
-  // v0.9.0: the composer's effort preset, sent with every turn (in memory).
-  const [effort, setEffort] = React.useState<EffortPreset>(DEFAULT_EFFORT);
+  // v0.9.0: the composer's effort preset, sent with every turn. The tab keeps it.
+  const [effort, setEffort] = React.useState<EffortPreset>(() => readTabEffort(safeSessionStorage()));
+  React.useEffect(() => writeTabEffort(safeSessionStorage(), effort), [effort]);
   const [answering, setAnswering] = React.useState(false);
   const [banner, setBanner] = React.useState<Banner | null>(null);
   // 0.7.1 A11: a failed send puts its text back in the composer.
@@ -477,12 +508,40 @@ export function App(): React.ReactElement {
   draftWorkspaceRef.current = draftWorkspace;
   // The side of the sidebar while no session is open: what Home starts. An open
   // session decides the side itself (see side below).
-  const [homeSide, setHomeSide] = React.useState<SessionKind>(() => readSide(safeSessionStorage(), safeLocalStorage()));
+  const [homeSide, setHomeSide] = React.useState<Side>(() => readSide(safeSessionStorage(), safeLocalStorage()));
   // Only a change of the side moves, and only for the time of the motion.
   const [sideMoves, setSideMoves] = React.useState(false);
   // The session last open on each side; null after "New session" or "New chat".
-  const lastOpenRef = React.useRef<Record<SessionKind, string | null>>({ chat: null, code: null });
-  const sideRef = React.useRef<SessionKind>(homeSide);
+  const startTeamRef = React.useRef<Team | null>(null);
+  const lastOpenRef = React.useRef<Record<Side, string | null>>({ chat: null, code: null, team: null });
+  const sideRef = React.useRef<Side>(homeSide);
+  const teamsList = useTeams(client);
+  const teams = teamsList.state?.teams ?? NO_TEAMS;
+  const teamsRef = React.useRef(teams);
+  teamsRef.current = teams;
+  const refreshTeamsRef = React.useRef(teamsList.refresh);
+  refreshTeamsRef.current = teamsList.refresh;
+  // The project whose teams are shown; null until the user or a conversation chose one.
+  const [teamPlace, setTeamPlace] = React.useState<TeamPlace | null>(null);
+  // The team of the start screen; null is the first one.
+  const [startTeam, setStartTeam] = React.useState<number | null>(null);
+  // A page of a team in the place of a conversation.
+  const [teamPage, setTeamPage] = React.useState<TeamPage | null>(null);
+  const teamPageRef = React.useRef(teamPage);
+  teamPageRef.current = teamPage;
+  // The card that is not saved yet. It stays for this tab when its page closes.
+  const [firstKept] = React.useState(() => readKeptCard(safeSessionStorage()));
+  const keptCardRef = React.useRef<KeptCard | null>(firstKept);
+  const [, setKeptChanges] = React.useState(0);
+  const keepTeamCard = (kept: KeptCard | null): void => {
+    keptCardRef.current = kept;
+    keepCard(safeSessionStorage(), kept);
+  };
+  // Messages to a lead at work that the history does not have yet.
+  const [saidToLead, setSaidToLead] = React.useState<Readonly<Record<string, readonly string[]>>>({});
+  // A message that a general lead wrote. It waits in the box of that team.
+  const [written, setWritten] = React.useState<(ComposerDraft & { readonly session: string }) | null>(null);
+  const writtenCount = React.useRef(0);
   // The choice of the user for each session; without one the setting counts.
   // It is saved with the session; here it is until the page reads it again.
   const [subAgentChoices, setSubAgentChoices] = React.useState<Readonly<Record<string, SubAgentsMode>>>({});
@@ -529,7 +588,7 @@ export function App(): React.ReactElement {
     knownProjectsRef.current = ids;
   }, [sharedProjects]);
   // Who wants a folder from the folder picker; null: a new session does.
-  const [folderFor, setFolderFor] = React.useState<{ readonly pick: (path: string) => void } | null>(null);
+  const [folderFor, setFolderFor] = React.useState<{ readonly asks: "team" | "project"; readonly pick: (path: string) => void } | null>(null);
   const [settingsSection, setSettingsSection] = React.useState<SettingsSection>("config");
   const [configData, setConfigData] = React.useState<ConfigResponse | null>(null);
   const [configLoading, setConfigLoading] = React.useState(false);
@@ -580,6 +639,7 @@ export function App(): React.ReactElement {
     onSessionsChanged: () => {
       refreshSessionsRef.current();
     },
+    unlisted: (sessionId) => teamOf(teams, sessionId) !== null || (session !== null && session.id === sessionId && session.team !== undefined && session.team !== null),
     onTurnAttached: (nextClient, active, select) => {
       if (select && active.session_id.length > 0) {
         const chosen = nextSelectedSession(selectedIdRef.current, active.session_id, "boot");
@@ -699,10 +759,16 @@ export function App(): React.ReactElement {
   const live: LiveState = liveBySession[selectedKey] ?? EMPTY_LIVE;
   const turnActive = live.turn !== null || turnForSession(activeTurns, selectedId) !== null;
   turnActiveRef.current = turnActive;
-  const isChat = session !== null && (session.id === DRAFT_ID ? homeSide : session.kind) === "chat";
+  const openTeamId = teamOf(teams, selectedId)?.id ?? (session !== null && session.id === selectedId ? (session.team?.id ?? null) : null);
+  // A team without a project has no folder, like a chat.
+  const isTeam = selectedId === null ? homeSide === "team" && teamsList.state?.on === true : openTeamId !== null;
+  const shownPlace: TeamPlace =
+    (openTeamId !== null ? (teams.find((team) => team.id === openTeamId)?.projectId ?? session?.team?.project_id ?? NO_PLACE) : teamPlace) ?? readPlace(teams, sharedProjects ?? [], safeLocalStorage());
+  const isChat = session !== null && (session.id === DRAFT_ID ? homeSide === "chat" || (isTeam && shownPlace === NO_PLACE) : session.kind === "chat");
   const pendingQuestion = live.question ?? turnForSession(activeTurns, selectedId)?.pending_question ?? null;
   const waitingForAnswer = needsAnswer(pendingQuestion);
-  const runningViews = runningTurnViews(activeTurns, shownOnly(liveBySession, selectedKey), clock, stoppingIds);
+  // The teams have their own list.
+  const runningViews = runningTurnViews(activeTurns, shownOnly(liveBySession, selectedKey), clock, stoppingIds).filter((view) => teamOf(teams, view.sessionId) === null);
   const runningSessions = runningSessionIds(activeTurns);
   const selectedServerTurn = turnForSession(activeTurns, selectedId);
   const selectedTurnId = live.turn?.id ?? selectedServerTurn?.turn_id ?? null;
@@ -844,8 +910,14 @@ export function App(): React.ReactElement {
     optimistic: null,
   });
   // A session stays on the side where it was created, so the open one decides.
-  const openSide = selectedId === null ? null : (sideOf(sidebarProjects, selectedId) ?? (session?.id === selectedId ? (session.kind ?? "code") : null));
-  const side: SessionKind = openSide ?? homeSide;
+  const openTeam = teamOf(teams, selectedId);
+  const teamOfSession = session !== null && session.id === selectedId ? (session.team ?? null) : null;
+  const openSide: Side | null =
+    selectedId === null ? null : openTeam !== null || teamOfSession !== null ? "team" : (sideOf(sidebarProjects, selectedId) ?? (session?.id === selectedId ? (session.kind ?? "code") : null));
+  // Without teams on this server the side goes back to Code.
+  const teamsOn = teamsList.state?.on === true || (!teamsList.asked && homeSide === "team");
+  const wantedSide = openSide ?? homeSide;
+  const side: Side = wantedSide === "team" && !teamsOn && openSide !== "team" ? "code" : wantedSide;
   sideRef.current = side;
   const projectSourcesRef = React.useRef(sidebarProjects);
   projectSourcesRef.current = sidebarProjects;
@@ -889,6 +961,7 @@ export function App(): React.ReactElement {
   }, [client]);
   const refreshWorkspaces = React.useCallback((): void => {
     refreshProjects();
+    refreshTeamsRef.current();
     if (client === null || client.workspaces === undefined) {
       return;
     }
@@ -1139,6 +1212,36 @@ export function App(): React.ReactElement {
     [saveConfigKey],
   );
 
+  // Which key is without a model is known by the server alone.
+  const reloadSecrets = React.useCallback((): Promise<void> => {
+    return (client?.getSecrets?.() ?? Promise.resolve(null)).then(
+      (raw) => {
+        const secrets = readSecrets(raw);
+        if (secrets !== null) {
+          setSecretsData(secrets);
+        }
+      },
+      () => undefined,
+    );
+  }, [client]);
+
+  const deleteSecretHandler = React.useCallback(
+    (name: string): void => {
+      if (client === null || client.deleteSecret === undefined) {
+        setConfigError("This server does not expose key deletes.");
+        return;
+      }
+      setConfigError(null);
+      void client
+        .deleteSecret(name)
+        .catch((error: unknown) => {
+          setConfigError(settingsError(error));
+        })
+        .then(reloadSecrets);
+    },
+    [client, reloadSecrets],
+  );
+
   const saveSecretHandler = React.useCallback(
     (name: string, value: string): void => {
       if (client === null) {
@@ -1155,17 +1258,19 @@ export function App(): React.ReactElement {
             const secrets = previous?.secrets ?? [];
             const found = secrets.some((secret) => secret.name === name);
             return {
+              ...previous,
               secrets: found
                 ? secrets.map((secret) => (secret.name === name ? { ...secret, set: true } : secret))
                 : [...secrets, { name, set: true }],
             };
           });
+          return reloadSecrets();
         })
         .catch((error: unknown) => {
           setConfigError(describeError(error));
         });
     },
-    [client],
+    [client, reloadSecrets],
   );
 
   const switchProfileHandler = React.useCallback(
@@ -1213,27 +1318,50 @@ export function App(): React.ReactElement {
     [client],
   );
 
+  /** The message box and the cards take a change of the models at once, not with the next poll. */
+  const refreshModels = React.useCallback(async (): Promise<void> => {
+    try {
+      const status = await client?.status?.();
+      if (status !== undefined) {
+        setStatusModels(status.models);
+      }
+    } catch {
+      // The next poll says what is wrong.
+    }
+  }, [client]);
+
   const deleteModelHandler = React.useCallback(
-    (name: string): void => {
+    (name: string, withKey: boolean): void => {
       if (client === null || client.deleteModel === undefined) {
         setConfigError("This server does not expose model deletes.");
         return;
       }
       setModelBusy(name);
+      setConfigError(null);
       void client
-        .deleteModel(name)
-        .then(() => reloadModels(client))
-        .then((fresh) => {
-          setModelsData(fresh);
+        .deleteModel(name, withKey)
+        .then((kept) => {
+          if (kept.length > 0) {
+            setBanner({ message: kept, actions: [] });
+          }
         })
         .catch((error: unknown) => {
-          setConfigError(describeError(error));
+          setConfigError(settingsError(error));
+        })
+        // The model can be gone also when its key could not be deleted.
+        .then(() => Promise.all([reloadModels(client), reloadSecrets()]))
+        .then(([fresh]) => {
+          setModelsData(fresh);
+          return refreshModels();
+        })
+        .catch((error: unknown) => {
+          setConfigError((before) => before ?? describeError(error));
         })
         .finally(() => {
           setModelBusy(null);
         });
     },
-    [client],
+    [client, reloadSecrets, refreshModels],
   );
 
   const saveModelHandler = React.useCallback(
@@ -1246,8 +1374,7 @@ export function App(): React.ReactElement {
       void saveModelAndReload(client, model)
         .then((fresh) => {
           setModelsData(fresh);
-          // The message box takes the change at once, not with the next poll.
-          return client.status?.().then((status) => setStatusModels(status.models)).catch(() => undefined);
+          return refreshModels();
         })
         .catch((error: unknown) => {
           setConfigError(describeError(error));
@@ -1269,12 +1396,13 @@ export function App(): React.ReactElement {
         .addModel(input)
         .then(() => {
           loadSettings();
+          return refreshModels();
         })
         .catch((error: unknown) => {
           setConfigError(describeError(error));
         });
     },
-    [client, loadSettings],
+    [client, loadSettings, refreshModels],
   );
 
   // Bootstrap: the production client is ApiClient; the dev-only mock module is
@@ -1284,12 +1412,26 @@ export function App(): React.ReactElement {
       const nextClient: WebClient = import.meta.env.DEV
         ? await import("./mock").then((module) => module.createMockClient())
         : new ApiClient();
-      const [bootstrap, sessions] = await Promise.all([nextClient.bootstrap(), nextClient.sessions()]);
+      const [bootstrap, sessions, teamsRaw] = await Promise.all([
+        nextClient.bootstrap(),
+        nextClient.sessions(),
+        // The page opened with Teams needs to know them before it picks a conversation.
+        sideRef.current === "team" ? (nextClient.teams?.().catch(() => null) ?? null) : null,
+      ]);
       if (isCancelled()) {
         return;
       }
       const projectGroups: readonly ProjectGroup[] = Array.isArray(sessions.projects) ? sessions.projects : [];
       setClient(nextClient);
+      if (teamsRaw !== null) {
+        teamsList.show(teamsRaw);
+      }
+      const bootTeams = readTeams(teamsRaw);
+      const inTeams = sideRef.current === "team" && bootTeams?.on === true;
+      if (!inTeams && sideRef.current === "team") {
+        sideRef.current = "code";
+        setHomeSide("code");
+      }
       setApprovalMode(bootstrap.approval);
       setBoot({ phase: "ready", bootstrap, projects: projectGroups });
       // P1: the commands registry is optional; a 501/404 keeps the static
@@ -1326,6 +1468,8 @@ export function App(): React.ReactElement {
         for (const turn of bootstrapTurns) {
           attachTurn(nextClient, turn, false);
         }
+      }
+      if (bootstrapTurns.length > 0 && !inTeams) {
         // A turn of the other side goes on there; the switch says when it waits.
         const groups = withChats(projectGroups);
         const running = bootstrapTurns
@@ -1340,6 +1484,15 @@ export function App(): React.ReactElement {
       // The poll effect may have attached while the probe above was in flight;
       // never overwrite a session that is already being shown.
       if (selectedIdRef.current !== null) {
+        return;
+      }
+      if (inTeams) {
+        const last = readLastSession(safeSessionStorage());
+        const known = teamOf(bootTeams.teams, last) !== null;
+        setSession(draftSession());
+        if (known) {
+          setSelectedId(last);
+        }
         return;
       }
       // 0.7.1: the session this tab showed before the reload, else the most
@@ -1409,6 +1562,8 @@ export function App(): React.ReactElement {
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
+    // Two windows side by side are both visible: the one the user comes back to reads again.
+    window.addEventListener("focus", onVisibility);
     timer = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         void poll();
@@ -1419,6 +1574,7 @@ export function App(): React.ReactElement {
       if (timer !== undefined) {
         window.clearInterval(timer);
       }
+      window.removeEventListener("focus", onVisibility);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [client, retryKey]);
@@ -1538,7 +1694,11 @@ export function App(): React.ReactElement {
           }
           if (selectedIdRef.current === turnSessionKey) {
             const detail = await client.session(turnSessionKey);
-            setSession(detail);
+            // The user can have opened another session meanwhile.
+            if (selectedIdRef.current !== turnSessionKey) {
+              return;
+            }
+            setSession((previous) => keepOlderPages(previous, detail));
             setSessionError(null);
             setSessionLoading(false);
             // F10: the stored detail now owns the conversation; drop the live
@@ -1548,9 +1708,15 @@ export function App(): React.ReactElement {
             setAnswering(false);
             try {
               const trail = await client.trajectory(turnSessionKey);
+              if (selectedIdRef.current !== turnSessionKey) {
+                return;
+              }
               setTrajectory(trail);
               setTrajectoryError(null);
             } catch (error) {
+              if (selectedIdRef.current !== turnSessionKey) {
+                return;
+              }
               if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
                 setTrajectory({ events: [] });
                 setTrajectoryError(null);
@@ -1566,7 +1732,11 @@ export function App(): React.ReactElement {
     },
     [client, setLiveFor],
   );
-  refreshRef.current = refreshAfterTurn;
+  refreshRef.current = (turnSessionKey: string): void => {
+    refreshAfterTurn(turnSessionKey);
+    // The history has them now.
+    setSaidToLead(({ [turnSessionKey]: _said, ...others }) => others);
+  };
 
   // The Changes view refreshes the selected session detail.
   const refreshSession = React.useCallback((): void => {
@@ -1666,7 +1836,25 @@ export function App(): React.ReactElement {
       };
       const currentLive = liveBySessionRef.current[currentKey];
       const serverTurns = activeTurnsRef.current;
+      const teaming = sideRef.current === "team";
       if ((currentLive?.turn ?? null) !== null || turnForSession(serverTurns, selectedIdRef.current) !== null) {
+        const id = selectedIdRef.current;
+        if (teaming && id !== null && client.tellLead !== undefined) {
+          setSaidToLead((previous) => ({ ...previous, [id]: [...(previous[id] ?? []), text] }));
+          setWritten(null);
+          // Only the words go to a lead at work. The picked element stays for the next turn.
+          if (sentPick !== null) {
+            setPick((previous) => previous ?? { session: currentKey, picked: sentPick });
+          }
+          client.tellLead(id, text).then(() => {
+            setComposerDraft((previous) => (previous?.session === currentKey ? undefined : previous));
+          }, (error: unknown) => {
+            setSaidToLead((previous) => ({ ...previous, [id]: (previous[id] ?? []).filter((_one, at, all) => at !== all.lastIndexOf(text)) }));
+            putBack();
+            setBanner({ message: error instanceof ApiError && error.code === "idle" ? `${sentence(error.message)}` : describeError(error), actions: [] });
+          });
+          return;
+        }
         putBack();
         setBanner({
           message: "A turn is already running in this session; stop it before starting another one.",
@@ -1675,17 +1863,23 @@ export function App(): React.ReactElement {
         return;
       }
       const continueSession = selectedIdRef.current;
-      const chatting = (continueSession === null ? homeSide : session.kind) === "chat";
+      const team = teaming && continueSession === null ? startTeamRef.current : null;
+      if (teaming && continueSession === null && team === null) {
+        putBack();
+        setBanner({ message: "Choose a team before you send.", actions: [] });
+        return;
+      }
+      const chatting = !teaming && (continueSession === null ? homeSide : session.kind) === "chat";
       // A new session goes only to the folder the user chose; a stored one
       // keeps its own folder, and a chat has none.
-      const chosen = chatting ? "" : newSessionWorkspace(continueSession, draftWorkspaceRef.current, session.cwd);
+      const chosen = chatting || teaming ? "" : newSessionWorkspace(continueSession, draftWorkspaceRef.current, session.cwd);
       if (continueSession === null && chosen === null) {
         putBack();
         setBanner({ message: "Choose where this session works before sending.", actions: [] });
         return;
       }
       const workspace = chosen ?? currentWorkspaceRef.current;
-      if (continueSession === null) {
+      if (continueSession === null && !teaming) {
         const other = workspaceHasRunningTurn(serverTurns, workspace);
         if (other !== null) {
           setBanner({ message: "Another turn is running in this folder.", actions: [] });
@@ -1696,7 +1890,8 @@ export function App(): React.ReactElement {
       // before POST /api/turns returns the real session id.
       const newTitle = optimisticSessionTitle(text);
       if (continueSession === null) {
-        setOptimisticSession({ id: OPTIMISTIC_SESSION_ID, title: newTitle, workspace, chat: chatting, ...(chatting && draftProject !== null ? { project: draftProject } : {}) });
+        // A conversation with a team stands in none of the lists of Chat and Code.
+        if (!teaming) setOptimisticSession({ id: OPTIMISTIC_SESSION_ID, title: newTitle, workspace, chat: chatting, ...(chatting && draftProject !== null ? { project: draftProject } : {}) });
         setSession((previous) => ({
           ...(previous ?? draftSession()),
           title: newTitle,
@@ -1711,8 +1906,9 @@ export function App(): React.ReactElement {
           () => createLiveState(),
         ),
       );
-      void client
-        .createTurn({
+      setWritten(null);
+      const create = (): ReturnType<WebClient["createTurn"]> =>
+        client.createTurn(teaming ? { text, ...(continueSession !== null ? { session_id: continueSession } : team !== null ? { team: team.id } : {}), ...(sentPick !== null ? { pick: sentPick } : {}) } : {
           text,
           model,
           approval: approvalForTurn(session?.approval_mode, approvalMode),
@@ -1721,7 +1917,9 @@ export function App(): React.ReactElement {
           ...(continueSession !== null ? { session_id: continueSession } : chatting ? { kind: "chat" as const } : workspace.length > 0 ? { workspace } : {}),
           ...(sentPick !== null ? { pick: sentPick } : {}),
           ...(continueSession === null && chatting && draftProject !== null ? { project: draftProject } : {}),
-        }, pictures)
+        }, pictures);
+      // A card that was changed a moment ago counts for this turn.
+      void (teaming ? cardsSaved().then(create) : create())
         .then((created) => {
           setComposerDraft((previous) => (previous?.session === currentKey ? undefined : previous));
           const createdKey = sessionKey(created.session_id.length > 0 ? created.session_id : continueSession);
@@ -1758,7 +1956,8 @@ export function App(): React.ReactElement {
               setSession({
                 ...draftSession(),
                 ...(session.approval_mode !== undefined ? { approval_mode: session.approval_mode } : {}),
-                kind: chatting ? "chat" : "code",
+                kind: chatting || (team !== null && team.projectId === null) ? "chat" : "code",
+                ...(team !== null ? { team: { id: team.id, name: team.name, general: team.general, project_id: team.projectId } } : {}),
                 id: created.session_id,
                 title: optimisticSessionTitle(text),
                 status: "active",
@@ -2023,8 +2222,17 @@ export function App(): React.ReactElement {
     [client, answering, changeApproval],
   );
 
+  const showPlace = React.useCallback((place: TeamPlace): void => {
+    setTeamPlace(place);
+    writePlace(place, safeLocalStorage());
+  }, []);
   const selectSession = React.useCallback((id: string): void => {
-    const kind = sideOf(projectSourcesRef.current, id);
+    const team = teamOf(teamsRef.current, id);
+    const kind = team !== null ? "team" : sideOf(projectSourcesRef.current, id);
+    if (team !== null) {
+      showPlace(team.projectId ?? NO_PLACE);
+    }
+    setTeamPage(null);
     if (kind !== null && kind !== sideRef.current) {
       setSideMoves(true);
     }
@@ -2033,7 +2241,7 @@ export function App(): React.ReactElement {
     setProjectPage(null);
     closeSidebarForNavigation();
     setTab("chat");
-  }, [closeSidebarForNavigation]);
+  }, [closeSidebarForNavigation, showPlace]);
 
   // Home stays available while other sessions run (R8): it only clears the
   // selection and prepares a fresh draft live state.
@@ -2041,6 +2249,9 @@ export function App(): React.ReactElement {
     setSelectedId(null);
     setUsageOpen(false);
     setProjectPage(null);
+    setTeamPage(null);
+    setWritten(null);
+    setStartTeam(null);
     setDraftProject(null);
     setDraftWorkspace(null);
     setSession(draftSession());
@@ -2062,7 +2273,7 @@ export function App(): React.ReactElement {
   // Nothing here waits for the server. On a narrow window the sidebar stays
   // open, because its list is what changed.
   const changeSide = React.useCallback(
-    (next: SessionKind): void => {
+    (next: Side): void => {
       if (next === sideRef.current) {
         return;
       }
@@ -2071,8 +2282,9 @@ export function App(): React.ReactElement {
       setHomeSide(next);
       setUsageOpen(false);
       setProjectPage(null);
+      setTeamPage(null);
       // A first turn can run before the list has its session.
-      if (last !== null && (sideOf(projectSourcesRef.current, last) === next || turnForSession(activeTurnsRef.current, last) !== null)) {
+      if (last !== null && (sideOf(projectSourcesRef.current, last) === next || (next === "team" && teamOf(teamsRef.current, last) !== null) || turnForSession(activeTurnsRef.current, last) !== null)) {
         setSelectedId(last);
         setTab("chat");
       } else if (selectedIdRef.current !== null) {
@@ -2126,8 +2338,59 @@ export function App(): React.ReactElement {
       client?.getUsage === undefined ? Promise.reject(new Error("This server does not count consumption.")) : client.getUsage(days, tz),
     [client],
   );
+  /** The start screen of the teams of one project. */
+  const openPlace = React.useCallback(
+    (place: TeamPlace): void => {
+      showPlace(place);
+      lastOpenRef.current.team = null;
+      openHome();
+    },
+    [openHome, showPlace],
+  );
+  const openTeamPage = React.useCallback(
+    (page: TeamPage): void => {
+      setUsageOpen(false);
+      setProjectPage(null);
+      setTeamPage(page);
+      closeSidebarForNavigation();
+    },
+    [closeSidebarForNavigation],
+  );
+  /** A new conversation with this team. Nothing is sent. */
+  const startWithTeam = React.useCallback(
+    (team: Team): void => {
+      if (sideRef.current !== "team") {
+        setSideMoves(true);
+      }
+      setHomeSide("team");
+      openPlace(team.projectId ?? NO_PLACE);
+      setStartTeam(team.id);
+      closeSidebarForNavigation();
+    },
+    [openPlace, closeSidebarForNavigation],
+  );
+  /** Puts a message of the general lead into the box of a team. The user sends it. */
+  const writeToTeam = React.useCallback(
+    (teamId: number, message: string): void => {
+      const team = teamsRef.current.find((one) => one.id === teamId);
+      if (team === undefined) {
+        setBanner({ message: "This team is not there any more.", actions: [] });
+        return;
+      }
+      const last = team.sessions[0];
+      if (last === undefined) {
+        startWithTeam(team);
+      } else {
+        selectSession(last.id);
+      }
+      writtenCount.current += 1;
+      setWritten({ text: message, session: sessionKey(last?.id ?? null), nonce: writtenCount.current });
+    },
+    [selectSession, startWithTeam],
+  );
   const openUsage = React.useCallback((): void => {
     setProjectPage(null);
+    setTeamPage(null);
     setUsageOpen(true);
     closeSidebarForNavigation();
   }, [closeSidebarForNavigation]);
@@ -2139,6 +2402,7 @@ export function App(): React.ReactElement {
         previous !== null && previous.id === open.id && (open.id !== null || previous.folder === open.folder) ? previous : { ...open, visit: (previous?.visit ?? 0) + 1 },
       );
       setUsageOpen(false);
+      setTeamPage(null);
       closeSidebarForNavigation();
     },
     [closeSidebarForNavigation],
@@ -2560,6 +2824,10 @@ export function App(): React.ReactElement {
         return;
       }
       if (event.key === "Escape") {
+        // This Esc closes the list of an input method.
+        if (event.isComposing) {
+          return;
+        }
         const target = event.target instanceof HTMLElement ? event.target : null;
         const tag = target !== null ? target.tagName.toLowerCase() : "";
         const focusInField =
@@ -2578,6 +2846,7 @@ export function App(): React.ReactElement {
           dialogOpen: dialogOpenRef.current,
           focusInField,
           focusIsComposer,
+          writes: target instanceof HTMLTextAreaElement && focusIsComposer && target.value.trim().length > 0,
           turnActive: turnActiveRef.current,
         });
         if (action === "close-shortcuts") {
@@ -2805,7 +3074,9 @@ export function App(): React.ReactElement {
   );
   // The session detail carries no cwd: a stored session's folder comes from
   // the workspaces list that groups it.
-  const storedSessionFolder = session === null ? null : (session.cwd ?? sessionWorkspace(sidebarProjects, session.id));
+  // The session of a team is in no list; its folder is that of its project.
+  const teamFolder = openTeamId === null ? null : ((sharedProjects ?? []).find((project) => project.id === shownPlace)?.folder ?? null);
+  const storedSessionFolder = session === null ? null : (session.cwd ?? teamFolder ?? sessionWorkspace(sidebarProjects, session.id));
   const { app, refresh: refreshApps, stop: stopApp } = useApps(
     client,
     session === null || session.id === DRAFT_ID || session.id !== selectedId || isChat ? null : { id: session.id, folder: storedSessionFolder ?? "", below: session.folder ?? "" },
@@ -2891,6 +3162,41 @@ export function App(): React.ReactElement {
       cancelled = true;
     };
   }, [filesEnabled, session, linkWorkspaceRoot, isChat]);
+  const teamRuns = useTeamRuns(client, isTeam ? selectedId : null, turnActive ? (selectedTurnId ?? "") : "");
+  // The list says what waits for the user, so it follows each question at once.
+  const askedNow = isTeam ? `${turnActive} ${live.question?.question_id ?? ""}` : "";
+  React.useEffect(() => {
+    if (askedNow.length > 0) {
+      refreshTeamsRef.current();
+    }
+  }, [askedNow]);
+  // What the lead says stands in the history, also while it works.
+  const readsAlong = isTeam && turnActive ? selectedId : null;
+  React.useEffect(() => {
+    if (client === null || readsAlong === null) {
+      return undefined;
+    }
+    const timer = window.setInterval(() => {
+      client.session(readsAlong).then(
+        (detail) => {
+          if (selectedIdRef.current === readsAlong && turnActiveRef.current) {
+            setSession((previous) => keepOlderPages(previous, detail));
+          }
+        },
+        () => undefined,
+      );
+    }, 3000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [client, readsAlong]);
+  // The conversation that is open decides the project, also after the teams changed.
+  const openPlaceId = openTeamId === null ? null : shownPlace;
+  React.useEffect(() => {
+    if (openPlaceId !== null) {
+      showPlace(openPlaceId);
+    }
+  }, [openPlaceId, showPlace]);
   if (boot.phase === "loading") {
     // WEB-28 Q15: the boot brand lives inside StateViews now.
     return <LoadingApp />;
@@ -2974,9 +3280,10 @@ export function App(): React.ReactElement {
   const normalizedSearch = search.trim().toLowerCase();
   const safeProjects = sidebarProjects.filter((project) => project !== null && typeof project === "object");
   // What waits on the hidden side, also while a search narrows the list.
-  const waiting = waitingBySide(nowRows({ projects: safeProjects, views: runningViews }));
-  const hiddenSide: SessionKind = side === "chat" ? "code" : "chat";
-  const hiddenWaiting = waiting[hiddenSide] > 0 ? `${hiddenSide === "chat" ? "Chat" : "Code"}: ${waitingWords(hiddenSide, waiting[hiddenSide])}` : "";
+  const waiting: Readonly<Record<Side, number>> = { ...waitingBySide(nowRows({ projects: safeProjects, views: runningViews })), team: questionsOf(teams) };
+  const hiddenWaiting = SIDES.filter(({ kind }) => kind !== side && waiting[kind] > 0 && (kind !== "team" || teamsOn))
+    .map(({ kind, name }) => `${name}: ${waitingWords(kind, waiting[kind])}`)
+    .join(". ");
   const visibleProjects = applyProjectPrefs(mergeOptimisticSession(safeProjects, optimisticSession), projectPrefs)
     .map((project) => ({
       ...project,
@@ -3015,6 +3322,8 @@ export function App(): React.ReactElement {
   // the stored session's own folder, or the one chosen for a new session.
   const mentionWorkspace = isChat
     ? null
+    : isTeam && selectedId === null
+      ? ((sharedProjects ?? []).find((project) => project.id === shownPlace)?.folder || null)
     : newSessionWorkspace(
         selectedId,
         draftWorkspace,
@@ -3074,7 +3383,8 @@ export function App(): React.ReactElement {
   });
 
   // A page stands in the place of the session.
-  const pageOpen = usageOpen || projectPage !== null;
+  const cardOpen = side === "team" && teamsList.state !== null && !usageOpen && projectPage === null ? teamPage : null;
+  const pageOpen = usageOpen || projectPage !== null || cardOpen !== null;
   // The old name of a folder in the sidebar counts until its project has a name.
   const labels = new Map((projectPrefs?.projects ?? []).filter((pref) => pref.label.length > 0).map((pref) => [pref.path, pref.label]));
   const projects = sharedProjects === null ? null : sharedProjects.map((project) => (project.named ? project : { ...project, name: labels.get(project.folder) ?? project.name }));
@@ -3084,7 +3394,7 @@ export function App(): React.ReactElement {
   const chatProject = chatProjectId === null ? null : (projects?.find((project) => project.id === chatProjectId) ?? null);
   // Home has no title, so the project stands there only when one is chosen.
   const chatPlace =
-    projects !== null && projects.length > 0 && isChat && (selectedId !== null || draftProject !== null)
+    projects !== null && projects.length > 0 && isChat && !isTeam && (selectedId !== null || draftProject !== null)
       ? {
           current: chatProject,
           projects,
@@ -3109,6 +3419,7 @@ export function App(): React.ReactElement {
   const sideRoom = { windowWidth, other: sidebarOpen ? panelWidths.sidebar : 0 };
   const sideWidth = appVisible ? clampPanelWidth("app", panelWidths.app, sideRoom) : panelWidths.panel;
   const folderPath = selectedId !== null ? linkWorkspaceRoot : "";
+  const home = boot.phase === "ready" ? (boot.bootstrap.home ?? "") : "";
   const waitingReview = live.question?.kind === "keep_files" ? live.question.review : undefined;
   const changeCount = agentScope ? 0 : changedFileCount(session, waitingReview, turnActive ? live.liveFileChanges : []);
   const lead = agentScope ? null : session;
@@ -3123,6 +3434,7 @@ export function App(): React.ReactElement {
       : turnEnd({
           flow: lastFlow,
           start: canStart && lastStart?.command !== againStart ? lastStart : undefined,
+          folder: homePath(folderPath, home),
           kept: live.kept,
           decision: live.review?.decision ?? null,
           pageUndo: pageUndo?.undo ?? null,
@@ -3130,7 +3442,120 @@ export function App(): React.ReactElement {
           changes: ofLastTurn(readFileChanges(lead.file_changes), lastTurnSeq(lead)).length,
           onMachine: (lead.actions ?? []).some((action) => action.place === "host" && action.seq > (lastTurnSeq(lead) ?? Number.POSITIVE_INFINITY)),
         });
-  const shownTab: ViewTab = isChat && tab === "changes" ? "chat" : tab;
+  // ---- teams
+  const teamProjects = projects ?? [];
+  const here = teamsAt(teams, shownPlace);
+  const chosenTeam = here.find((team) => team.id === startTeam) ?? here.find((team) => !team.general) ?? here[0] ?? null;
+  startTeamRef.current = chosenTeam;
+  const teamName = openTeam?.name ?? teamOfSession?.name ?? "";
+  const generalLead = openTeam?.general ?? teamOfSession?.general ?? false;
+  // The board of the stream counts until the finished run is loaded.
+  const runLoaded = teamRuns !== null && !turnActive && teamRuns.runs.at(-1)?.live === false;
+  const runsNow = teamRuns === null ? withLive(NO_RUNS, live.teamBoard) : withLive(teamRuns.runs, runLoaded ? null : live.teamBoard);
+  const workRuns = withModelNames(runsNow, displayModels);
+  const teamWhy = teamsList.state?.why ?? "";
+  const teamFix = teamsList.state?.fix ?? "";
+  const startsNew = isTeam && selectedId === null && !hasTurn && chosenTeam === null;
+  const emptyDraft = (general: boolean, goal: string): CardDraft => ({
+    general,
+    why: "",
+    card: newCard(general, inBox?.entry ?? "", "medium", teamsList.state?.defaults ?? { money: 5, workers: 4, tries: 3 }, goal),
+  });
+  const openDraft = (draft: CardDraft): void => openTeamPage({ kind: "draft", draft, nonce: Date.now() });
+  const newTeamPage = (
+    <TeamNew
+      key={shownPlace}
+      client={client as WebClient}
+      place={shownPlace}
+      why={teamWhy}
+      fix={teamFix}
+      canLead={here.some((team) => !team.general) && !here.some((team) => team.general)}
+      storage={safeSessionStorage()}
+      kept={keptCardRef.current !== null}
+      onOpenKept={() => {
+        const kept = keptCardRef.current;
+        if (kept !== null) {
+          showPlace(kept.place);
+          openDraft({ card: kept.card, general: kept.general, why: "" });
+        }
+      }}
+      onCard={(card, why, isHere, job) => {
+        const full = card.workers.length > 0 ? card : { ...card, workers: [newWorker([], card.lead.model, card.lead.effort)] };
+        // The user went away meanwhile: the card waits, and never takes the place of another one.
+        if (isHere || (teamPageRef.current?.kind !== "draft" && keptCardRef.current === null)) {
+          keepTeamCard({ place: shownPlace, general: false, card: full, job });
+          setKeptChanges((count) => count + 1);
+        }
+        if (isHere) {
+          openDraft({ card: full, general: false, why });
+        }
+      }}
+      onEmpty={(goal) => openDraft(emptyDraft(false, goal))}
+      onGeneral={() => openDraft(emptyDraft(true, ""))}
+    />
+  );
+  const cardTeam = cardOpen?.kind === "card" ? (teams.find((team) => team.id === cardOpen.id) ?? null) : null;
+  const waitsForUser = <WaitingList rows={waitingRows(teams, teamProjects)} onOpen={selectSession} />;
+  const editTeam = (): void => {
+    if (openTeamId !== null) {
+      openTeamPage({ kind: "card", id: openTeamId });
+    }
+  };
+  // At work the worker reads the message itself; else it begins a normal turn of the team.
+  const workBoard = workRuns.at(-1)?.board;
+  const asksOnWork = turnActive && live.question !== null && workBoard !== undefined ? whoAsks(workBoard, live.question.title) : "";
+  const asksForWork = turnActive && live.question?.kind === "keep_files" && live.question.choices.some((choice) => choice.decision === "change");
+  const tellWorker = async (id: string, member: BoardMember, text: string): Promise<void> => {
+    if (!turnActive || client?.tellWorker === undefined) {
+      sendTurnRef.current(toMember(member.title, text), "");
+      return;
+    }
+    if (asksForWork) {
+      // Nobody reads messages now, but the question takes a change, and the lead passes it on.
+      setTab("chat");
+      answerQuestion("change", toMember(member.title, text));
+      return;
+    }
+    try {
+      const said = await client.tellWorker(id, member.name, text);
+      setSaidToLead((previous) => ({ ...previous, [id]: [...(previous[id] ?? []), said] }));
+    } catch (error: unknown) {
+      throw new Error(error instanceof ApiError && error.code === "idle" ? sentence(error.message) : describeError(error));
+    }
+  };
+  const goOnWithTeam = (): void => {
+    setTab("chat");
+    sendTurnRef.current("continue", "");
+  };
+  const teamChat =
+    isTeam && !startsNew
+      ? {
+          name: selectedId === null ? (chosenTeam?.name ?? "") : teamName,
+          general: selectedId === null ? (chosenTeam?.general ?? false) : generalLead,
+          runs: runsNow,
+          said: selectedId === null ? [] : (saidToLead[selectedId] ?? []),
+          write: written !== null && written.session === selectedKey ? written : undefined,
+          menu: (
+            <MenuButton
+              label="Team"
+              text={chosenTeam?.name ?? ""}
+              value={String(chosenTeam?.id ?? "")}
+              choices={[...here].sort((a, b) => Number(a.general) - Number(b.general)).map((team) => ({ value: String(team.id), name: team.name, note: team.card.goal }))}
+              onPick={(id: string) => setStartTeam(Number(id))}
+            />
+          ),
+          money: chosenTeam === null ? "" : `Up to ${dollars(chosenTeam.card.limits.money)}`,
+          below: waitsForUser,
+          missing: chosenTeam?.general === true ? null : <MissingLine why={teamWhy} fix={teamFix} />,
+          blocked: selectedId === null && chosenTeam?.general !== true && teamWhy.length > 0,
+          onGoOn: goOnWithTeam,
+          onEdit: editTeam,
+          onWatch: () => setTab("work"),
+          onWrite: writeToTeam,
+          onOpenReport: selectSession,
+        }
+      : null;
+  const shownTab: ViewTab = isTeam ? (generalLead || (isChat && tab === "changes") || tab === "trajectory" ? "chat" : tab) : (isChat && tab === "changes") || tab === "work" ? "chat" : tab;
   const noSessions = safeProjects.every((project) => !Array.isArray(project.sessions) || project.sessions.length === 0);
 
   // 0.7.1 A13: the resize widths reach the grid as CSS variables (CSSOM, so
@@ -3155,7 +3580,20 @@ export function App(): React.ReactElement {
         waiting={waiting}
         onSide={changeSide}
         selectedId={selectedId}
-        page={settingsOpen ? "settings" : usageOpen ? "usage" : projectPage !== null ? "project" : selectedId === null && !hasTurn ? "home" : null}
+        page={settingsOpen ? "settings" : usageOpen ? "usage" : projectPage !== null ? "project" : cardOpen !== null ? "team" : selectedId === null && !hasTurn ? "home" : null}
+        team={
+          teamsOn
+            ? {
+                teams,
+                projects: teamProjects,
+                place: shownPlace,
+                onPlace: openPlace,
+                openCard: cardOpen === null ? null : cardOpen.kind === "card" ? cardOpen.id : 0,
+                onOpenCard: (id: number) => openTeamPage({ kind: "card", id }),
+                onNewTeam: () => openTeamPage({ kind: "new" }),
+              }
+            : null
+        }
         search={search}
         onSearch={setSearch}
         onSelect={selectSession}
@@ -3200,16 +3638,27 @@ export function App(): React.ReactElement {
         }}
       />
       <main className="main" id="main">
-        {pageOpen ? null : (
+        {cardOpen !== null || (startsNew && !pageOpen) ? (
+          <PageBar
+            title={cardTeam?.name ?? (cardOpen?.kind === "draft" ? (cardOpen.draft.general ? "General lead" : "New team") : cardOpen === null ? placeName(shownPlace, teamProjects) : "New team")}
+            sidebarOpen={sidebarOpen}
+            onOpenSidebar={openSidebar}
+          />
+        ) : pageOpen ? null : (
           <TopBar
             session={session}
             titleOverride={optimisticSession?.title ?? ""}
-            folder={folderPath.length > 0 ? basename(folderPath) : ""}
             folderPath={folderPath}
+            home={home}
             branch={selectedId === null ? undefined : session?.branch}
             tab={shownTab}
             chat={isChat}
             project={chatPlace}
+            team={
+              isTeam && selectedId !== null && openTeamId !== null
+                ? { name: teamName, general: generalLead, noFolder: isChat, onOpen: () => openTeamPage({ kind: "card", id: openTeamId }) }
+                : undefined
+            }
             waiting={hiddenWaiting}
             onTab={(next) => {
               if (isOverlayLayout(windowWidth)) {
@@ -3267,8 +3716,8 @@ export function App(): React.ReactElement {
         <div className={cx("main__body", sideOpen && "main__body--side")}>
           <div className="main__page">
           <ErrorBoundary
-            key={usageOpen ? "usage" : projectPage !== null ? "project" : shownTab}
-            label={usageOpen ? "Consumption" : projectPage !== null ? "The project page" : shownTab === "chat" ? "The conversation view" : shownTab === "trajectory" ? "The trajectory view" : "The changes view"}
+            key={usageOpen ? "usage" : projectPage !== null ? "project" : cardOpen !== null ? "team" : shownTab}
+            label={usageOpen ? "Consumption" : projectPage !== null ? "The project page" : cardOpen !== null ? "The page of the team" : shownTab === "work" ? "The work view" : shownTab === "chat" ? "The conversation view" : shownTab === "trajectory" ? "The trajectory view" : "The changes view"}
           >
             {usageOpen ? (
               <UsagePage
@@ -3283,30 +3732,148 @@ export function App(): React.ReactElement {
                 key={projectPage.visit}
                 client={client as ProjectsClient}
                 open={projectPage}
+                home={home}
                 projects={projects ?? []}
                 live={new Map(liveRows.map((row) => [row.sessionId, row]))}
                 stamp={projectStamp}
                 sidebarOpen={sidebarOpen}
                 onOpenSidebar={openSidebar}
                 onCreated={(id) => {
+                  if (sideRef.current === "team") {
+                    showPlace(id);
+                  }
                   setProjectPage((previous) => (previous === null ? null : { ...previous, id }));
                 }}
                 onOpenProject={openProject}
                 onChanged={() => refreshWorkspacesRef.current()}
-                onDeleted={(project) => {
+                onDeleted={(project, empty) => {
                   setProjectPage(null);
+                  if (shownPlace === project.id) {
+                    showPlace(NO_PLACE);
+                  }
                   setDraftProject((previous) => (previous === project.id ? null : previous));
                   refreshWorkspacesRef.current();
-                  setBanner({ message: `Deleted the project \u201c${project.name}\u201d. Its sessions${project.folder.length > 0 ? " and its folder" : ""} are still there.`, actions: [] });
+                  setBanner({ message: `Deleted the project \u201c${project.name}\u201d.${empty ? "" : ` Its sessions${project.folder.length > 0 ? " and its folder" : ""} are still there.`}`, actions: [] });
                 }}
                 onOpenSession={selectSession}
                 onStart={startInProject}
+                {...(side === "team"
+                  ? {
+                      onNewTeam: (project: SharedProject) => {
+                        showPlace(project.id);
+                        openTeamPage({ kind: "new" });
+                      },
+                    }
+                  : {})}
                 onPickFolder={(pick) => {
-                  setFolderFor({ pick });
+                  setFolderFor({ asks: "project", pick });
                   setPickerOpen(true);
                 }}
                 onMove={(moved, to) => moveToProject(moved.id, to)}
                 onClose={closeProject}
+                storage={safeSessionStorage()}
+              />
+            ) : cardOpen !== null && cardOpen.kind === "new" ? (
+              newTeamPage
+            ) : cardOpen !== null && (cardOpen.kind === "draft" || cardTeam !== null) && teamsList.state !== null ? (
+              <TeamCardPage
+                key={cardOpen.kind === "card" ? `card-${cardOpen.id}` : `draft-${cardOpen.nonce}`}
+                client={client as TeamsClient}
+                state={teamsList.state}
+                projects={teamProjects}
+                models={displayModels}
+                home={home}
+                place={cardTeam !== null ? (cardTeam.projectId ?? NO_PLACE) : shownPlace}
+                team={cardTeam}
+                draft={cardOpen.kind === "draft" ? cardOpen.draft : null}
+                sidebarOpen={sidebarOpen}
+                onSaved={(team, note) => {
+                  const job = keptCardRef.current?.job ?? "";
+                  dropTeamWords(safeSessionStorage(), [NO_PLACE, ...teamProjects.map((project) => project.id)], job.length > 0 ? job : team.card.words);
+                  keepTeamCard(null);
+                  teamsList.refresh();
+                  startWithTeam(team);
+                  if (job.length > 0) {
+                    writtenCount.current += 1;
+                    setWritten({ text: job, session: sessionKey(null), nonce: writtenCount.current });
+                  }
+                  if (note.length > 0) {
+                    setBanner({ message: note, actions: [] });
+                  }
+                }}
+                onDraft={(card) => keepTeamCard({ place: shownPlace, general: cardOpen.kind === "draft" && cardOpen.draft.general, card, job: keptCardRef.current?.job ?? "" })}
+                onChanged={teamsList.refresh}
+                onLost={(team, why) => setBanner({ message: `The last change in the card of ${team.name} was not saved. ${why}`, actions: [] })}
+                onDeleted={(team, conversations) => {
+                  openPlace(team.projectId ?? NO_PLACE);
+                  refreshWorkspacesRef.current();
+                  setBanner({ message: `Deleted the team \u201c${team.name}\u201d${conversations === 0 ? "" : conversations === 1 ? " and its conversation" : ` and its ${conversations} conversations`}.`, actions: [] });
+                }}
+                onCopied={(team) => {
+                  teamsList.refresh();
+                  showPlace(team.projectId ?? NO_PLACE);
+                  openPlace(team.projectId ?? NO_PLACE);
+                  openTeamPage({ kind: "card", id: team.id });
+                }}
+                onPlace={(place) => {
+                  if (cardOpen.kind === "draft" && keptCardRef.current !== null) {
+                    keepTeamCard({ ...keptCardRef.current, place });
+                  }
+                  showPlace(place);
+                  refreshWorkspacesRef.current();
+                }}
+                onPickFolder={(pick) => {
+                  setFolderFor({ asks: "team", pick });
+                  setPickerOpen(true);
+                }}
+                onStart={startWithTeam}
+                onOpenServers={() => {
+                  openSettings();
+                  setSettingsSection("servers");
+                }}
+                onClose={() => setTeamPage(null)}
+              />
+            ) : cardOpen !== null ? (
+              <p className="team-page__gone">{teamsList.state === null ? "Loading the team" : "This team is not there any more."}</p>
+            ) : startsNew ? (
+              newTeamPage
+            ) : shownTab === "work" && selectedId !== null ? (
+              <TeamWork
+                key={selectedId}
+                client={client as WebClient}
+                sessionId={selectedId}
+                job={session?.title ?? ""}
+                run={workRuns.at(-1) ?? null}
+                now={clock}
+                membersNow={live.membersNow}
+                live={turnActive}
+                stopping={selectedStopping || live.stopping}
+                noSandbox={false}
+                hears={teamRuns?.hears === true}
+                onEdit={editTeam}
+                onStop={stopTurn}
+                onGoOn={goOnWithTeam}
+                onStopWorker={(name) => {
+                  client?.stopWorker?.(selectedId, name).catch((error: unknown) => setBanner({ message: describeError(error), actions: [] }));
+                }}
+                onTell={(text) => {
+                  setTab("chat");
+                  sendTurnRef.current(text, "");
+                }}
+                runs={workRuns}
+                turns={session === null ? [] : teamTurns(buildConversation({ session, live, turnActive, now: clock }), workRuns, [], session.messages)}
+                storage={safeSessionStorage()}
+                messages={session?.messages ?? NO_MESSAGES}
+                said={[...(saidToLead[selectedId] ?? []), ...(live.optimisticUser === null ? [] : [live.optimisticUser])]}
+                asks={asksOnWork}
+                question={
+                  asksOnWork.length > 0 && live.question !== null ? (
+                    <QuestionCard key={live.question.question_id} question={live.question} plan={live.plan} answering={answering} onAnswer={answerQuestion} onCancel={stopTurn} board={workBoard ?? null} />
+                  ) : null
+                }
+                asksForWork={asksForWork}
+                onTellWorker={(member, text) => tellWorker(selectedId, member, text)}
+                onChat={() => setTab("chat")}
               />
             ) : shownTab === "chat" ? (
               sessionError !== null ? (
@@ -3331,11 +3898,12 @@ export function App(): React.ReactElement {
                   {...(agentScope ? { composerDisabled: scopeData.chat.composerDisabled } : {})}
                   {...(stopAgent !== undefined ? { onStopAgent: stopAgent } : {})}
                   {...(renameAgent !== undefined ? { onRenameAgent: renameAgent } : {})}
-                  {...(selectedId === null
+                  {...(selectedId === null && !isTeam
                     ? {
                         folder: {
                           current: draftWorkspace === null ? null : { name: draftChoice?.name ?? basename(draftWorkspace), path: draftWorkspace },
                           recent: choices,
+                          home,
                           onPick: pickDraftProject,
                           onBrowse: () => {
                             setPickerOpen(true);
@@ -3344,6 +3912,7 @@ export function App(): React.ReactElement {
                       }
                     : {})}
                   chat={isChat}
+                  team={teamChat}
                   {...(projects !== null ? { onOpenProject: (id: number) => openProject({ id, folder: "" }) } : {})}
                   starters={noSessions}
                   mentionWorkspace={mentionWorkspace}
@@ -3445,6 +4014,13 @@ export function App(): React.ReactElement {
                     }
                     sendTurnRef.current(text, model, pictures, sent);
                   }}
+                  onMention={(text, model) => {
+                    if (agentScope) {
+                      scopeData.composer.send(text);
+                      return;
+                    }
+                    sendTurnRef.current(text, model);
+                  }}
                   now={clock}
                   {...(composerDraft !== undefined && composerDraft.session === selectedKey ? { draft: composerDraft } : {})}
                   {...(agentScope
@@ -3456,9 +4032,11 @@ export function App(): React.ReactElement {
                       })}
                   onStop={stopTurn}
                   onAnswer={agentScope ? () => undefined : answerQuestion}
+                  storage={safeSessionStorage()}
                   onRegenerate={agentScope ? () => undefined : regenerate}
                   regenerating={agentScope ? false : regenBusy}
                   workspaceRoot={linkWorkspaceRoot}
+                  home={home}
                   resolveFileLinks={(reference) => {
                     const key = `${reference.path}|${reference.lineStart ?? ""}|${reference.lineEnd ?? ""}`;
                     return resolvedLinks.get(key) ?? null;
@@ -3473,7 +4051,7 @@ export function App(): React.ReactElement {
                     setFocusPath((previous) => ({ path, nonce: (previous?.nonce ?? 0) + 1 }));
                     setTab("changes");
                   }}
-                  commands={commands}
+                  commands={isTeam ? [] : commands}
                   commandRuns={commandRuns}
                   onRunCommand={runCommand}
                   onDismissCommandRun={dismissCommandRun}
@@ -3529,10 +4107,14 @@ export function App(): React.ReactElement {
                       ...(canStart ? { onStart: () => startApp() } : {}),
                       ...(client?.bringBack !== undefined ? { onBringBack: bringBack } : {}),
                       ...(bringError !== undefined ? { bringError } : {}),
-                      onCommit: () => {
-                        setTab("chat");
-                        sendTurnRef.current("commit these changes", boxModelRef.current);
-                      },
+                      ...(isTeam
+                        ? {}
+                        : {
+                            onCommit: () => {
+                              setTab("chat");
+                              sendTurnRef.current("commit these changes", boxModelRef.current);
+                            },
+                          }),
                     })}
               />
             )}
@@ -3613,6 +4195,7 @@ export function App(): React.ReactElement {
           about={aboutData}
           remoteHosts={remoteHosts}
           onTakeBackHost={takeBackHost}
+          serversClient={client ?? undefined}
           section={settingsSection}
           onSection={setSettingsSection}
           onClose={closeSettings}
@@ -3620,6 +4203,7 @@ export function App(): React.ReactElement {
           onApplyTheme={applyTheme}
           onApplyAppearance={applyAppearance}
           onSaveSecret={saveSecretHandler}
+          onDeleteSecret={deleteSecretHandler}
           onSwitchProfile={switchProfileHandler}
           onProbeModel={probeModelHandler}
           onDeleteModel={deleteModelHandler}
@@ -3630,6 +4214,7 @@ export function App(): React.ReactElement {
       ) : null}
       {pickerOpen ? (
         <WorkspacePicker
+          asks={folderFor?.asks ?? "session"}
           initialPath={currentWorkspace}
           fsList={(query) => {
             const list = client?.fsList;

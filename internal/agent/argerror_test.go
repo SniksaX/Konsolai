@@ -40,6 +40,35 @@ func TestArgumentErrorNamesTheArgument(t *testing.T) {
 	}
 }
 
+// A file that is longer than one answer comes cut off. Sending it again does not help.
+func TestArgumentErrorOfACutCall(t *testing.T) {
+	g, err := safety.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := tools.NewRegistry(g, io.Discard, nil, nil, nil)
+	long := strings.Repeat("line\\n", longArguments)
+	for _, c := range []struct {
+		tool, args string
+		cut, parts bool
+	}{
+		{"write_file", `{"path":"a.js","content":"` + long, true, true},
+		{"run_shell", `{"cmd":"` + long, true, false},
+		{"write_file", `{"path":"a.js","content":"short`, false, false},
+		{"write_file", `{"path":"a.js","content":"` + long + `" oops}`, false, false},
+	} {
+		tool, _ := reg.Get(c.tool)
+		_, err := tool.Prepare(c.args)
+		if err == nil {
+			t.Fatal("a broken call was taken")
+		}
+		got := argumentError(tool.Spec(), c.args, err)
+		if strings.Contains(got, "was cut off in the middle") != c.cut || strings.Contains(got, "Write it in parts") != c.parts || strings.Contains(got, "not valid JSON") == c.cut {
+			t.Errorf("%s with %d characters: %s", c.tool, len(c.args), got)
+		}
+	}
+}
+
 // A field of an inner object is named with its place.
 func TestArgumentErrorInAList(t *testing.T) {
 	spec := llm.ToolSpec{Function: llm.FunctionSpec{Name: "many", Parameters: []byte(`{"type":"object","properties":{"title":{"type":"string"},"edits":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"old_str":{"type":"string"}}}},"names":{"type":"array","items":{"type":"string"}}}}`)}}

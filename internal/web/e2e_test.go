@@ -38,6 +38,7 @@ type e2eBootstrap struct {
 	Version      string          `json:"version"`
 	App          string          `json:"app"`
 	CWD          string          `json:"cwd"`
+	Home         string          `json:"home"`
 	History      string          `json:"history"`
 	Approval     string          `json:"approval"`
 	Models       []web.Model     `json:"models"`
@@ -273,6 +274,9 @@ func TestE2ESecureAssetsAndBootstrap(t *testing.T) {
 	}
 	if filepath.Clean(boot.CWD) != filepath.Clean(a.projectDir) {
 		t.Fatalf("bootstrap cwd %q, want %q", boot.CWD, a.projectDir)
+	}
+	if home, err := os.UserHomeDir(); err != nil || boot.Home != home {
+		t.Fatalf("bootstrap home %q, want %q (%v)", boot.Home, home, err)
 	}
 	for _, capability := range []string{"web", "trajectory", "commands", "files"} {
 		if !boot.Capabilities[capability] {

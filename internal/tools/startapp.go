@@ -25,12 +25,23 @@ type StartCommand struct {
 	Cwd string `json:"cwd,omitempty"`
 }
 
-type startAppTool struct{ shell *shellTool }
+type startAppTool struct {
+	shell *shellTool
+	// pending says that changes wait in the sandbox: the page can be one of them. The
+	// call is checked again before the app starts. It can be nil.
+	pending func() bool
+}
 
 // newStartApp checks a command like one of run_shell on the host: it gets no
 // box and no scratch folder.
 func newStartApp(g *safety.Guard, docsTask bool, extra []string) *startAppTool {
-	return &startAppTool{newShell(g, io.Discard, false, docsTask).withExtraSensitive(extra)}
+	return &startAppTool{shell: newShell(g, io.Discard, false, docsTask).withExtraSensitive(extra)}
+}
+
+func (t *startAppTool) setView(v fileView) {
+	if !v.box.Off() {
+		t.pending = func() bool { return v.box.Waiting(context.Background()) > 0 }
+	}
 }
 
 func (t *startAppTool) setConfig(p configPort) { t.shell.setConfig(p) }
@@ -38,10 +49,10 @@ func (t *startAppTool) setConfig(p configPort) { t.shell.setConfig(p) }
 func (t *startAppTool) Spec() llm.ToolSpec {
 	return llm.ToolSpec{Type: "function", Function: llm.FunctionSpec{
 		Name: StartAppName,
-		Description: "Start the project's app or server on the user's machine and keep it running, so that the user can use it. The user is asked every time. " +
+		Description: "Start the project's app or server on the user's machine and keep it running. The user is asked every time. " +
 			"Only when the user asks to start, run or open the app; for a check use run_shell, and otherwise name start_command in finish. " +
-			"It runs in the real project, with network, and one app runs for each project. Changes that wait in the sandbox come first: the app then starts after the user kept them.",
-		Parameters: WithDescription(`{"type":"object","properties":{"command":{"type":"string","description":"The command that keeps the app running, in the foreground. It installs nothing."},"port":{"type":"integer","description":"The port it answers on. Leave it out when you do not know it."},"cwd":{"type":"string","description":"Folder of the project, relative to the current directory. Defaults to the current directory."}},"required":["command"]}`),
+			"It runs in the real project, with network, one app for each project. With changes in the sandbox it starts after the user kept them.",
+		Parameters: WithDescription(`{"type":"object","properties":{"command":{"type":"string","description":"The command that keeps the app running, in the foreground. It installs nothing. Leave it out only for a folder with an HTML page and no server."},"port":{"type":"integer","description":"The port it answers on, when you know it."},"cwd":{"type":"string","description":"Folder of the project. Defaults to the current directory."}}}`),
 	}}
 }
 
@@ -65,11 +76,15 @@ func (t *startAppTool) Prepare(rawArgs string) (Action, error) {
 	if err := dec.Decode(&args); err != nil {
 		return nil, fmt.Errorf("tools: decode start_app: %w", err)
 	}
-	if strings.TrimSpace(args.Command) == "" {
-		return nil, errors.New("tools: start_app: command is required")
-	}
 	if args.Port < 0 || args.Port > 65535 {
 		return nil, errors.New("tools: start_app: port must be between 1 and 65535")
+	}
+	page := strings.TrimSpace(args.Command) == ""
+	if page {
+		var ok bool
+		if args.Command, args.Port, ok = pageServer(); !ok {
+			return nil, errors.New("tools: start_app: command is required: nothing here can show the page by itself")
+		}
 	}
 	raw, _ := json.Marshal(shellArgs{Cmd: args.Command, Cwd: args.Cwd})
 	prepared, err := t.shell.Prepare(string(raw))
@@ -78,6 +93,8 @@ func (t *startAppTool) Prepare(rawArgs string) (Action, error) {
 	}
 	a := prepared.(*shellAction)
 	switch {
+	case page && !onlyPages(a.cwd) && (t.pending == nil || !t.pending()):
+		return nil, errors.New("tools: start_app: command is required: this is not a folder with only an HTML page")
 	case a.createCwd || !within(a.guard.Root(), a.cwd):
 		return nil, errors.New("tools: start_app: the app runs in a folder of the project that exists")
 	case a.sensitive != "":

@@ -8,6 +8,8 @@
 // One line is: <RFC3339Nano> <level> <area> <msg> key=value key=value...
 // Redact is the single redaction function; every line (message and values) is
 // passed through it before writing.
+//
+// KONSOLAI_TRACE=full (or --trace-full) also keeps every model call whole, see Call.
 package trace
 
 import (
@@ -17,6 +19,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -100,7 +103,7 @@ func Enabled() bool { return current.Load() != nil }
 // EnabledFromEnv reads KONSOLAI_TRACE (1/true/yes/on enable it).
 func EnabledFromEnv() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("KONSOLAI_TRACE"))) {
-	case "1", "true", "yes", "on":
+	case "1", "true", "yes", "on", "full":
 		return true
 	}
 	return false
@@ -116,7 +119,7 @@ func AddSecret(values ...string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, value := range values {
-		if len(strings.TrimSpace(value)) >= 4 {
+		if len(strings.TrimSpace(value)) >= 4 && !slices.Contains(l.secrets, value) {
 			l.secrets = append(l.secrets, value)
 		}
 	}

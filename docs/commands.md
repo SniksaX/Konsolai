@@ -13,7 +13,7 @@ The request is one argument. `new` closes resumable sessions so the next request
 
 `!ls` runs that line in `bash` in the working directory. `/cmd` toggles shell mode (`exit` or `/cmd` leaves it). Commands from that mode are attached as context on the next model request.
 
-`@path` attaches a file (32 KiB) or a directory outline. `\@path` stays literal. A missing path is left as text. An email address is not an attachment. When the file is a PNG, JPEG, GIF or WebP picture, `@shot.png` attaches the picture itself, for a model that can read pictures (see [configuration.md](configuration.md#models)): up to 6 in a message, 8 MiB each. Konsolai looks at the content, not at the name. An SVG is attached as text. Its place, camera and text data are removed before it is stored or sent.
+`@path` attaches a file (32 KiB) or a directory outline. `\@path` stays literal. A missing path is left as text. Lines that begin with `> ` at the start of a message are a quote, and a quote attaches nothing: no file, no folder and no shared picture. An email address is not an attachment. When the file is a PNG, JPEG, GIF or WebP picture, `@shot.png` attaches the picture itself, for a model that can read pictures (see [configuration.md](configuration.md#models)): up to 6 in a message, 8 MiB each. Konsolai looks at the content, not at the name. An SVG is attached as text. Its place, camera and text data are removed before it is stored or sent.
 
 A paste of at least `ui.paste_chip_lines` lines (default 11) or `ui.paste_chip_chars` characters (default 1000) is shown as `[pasted #N · L lines]` and expanded before the turn.
 
@@ -46,7 +46,7 @@ On a terminal with colors, Konsolai draws a session and a one-shot run in the sa
 | Network, or outside the sandbox | `y` allow once, `n` refuse, `q` stop the turn |
 | A file that runs code later | `y` yes, `n` no, `q` stop |
 | Keep these changes? | `y` keep all, `c` change something, `n` keep nothing, and `g` go on after a limit, each with Enter. A number such as `1` or `1,2` keeps all and also that build output or what tests left |
-| Which of these N do you want to keep? | the numbers to keep, such as `1,3`, `y` all of them, `n` none |
+| Which of these N do you want to keep? | the numbers to keep, such as `1,3`, `y` all of them, `n` none of them. Your other changes have their own question |
 | You stopped it. What about the work so far? | `g` go on, `y` keep anyway, `c` change something, `n` keep nothing, each with Enter |
 | Undo | `y` undo, `n` leave it |
 
@@ -112,9 +112,9 @@ A session is recorded as `finished` on 0 and 7 (7 keeps its reason), `aborted` o
 
 Memory is off when `database.url` is empty. A store error that no retry can fix (wrong schema, refused login) disables it for the process and prints one line. Any other error, such as a database restart, prints that the history is paused; the store is tried again after 1 to 30 seconds, and what happened during the pause is not stored.
 
-- `/history` lists sessions of the current project first, then every other project, newest first. `/history --here` stays in the current project. The same numbers are `/resume`, `/show`, `/diff`, and the welcome RECENT panel. `/resume <n> "<request>"` continues session n. A chat from the web page shows `chat` instead of a folder, and `/resume` goes on with it as a chat. No command starts one.
+- `/history` lists sessions of the current project first, then every other project, newest first. Conversations of teams are not in the list. `/history --here` stays in the current project. The same numbers are `/resume`, `/show`, `/diff`, and the welcome RECENT panel. `/resume <n> "<request>"` continues session n. A chat from the web page shows `chat` instead of a folder, and `/resume` goes on with it as a chat. No command starts one.
 - `/history delete <n>` deletes session n of that numbered list: its messages, actions, file changes and turn stats go with it, the project row stays, and facts are never deleted. It asks one typed confirmation before deleting; saying no is a cancelled action (exit 3), not a side effect.
-- `/history clear --project|--all [--facts]` clears a whole history after the same typed confirmation. `--project` clears the sessions of the current project (or of the current directory when it is not inside a project); `--all` clears every session of this profile. Facts are kept by default; `--facts` also deletes the current project's facts (`--project`) or this profile's user facts plus the facts of the cleared projects (`--all`).
+- `/history clear --project|--all [--facts]` clears a whole history after the same typed confirmation. `--project` clears the sessions of the current project (or of the current directory when it is not inside a project); `--all` clears every session of this profile, but not while a team of it works. `--project` leaves the conversations of teams; `--all` deletes them too, with runs that are not over, and the teams stay. Facts are kept by default; `--facts` also deletes the current project's facts (`--project`) or this profile's user facts plus the facts of the cleared projects (`--all`).
 - Delete and clear are human actions only: no model tool and no GET route can reach them, and they never touch another profile's sessions.
 - `/undo` restores the files changed in the most recent session of this project: what the file tools wrote, what was kept from sandboxed commands and what commands outside the sandbox changed in the project, also deleted files, links and execute bits. A new folder that was kept as a whole, such as `node_modules`, is removed as a whole. A file or folder that changed since is shown and asked about first; with `--yes` it is skipped. It does not restore `.git`, commits, files whose old content was not stored (over 1 MB, or with secrets), or anything else a command outside the sandbox did. On a terminal with colors the question shows the diffs first and then what happens to each file and folder. It says "of an earlier session" when the changes are not from the session you are in. In the web page, "Undo all of it" does the same for the last turn of a session.
 - `/remember "<fact>"` stores a user fact. `/remember --project "<fact>"` stores a project fact. `/facts` lists them. `/forget user|project <id>` deletes one.
@@ -124,28 +124,33 @@ From the shell the same commands are `konsolai /history` and so on. The bare wor
 
 ## Projects
 
-Sessions of one project share files and rules, see [projects.md](projects.md). It needs a database.
+Sessions of one project share files and notes, see [projects.md](projects.md). It needs a database.
 
 | Command | Does |
 | --- | --- |
 | `/project` | lists the projects with their sessions, files and folder |
-| `/project show [name]` | files, rules, and what the files cost in the last 7 days |
+| `/project show [name]` | files, notes, and what the files cost in the last 7 days |
 | `/project new <name> [folder]` | makes a project; a folder that is one already gets the name |
 | `/project rename <new name>` | |
-| `/project rules [text\|none]` | shows, replaces or removes the shared rules |
+| `/project note <text>` | adds a note, one of the things that every session should know |
+| `/project rules [text\|none]` | shows the notes; with a text it replaces all of them with one, with `none` it removes them |
 | `/project add <file> ...`, `/project remove <file name> ...` | shares a copy of a file, or deletes that copy |
 | `/project folder <folder\|none>` | gives the project a folder, or takes it away |
 | `/project use <name> [session]` | puts this session, or a number of `/history`, into a project |
 | `/project leave [session]` | takes it out again |
-| `/project delete <name>` | asks, then deletes the project with its files and rules; the sessions stay |
+| `/project delete <name>` | asks, then deletes the project with its files and notes; the sessions stay |
 
-`rename`, `rules`, `add`, `remove` and `folder` work on the project of this session or folder. `--in <name>` names another one, `--yes` answers the question of `delete`. `/project use` before the first message counts for the session that this message starts. The web page cannot run these commands.
+`rename`, `note`, `rules`, `add`, `remove` and `folder` work on the project of this session or folder. `--in <name>` names another one, `--yes` answers the question of `delete`. `/project rules <text>` and `none` need it too when they would replace two notes or more, and say how many. When something in a note looks like a password or a key, it is stored as `[REDACTED:...]` and one line says so. `/project use` before the first message counts for the session that this message starts. The web page cannot run these commands.
 
 ## Sub-agents
 
 - `/agents` lists the sub-agents (`agents.mode`) of the current or last turn of this process: id, status (`running`, `done`, `partial`, `failed` or `stopped`), tokens, wall time and task. Without any, it lists the sub-agents of the latest turn of the most recent session. Under the table it says why the turn had them. It only reads, so the web palette runs it too. Since v0.9.0 a NAME column shows when a sub-agent has a name, also for stored runs, and a running sub-agent's tokens are its tokens so far. On a color terminal the REPL also shows the turn's agents as a compact block under the transcript while the turn runs (one line per agent: name, status, current step, tokens, time), printed once in its final state at the end; a piped run, `--plain` and `NO_COLOR` show only the main agent's sub-agent row.
 - `/agents rename <id> <name>` (v0.9.0) renames one sub-agent of the current session, for example `/agents rename a2 route map`. The name is lowercased into a slug (`route-map`, at most 32 bytes), must be unique in the session and must not look like another sub-agent's id. A finished sub-agent's name is stored with its run; the id stays the key in frames, storage and the stop route.
 - Stop one running sub-agent from the view of the sub-agents on the web page; the main agent and the other sub-agents go on. In the terminal, Ctrl+C stops the whole turn, sub-agents included.
+
+## Teams
+
+`/team <name> <job>` lets a team do a job: a lead splits it, workers do the parts in sealed copies of their own, and you are asked once at the end. The teams are those that you made in the page for the project of this folder, and the YAML cards in your config folder. When both have the same name, the file counts, and `/team` says so. `/team` lists the teams and the open runs of this folder, the same command goes on with an open run, and `/team drop <name>` throws it away. A run that reached a money limit ends with exit code 4 and can go on after you raised the limit on the card. `/set team off` switches teams off. What a team does here is not shown under Teams in the page. See [Teams](teams.md), and [how it works](design/teams.md) with the format of a card.
 
 ## Effort
 
@@ -174,7 +179,9 @@ v0.9.0 effort presets: how hard a turn works.
 
 `/mcp tools <name>` connects to that server once and prints one row per tool: name, `read-only` or `mutating` under the server's trust and globs, `allowed` or `hidden` with the rule that hid it (`not in allow`, `deny <glob>`, `trust read_only`), the live `offered` column and the first line of the description capped at 80 characters. `offered` is what the next `act` or `build` turn would send the model: `yes`, or `no:` with the reason (`private (remote main)`, `server disabled`, `not in allow`, `deny <glob>`, `trust read_only`, or `find tool only (inline cap)`); the summary ends with `N offered now`. The inline-cap part counts the inspected server only, so with several servers the real turn can still switch to the find meta-tool, and the column ignores the plan phase: before a required plan is approved the turn sends only the read-only tools and `propose_plan` (plus `mcp_find_tool` above the cap), so direct MCP tools wait for approval. `/mcp test <name>` connects once, lists the tools and prints the latency and the tool count. `/mcp tools` and `/mcp test` print a redacted error that may name the server, but never an env value, a header value or a `${ENV_VAR}` resolution; an unresolved variable is shown by name.
 
-`/set mcp` edits the servers: `add stdio <name> <command> [args...]`, `add http <name> <url>`, `remove`, `enable`, `disable`, `trust <name> ask|read_only|auto`, `allow`/`deny <name> <glob>`, and `header`/`env <name> <KEY> <value>`. Adding a stdio server prints the exact command line and asks once. A literal secret is refused; use a `${ENV_VAR}` reference. Every rule (trust, allow, deny, enabled, private, inline cap) is re-read for each request, so a change applies to the next turn; the manager's per-server spec (whether the server was enabled at start, the command, URL and timeout) is fixed at process start, so enabling a previously disabled server or changing its command, URL or timeout needs a restart. See [mcp.md](mcp.md) for setup, trust levels, examples and the threat model, and [configuration.md](configuration.md#mcp-servers) for the field reference.
+`/set key <model>` stores the key of a model, read with hidden input. `/set key` alone lists the stored keys that no model has any more, by name, and `/set key remove <name>` deletes one. `/set model remove <name>` asks "Delete its key too?" when a key is stored; the default is no, and `--yes` does not answer it.
+
+`/set mcp` edits the servers: `add stdio <name> <command> [args...]`, `add http <name> <url>`, `remove`, `enable`, `disable`, `trust <name> ask|read_only|auto`, `allow`/`deny <name> <glob>`, `strangers <name> yes|no` (for [teams](mcp.md#teams)), and `header`/`env <name> <KEY> <value>`. Adding a stdio server prints the exact command line and asks once. A literal secret is refused; use a `${ENV_VAR}` reference. Every rule (trust, allow, deny, enabled, private, inline cap) is re-read for each request, so a change applies to the next turn; the manager's per-server spec (whether the server was enabled at start, the command, URL and timeout) is fixed at process start, so enabling a previously disabled server or changing its command, URL or timeout needs a restart. See [mcp.md](mcp.md) for setup, trust levels, examples and the threat model, and [configuration.md](configuration.md#mcp-servers) for the field reference.
 
 The agent's file tools refuse to write the active config, its backups and the secrets file: `write_file`, `edit_file` and `export_doc` refuse them with the `/set` pointer, `run_shell` refuses a command that mentions them (redirection, `tee`, `sed -i`, `mv`, `cp`, `truncate` and interpreter writes included), and `read_file` returns a masked view while a secrets read is refused. Only the user's `/set` changes the configuration; `/config show` is the inspection path.
 
@@ -226,6 +233,7 @@ The `name` cell is `Command.DisplayNames`. The `args` cell lists `Arg.Name`; opt
 | /agents | | List the sub-agents of the last turn |
 | /apps | [action] [id] | List the apps that Konsolai started, stop one, or start one again |
 | /project | [action] | Share files and rules between sessions |
+| /team | [card] [job] | Let a team do a job, or list the team cards and open runs |
 | /forget | scope id | Delete a fact |
 | /prune | | Prune old sessions now |
 | /stats | [window] | Show calls, tokens, and latency |

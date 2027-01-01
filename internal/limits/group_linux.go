@@ -270,6 +270,15 @@ func (g *Group) waitRoom(ctx context.Context, kind Kind, waiting func()) (own in
 	}
 }
 
+// Room says whether one more command fits beside what runs now.
+func (g *Group) Room() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	all, _ := g.measure()
+	_, _, enough := g.normal(all)
+	return enough
+}
+
 // normal is the usual limit from what is free now. enough says that it leaves
 // room for one more command.
 func (g *Group) normal(all int64) (limit int64, scarce, enough bool) {

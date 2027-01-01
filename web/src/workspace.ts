@@ -207,6 +207,21 @@ export function readOpenedWorkspace(value: unknown): OpenedWorkspace | null {
   return { id, path, name: readTrimmed(value["name"]) || basename(path) };
 }
 
+/** homePath writes a path from the home folder, such as "~/shop". Without a known home it stays whole. */
+export function homePath(path: string, home: string): string {
+  const root = home.replace(/\/+$/, "");
+  if (root.length === 0) {
+    return path;
+  }
+  return path === root ? "~" : path.startsWith(`${root}/`) ? `~${path.slice(root.length)}` : path;
+}
+
+/** pathParts splits a path before its last name: a long one is cut there, in the middle, and the name stays. */
+export function pathParts(path: string): readonly [string, string] {
+  const at = path.lastIndexOf("/");
+  return at <= 0 ? ["", path] : [path.slice(0, at), path.slice(at)];
+}
+
 /** basename is the last path segment, for labels. */
 export function basename(path: string): string {
   const parts = path.split("/").filter((part) => part.length > 0);

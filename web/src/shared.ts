@@ -13,7 +13,9 @@ export interface SharedProject {
   /** False for a folder that nobody gave a name. */
   readonly named: boolean;
   readonly folder: string;
+  /** What sessions get: the notes, joined. */
   readonly rules: string;
+  readonly notes: readonly string[];
   /** The providers that may read the files. */
   readonly hosts: readonly string[];
   readonly sessions: number;
@@ -54,6 +56,7 @@ export function readSharedProject(value: unknown): SharedProject | null {
     named: value["named"] === true,
     folder: readTrimmed(value["folder"]),
     rules: readText(value["rules"]),
+    notes: readArray(value["notes"]).filter((note): note is string => typeof note === "string" && note.length > 0),
     hosts: readArray(value["remote_hosts"]).filter((host): host is string => typeof host === "string" && host.length > 0),
     sessions: readNumber(value["sessions"]) ?? 0,
     files: readNumber(value["files"]) ?? 0,
@@ -82,6 +85,18 @@ export function readProjectDetail(value: unknown, readSessions: (rows: unknown) 
     return isRecord(raw) && id !== null && use !== undefined ? [{ id, name: readText(raw["name"]), use, pdf: raw["pdf"] === true }] : [];
   });
   return { project, files, sessions: readSessions(value["sessions"]), tokens: readNumber(value["message_tokens"]) ?? 0 };
+}
+
+/**
+ * holdsNothing says that a project is only a name. It counts what the server sent, not
+ * what this page could read of it, because the answer decides about deleting.
+ */
+export function holdsNothing(value: unknown): boolean {
+  const project = isRecord(value) ? readSharedProject(value["project"]) : null;
+  if (project === null || !isRecord(value) || !Array.isArray(value["files"]) || !Array.isArray(value["sessions"])) {
+    return false;
+  }
+  return value["files"].length + value["sessions"].length + project.files + project.sessions + project.notes.length + project.hosts.length === 0 && project.folder.length === 0 && project.rules.trim().length === 0;
 }
 
 /** readSharedCard reads what a question about shared files is about. */
@@ -182,6 +197,80 @@ export function knowsText(project: SharedProject): string {
 /** hasMasked says that the server saved the text with a mark in place of a secret. */
 export function hasMasked(project: SharedProject | null): boolean {
   return project !== null && project.rules.includes("[REDACTED:");
+}
+
+/** noteTitle is the first line of a note. */
+export function noteTitle(note: string): string {
+  return (note.split("\n").find((line) => line.trim().length > 0) ?? "").trim();
+}
+
+/** noteLines is "3 lines", or "" for a note of one line. */
+export function noteLines(note: string): string {
+  const lines = note.split("\n").filter((line) => line.trim().length > 0).length;
+  return lines > 1 ? `${lines} lines` : "";
+}
+
+/** noteHint is the line below the box for a new note. */
+export function noteHint(text: string): string {
+  return text.trim().length === 0 ? "The first line is the title." : "Enter saves it. Shift + Enter makes a new line.";
+}
+
+/** placeOfNote finds a note that the page saw at a place. It moves when another one is removed. -1: it is gone. */
+export function placeOfNote(notes: readonly string[], at: number, was: string): number {
+  return notes[at] === was ? at : notes.indexOf(was);
+}
+
+/** Text of notes that is not saved: the box, and a note that is open. No session gets it. */
+export interface NoteDraft {
+  readonly text: string;
+  readonly open: { readonly at: number; readonly was: string; readonly text: string } | null;
+}
+
+export const NO_DRAFT: NoteDraft = { text: "", open: null };
+
+/** draftKey names the draft of a project, or of one that is not made yet. */
+export function draftKey(project: number | null, folder: string): string {
+  return `konsolai.web.note.${project ?? `new:${folder}`}`;
+}
+
+export function readNoteDraft(storage: Pick<Storage, "getItem"> | null, key: string): NoteDraft {
+  try {
+    const value: unknown = JSON.parse(storage?.getItem(key) ?? "null");
+    if (!isRecord(value)) {
+      return NO_DRAFT;
+    }
+    const open = value["open"];
+    const at = isRecord(open) ? readNumber(open["at"]) : null;
+    return { text: readText(value["text"]), open: isRecord(open) && at !== null ? { at, was: readText(open["was"]), text: readText(open["text"]) } : null };
+  } catch {
+    return NO_DRAFT;
+  }
+}
+
+/** writeNoteDraft keeps a draft for this tab. An open note without a change is none. */
+export function writeNoteDraft(storage: Pick<Storage, "setItem" | "removeItem"> | null, key: string, draft: NoteDraft): void {
+  try {
+    if (draft.text.length === 0 && (draft.open === null || draft.open.text === draft.open.was)) {
+      storage?.removeItem(key);
+    } else {
+      storage?.setItem(key, JSON.stringify(draft));
+    }
+  } catch {
+    // Storage is closed in some private windows.
+  }
+}
+
+/** followNotes keeps an open note at its place in new notes. When it is gone, its text goes into the box. */
+export function followNotes(draft: NoteDraft, notes: readonly string[]): NoteDraft {
+  if (draft.open === null) {
+    return draft;
+  }
+  const at = placeOfNote(notes, draft.open.at, draft.open.was);
+  if (at >= 0) {
+    return at === draft.open.at ? draft : { ...draft, open: { ...draft.open, at } };
+  }
+  const kept = draft.open.text === draft.open.was ? "" : draft.open.text;
+  return { text: [draft.text, kept].filter((text) => text.trim().length > 0).join("\n\n"), open: null };
 }
 
 export function fileUseText(use: FileUse, pdf = false): string {

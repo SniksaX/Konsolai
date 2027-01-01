@@ -786,8 +786,11 @@ const STORED_SKIP_TOOLS: ReadonlySet<string> = new Set(["finish", "final", "scou
 
 /** storedShellOutcome reads a shell result preview: its exit code, error line
  *  and timeout marker (the page shows the same chips as a stored lead row). */
-function storedShellOutcome(result: string): { exitCode: number | null; status: "ok" | "error" | "timeout"; reason: string } {
+function storedShellOutcome(result: string): { exitCode: number | null; status: "ok" | "error" | "timeout" | "denied"; reason: string } {
   const text = result.trim();
+  if (/^user rejected\b/.test(text)) {
+    return { exitCode: null, status: "denied", reason: text.replace(/^user rejected:?\s*/, "").split("\n")[0]?.slice(0, STORED_REASON_MAX) || "you said no" };
+  }
   const exitMatch = /(?:^|\n)exit_code:\s*(-?\d+)/.exec(text);
   const exitCode = exitMatch !== null ? Number.parseInt(exitMatch[1] as string, 10) : null;
   const timedOut = /^timed out\b/i.test(text) || /\btimed out\b/i.test(text.split("\n")[0] ?? "");
@@ -796,7 +799,7 @@ function storedShellOutcome(result: string): { exitCode: number | null; status: 
   if (timedOut) {
     return { exitCode, status: "timeout", reason: reason || "timed out" };
   }
-  const ok = exitCode === null ? true : exitCode === 0;
+  const ok = exitCode === null ? !/^error: /.test(text) : exitCode === 0;
   return { exitCode, status: ok ? "ok" : "error", reason: ok ? "" : reason };
 }
 
@@ -859,7 +862,7 @@ function storedAgentActivityFromSteps(agent: LiveAgent, workspace: string): Stor
  *  assistant tool call is one running row and its tool message closes it; the
  *  intermediate assistant text is narration and the reasoning_content is the
  *  Thinking block. The scout's finish call and final report are not rows. */
-function storedAgentActivityFromTranscript(messages: readonly AgentTranscriptMessage[], workspace: string): StoredAgentActivity {
+function storedAgentActivityFromTranscript(messages: readonly AgentTranscriptMessage[], workspace: string, steps: readonly AgentStep[] = []): StoredAgentActivity {
   const activity: LiveActivityLike[] = [];
   const byCall = new Map<string, number>();
   const narration: NarrationEntry[] = [];
@@ -882,7 +885,10 @@ function storedAgentActivityFromTranscript(messages: readonly AgentTranscriptMes
           continue;
         }
         const args = storedArgs(call.arguments);
-        const view = storedToolView(tool, args, workspace);
+        // The page gets a long call cut, such as one with a whole file in it. The step has its target.
+        const own = storedToolView(tool, args, workspace);
+        const step = own.target.length > 0 || call.id.length === 0 ? undefined : steps.find((one) => one.id === call.id);
+        const view = step === undefined ? own : { target: step.target, path: step.path };
         const indexInActivity = activity.length;
         if (call.id.length > 0) {
           byCall.set(call.id, indexInActivity);
@@ -933,7 +939,7 @@ function storedAgentActivityFromTranscript(messages: readonly AgentTranscriptMes
 export function storedAgentActivity(agent: LiveAgent, workspace = ""): StoredAgentActivity {
   const transcript = agent.transcript ?? [];
   if (transcript.length > 0) {
-    return storedAgentActivityFromTranscript(transcript, workspace);
+    return storedAgentActivityFromTranscript(transcript, workspace, agent.steps);
   }
   return storedAgentActivityFromSteps(agent, workspace);
 }

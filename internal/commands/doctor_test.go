@@ -65,7 +65,7 @@ func TestDoctorUp(t *testing.T) {
 		t.Fatalf("exit %d\n%s", code, out.String())
 	}
 	text := out.String()
-	for _, want := range []string{"alpha, beta", "0600", "pgpass", "absent", "color=none", "width=80", "height=24", "NO_COLOR=on", "not configured", "fix: database.url"} {
+	for _, want := range []string{"alpha, beta", "0600", "pgpass", "absent", "color=none", "width=80", "height=24", "NO_COLOR=on", "not configured", "fix: /set database"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q\n%s", want, text)
 		}
@@ -158,6 +158,9 @@ func TestDoctorMissingBinaryAndModes(t *testing.T) {
 			t.Fatalf("missing %q\n%s", want, text)
 		}
 	}
+	if !strings.Contains(text, "!  chromium") {
+		t.Errorf("a missing browser counts as a fault\n%s", text)
+	}
 	if strings.Contains(text, secret) {
 		t.Fatal("pgpass secret leaked")
 	}
@@ -175,7 +178,7 @@ func TestDoctorConfigMissing(t *testing.T) {
 	if code := runDoctor(context.Background(), env, nil); code != 1 {
 		t.Fatalf("exit %d\n%s", code, out.String())
 	}
-	if !strings.Contains(out.String(), "missing") || !strings.Contains(out.String(), "fix: konsolai /config init") {
+	if !strings.Contains(out.String(), "missing") || !strings.Contains(out.String(), "konsolai /config init") || strings.Contains(out.String(), "chmod") {
 		t.Fatalf("%s", out.String())
 	}
 }

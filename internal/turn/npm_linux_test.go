@@ -330,7 +330,7 @@ func TestTurnNpmUserMakesBin(t *testing.T) {
 		return yes(q)
 	}, yes)
 	b.run(shLent("1", npm+"tool"), sh("c", program), finishWith("f", program))
-	has(t, "the second question", b.question(1), "Nothing was copied: node_modules/.bin (you changed it in the project meanwhile)",
+	has(t, "the second question", b.question(1), "Nothing was copied: node_modules/.bin (it changed in the project meanwhile)",
 		"passed in the sandbox", "  1 package, 4 files, 1 program in node_modules\n")
 	b.want(program, runs)
 	b.want("node_modules/.bin/mine", "mine\n")

@@ -328,6 +328,9 @@ type Config struct {
 	// of a plan that the user is asked about at once, see StoppedPlan.
 	Auto, NewProject bool
 	PlanAgain        string
+	// Part says that the work is one part of a larger one: Run ends without the
+	// question about the changes, and the caller takes them from the Box.
+	Part bool
 	// WorkLimit ends a round of a try-first turn after this much time of the
 	// model and the tools.
 	WorkLimit time.Duration
@@ -337,6 +340,11 @@ type Config struct {
 	// that he is still asked about the work. atQuestion says that the question
 	// about all changes was open. nil or false ends the turn without a question.
 	AfterStop func(atQuestion bool) (context.Context, bool)
+	// BringIn takes the project's version of files that changed there meanwhile into
+	// the Box, together with the changes of the turn. note tells the model about it.
+	// It returns the files that it leaves alone: there the project's version counts,
+	// and the model makes its changes again, as without BringIn.
+	BringIn func(ctx context.Context, files []string) (note string, rest []string, err error)
 	// Hold takes over work that the user did not keep, so that it can come back.
 	// The caller then leaves the Box open.
 	Hold func(*Held)
@@ -349,6 +357,10 @@ type Config struct {
 	Git, CanUndo bool
 	// Look lets a try-first turn look at the page that it changed, or is nil.
 	Look *LookOptions
+	// Unfinished says that others still work on this turn: an app then waits for
+	// their changes too, and an answer without finish is asked about once. nil means
+	// nobody.
+	Unfinished func() bool
 	// Apps keeps the apps that start_app starts. nil starts none.
 	Apps *apps.Manager
 
@@ -582,6 +594,8 @@ type runState struct {
 	runs  []commandRun
 	check string
 	acted bool
+	// openNudged says that the model heard once that others still work.
+	openNudged bool
 	// failedRuns are the commands that failed at least once in this turn, by
 	// proofKey.
 	failedRuns map[string]bool
@@ -776,7 +790,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 		}
 		// Only a policy that never thinks says so to the provider. In the others
 		// a step without extra thinking keeps the model's own way.
-		opts := llm.ChatOptions{Thinking: think, ModelDecides: cfg.ThinkingPolicy != ThinkOff, Temperature: temp, TopP: cfg.TopP, Trace: cfg.CallTrace}
+		opts := llm.ChatOptions{Thinking: think, ModelDecides: cfg.ThinkingPolicy != ThinkOff, Temperature: temp, TopP: cfg.TopP, Trace: cfg.CallTrace, SmallSteps: cfg.Part}
 		state.shellFail = false
 		forcingPlan := state.toolsGone && cfg.RequirePlan && !state.planApproved
 		if forcingPlan && cfg.ThinkingPolicy == ThinkPlanStep {
@@ -884,9 +898,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 		}
 		if errors.Is(err, llm.ErrTruncated) {
 			msgs, userIdx = cfg.compact(msgs, userIdx, task, state)
-			est := cfg.Client.EstimatePromptTokens(msgs, stepSpecs)
-			window := cfg.Client.ContextWindow()
-			room := window - est - contextSafety
+			room := MaxTokensFor(cfg.Client.ContextWindow(), cfg.Client.EstimatePromptTokens(msgs, stepSpecs), max(cfg.tokenCap(), retryOutputTokens))
 			if room < minOutputTokens {
 				return ErrContextOverflow
 			}
@@ -979,9 +991,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			busy.Stop()
 			if errors.Is(err, llm.ErrTruncated) {
 				msgs, userIdx = cfg.compact(msgs, userIdx, task, state)
-				est := cfg.Client.EstimatePromptTokens(msgs, stepSpecs)
-				window := cfg.Client.ContextWindow()
-				room := window - est - contextSafety
+				room := MaxTokensFor(cfg.Client.ContextWindow(), cfg.Client.EstimatePromptTokens(msgs, stepSpecs), max(cfg.tokenCap(), retryOutputTokens))
 				if room < minOutputTokens {
 					return ErrContextOverflow
 				}
@@ -1064,6 +1074,14 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				_ = rec.Message(ctx, nudge)
 				continue
 			}
+			if cfg.Unfinished != nil && !state.openNudged && cfg.Unfinished() {
+				// Words alone end the turn, and the work of the others with it.
+				state.openNudged = true
+				nudge := llm.Message{Role: llm.RoleSystem, Content: unfinishedNote}
+				msgs = append(msgs, nudge)
+				_ = rec.Message(ctx, nudge)
+				continue
+			}
 			if cfg.Task == "docs" && state.planApproved && !state.wroteFile && !state.exportedDoc && !state.docsNudged {
 				state.docsNudged = true
 				note := DocsFileNote
@@ -1091,7 +1109,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				text = markupLine
 				leaked = true
 			}
-			if before, ok := cfg.answerStands(ctx, state); ok {
+			if before, ok := cfg.answerStands(ctx, state, text); ok {
 				storeFinishSummary(ctx, rec, &msgs, before)
 				return nil
 			}
@@ -1919,7 +1937,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				state.finished(result)
 				st.named(cfg.namedCheck(result.Check).cmd)
 				text := trimLeadingBlanks(result.Output)
-				if before, ok := cfg.answerStands(ctx, state); ok {
+				if before, ok := cfg.answerStands(ctx, state, text); ok {
 					storeFinishSummary(ctx, rec, &msgs, before)
 					return nil
 				}

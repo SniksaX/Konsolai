@@ -79,7 +79,7 @@ export function answerLabel(question: Question, decision: Decision, text?: strin
   if (question.kind === "keep_files") {
     if (decision === "keep_some") {
       const extras = question.review?.extras;
-      const names = (text ?? "").split(",").map((number) => (extras !== undefined ? extras[Number(number) - 1]?.folder : question.options?.[Number(number) - 1]) ?? "");
+      const names = (text ?? "").split(",").map((number) => (extras !== undefined ? extras[Number(number) - 1]?.folder : question.options?.[Number(number) - 1]?.split(" · ")[0]) ?? "");
       const all = extras !== undefined && question.choices.some((choice) => choice.decision === "approve") ? "keep all, also" : "keep";
       return `${all} ${names.filter((name) => name.length > 0).join(", ")}`;
     }
@@ -88,6 +88,9 @@ export function answerLabel(question: Question, decision: Decision, text?: strin
     }
     if (decision === "continue") {
       return "go on";
+    }
+    if ((question.options ?? []).length > 0) {
+      return decision === "approve" ? "keep all of these" : "keep none of these"; // the other changes have their own question
     }
     return decision === "approve" ? "keep all" : "keep nothing";
   }

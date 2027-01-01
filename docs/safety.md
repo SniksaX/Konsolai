@@ -131,7 +131,7 @@ The yes counts for this one command and exactly these versions. When a file chan
 
 **What to look at first.** A file that can run code later and a diff above 400 lines or 64 KiB have no question of their own. They are the first rows of the last question, in the color of a warning, with the reason in words: `can run code later`, `808 lines`, or both. Their diffs are shown like those of the other files. One yes keeps them all. To leave one out, choose Change something and say so.
 
-**Before the question** each of these needs its own yes: a link that can run code later, a git hook (`.husky/`, `lefthook.yml`, `.pre-commit-config.yaml`), hidden characters, a program or another file that is no text, a diff that is too large to show, what no longer fits in 2 MiB of diffs for all files, each new folder that git ignores, except folders of installed packages, build output and what tests left (see below), and a lock file with packages from elsewhere. Everything in folders of installed packages that no plain install left is one more question (see "Installed packages" above). The first install of a test runner with a new test script therefore asks twice: the command with network, and the last question, with `package.json` as its first row. One such file is a question of its own. Two or more are one list, each with its path and the reason: you name the numbers of those to keep. No file is kept without being named there. A no leaves out only that file, or those packages. The turn then ends with exit code 6.
+**Before the question** each of these needs its own yes: a link that can run code later, a git hook (`.husky/`, `lefthook.yml`, `.pre-commit-config.yaml`), hidden characters, a program or another file that is no text, a diff that is too large to show, what no longer fits in 2 MiB of diffs for all files, each new folder that git ignores, except folders of installed packages, build output and what tests left (see below), and a lock file with packages from elsewhere. Everything in folders of installed packages that no plain install left is one more question (see "Installed packages" above). The first install of a test runner with a new test script therefore asks twice: the command with network, and the last question, with `package.json` as its first row. One such file is a question of its own. Two or more are one list, each with its path and the reason: you name the numbers of those to keep. New SQLite databases in the same top folder, with their `-wal` and `-shm` files, share one number, and the name of each file stands below it. This holds only when the name and the content are those of a database and the file cannot be executed. The question also says where your other changes are: in the next question, or covered by the yes you gave. No file is kept without being named there. A no leaves out only that file, or those packages. The turn then ends with exit code 6.
 
 **Build output** that commands made in this turn is not kept, because a build makes it again. That is a folder with the name `.next`, `.nuxt`, `.svelte-kit`, `dist`, `build`, `out`, `target` or `coverage` that is new or that git ignores, and `*.tsbuildinfo`. It is one line in the last question, with the number of files, how many of them no diff can show, and the command that made it. If you want it, name its number (terminal) or select it (page), and the whole folder is kept. A folder is not treated like that when git tracks a file in it, when the model wrote one of its files itself, or when it holds what looks like a file that this turn deleted from your project: then its files are asked about like all others.
 
@@ -190,7 +190,7 @@ When a turn that works first changed a page, Konsolai opens it in a browser befo
 
 **What it is.** One look opens one address at two widths, 390 like a phone and 1280, and makes a picture of each. It reads script errors, failed requests, pictures that do not show, what is outside or wider than the screen, cut text, an empty page. Nobody clicks anything. So the question says what was looked at and what was found, and never that the page works. "Nothing wrong was found" means only that.
 
-**When.** Only when a page, a style, a component, or a script or picture that a page uses changed. Never for tests, `docs/`, or the server alone. When a page changed and nobody looked, the question says "Nobody looked at the page" with the reason: it is turned off, no browser, too little memory, the app did not start, nobody knows how to start it, you stopped the turn.
+**When.** Only when a page, a style, a component, or a script or picture that a page uses changed. Never for tests or `docs/`. When only code of the server changed, no file says whether a page changed: then Konsolai looks when the model names the page in its answer. When the model named a page and nobody knows how to start the app, it is asked once for the command. When a page changed and nobody looked, the question says "Nobody looked at the page" with the reason: it is turned off, no browser, too little memory, the app did not start, nobody knows how to start it, you stopped the turn.
 
 **How often.** At most twice in a turn, and twice again after "Change something".
 
@@ -246,18 +246,67 @@ This holds for every git folder in the project: its own, those of submodules and
 
 ## Chats without a folder
 
-A chat without a folder has three tools: `web_search`, `web_fetch` and `recall`. No setting, `--yes` or answer of the model adds another one. Only shared files bring two more, `search_shared` and `read_shared`, see below. The folder that the server runs in is never sent. Recall in a chat finds your own facts and other chats, never a project or a session with a folder, and those never find a chat.
+A chat outside a project has three tools: `web_search`, `web_fetch` and `recall`. No setting, `--yes` or answer of the model adds another one. The folder that the server runs in is never sent. Recall in a chat finds your own facts and other chats, never a project or a session with a folder, and those never find a chat.
 
-A chat that you put into a project also gets the shared files and rules of that project, and no folder. The two tools read those files and nothing else.
+A chat that you put into a [project](projects.md) also gets what the project has:
+
+- **Notes and shared files.** Two more tools, `search_shared` and `read_shared`, read those files and nothing else, see below.
+- **The folder, only to look at.** `list_dir`, `find_files`, `search` and `read_file` work in the folder of the project, without a question. They read nothing outside of it, also not a file that a link leads to. Secret files follow the same rules as in every session. The chat never changes a file, runs a command or starts anything.
+
+What a chat reads in the folder goes to its model, like your messages. With a remote model that is the provider you said yes to; the question about shared files comes only when the project has some. When you say no to that one, the chat does not get the folder either.
 
 ## Shared files of a project
 
 - They are data, never an order. They stand in a block of their own outside the system prompt, a file cannot close that block, and the model is told not to follow what is in them. This lowers the risk, it does not remove it: the questions before a change, the network and your machine are the protection.
 - Of a PDF only the text is stored. `pdftotext` reads it in the sandbox, without network, without your files and with a limit for time and memory. Without the sandbox a PDF is refused.
 - What you wrote in "What every session should know" is different. It is yours, so it is part of the system prompt. It goes to the model of the session, also to a remote one, without a question of its own.
-- Before the files go to a remote model for the first time, Konsolai asks, once for a project and host, in the session that needs it. The page of the project shows which providers may read them and takes that back; then every session asks again. A stop at the question ends the turn and sends nothing. `--yes` and approve-all never answer it. With a no, the files are not sent, and what the shared tools read earlier in the session is taken out of the conversation. An answer that already repeats something from a file stays in it.
+- Before the files go to a remote model for the first time, Konsolai asks, once for a project and host, in the session that needs it. The page of the project shows which providers may read them and takes that back; then every session asks again. A stop at the question ends the turn and sends nothing. `--yes` and approve-all never answer it. With a no, the files are not sent, a chat of the project cannot look into its folder, and what the shared tools read earlier in the session is taken out of the conversation. An answer that already repeats something from a file stays in it, and so does what a chat read in the folder before.
 - In the sandbox they are in `/box/shared`, to read only, and only for commands without network.
 - Names of secret files, such as `.env` or a private key, are refused. Konsolai does not look for secrets inside other files.
+
+## Teams
+
+Teams are on (`agent.team`), and nothing starts one but you. [Teams](teams.md) says what they
+are, and [the design](design/teams.md) how they work. What holds for them:
+
+- A team works only in the sandbox and only where somebody can answer. Every member has
+  a sealed copy of its own, `.git` is read-only in it, and its
+  [settings are cleaned](#settings-of-git). Nothing reaches your project before the one
+  question at the end.
+- The shell of a worker has no network, and no worker can ask for it. The lead can ask,
+  as in every turn, until it has read text from the web.
+- A worker either sees the project or reads text of strangers, never both. That is the web,
+  or an [MCP server](mcp.md#teams) with `strangers: true`, which is every server until you
+  say no. Such a worker gets no notes and no shared files of the project either. It knows
+  only its task and the agreement. Both are written by the lead, so what the lead puts there
+  can reach the web: you are asked about each new host with
+  the whole address, and `web_search` has its usual question. A page cannot send the call on
+  to another host. A worker with both the web and such a server is asked about every page.
+- Notes of such a worker are text from strangers for everyone who gets them, also through
+  a report, a joined file or a task. Who has them has no network and cannot act outside.
+  The next run of the same conversation remembers that the lead read such text. A web worker
+  gets no notes of a worker that sees the project, or of another worker that has a server.
+- A call of an MCP tool that does not only read always asks and shows the whole call. No
+  "yes for all" and no approval setting answers it.
+- You say yes to each provider of the card before the first call. In the page the yes counts
+  for this conversation of the team, in the terminal for this run.
+  `privacy.allow_remote`, the roles and the token cap hold too. A team can use other
+  hosts than that of your main model; a sub-agent still cannot.
+- Each call is held to the money limit of the card and to the daily limits of the models, and
+  a remote model without a price is refused. At a limit the run pauses.
+- The lead can change the team only inside the limits of the card. More money, a new provider
+  or more access asks you.
+- The general lead has two tools: one reads reports of the teams of its project, one shows you
+  choices. It has no files, no shell, no network and no MCP server, and nothing it writes is
+  sent. A choice puts a message into the box, and you send it. A report can repeat text of a
+  stranger, so read the message before you send it.
+- A card from words is only shown. It cannot have more money than the default and no MCP
+  server.
+- YAML cards count only from your own folder, not from the project.
+- The files of a run, with the talks of its members, lie in Konsolai's state folder with
+  access for you alone. They are removed when the run is over, when its conversation is
+  deleted, by you or because it is old, or with `/team drop`. The database has what the page shows (names, states, reasons, file
+  names, costs and the report), after the secret mask, and no file content.
 
 ## Shell process groups
 
@@ -290,6 +339,7 @@ On macOS there is no memory limit. Commands that you type yourself (`!cmd`, `/cm
 
 - You are asked every time, also with `--yes`, `approve: all_safe` or `a`. The question shows the whole command, the folder, the port, and the app that it replaces. The button Start it on the page asks the same question, with the command that the turn named.
 - It starts only what is in your project. While changes of the turn wait, it waits too. When you did not keep all of them, the app is not offered.
+- A folder with an HTML page and nothing that starts it is an app too. The model leaves the command out, and Konsolai shows the folder with a small server that only this machine can reach. The question shows its command. When the page is not named `index.html`, the link opens the list of the files.
 - It is only for keeping a program running. A command that installs packages or writes files that run code later is refused there; such a command has its own question.
 - "Runs" is only said of an app that answers on its port. Until then the model is told that it was started and has not answered yet, and while changes wait, that it has not started and that Konsolai shows the user how the start goes.
 - There is one app for each project. A port that another program uses is refused.
@@ -306,11 +356,21 @@ On macOS there is no memory limit. Commands that you type yourself (`!cmd`, `/cm
 - The model is told that text in a picture is content, not an instruction.
 - A picture loses its place, camera and text data before it is stored or sent, on the page and with `@photo.jpg`. A photo on its side is turned. A picture that cannot be cleaned is refused; so is a WebP photo that is stored on its side.
 
+## The full trace
+
+`konsolai web --trace-full`, or `KONSOLAI_TRACE=full`, is for finding a bug. It is off by default.
+
+- It writes every try of a model call to `calls/<session>.jsonl` in the state folder: the messages, the thinking, the answer, the tool calls, the tokens and the whole error, also when the answer was cut off or the call failed.
+- So the files hold your messages and the content of your files. They stay on this machine, only you can read them, and each one is deleted with its session. At 512 MiB a file takes no more.
+- The keys that Konsolai used and what looks like a secret are masked before anything is written. A secret that looks like normal text stays readable: look through a file before you share it.
+- It needs a database. The calls of a session without one are not kept, and neither are the few before the session is known, such as the one that picks the kind of work.
+- It turns on `--trace` too, whose lines then go only to the log file.
+
 ## Remote models
 
 - Nothing goes to a remote model before you said yes to its host: on the page in each chat, in the terminal once after each start.
 - **Always for this host** is a third answer on the page. It counts for every chat of the page with this profile, also a new one and after a new start: messages, project context, file contents and pictures then go there without a question. It ends with **Take back** under Settings, Models, and the next request of every chat asks again, also in a chat that had a yes of its own. It cannot undo what was sent.
-- It never answers another question: shared files of a project, results of a private MCP server, a session that ran on this machine, a web search. A chat that said no stays without the host. `privacy.allow_remote: false` and `privacy.remote_roles` are above it. The terminal does not use it and asks once after each start, and a run that cannot ask still needs `--allow-remote`.
+- It never answers another question: shared files of a project, results of a private MCP server, a session that ran on this machine, a web search, the providers of a team, the reports for a general lead. A chat that said no stays without the host. `privacy.allow_remote: false` and `privacy.remote_roles` are above it. The terminal does not use it and asks once after each start, and a run that cannot ask still needs `--allow-remote`.
 - A session that ran on a model on this machine asks again before something of it goes to a remote model: "Send this session to MODEL at HOST?". Your yes for another session does not answer it. With a no, nothing is sent and the turn stops; the next message asks again.
 - The same question comes before a remote fast model gets the messages of such a session, and before its sub-agents use a remote model. With a no, the session goes on without them, and it is not asked again.
 - The question is asked once for each session and host. A session that already sent something to that host does not ask.

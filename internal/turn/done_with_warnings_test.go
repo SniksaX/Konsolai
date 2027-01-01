@@ -35,6 +35,10 @@ func scriptModelBodies(t *testing.T, calls []llm.Message, bodies *[]string) *llm
 			return
 		}
 		body, _ := io.ReadAll(r.Body)
+		if len(body) == 0 { // it asks what the server can
+			http.NotFound(w, r)
+			return
+		}
 		mu.Lock()
 		if bodies != nil {
 			*bodies = append(*bodies, string(body))

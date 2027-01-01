@@ -8,6 +8,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/intent"
 	"github.com/SniksaX/Konsolai/internal/memory"
+	"github.com/SniksaX/Konsolai/internal/quote"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
@@ -52,6 +53,7 @@ func init() {
 // IsContinue reports a short message that only says to go on: at most six words,
 // in English or French. Case, accents and punctuation do not matter.
 func IsContinue(s string) bool {
+	s = quote.Without(s)
 	lower := strings.ToLower(strings.TrimSpace(s))
 	if len(strings.Fields(s)) > 6 || strings.HasPrefix(lower, "résum") {
 		return false // "résume" asks for a summary

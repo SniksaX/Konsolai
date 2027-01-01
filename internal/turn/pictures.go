@@ -3,6 +3,7 @@ package turn
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -110,6 +111,15 @@ func (r *Runner) takePictures(cwd string, req *Request, text string) (string, er
 		return text, nil
 	}
 	main := r.Profile.Roles.Main
+	if req.General != nil {
+		return "", errors.New("the general lead reads only the reports of the teams, no pictures")
+	}
+	if req.Team != nil {
+		main = req.Team.Card.Lead.Model // they go to the lead only
+		if !r.Profile.ReadsPictures(main) {
+			return "", fmt.Errorf("%s, the model of the lead, cannot read pictures", main)
+		}
+	}
 	if !r.Profile.ReadsPictures(main) {
 		if other := r.Profile.PictureModel(); other != "" {
 			return "", fmt.Errorf("%s cannot read pictures. %s can: /set model main %s", main, other, other)

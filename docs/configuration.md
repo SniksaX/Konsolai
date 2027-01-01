@@ -90,6 +90,8 @@ The `name` column is accepted by `/set` in place of a full key path. The `values
 | approve | ask \| in_plan \| all_safe | agent.approve |
 | flow | auto \| try_first \| plan_first | agent.flow |
 | look | auto \| off | agent.look |
+| team | on \| off | agent.team |
+| team_runs | \<n\> | agent.team_runs |
 | plan | act_low\|act_high\|build on\|off | agent.plan.act_low, agent.plan.act_high, agent.plan.build |
 | trace | on \| off | ui.trace |
 | stats | on \| off | ui.stats |
@@ -104,7 +106,7 @@ The `name` column is accepted by `/set` in place of a full key path. The `values
 | elide | \<trigger\> \<target\> | context.elide_trigger, context.elide_target |
 | ctx | warn\|hot \<pct\> | ui.ctx_warn_pct, ui.ctx_hot_pct |
 | timeout | shell \<sec\> \| model \<sec\> | tools.shell.default_timeout_sec, llm.idle_timeout_seconds |
-| mcp | add stdio \<name\> \<command\> [args...] \| add http \<name\> \<url\> \| remove \| enable \| disable \| trust \<name\> ask\|read_only\|auto \| allow \| deny \<name\> \<glob\> \| header \| env \<name\> \<KEY\> \<value\> | mcp.servers.*, mcp.max_inline_tools |
+| mcp | add stdio \<name\> \<command\> [args...] \| add http \<name\> \<url\> \| remove \| enable \| disable \| trust \<name\> ask\|read_only\|auto \| strangers \<name\> yes\|no \| allow \| deny \<name\> \<glob\> \| header \| env \<name\> \<KEY\> \<value\> | mcp.servers.*, mcp.max_inline_tools |
 | agents | auto \| on \| off \| max_per_turn \<n\> \| token_budget \<n\> \| model \<name\> \| depth \<n\> | agents.mode, agents.max_per_turn, agents.token_budget, agents.model, agents.depth |
 
 ## Models
@@ -197,7 +199,9 @@ What leaves the machine is the prompts and the file contents a turn attaches, pl
 
 A model entry can name the environment variable that holds its bearer key: `api_key_env`. The key is read at call time; when the variable is unset the client falls back to `~/.config/konsolai/secrets` (mode `0600`, directory `0700`, never in the repository or in `config.yaml`). `/set key <model>` reads a key with hidden input and writes that file. `/set` refuses keys as plain arguments.
 
-A model also accepts `max_tokens_field` (`max_tokens` or `max_completion_tokens`), `send_temperature` (default true; some providers reject the field), `context` (the size of the context window in tokens, at least 4096; see below), and optional `price_in` / `price_out` in USD per million tokens.
+A stored key stays when its model goes, unless you say so: `/set model remove <name>` asks "Delete its key too?" when a key is stored. No is the default, `--yes` never answers it, and nobody is asked when a profile has its own model of the same name, because all profiles share the keys. `/set key` without a name lists the stored keys that no model of any profile has, by name only, and `/set key remove <name>` deletes one of them. A key in an environment variable is never touched.
+
+A model that you add without a price gets the one that Konsolai knows of its provider: today that is only `deepseek-flash`, with its price at the busiest hours. `/set model price_in` and the page change it. A model also accepts `max_tokens_field` (`max_tokens` or `max_completion_tokens`), `send_temperature` (default true; some providers reject the field), `context` (the size of the context window in tokens, at least 4096; see below), and optional `price_in` / `price_out` in USD per million tokens.
 
 `context` is how much text a model can work with. While it is not set, or `0`, Konsolai takes the number that the server reports, then the one of the provider's preset, found by the address of the endpoint. If nobody says it, Konsolai works with 32,768 tokens and says so once in the session, in `/doctor` and in the model settings, because long work can stop there. `/set model context <name> <tokens>` stores the number, and `default` in place of it unsets it. `/set model` shows the number and where it comes from. The preset of DeepSeek says 400,000. Its models take more, but each step sends everything again, so a very full window costs more.
 
@@ -231,7 +235,7 @@ Many remote models think before they answer, and that text counts as output. Dee
 
 It is sent only to a model that is known to think: at DeepSeek always, otherwise when `reasoning_effort` is set or after the first reply with reasoning. An unknown server gets the DeepSeek field when `thinking_mode` is set. A model that refuses the word, or thinks all the same, is remembered until Konsolai ends and is not told again.
 
-A model that thinks gets `llm.thinking_max_tokens` (4096) of room on top of its answer. When the reasoning still leaves no room, Konsolai tries once with much more (at least 32,768 tokens, inside the context window), then once without thinking. A model that cannot be told not to think is asked to answer now. Each try is shown, and what the cut reply had written does not count. If all of it fails the turn says so, the work stays, and `continue` goes on.
+A model that thinks gets `llm.thinking_max_tokens` (4096) of room on top of its answer. When the reasoning still leaves no room, Konsolai tries once with much more (at least 32,768 tokens, inside the context window), then once without thinking. A worker of a team gets no more room, but the word to take one small step: with more room it would plan all its work again. A model that cannot be told not to think is asked to answer now. The next call thinks again: when a provider asks for the reasoning of every earlier answer, as DeepSeek does, an answer without reasoning goes back with an empty `reasoning_content`. Each try is shown, and what the cut reply had written does not count. If all of it fails the turn says so, the work stays, and `continue` goes on.
 
 ```sh
 konsolai /set model add gpt --provider openai
@@ -331,6 +335,10 @@ konsolai /set model concurrency local 4
 
 Sub-agents read the project as it is on disk. In a turn that works in the sandbox first they do not see the changes that wait; the tool result says so.
 
+## Teams
+
+`agent.team` (`/set team on|off`, default on) offers teams: a lead and workers share one job, in the third tab of the page and with `/team` in the terminal. Off hides the tab, and `/team` then only lists the teams and drops open runs. Without the sandbox no team starts, and the tab says what is missing. `agent.team_runs` (`/set team_runs <n>`, default 2, 1 to 4) is how many teams work at the same time, over all Konsolai programs of your user on this computer; one more waits. A team keeps its place while it asks you whether to keep its work. The cards of the page lie in the database, those of the terminal are YAML files in `~/.config/konsolai/teams/`, or below `XDG_CONFIG_HOME`. See [Teams](teams.md).
+
 ## Web search
 
 `tools.web.search` says who searches the web: `exa` (the default), `searxng` or `off`. Exa works without a key up to a free limit, and then only over IPv4. `/set web key` stores a key of your own in the secrets file under the name `exa_search`. For your own server use `/set web searxng_url http://localhost:8888` and `/set web search searxng`; the server must allow json (`search.formats` in its `settings.yml`). `tools.web.results` caps the number of results. `tools.web.enabled: false` turns off searching and opening pages.
@@ -376,6 +384,7 @@ mcp:
 | `url`, `headers` | http only; `https`, or plain `http` on a loopback or private host; `headers` values may be a `${ENV_VAR}` reference |
 | `enabled` | default `true` |
 | `trust` | `ask` (default), `read_only` or `auto` |
+| `strangers` | default `true`; can people you don't know write what this server shows? Only for [teams](mcp.md#teams) |
 | `timeout_ms` | default `30000`; must be positive |
 | `private` | a remote main model must not see this server unless it is confirmed |
 | `tools.allow`, `tools.deny` | shell-style globs over `tool` or `server:tool`; deny wins |
