@@ -283,7 +283,14 @@ conversation, before the first report goes there.
 With `starts` on its card it gets two more tools. `propose_plan` shows the plan and waits for
 the user, then for the teams. `send_back` gives a team of the plan a new message. Each team
 runs as a normal turn of the page, so its questions, locks, limits and records are the same
-as after a message of the user. Money is set aside when a team starts: a second team starts
+as after a message of the user.
+
+It follows the conversations that the user began from its own (`sent` in its board, so there
+is no migration). `general_follow.go` shows their questions there and begins a turn of the
+general lead when a run is over. The message of that turn is a quote, so it never counts as
+words of the user. A user stop, a pause and a team of a running plan begin none.
+
+Money is set aside when a team starts: a second team starts
 only when the rest is enough for both. A team never starts a team, so there are two levels.
 
 ## What is stored
