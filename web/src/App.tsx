@@ -3515,9 +3515,9 @@ export function App(): React.ReactElement {
   const workBoard = workRuns.at(-1)?.board;
   const asksOnWork = turnActive && live.question !== null && workBoard !== undefined ? whoAsks(workBoard, live.question.title) : "";
   const asksForWork = turnActive && live.question?.kind === "keep_files" && live.question.choices.some((choice) => choice.decision === "change");
-  const tellWorker = async (id: string, member: BoardMember, text: string): Promise<void> => {
+  const tellWorker = async (id: string, member: BoardMember, text: string, sentPick?: Picked): Promise<void> => {
     if (!turnActive || client?.tellWorker === undefined) {
-      sendTurnRef.current(toMember(member.title, text), "");
+      sendTurnRef.current(toMember(member.title, text), "", [], sentPick ?? null);
       return;
     }
     if (asksForWork) {
@@ -3527,7 +3527,7 @@ export function App(): React.ReactElement {
       return;
     }
     try {
-      const said = await client.tellWorker(id, member.name, text);
+      const said = await client.tellWorker(id, member.name, text, sentPick);
       setSaidToLead((previous) => ({ ...previous, [id]: [...(previous[id] ?? []), said] }));
     } catch (error: unknown) {
       throw new Error(error instanceof ApiError && error.code === "idle" ? sentence(error.message) : describeError(error));
@@ -3883,7 +3883,7 @@ export function App(): React.ReactElement {
                   ) : null
                 }
                 asksForWork={asksForWork}
-                onTellWorker={(member, text) => tellWorker(selectedId, member, text)}
+                onTellWorker={(member, text, sentPick) => tellWorker(selectedId, member, text, sentPick)}
                 onChat={() => setTab("chat")}
               />
             ) : shownTab === "chat" ? (
