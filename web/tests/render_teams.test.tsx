@@ -51,7 +51,7 @@ const SHOP = { id: 7, name: "Shop", named: true, folder: "/work/shop", rules: ""
 test("switch: three sides, the name of a hidden one and what waits are read out", () => {
   const html = draw(SideSwitch, { side: "code", waiting: { chat: 0, code: 0, team: 2 }, teams: true, onSide: nothing });
   assert.equal((html.match(/role="radio"/g) ?? []).length, 3);
-  assert.match(html, /aria-label="Teams (beta), 2 questions for you"/);
+  assert.match(html, /aria-label="Teams \(beta\), 2 questions for you"/);
   assert.equal((html.match(/side-switch__wait/g) ?? []).length, 1);
   const off = draw(SideSwitch, { side: "code", waiting: { chat: 0, code: 0, team: 2 }, onSide: nothing });
   assert.doesNotMatch(off, /Teams/);
