@@ -134,7 +134,7 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 	}
 	finish, _ := cfg.Tools.Get("finish")
 	cfg.Tools = cfg.Tools.Replace("finish", lastTool{finish, t})
-	cfg.Prompt = fmt.Sprintf(rules, m.Role, t.who()) + t.fileRules(card) + retireRule(card) + away + shared.System
+	cfg.Prompt = fmt.Sprintf(rules, m.Role, t.who()) + t.fileRules(card) + retireRule(card) + t.designRule(card) + away + shared.System
 	if _, ok := cfg.Tools.Get(tools.StartAppName); ok {
 		cfg.Prompt = tools.WithStartCommand(cfg.Prompt) + startRules
 	}
@@ -171,6 +171,10 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 		return err
 	}
 	if cfg.Look != nil {
+		t.mu.Lock()
+		t.leadSees = cfg.Look.Why == "" && (cfg.Look.NoPicture == nil || cfg.Look.NoPicture() == "")
+		t.mu.Unlock()
+		cfg.PendingPictures = t.picturesForLead
 		cfg.Look.Tell, cfg.Look.Said = true, func(line string) { _ = t.change(func(s *State) { s.Look = redact.String(line) }) }
 	}
 	t.listen(true)
