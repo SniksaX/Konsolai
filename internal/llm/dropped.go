@@ -90,12 +90,17 @@ type Retry struct {
 	Attempt, Of int
 	Wait        time.Duration
 	Err         error
+	// Offline says that there is no connection. The call goes on as soon as it is back,
+	// at the latest after Wait.
+	Offline bool
 }
 
 // Why is the reason in plain words.
 func (r Retry) Why() string {
 	var he *HTTPError
 	switch {
+	case r.Offline:
+		return "there is no connection to the provider"
 	case IsDropped(r.Err):
 		return "the connection to the provider dropped"
 	case errors.Is(r.Err, ErrIdleTimeout):
