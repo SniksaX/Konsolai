@@ -96,7 +96,7 @@ The `name` column is accepted by `/set` in place of a full key path. The `values
 | trace | on \| off | ui.trace |
 | stats | on \| off | ui.stats |
 | badge | on \| off | ui.badge |
-| language | auto \| en \| fr | language.mode |
+| language | auto \| en \| fr; auto keeps the first language you write in, until you ask for another one in the chat | language.mode |
 | languages | \<list\> | language.languages |
 | web | on\|off \| results \<n\> \| search exa\|searxng\|off \| searxng_url \<url\>\|off \| key | tools.web.enabled, tools.web.results, tools.web.search, tools.web.searxng_url |
 | memory | on \| off | memory.enabled |
