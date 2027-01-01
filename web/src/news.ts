@@ -3,7 +3,7 @@
 // the name of the conversation is said, never a text of it.
 
 import type { NowRow } from "./sessionRows.ts";
-import { askedThrough, teamWorks } from "./teams.ts";
+import { askedThrough, asksUser, teamWorks } from "./teams.ts";
 import type { Team } from "./teams.ts";
 
 /** Page-setting storage key (no config key): on only after a yes of the user. */
@@ -33,7 +33,7 @@ export function workOf(rows: readonly NowRow[], teams: readonly Team[]): readonl
     team.sessions.flatMap((session): Work[] => {
       const title = session.title.trim().length > 0 ? session.title : team.name;
       // The general lead shows this question, so the user hears of it from there.
-      return through.has(session.id) ? [{ id: session.id, title, state: "works" }] : session.needs !== null ? [{ id: session.id, title, state: "asks" }] : teamWorks({ ...team, sessions: [session] }) ? [{ id: session.id, title, state: "works" }] : [];
+      return through.has(session.id) ? [{ id: session.id, title, state: "works" }] : asksUser(session) ? [{ id: session.id, title, state: "asks" }] : teamWorks({ ...team, sessions: [session] }) ? [{ id: session.id, title, state: "works" }] : [];
     }),
   );
   const known = new Set(ofTeams.map((work) => work.id));
