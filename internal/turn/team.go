@@ -46,6 +46,9 @@ type TeamRun struct {
 	// Stored says that the session belongs to a team of the database, so its runs are
 	// kept there.
 	Stored bool
+	// Keep puts a worker that the user wants into the card of a Stored team. It can be
+	// nil.
+	Keep func(m team.Member) error
 	// Closing says that Konsolai stops and not the user, so the run waits for them. It
 	// can be nil.
 	Closing func() bool
@@ -233,6 +236,18 @@ func (r *Runner) runTeam(ctx context.Context, req Request, tt teamTurn) (int, st
 		state, key := config.Runtime().Remote(), "team "+tt.sessionID
 		o.Agreed = func(provider string) bool { asked, yes := state.Session(key, provider); return asked && yes }
 		o.Agree = func(provider string) { state.RememberSession(key, provider, true) }
+		const builder = "a worker that changes files" // no host has this name
+		asked, yes := state.Session(key, builder)
+		o.NoBuilder = asked && !yes
+		if keep := req.Team.Keep; keep != nil {
+			o.Builder = func(m *team.Member) {
+				if m == nil {
+					state.RememberSession(key, builder, false)
+				} else if err := keep(*m); err != nil {
+					r.warnLine("The builder is in this run, but not in the card of the team: " + err.Error())
+				}
+			}
+		}
 	}
 	t, err := team.GoOn(ctx, o, card)
 	if errors.Is(err, os.ErrNotExist) {
