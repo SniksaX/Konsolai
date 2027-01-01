@@ -13,7 +13,7 @@ import (
 
 // builderRole is the job of a builder. It is always the same text: the lead can have
 // read what strangers wrote, and the card keeps what stands in it.
-const builderRole = "Builds what the lead asks for: code, pages and other files. Runs it and repairs what fails."
+const builderRole = "Builds what the lead asks for and designs its pages: code, pages and other files. Runs it and repairs what fails."
 
 // builderRules are for a lead without a worker that changes files, which can ask for one.
 const builderRules = `
@@ -91,6 +91,9 @@ func (t *Team) addBuilder(ctx context.Context) (string, error) {
 	lines := []string{
 		"It builds in a sealed copy of its own. Nothing reaches your project before your yes.",
 		"It works with " + m.Model + ", the model of the lead.",
+	}
+	if t.o.Tools.Look {
+		lines = append(lines, "It opens the pages that it makes in a browser in the sandbox, and you see them too.")
 	}
 	if next.Limits.Workers > card.Limits.Workers {
 		lines = append(lines, fmt.Sprintf("The team may then have %d workers, not %d.", next.Limits.Workers, card.Limits.Workers))
