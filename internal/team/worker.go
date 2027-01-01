@@ -191,6 +191,21 @@ func (t *Team) round(ctx context.Context, id string, r *round) error {
 	if t.o.Configure != nil {
 		t.o.Configure(m, &cfg)
 	}
+	if m.May == MayDesign {
+		cfg.Prompt += designerRules
+		if cfg.Look != nil && cfg.Look.Why == "" {
+			var pics []llm.Picture
+			cfg.Prompt += seeRules
+			cfg.Tools = reg.Add(t.pageTool(m, cfg, &pics))
+			cfg.PendingPictures = func() (out []llm.Message) {
+				if len(pics) > 0 {
+					out, pics = append(out, agent.PagePictures("your page", pics)), nil
+				}
+				return out
+			}
+		}
+	}
+	cfg.Look = nil // the lead looks at the end
 	err = agent.Run(ctx, cfg, "The team works on this: "+goal, t.taskText(k))
 	if err != nil || r.cannot != "" {
 		return err
@@ -202,7 +217,7 @@ func (t *Team) round(ctx context.Context, id string, r *round) error {
 	if err != nil {
 		return err
 	}
-	return t.report(ctx, id, head, left, out.text())
+	return t.report(ctx, id, head, left, out.text()+t.sawLast(m.Name))
 }
 
 // newCopy starts the branch of a worker from what is joined now.
