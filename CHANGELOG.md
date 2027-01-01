@@ -39,6 +39,7 @@
 - `/project` says in one line when something in a note was stored as `[REDACTED]`.
 
 ### Fixed
+- After one try without thinking, a DeepSeek model thinks again in the next step. Before, DeepSeek refused every later call with thinking in that run, so each step cost a refused call and the work went on without thinking.
 - A model that stands in the chosen profile is changed and deleted there. Before, only the defaults changed, so it came back after each delete.
 - Deleting a model together with its key works also when another profile or config file needs the key: the model goes, the key stays, and a line says so. Before, nothing was deleted.
 - One yes to web search counts for the whole conversation of a team. Before, every search of every worker asked again.
