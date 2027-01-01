@@ -17,6 +17,7 @@
 - Web page: the Teams side has New project, and the page of a project opened there has New team.
 - Web page: Work of a team shows the work of the last message, or with "All" that of every message in the conversation.
 - A team without a worker that changes files can get one: when the job needs files, the lead asks "Add a builder?". After a yes the builder stays in the team card. Before, the lead did all the work alone without a word.
+- Web page: you see what each member of a team does between two steps: what it thinks, as it comes, or how much it wrote so far. Before, a team showed nothing until a step was over.
 - `scripts/session-trace.py` prints what happened in one session. It only reads the database.
 - `konsolai web --trace-full` keeps every model call whole on this machine, also failed and cut ones, for finding a bug. It is off by default, secrets are masked, and the files go with their session. `scripts/session-trace.py --calls` shows them.
 - The lead and the workers that change files are told that a page for people must look finished: a design, readable dates and money, a layout that fits a phone. A page that you want plain stays plain.
