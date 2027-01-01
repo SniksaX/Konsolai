@@ -968,7 +968,7 @@ button.team-from__report:hover {
 
 .team-board__in {
   position: relative;
-  min-width: 720px;
+  min-width: 560px;
 }
 
 .team-board__links {
@@ -1086,12 +1086,20 @@ button.team-from__report:hover {
   border-radius: 8px;
   font-size: 13px;
   font-weight: 500;
+  container-type: inline-size;
 }
 
 .team-bar__text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A letter and a half says nothing. The title and the list for screen readers have it. */
+@container (max-width: 30px) {
+  .team-bar__text {
+    opacity: 0;
+  }
 }
 
 .team-bar--now {
@@ -1317,7 +1325,7 @@ button.team-from__report:hover {
   overflow-wrap: anywhere;
 }
 
-/* The page that a designer makes, and a large picture of it that takes a click. */
+/* The page that a worker makes, and a large picture of it that takes a click. */
 .member-page {
   display: flex;
   flex-direction: column;
@@ -1380,7 +1388,7 @@ button.team-from__report:hover {
   overflow-wrap: anywhere;
 }
 
-/* The page of a designer beside the chat: the page takes the room that is left. */
+/* The page of a worker beside the chat: the page takes the room that is left. */
 .design-view__title {
   display: flex;
   flex: 1;
@@ -1409,9 +1417,27 @@ button.team-from__report:hover {
 }
 
 .design-view__does {
-  flex: none;
-  max-height: 30%;
-  overflow-y: auto;
+  flex: 1 1 120px;
+  min-height: 90px;
+  overflow: hidden auto;
+  container-type: inline-size;
+}
+
+/* In a narrow panel the words of a step come before its command. */
+@container (max-width: 420px) {
+  .design-view__does .work-row__verb {
+    flex: 0 1 auto;
+    max-width: none;
+  }
+
+  .design-view__does .work-row__target {
+    flex: 0 999 auto;
+  }
+
+  .design-view__does .work-row .code-copy,
+  .design-view__does .work-row__space {
+    display: none;
+  }
 }
 
 .design-view__ask {
