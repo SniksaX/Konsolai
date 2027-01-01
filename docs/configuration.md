@@ -134,6 +134,8 @@ konsolai /set rerank off
 
 A model call that fails on its way is made again: up to `llm.retries` times (default `3`), with waits that grow from `llm.retry_wait_ms` (default `2000`), so about 2, 5 and 15 seconds. This counts for a connection that drops before or in the middle of an answer, and for a server that answers 500, 502, 503, 504 or 529. Only the fast model gets no extra try after 500 or 529: the main model takes over at once. Half an answer is thrown away, and half a tool call never runs. Text that a pipe or a plain terminal already printed cannot be taken back; a line on stderr says that it does not count. A server that stays silent for `llm.idle_timeout_seconds` gets one extra try, and one that refuses the connection gets one at once. `0` means no extra try.
 
+When there is no connection at all, a call to a server that answered before waits for up to a minute and looks every two seconds. It goes on by itself when the connection is back. A connection that is silent for 30 seconds is checked, so a change of the network is noticed after about 40 seconds.
+
 When all tries fail, the work so far stays. In an act or build turn with changes, the last question says in one sentence what happened (the connection dropped, or the model server is not available right now) and offers to go on. Otherwise the message says it, and "Go on" on the page or `continue` in the terminal goes on from there.
 
 ## Cloud models
