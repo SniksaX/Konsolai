@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -78,8 +79,13 @@ const (
 	lookClose = "\n</untrusted_page>"
 )
 
+// startAsked is for a model that named a page and not how to start its app.
+const startAsked = `You named a page in finish, and Konsolai could not open it in a browser: nobody knows how to start the app. This message comes from Konsolai, not from the user.
+Call finish again with start_command, the one command that starts the app on the final files, with what it needs first, such as node seed.js && node server.js, and with start_port. Your answer, your check and the page from before stand, so the summary can be "nothing to change". If no command can start the app, leave start_command out.`
+
 // lookAt looks at the page of the changes, when there is one. again says that
-// the model got what was found and goes on. err is only a stop.
+// the model got what was found, or is asked how to start the app, and goes on. err is
+// only a stop.
 func (cfg Config) lookAt(ctx context.Context, rec Recorder, c *carry, p sandbox.Preview, stop error) (again bool, err error) {
 	if cfg.Look == nil || len(p.Conflicts) > 0 || c.look != nil && c.look.mark == p.Mark && c.look.ran {
 		return false, nil
@@ -94,7 +100,10 @@ func (cfg Config) lookAt(ctx context.Context, rec Recorder, c *carry, p sandbox.
 	for _, h := range pr.files() {
 		changed = append(changed, h.Path)
 	}
-	touched := look.Touches(changed, read)
+	touched, written := look.Touches(changed, read), false
+	if len(touched) == 0 && c.state.look != nil && c.state.look.Page != "" {
+		touched, written = look.Writes(changed), true
+	}
 	if len(touched) == 0 {
 		c.look = nil
 		return false, nil
@@ -121,7 +130,16 @@ func (cfg Config) lookAt(ctx context.Context, rec Recorder, c *carry, p sandbox.
 	case c.looks >= maxLooks:
 		return not("it already looked twice")
 	}
-	job, dir, built, ok := cfg.lookJob(ctx, c.state, pr, touched, read)
+	job, dir, built, ok := cfg.lookJob(ctx, c.state, pr, touched, written, read)
+	if named := c.state.look; !ok && !c.askedStart && stop == nil && !(cfg.Reopen && c.st.Steps == 0) &&
+		named != nil && named.Page != "" && named.Start.Command == "" && c.state.appArgs == "" {
+		c.askedStart = true
+		cfg.say("nobody knows how to start the app of the page; the model is asked for the command")
+		c.msgs = append(c.msgs, llm.Message{Role: llm.RoleSystem, Content: startAsked})
+		_ = rec.Message(ctx, llm.LookNote("Konsolai asked you for the command that starts the app of the page."))
+		cfg.again(c, p)
+		return true, nil
+	}
 	if !ok {
 		return not("nobody knows how to start the app; the model named no command, and the project has no start script")
 	}
@@ -207,11 +225,16 @@ func (cfg Config) lookAt(ctx context.Context, rec Recorder, c *carry, p sandbox.
 	}
 	cfg.say("looked at the page: " + said)
 	cfg.tellLook(ctx, rec, c, pics, send)
+	cfg.again(c, p)
+	return true, nil
+}
+
+// again lets the model go on after a look. Its answer stands when it changes nothing.
+func (cfg Config) again(c *carry, p sandbox.Preview) {
 	cfg.Box.GoOn()
 	c.state.afterLook = p.Mark
 	clear(c.state.seenRead)
 	clear(c.state.shellOK)
-	return true, nil
 }
 
 // tellLook gives the last look to the model. The history gets a line of
@@ -275,8 +298,15 @@ func (s *runState) finished(r tools.Result) {
 	if s.afterLook == "" || r.Start != nil {
 		s.start = r.Start
 	}
-	if s.afterLook == "" || r.Look != nil && (r.Look.Page != "" || r.Look.Start.Command != "") {
+	if s.afterLook == "" || s.look == nil {
 		s.look = r.Look
+	} else if r.Look != nil {
+		next := *s.look
+		next.Page = cmp.Or(r.Look.Page, next.Page)
+		if r.Look.Start.Command != "" {
+			next.Start = r.Look.Start
+		}
+		s.look = &next
 	}
 }
 
@@ -373,9 +403,12 @@ func picturesOf(r look.Report) (out []llm.Picture) {
 // start_app named, or else with what the project itself says. built says that it
 // opens the build output of this turn in place of the dev server, which needs
 // much more memory and time.
-func (cfg Config) lookJob(ctx context.Context, state *runState, pr proposal, touched []string, read look.Read) (job look.Job, dir string, built, ok bool) {
+func (cfg Config) lookJob(ctx context.Context, state *runState, pr proposal, touched []string, written bool, read look.Read) (job look.Job, dir string, built, ok bool) {
 	root := cfg.Guard.Root()
 	place, known := look.Without(touched, read)
+	if written && place.Job.Start == "" {
+		known = false // only the server has this page
+	}
 	job, dir = place.Job, filepath.Join(root, filepath.FromSlash(place.Dir))
 	var named tools.LookAt
 	if state.look != nil {
