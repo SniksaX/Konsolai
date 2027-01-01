@@ -1112,6 +1112,8 @@ export interface AgentNowData {
   readonly phase: string;
   readonly tokens: number;
   readonly text: string;
+  /** When a command or a look began. */
+  readonly since?: number;
 }
 
 /** A model call failed on its way and is made again. What came of it is void. */
