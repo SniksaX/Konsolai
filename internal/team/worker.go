@@ -160,6 +160,9 @@ func (t *Team) round(ctx context.Context, id string, r *round) error {
 	if err == nil {
 		err = t.fill(ctx, box, fs, nil)
 	}
+	if err == nil {
+		err = t.giveTries(ctx, box, m.Name)
+	}
 	if err != nil {
 		return err
 	}
@@ -784,6 +787,11 @@ func (k *keeper) save(ctx context.Context) (head string, left []string, err erro
 			return "", nil, err
 		}
 	}
+	if k.member != leadName {
+		if err := k.t.keepTries(ctx, k.box, k.member, c); err != nil {
+			return "", nil, err
+		}
+	}
 	k.head, k.mark, k.left = head, c.Mark, left
 	return head, left, nil
 }
@@ -816,8 +824,7 @@ func (t *Team) collect(ctx context.Context, box *staging.Box, c sandbox.Changes,
 			left = append(left, s)
 		}
 	}
-	_, err := os.Lstat(filepath.Join(t.o.Project, safety.ScratchFolder))
-	newScratch := errors.Is(err, os.ErrNotExist)
+	newScratch := t.ownScratch()
 	for _, w := range c.List {
 		switch {
 		case !goodPath(w.Path):
