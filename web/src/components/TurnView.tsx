@@ -22,8 +22,8 @@ import { CodeBlock, CopyButton, MarkdownBlock, useCopied } from "./CodeBlock";
 import { CollapsibleText } from "./CollapsibleText";
 import { DiffBlock } from "./DiffBlock";
 import { ToolResult } from "./ToolResult";
-import { isAgentItem, isWorkGroup, rateLimitSummary, stepCount, stepItems, thinkingHeadline } from "../transcript";
-import type { WorkRowGroup } from "../transcript";
+import { foldedLabel, isAgentItem, isWorkGroup, rateLimitSummary, stepCount, stepItems, stepParts, thinkingHeadline } from "../transcript";
+import type { StepItem, StepPart, WorkRowGroup } from "../transcript";
 import { Glyph } from "../glyphs";
 import type { GlyphName } from "../glyphs";
 import type { TurnEnd } from "../turnEnd";
@@ -349,6 +349,41 @@ function WorkGroupLine({
   );
 }
 
+/** PartSteps is the steps after one thing that a worker said. What is over is one line. */
+function PartSteps({ part, noSandbox }: { readonly part: StepPart; readonly noSandbox: boolean }): React.ReactElement {
+  const [open, setOpen] = React.useState(false);
+  const stay = (): void => undefined;
+  const list = (items: readonly StepItem[]): React.ReactElement | null =>
+    items.length === 0 ? null : (
+      <ul className="work__row-list">
+        {items.map((item) =>
+          isAgentItem(item) ? (
+            <AgentCallStep key={item.id} agents={item.agents} onOpen={undefined} />
+          ) : isWorkGroup(item) ? (
+            <WorkGroupLine key={item.id} group={item} noSandbox={noSandbox} onOpened={stay} />
+          ) : (
+            <WorkRowLine key={item.id} row={item} noSandbox={noSandbox} onOpened={stay} />
+          ),
+        )}
+      </ul>
+    );
+  return (
+    <li className="work-part">
+      {part.said !== null ? <p className="work-part__said">{part.said.target}</p> : null}
+      {part.folded.length > 0 ? (
+        <>
+          <button type="button" className="work-part__fold" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <IconChevron size={10} className={cx("chevron", open && "chevron--open")} />
+            <span>{foldedLabel(part.folded)}</span>
+          </button>
+          {open ? <div className="work-part__folded">{list(part.folded)}</div> : null}
+        </>
+      ) : null}
+      {list(part.shown)}
+    </li>
+  );
+}
+
 /** StepRows is the plain list of steps of one worker of a team. */
 export function StepRows({ rows, noSandbox }: { readonly rows: readonly WorkRow[]; readonly noSandbox: boolean }): React.ReactElement {
   const opened = (): void => undefined;
@@ -424,6 +459,8 @@ export interface WorkCardProps {
   readonly todo?: TodoView | null | undefined;
   /** The decided plan and answered questions, over the steps. */
   readonly leading?: React.ReactNode;
+  /** The steps stand below what the worker said, and those that are over are folded. */
+  readonly inParts?: boolean;
   readonly onOpenFile?: OpenFile | undefined;
   readonly onOpenAgent?: OpenAgent | undefined;
   readonly defaultOpen?: boolean;
@@ -444,6 +481,7 @@ export function WorkCard({
   agents = [],
   todo = null,
   leading,
+  inParts = false,
   onOpenFile,
   onOpenAgent,
   defaultOpen = false,
@@ -501,7 +539,13 @@ export function WorkCard({
             </p>
           ))}
           <RateLimitRow spans={view.rateLimits} />
-          {items.length > 0 ? (
+          {items.length > 0 && inParts ? (
+            <ul className="work-parts">
+              {stepParts(items, live).map((part) => (
+                <PartSteps key={part.id} part={part} noSandbox={noSandbox} />
+              ))}
+            </ul>
+          ) : items.length > 0 ? (
             <ul className="work__row-list">
               {items.map((item) =>
                 isAgentItem(item) ? (
