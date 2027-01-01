@@ -13,7 +13,7 @@ export interface MemberPageProps {
   /** The name of the member. */
   readonly title: string;
   /** Opens the page beside the chat, on the screen with this name. */
-  readonly onOpen: (size: string) => void;
+  readonly onOpen?: (size: string) => void;
 }
 
 export function MemberPageView({ sessionId, page, title, onOpen }: MemberPageProps): React.ReactElement {
@@ -26,7 +26,7 @@ export function MemberPageView({ sessionId, page, title, onOpen }: MemberPagePro
           {shown.map((view) => {
             const picture = { src: pageSource(sessionId, view), name: `${view.name}, ${view.width} wide`, width: view.across, height: view.down };
             return (
-              <button key={view.name} type="button" className="look-picture" aria-label={`${picture.name}, open it beside the chat`} onClick={() => onOpen(view.name)}>
+              <button key={view.name} type="button" className="look-picture" aria-label={`${picture.name}, open it beside the chat`} onClick={() => onOpen?.(view.name)}>
                 <PictureImage picture={picture} className="look-picture__image" />
               </button>
             );
