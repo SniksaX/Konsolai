@@ -30,3 +30,21 @@ func TestLeadStartsWorkersTogether(t *testing.T) {
 		}
 	}
 }
+
+// Who writes pages is told how they look: the lead and a worker that changes files.
+func TestPagesMustLookFinished(t *testing.T) {
+	b := newBench(t, sample, map[string][]step{
+		leadName: {agree("", nil), give(order{"id": "one", "worker": "a", "goal": "Write."}), joins("true")},
+		"a":      {func(asked) llm.Message { return llm.Message{Role: llm.RoleAssistant, Content: "Done."} }},
+	})
+	b.run(pageCard(Member{Title: "a", May: MayChange, Model: "test"}))
+	for _, who := range []string{leadName, "a"} {
+		calls := b.model.calls(who)
+		if len(calls) == 0 {
+			t.Fatalf("%s was not asked", who)
+		}
+		if !strings.Contains(calls[0].Messages[0].Content, pageRules) {
+			t.Errorf("%s is not told how a page looks", who)
+		}
+	}
+}
