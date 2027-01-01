@@ -387,6 +387,7 @@ function FactLists({ lists }: { readonly lists: readonly FactList[] }): React.Re
 // ---- the last question -----------------------------------------------------
 
 export interface ChangeText {
+  readonly id: string;
   readonly typing: boolean;
   readonly draft: string;
   readonly setDraft: (text: string) => void;
@@ -415,7 +416,7 @@ export function useChangeText(id: string): ChangeText {
     clicked.current = true;
     setTyping(on);
   };
-  return { typing, draft, setDraft, show, form };
+  return { id, typing, draft, setDraft, show, form };
 }
 
 export function ChangeForm({ change, answering, onAnswer, className, children }: { readonly change: ChangeText; readonly answering: boolean; readonly onAnswer: OnAnswer | undefined; readonly className: string; readonly children: React.ReactNode }): React.ReactElement {
@@ -428,6 +429,7 @@ export function ChangeForm({ change, answering, onAnswer, className, children }:
         const wish = change.draft.trim();
         if (change.typing && wish.length > 0 && !answering) {
           onAnswer?.("change", wish);
+          keepReviewDraft(change.id, { typing: false, text: "" });
         }
       }}
     >
@@ -1181,8 +1183,12 @@ export function ClarifyCard({
   const safe = readQuestionLoose(question);
   const title = safeText(safe.title).trim();
   const options = clarifyOptions(question);
-  const [typing, setTyping] = React.useState(initialTyping);
-  const [draft, setDraft] = React.useState("");
+  const id = question.question_id;
+  const [typing, setTyping] = React.useState(() => initialTyping || reviewDraft(id).typing);
+  const [draft, setDraft] = React.useState(() => reviewDraft(id).text);
+  React.useEffect(() => {
+    keepReviewDraft(id, { typing, text: draft });
+  }, [id, typing, draft]);
   const input = React.useRef<HTMLInputElement | null>(null);
   const typed = clarifyText(draft);
 
@@ -1225,6 +1231,8 @@ export function ClarifyCard({
   const submitTyped = (): void => {
     if (typed !== null && !answering) {
       onAnswer("option_4", typed);
+      // An answer that did not go stays in the field of this card.
+      keepReviewDraft(id, { typing: false, text: "" });
     }
   };
 
