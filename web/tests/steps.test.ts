@@ -140,6 +140,11 @@ test("a turn that only searched the web says how often", () => {
   assert.match(line(rows([search(1), action(2, "read_file", "a.ts")])), /^2 steps/);
 });
 
+test("the look of a designer at its page has words, not the name of the tool", () => {
+  const look = action(1, "see_page", "see_page", { path: "" });
+  assert.deepEqual(rows([look, { ...look, seq: 2, is_error: true }]).map((row) => [row.description, row.target]), [["Looked at its page", ""], ["Tried to look at its page", ""]]);
+});
+
 test("the steps that start sub-agents and wait for them have words, not tool names", () => {
   const spawn = action(1, "agent_spawn", "slugs", { path: "" });
   const wait = action(2, "agent_wait", "", { path: "" });
