@@ -27,6 +27,8 @@ type PageSeen struct {
 	// Look is for the user, and Parts are what its pictures show, one list for each.
 	Look  *interaction.ReviewLook
 	Parts [][]look.Part
+	// Secret says that a secret stands on the page, so no picture may leave it.
+	Secret bool
 }
 
 // seenRule stands before what a look found.
@@ -94,7 +96,7 @@ func (cfg Config) SeePage(ctx context.Context, at tools.LookAt, login *look.Logi
 	l := &looked{ran: true, mark: p.Mark, chosen: pr.chosen(), page: orStart(job.Path), took: time.Since(began), report: report, why: report.Failed, did: did(acts.Steps)}
 	out := PageSeen{Did: l.did}
 	without := ""
-	if secret != "" {
+	if out.Secret = secret != ""; out.Secret {
 		without = "No picture left this computer: " + secret + "."
 		l.notes = append(l.notes, without)
 	} else if cfg.Look.NoPicture != nil {
