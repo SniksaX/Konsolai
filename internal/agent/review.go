@@ -240,12 +240,16 @@ func (cfg Config) review(ctx context.Context, c *carry, stop error) (live contex
 	problem := ""
 	for {
 		if c.byUser {
-			reason, goOn = "", true
+			reason, goOn, c.part = "", true, ""
 		}
 		p, err := cfg.Box.Preview(ctx)
+		if c.part != "" && ctx.Err() == nil && (err != nil || len(p.Offers)+len(p.Folders) == 0 || len(p.Conflicts) > 0) {
+			cfg.goesOn(ctx, rec, c, partLater)
+			return ctx, true, nil
+		}
 		if err == nil && len(p.Offers)+len(p.Folders)+len(p.Conflicts)+len(p.Extras) == 0 {
 			cfg.sayNever(p)
-			c.st.Outcome = "no changes"
+			c.st.Outcome = c.outcome("no changes")
 			c.whole = len(p.Refused)+len(p.Stays) == 0
 			if left := p.LeftOut(); left != "" {
 				cfg.say(left)
@@ -285,9 +289,16 @@ func (cfg Config) review(ctx context.Context, c *carry, stop error) (live contex
 			if stopped(err, false) {
 				continue
 			}
+			if c.part != "" && ctx.Err() == nil && !errors.Is(err, ErrAborted) {
+				cfg.goesOn(ctx, rec, c, partLater)
+				return ctx, true, nil
+			}
 			return ctx, false, failed(err)
 		}
 		q := cfg.lastQuestion(c, pr, check, reason, problem, goOn)
+		if c.part != "" {
+			q = partQuestion(q, c.part)
+		}
 		_ = rec.Message(ctx, llm.Outcome(fmt.Sprintf("proposed %s. Nothing is in the project yet.", names(pr))))
 		answer, err := cfg.askPlain(ctx, q)
 		if err == nil && answer.Cancelled {
@@ -302,9 +313,17 @@ func (cfg Config) review(ctx context.Context, c *carry, stop error) (live contex
 			}
 			return ctx, false, cfg.dropAll(ctx, rec, c, err)
 		}
+		if c.part != "" && (err != nil || !slices.Contains([]interaction.Choice{interaction.ChoiceApprove, interaction.ChoiceChange}, answer.Choice)) {
+			note := partWaits
+			if err != nil {
+				note = partLater
+			}
+			cfg.goesOn(ctx, rec, c, note)
+			return ctx, true, nil
+		}
 		switch answer.Choice {
 		case interaction.ChoiceChange:
-			c.looks = 0
+			c.looks, c.part = 0, ""
 			cfg.goOn(ctx, rec, c, p.Conflicts, answer.Text)
 			return ctx, true, nil
 		case interaction.ChoiceContinue:
@@ -341,6 +360,16 @@ func (cfg Config) review(ctx context.Context, c *carry, stop error) (live contex
 				continue // nothing was copied; the user sees why
 			}
 			cfg.sayNever(pr.p)
+			if c.part != "" {
+				c.keptPart = true
+				if cfg.KeptPart != nil {
+					if err := cfg.KeptPart(ctx); err != nil {
+						return ctx, false, err
+					}
+				}
+				cfg.goesOn(ctx, rec, c, partKept)
+				return ctx, true, nil
+			}
 			_, c.unbuilt = pr.withBuilt(sandbox.Check{})
 			c.whole = len(pr.out)+len(pr.p.Stays)+len(pr.noLinks)+len(p.Refused) == 0
 			switch {
@@ -357,7 +386,7 @@ func (cfg Config) review(ctx context.Context, c *carry, stop error) (live contex
 		if len(pr.offers)+len(pr.folders)+len(pr.out)+len(pr.p.Conflicts) == 0 {
 			// Only what a build makes again was there, and that is not kept unless
 			// the user wants it.
-			c.st.Outcome = "no changes"
+			c.st.Outcome = c.outcome("no changes")
 			c.whole = len(pr.p.Refused)+len(pr.p.Stays) == 0
 			left := "not kept: " + pr.notKept()
 			_ = rec.Message(ctx, llm.Outcome(left+". No file of the project changed in this turn."))
@@ -370,8 +399,8 @@ func (cfg Config) review(ctx context.Context, c *carry, stop error) (live contex
 		} else if cfg.hold(c, stop) {
 			said += "; " + bringBackHint
 		}
-		c.st.Outcome = "dropped"
-		_ = rec.Message(ctx, llm.Outcome("dropped. "+why+" None of the changes of this turn is in the project."))
+		c.st.Outcome = c.outcome("dropped")
+		_ = rec.Message(ctx, llm.Outcome("dropped. "+why+" "+c.noneOf()))
 		cfg.say(said)
 		return ctx, false, ErrRefused
 	}
@@ -415,7 +444,7 @@ func (cfg Config) dropAll(ctx context.Context, rec Recorder, c *carry, err error
 			said += "; " + bringBackHint
 		}
 		cfg.say(said)
-		_ = rec.Message(keepOn, llm.Outcome("dropped. The turn was stopped. None of the changes of this turn is in the project."))
+		_ = rec.Message(keepOn, llm.Outcome("dropped. The turn was stopped. "+c.noneOf()))
 	}
 	return err
 }
@@ -1672,7 +1701,9 @@ func (cfg Config) keepProposal(ctx context.Context, rec Recorder, c *carry, pr p
 	for _, ch := range rep.Kept {
 		cfg.emitFileChanged(changeOf(ch))
 	}
-	c.st.Outcome, c.st.Kept = "kept", 0
+	if c.st.Outcome = "kept"; !c.keptPart {
+		c.st.Kept = 0
+	}
 	for _, ch := range rep.Kept {
 		c.st.Kept += max(1, ch.Files) // a folder is not one file
 	}
