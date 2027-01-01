@@ -142,6 +142,24 @@ test("run: a model that cannot be reached is a plain sentence with two buttons",
   assert.doesNotMatch(words(runCard({ run: run({ state: "paused", why: "The money is used up" }, false), ...props })), /Edit team|Details/);
 });
 
+test("run: a pause has the button of the limit that stopped it", () => {
+  const props = { live: false, onGoOn: nothing, onEdit: nothing, onLimits: nothing };
+  const shows = (limit: string): string => words(runCard({ run: run({ state: "paused", why: "The money is used up", limit }, false), ...props }));
+  assert.match(shows("day"), /\|Change the daily limit\|Go on\|/);
+  assert.match(shows("team"), /\|Change the money\|Go on\|/);
+  assert.match(shows("lead"), /\|Change the money\|Go on\|/);
+  assert.doesNotMatch(shows("other"), /Change the/);
+});
+
+test("run: a command that hangs stands in the row of its worker", () => {
+  const since = START + 60_000;
+  const member = (run() as { board: { members: readonly { name: string; state: string }[] } }).board.members.find((one) => one.name !== "lead" && one.state === "working");
+  assert.ok(member !== undefined);
+  const hangs = words(runCard({ now: since + 180_000, membersNow: { [member.name]: { phase: "runs", tokens: 0, text: "npm test", since } } }));
+  assert.match(hangs, /One command runs for 3 minutes: npm test/);
+  assert.doesNotMatch(words(runCard()), /One command runs/);
+});
+
 test("run: one that goes on with a changed card says so", () => {
   const changed = { ...(run() as Record<string, unknown>), board: readBoard({ ...RAW, new_card: true }) };
   assert.match(words(runCard({ run: changed })), /\|Goes on with the new card\|/);
