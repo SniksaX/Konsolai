@@ -449,6 +449,14 @@
   color: var(--muted);
 }
 
+.sb-empty p {
+  margin: 0 0 4px;
+}
+
+.sb-empty__hint {
+  font-size: 12px;
+}
+
 .sb-note {
   padding-left: 30px;
   font-size: 12px;
