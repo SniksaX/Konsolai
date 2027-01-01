@@ -635,7 +635,7 @@ func (t *Team) hold(guard *safety.Guard, m Member, tool tools.Tool, more map[str
 		tool = strangerTool{tool, func() { t.sawStranger(member) }}
 	}
 	if name == "run_shell" {
-		tool = wayOut{tool, func() string { return t.mayNotAct(member) }}
+		tool = shortTry{wayOut{tool, func() string { return t.mayNotAct(member) }}}
 	}
 	return tool
 }
@@ -1062,7 +1062,7 @@ func (t *Team) bringIn(ctx context.Context, paths []string) (note string, rest [
 			// The copy of the lead is not what is joined any more, and its question at the
 			// end would leave work out. The run waits, and "Go on" makes a new copy.
 			t.mu.Lock()
-			t.haltFor("The new files of the project could not be brought in: " + redact.String(err.Error()))
+			t.haltFor("The new files of the project could not be brought in: "+redact.String(err.Error()), "")
 			t.mu.Unlock()
 		}
 	}()
