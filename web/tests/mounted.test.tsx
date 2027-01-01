@@ -7,6 +7,7 @@ import { createRoot } from "react-dom/client";
 
 import { ApiError } from "../src/api";
 import { Composer } from "../src/components/Composer";
+import { DesignView } from "../src/components/DesignView";
 import { ProjectPage } from "../src/components/ProjectPage";
 import { SettingsPage } from "../src/components/SettingsPage";
 import { TeamCardPage } from "../src/components/TeamCard";
@@ -456,4 +457,37 @@ test("a choice in the settings counts only after Save", async () => {
   await click(find("button", "Save"));
   await view.end();
   assert.deepEqual({ before, roles: sent[0]?.roles }, { before: 0, roles: ["main"] });
+});
+
+test("the page beside the chat names what it shows, and stays while the user asks about a part of it", async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(new Blob(["png"], { type: "image/png" }))) as never;
+  (globalThis as any).FileReader = class { result = "data:image/png;base64,cG5n"; onload = nothing; readAsDataURL(): void { setTimeout(() => this.onload(), 0); } };
+  const told: unknown[] = [];
+  const client = { teamTalk: async () => ({ talk: null }), teamPageParts: async () => ({ parts: [{ element: "div", name: ".card", text: "Customer", x: 0, y: 0, width: 800, height: 400 }] }) };
+  const board = (path: string, hash: string): any => readBoard({ ...RAW, members: [member("lead", "Lead", "waiting"), { ...(member("mail", "Mail", "working", "news") as any), page: { path, views: hash === "" ? [] : [{ name: "desktop", width: 1280, hash, picture_width: 1280, picture_height: 800 }] } }] });
+  const view = (path: string, hash: string): React.ReactElement => {
+    const run = { ...RUN, board: board(path, hash) };
+    return React.createElement(DesignView as never, { client, sessionId: "s1", run, member: run.board.members[1], now: START, doesNow: null, live: true, hears: true, noSandbox: false, size: "desktop", hidden: false, alone: false, onTell: async (text: string, pick: unknown) => { told.push([text, pick !== null]); }, onClose: nothing } as never);
+  };
+  const shows = (): string => (find("img").getAttribute("alt") as string).split(",")[0]!;
+  const pane = await mount(view("/new", "h1"));
+  await tick(20);
+  const first = [shows(), has("span", "/new")];
+  on(find(".page-shot__frame")).onClick({ clientX: 0, clientY: 0, currentTarget: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }) } });
+  await tick();
+  const about = has("p", "About: Customer (div)");
+  await pane.show(view("/sheet", "h2"));
+  await tick(20);
+  const held = [shows(), has(".design-view__path", "/new"), has("p", "The page changed since.")];
+  await type(find("input"), "add a shadow");
+  on(find("form")).onSubmit({ preventDefault: nothing });
+  await tick(20);
+  const after = [shows(), has(".design-view__path", "/sheet")];
+  await pane.show(view("/sheet", ""));
+  await tick(20);
+  const over = shows();
+  await pane.end();
+  globalThis.fetch = real;
+  assert.deepEqual({ first, about, held, told, after, over }, { first: ["/new", true], about: true, held: ["/new", true, true], told: [["add a shadow", true]], after: ["/sheet", true], over: "/sheet" });
 });
