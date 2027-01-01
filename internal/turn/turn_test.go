@@ -150,7 +150,7 @@ func TestLanguagePromptIgnoresRouterSpanish(t *testing.T) {
 		t.Fatalf("exit %d", res.ExitCode)
 	}
 	joined := strings.Join(bodies, "\n")
-	if !strings.Contains(joined, "Reply in English, the language of the user's latest message.") {
+	if !strings.Contains(joined, "Reply in English, the language of this conversation") {
 		t.Fatalf("missing english instruction in %q", joined)
 	}
 	if strings.Contains(joined, "Spanish") || strings.Contains(joined, `(es)`) {
