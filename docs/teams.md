@@ -43,6 +43,8 @@ What a worker may do is one of three:
 
 A team without a folder has only workers that write notes. Its result is the report.
 
+**No builder?** When a job needs files and no worker of the team may change them, the lead asks "Add a builder?" before it begins. The builder works with the model of the lead, in a sealed copy like the others. After a yes it stays in the team card, where you can change it. In the terminal it is there for that run only. After a no the lead writes the files itself and does not ask again in this conversation, until Konsolai starts again. The lead never asks when "The lead may change the team" is off.
+
 Changes of a card are saved at once. While the team works, they count from the next run on; only a higher money limit counts right away. A run that is paused, was stopped or failed goes on with the card of now, and says so: "Goes on with the new card". The lead is told what changed, and what a worker made that is not there any more can still be joined. A new provider asks you first. "Copy to another project" copies the card, not the conversations.
 
 ## MCP servers
