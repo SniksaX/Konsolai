@@ -632,6 +632,9 @@ func (t *Team) hold(guard *safety.Guard, m Member, tool tools.Tool, more map[str
 	}
 	if fileTools[name] {
 		tool = insideTool{tool, guard}
+		if name == "write_file" || name == "edit_file" {
+			tool = heldTool{tool, guard, t.o.Dir}
+		}
 	}
 	if r.Kind == Acts {
 		return actTool{Tool: tool, who: m.Shown(), mayNot: func() string { return t.mayNotAct(member) }, after: func(call string) error {
@@ -877,6 +880,11 @@ func (t *Team) collect(ctx context.Context, box *staging.Box, c sandbox.Changes,
 	for _, rel := range paths {
 		if ignored[rel] {
 			note(rel, "named in .gitignore")
+			continue
+		}
+		// A command can write what the file tools refuse.
+		if other := take(t.o.Dir, rel); other != "" {
+			note(rel, fmt.Sprintf("the team %q works on it", other))
 			continue
 		}
 		f, err := box.Read(ctx, rel)
