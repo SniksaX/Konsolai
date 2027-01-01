@@ -23,11 +23,11 @@ import { TeamPath } from "./components/TeamPath";
 import { TeamWork } from "./components/TeamWork";
 import { buildConversation } from "./conversation";
 import { LEAD, pageNow, whoAsks, withLive, withModelNames } from "./teamBoard";
-import type { BoardMember, TeamRun } from "./teamBoard";
+import type { Board, BoardMember, TeamRun } from "./teamBoard";
 import { teamTurns } from "./teamTurns";
 import { toMember } from "./teamMember";
 import { hasPicture } from "./memberPage";
-import { NO_PLACE, cardsSaved, dollars, dropTeamWords, keepCard, keepTeamWords, newCard, newWorker, placeName, questionsOf, readKeptCard, readPlace, readTeams, readTeamWords, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
+import { NO_PLACE, cardsSaved, conversationState, dollars, dropTeamWords, keepCard, keepTeamWords, newCard, newWorker, placeName, questionsOf, readKeptCard, readPlace, readTeams, readTeamWords, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
 import type { KeptCard, Team, TeamPlace } from "./teams";
 import { useTeamRuns, useTeams } from "./useTeams";
 import { apiFetch } from "./key";
@@ -55,6 +55,11 @@ import { SettingsPage } from "./components/SettingsPage";
 import { SetupScreen } from "./components/SetupScreen";
 import { askForNotices, readNotices, workOf, writeNotices } from "./news";
 import { useNews } from "./useNews";
+import { followed, sentFrom } from "./generalLead";
+import type { TeamAsk } from "./generalLead";
+import { useAsks } from "./useGeneral";
+import { GeneralWork } from "./components/GeneralWork";
+import { TeamAskDock } from "./components/TeamAskDock";
 import type { Mention } from "./quote";
 import type { Look, SettingsSection } from "./components/SettingsPage";
 import { WorkspacePicker } from "./components/WorkspacePicker";
@@ -89,8 +94,8 @@ import type { OptimisticSession } from "./history";
 import { shelfOf, withOpened } from "./shelf";
 import type { ShelfThing } from "./shelf";
 import { APP_TAB, PAGE_TAB, fileTab, tabAfter, tabsOf, withTab, withoutTab } from "./sideTabs";
-import { NO_LOOK, keepBeside, keepLook, readBeside, readLook } from "./spots";
-import type { OpenedFile, Spot } from "./spots";
+import { NO_LOOK, keepBeside, keepLook, readAddress, readBeside, readLook, readSpot } from "./spots";
+import type { Address, OpenedFile, Spot } from "./spots";
 import { dropUnsent, isNewOwner } from "./unsent";
 import type { Keeper } from "./useFollow";
 import { NO_SPOTS, useSpots } from "./useSpots";
@@ -370,6 +375,11 @@ function safeSessionStorage(): Storage | null {
   }
 }
 
+/** openedAddress is the place of a link that the user opened. After a reload the history knows more than the address. */
+function openedAddress(): Address | null {
+  return typeof window === "undefined" || readSpot(window.history.state) !== null ? null : readAddress(window.location.pathname);
+}
+
 /** safeLocalStorage is window.localStorage, or null where reading it throws. */
 function safeLocalStorage(): Storage | null {
   if (typeof window === "undefined") {
@@ -583,7 +593,7 @@ export function App(): React.ReactElement {
   draftWorkspaceRef.current = draftWorkspace;
   // The side of the sidebar while no session is open: what Home starts. An open
   // session decides the side itself (see side below).
-  const [homeSide, setHomeSide] = React.useState<Side>(() => readSide(safeSessionStorage(), safeLocalStorage()));
+  const [homeSide, setHomeSide] = React.useState<Side>(() => openedAddress()?.side ?? readSide(safeSessionStorage(), safeLocalStorage()));
   // Only a change of the side moves, and only for the time of the motion.
   const [sideMoves, setSideMoves] = React.useState(false);
   // The session last open on each side; null after "New session" or "New chat".
@@ -605,7 +615,7 @@ export function App(): React.ReactElement {
   const teamPageRef = React.useRef(teamPage);
   teamPageRef.current = teamPage;
   // The card that is not saved yet. It stays for this tab when its page closes.
-  const [firstKept] = React.useState(() => readKeptCard(safeSessionStorage()));
+  const [firstKept] = React.useState(() => readKeptCard(safeLocalStorage()));
   const keptCardRef = React.useRef<KeptCard | null>(firstKept);
   const [, setKeptChanges] = React.useState(0);
   // The worker whose conversation the Work page opens with.
@@ -615,13 +625,23 @@ export function App(): React.ReactElement {
   const [talksWith, setTalksWith] = React.useState<string | null>(null);
   const keepTeamCard = (kept: KeptCard | null): void => {
     keptCardRef.current = kept;
-    keepCard(safeSessionStorage(), kept);
+    keepCard(safeLocalStorage(), kept);
   };
   // Messages to a lead at work that the history does not have yet.
   const [saidToLead, setSaidToLead] = React.useState<Readonly<Record<string, readonly string[]>>>({});
   // A message that a general lead wrote. It waits in the box of that team.
   const [written, setWritten] = React.useState<(ComposerDraft & { readonly session: string }) | null>(null);
   const writtenCount = React.useRef(0);
+  // The conversation of a general lead whose words the user took to a team. It follows that team.
+  const fromGeneralRef = React.useRef<{ readonly general: string; readonly team: number | null; readonly session: string | null } | null>(null);
+  const takeGeneral = (team: number | null, session: string | null): string => {
+    const from = fromGeneralRef.current;
+    if (from === null || session === null ? from?.team !== team || team === null : from.session !== session) {
+      return "";
+    }
+    fromGeneralRef.current = null;
+    return from?.general ?? "";
+  };
   // The choice of the user for each session; without one the setting counts.
   // It is saved with the session; here it is until the page reads it again.
   const [subAgentChoices, setSubAgentChoices] = React.useState<Readonly<Record<string, SubAgentsMode>>>({});
@@ -1539,6 +1559,18 @@ export function App(): React.ReactElement {
       }
       setApprovalMode(bootstrap.approval);
       setBoot({ phase: "ready", bootstrap, projects: projectGroups });
+      const linked = openedAddress()?.session;
+      if (linked !== undefined && selectedIdRef.current === null) {
+        const found = linked !== null && (inTeams ? teamOf(bootTeams.teams, linked) !== null : sideOf(withChats(projectGroups), linked) !== null);
+        selectedIdRef.current = found ? linked : null;
+        setSelectedId(selectedIdRef.current);
+        if (!found) {
+          setSession(draftSession());
+        }
+        if (linked !== null && !found) {
+          setBanner({ message: "The conversation of this address is not here any more.", actions: [] });
+        }
+      }
       // P1: the commands registry is optional; a 501/404 keeps the static
       // display-only palette instead of blocking the page.
       if (nextClient.commands !== undefined) {
@@ -1573,6 +1605,9 @@ export function App(): React.ReactElement {
         for (const turn of bootstrapTurns) {
           attachTurn(nextClient, turn, false);
         }
+      }
+      if (linked !== undefined) {
+        return;
       }
       if (bootstrapTurns.length > 0 && !inTeams) {
         // A turn of the other side goes on there; the switch says when it waits.
@@ -1951,7 +1986,7 @@ export function App(): React.ReactElement {
           if (sentPick !== null) {
             setPick((previous) => previous ?? { session: currentKey, picked: sentPick });
           }
-          client.tellLead(id, text).then(() => {
+          client.tellLead(id, text, takeGeneral(null, id)).then(() => {
             setComposerDraft((previous) => (previous?.session === currentKey ? undefined : previous));
           }, (error: unknown) => {
             setSaidToLead((previous) => ({ ...previous, [id]: (previous[id] ?? []).filter((_one, at, all) => at !== all.lastIndexOf(text)) }));
@@ -2012,8 +2047,9 @@ export function App(): React.ReactElement {
         ),
       );
       setWritten(null);
+      const general = teaming ? takeGeneral(team?.id ?? null, continueSession) : "";
       const create = (): ReturnType<WebClient["createTurn"]> =>
-        client.createTurn(teaming ? { text, ...(continueSession !== null ? { session_id: continueSession } : team !== null ? { team: team.id } : {}), ...(sentPick !== null ? { pick: sentPick } : {}) } : {
+        client.createTurn(teaming ? { text, ...(general.length > 0 ? { from_general: general } : {}), ...(continueSession !== null ? { session_id: continueSession } : team !== null ? { team: team.id } : {}), ...(sentPick !== null ? { pick: sentPick } : {}) } : {
           text,
           model,
           approval: approvalForTurn(session?.approval_mode, approvalMode),
@@ -2483,6 +2519,8 @@ export function App(): React.ReactElement {
         return;
       }
       const last = team.sessions[0];
+      const general = selectedIdRef.current;
+      fromGeneralRef.current = general === null ? null : { general, team: team.id, session: last?.id ?? null };
       if (last === undefined) {
         startWithTeam(team);
       } else {
@@ -2493,10 +2531,35 @@ export function App(): React.ReactElement {
     },
     [selectSession, startWithTeam],
   );
+  /** Sends it from the conversation of the general lead, where the user stays. */
+  const sendToTeam = async (teamId: number, message: string): Promise<void> => {
+    const team = teamsRef.current.find((one) => one.id === teamId);
+    const general = selectedIdRef.current;
+    if (client === null || team === undefined || general === null) {
+      throw new Error("This team is not there any more.");
+    }
+    const last = team.sessions[0];
+    if (last?.needs === "keep" || last?.needs === "yes") {
+      throw new Error(`${team.name} waits for your answer first.`);
+    }
+    try {
+      await cardsSaved();
+      if (last?.line?.state === "works" && client.tellLead !== undefined) {
+        await client.tellLead(last.id, message, general);
+      } else {
+        await client.createTurn({ text: message, from_general: general, ...(last !== undefined ? { session_id: last.id } : { team: team.id }) }, []);
+      }
+    } catch (error: unknown) {
+      throw new Error(describeError(error));
+    }
+    refreshTeamsRef.current();
+    setRunsAgain((number) => number + 1);
+  };
   /** A team that a general lead misses: its words stand in New team, below those that are there. */
   const describeTeam = (words: string): void => {
-    const storage = safeSessionStorage();
+    const storage = safeLocalStorage();
     const typed = readTeamWords(storage, shownPlace).trim();
+    fromGeneralRef.current = selectedIdRef.current === null ? null : { general: selectedIdRef.current, team: null, session: null };
     keepTeamWords(storage, shownPlace, typed.includes(words.trim()) ? typed : [typed, words.trim()].filter((part) => part.length > 0).join("\n\n"));
     openTeamPage({ kind: "new" });
   };
@@ -3287,7 +3350,37 @@ export function App(): React.ReactElement {
       cancelled = true;
     };
   }, [filesEnabled, session, linkWorkspaceRoot, isChat]);
-  const teamRuns = useTeamRuns(client, isTeam ? selectedId : null, turnActive ? (selectedTurnId ?? "") : "");
+  const [runsAgain, setRunsAgain] = React.useState(0);
+  const teamRuns = useTeamRuns(client, isTeam ? selectedId : null, turnActive ? (selectedTurnId ?? "") : "", runsAgain);
+  // Konsolai writes to a general lead by itself, also while this window is hidden. The list says so.
+  const stamp = openTeam?.sessions.find((one) => one.id === selectedId)?.updatedAt ?? "";
+  const seenStamp = React.useRef<{ readonly id: string | null; readonly stamp: string }>({ id: null, stamp: "" });
+  React.useEffect(() => {
+    const before = seenStamp.current;
+    seenStamp.current = { id: selectedId, stamp };
+    if (selectedId !== null && before.id === selectedId && before.stamp.length > 0 && before.stamp !== stamp && !turnActive) {
+      refreshAfterTurn(selectedId);
+      setRunsAgain((number) => number + 1);
+    }
+  }, [selectedId, stamp, turnActive, refreshAfterTurn]);
+  // The questions of the teams that the open general lead follows.
+  const asksFor = (openTeam?.general === true ? openTeam.sessions.find((one) => one.id === selectedId)?.asksFor : undefined) ?? [];
+  const teamAsks = useAsks(client, asksFor.length > 0 ? selectedId : null, asksFor.join(" "), asksFor.length > 0);
+  const [answeringTeam, setAnsweringTeam] = React.useState("");
+  const answerTeam = (ask: TeamAsk, decision: Decision, text?: string): void => {
+    if (client === null || answeringTeam.length > 0) {
+      return;
+    }
+    setAnsweringTeam(ask.question.question_id);
+    client
+      .answer(ask.turnId, answerRequest(ask.question, decision, text))
+      .catch((error: unknown) => setBanner({ message: isExpiredQuestionError(error) ? "That question is over." : describeError(error), actions: [] }))
+      .finally(() => {
+        setAnsweringTeam("");
+        teamAsks.refresh();
+        refreshTeamsRef.current();
+      });
+  };
   // The list says what waits for the user, so it follows each question at once.
   const askedNow = isTeam ? `${turnActive} ${live.question?.question_id ?? ""}` : "";
   React.useEffect(() => {
@@ -3661,6 +3754,7 @@ export function App(): React.ReactElement {
   const runLoaded = teamRuns !== null && !turnActive && teamRuns.runs.at(-1)?.live === false;
   const runsNow = teamRuns === null ? withLive(NO_RUNS, live.teamBoard) : withLive(teamRuns.runs, runLoaded ? null : live.teamBoard);
   const workRuns = withModelNames(runsNow, displayModels);
+  const generalState = conversationState(openTeam?.sessions.find((one) => one.id === selectedId) ?? { line: null, needs: null }, true);
   const teamWhy = teamsList.state?.why ?? "";
   const teamFix = teamsList.state?.fix ?? "";
   const startsNew = isTeam && selectedId === null && !hasTurn && chosenTeam === null;
@@ -3678,7 +3772,7 @@ export function App(): React.ReactElement {
       why={teamWhy}
       fix={teamFix}
       canLead={here.some((team) => !team.general) && !here.some((team) => team.general)}
-      storage={safeSessionStorage()}
+      storage={safeLocalStorage()}
       kept={keptCardRef.current !== null}
       onOpenKept={() => {
         const kept = keptCardRef.current;
@@ -3772,12 +3866,18 @@ export function App(): React.ReactElement {
             setTab("work");
           },
           onOpenPage: painted !== null && designShown === null ? (name?: string) => openDesign(name ?? painted.name, narrow ? "phone" : "desktop") : undefined,
+          onSendTo: sendToTeam,
+          follow: (board: Board) => followed(sentFrom(board, runsNow), teams),
+          ask:
+            teamAsks.asks.length === 0 ? null : (
+              <TeamAskDock asks={teamAsks.asks} answering={answeringTeam} onAnswer={answerTeam} onOpen={selectSession} />
+            ),
           onWrite: writeToTeam,
           onNewTeam: describeTeam,
           onOpenReport: selectSession,
         }
       : null;
-  const shownTab: ViewTab = isTeam ? (generalLead || (isChat && tab === "changes") || tab === "trajectory" ? "chat" : tab) : (isChat && tab === "changes") || tab === "work" ? "chat" : tab;
+  const shownTab: ViewTab = isTeam ? (((generalLead || isChat) && tab === "changes") || tab === "trajectory" ? "chat" : tab) : (isChat && tab === "changes") || tab === "work" ? "chat" : tab;
   // ---- Back and Forward of the browser
   const goTo = (there: Spot, first: boolean): void => {
     const id = there.session;
@@ -4092,7 +4192,7 @@ export function App(): React.ReactElement {
                 }}
                 onMove={(moved, to) => moveToProject(moved.id, to)}
                 onClose={closeProject}
-                storage={safeSessionStorage()}
+                storage={safeLocalStorage()}
               />
             ) : cardOpen !== null && cardOpen.kind === "new" ? (
               newTeamPage
@@ -4110,9 +4210,12 @@ export function App(): React.ReactElement {
                 sidebarOpen={sidebarOpen}
                 onSaved={(team, note) => {
                   const job = keptCardRef.current?.job ?? "";
-                  dropTeamWords(safeSessionStorage(), [NO_PLACE, ...teamProjects.map((project) => project.id)], job.length > 0 ? job : team.card.words);
+                  dropTeamWords(safeLocalStorage(), [NO_PLACE, ...teamProjects.map((project) => project.id)], job.length > 0 ? job : team.card.words);
                   keepTeamCard(null);
                   teamsList.refresh();
+                  if (fromGeneralRef.current?.team === null) {
+                    fromGeneralRef.current = { ...fromGeneralRef.current, team: team.id };
+                  }
                   startWithTeam(team);
                   if (job.length > 0) {
                     writtenCount.current += 1;
@@ -4137,7 +4240,7 @@ export function App(): React.ReactElement {
                   openTeamPage({ kind: "card", id: team.id });
                 }}
                 onProjects={() => refreshWorkspacesRef.current()}
-                storage={safeSessionStorage()}
+                storage={safeLocalStorage()}
                 onPlace={(place) => {
                   if (cardOpen.kind === "draft" && keptCardRef.current !== null) {
                     keepTeamCard({ ...keptCardRef.current, place });
@@ -4160,6 +4263,20 @@ export function App(): React.ReactElement {
               <p className="team-page__gone">{teamsList.state === null ? "Loading the team" : "This team is not there any more."}</p>
             ) : startsNew ? (
               newTeamPage
+            ) : shownTab === "work" && selectedId !== null && generalLead ? (
+              <GeneralWork
+                client={client as WebClient}
+                name={teamName}
+                state={generalState}
+                teams={teams.filter((team) => team.projectId === (openTeam?.projectId ?? null))}
+                now={clock}
+                onOpen={(id, member) => {
+                  selectSession(id);
+                  openMember(member);
+                  setTab("work");
+                }}
+                onStart={startWithTeam}
+              />
             ) : shownTab === "work" && selectedId !== null ? (
               <TeamWork
                 key={selectedId}
