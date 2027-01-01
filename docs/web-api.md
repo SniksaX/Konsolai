@@ -254,7 +254,7 @@ The board never has the content of a file. One of a general lead has `"general":
 
 While the run works, the stream of its turn has `event: team_run` with `{"board":…,"report":…}`, at most twice a second. Only the newest one is kept for a page that attaches later.
 
-Between the steps of a worker comes `event: agent_now` with `{"agent":"api","phase":"waiting_first_token|thinking|streaming","tokens":N,"text":"…"}`: what its model call does now. `text` is the end of its thoughts, at most 6,000 bytes, masked. An empty `phase` means that no call runs. It comes at most twice a second while the phase stays the same, and the stream keeps only the newest one of each worker. The lead has `model_status`, `reasoning_delta` and `tool_output` like a turn without a team.
+Between the steps of a member comes `event: agent_now` with `{"agent":"api","phase":"waiting_first_token|thinking|streaming","tokens":N,"text":"…"}`: what its model call does now. `text` is the end of its thoughts, at most 6,000 bytes, masked. An empty `phase` means that no call runs. It comes at most twice a second while the phase stays the same, and the stream keeps only the newest one of each member. The lead is `"agent":"lead"`, and has `model_status`, `reasoning_delta` and `tool_output` too, like a turn without a team.
 
 Conversations of teams are not in `GET /api/sessions`, in `/api/projects/{id}`, or in the active turns of the bootstrap. A search (`q`) has them apart, as `"team_sessions":[{"id","title","team","team_id","project_id","updated_at"}]`. A row of `GET /api/usage` has `team`, the name, when it belongs to one, and the session detail has `team`.
 
