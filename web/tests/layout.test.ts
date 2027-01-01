@@ -68,6 +68,8 @@ test("Q3 the shell div only has the documented direct children", () => {
     "undoOpen",
     // What the running app printed: a Dialog too.
     "outputOf",
+    // The question before a team is deleted: a Dialog too.
+    "deleteTeam",
   ]);
   const childLines = region.split("\n").filter((line) => /^      (<[A-Za-z]|\{)/.test(line));
   assert.equal(childLines.length >= 4, true, "no direct shell children found");
