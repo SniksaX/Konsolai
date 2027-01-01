@@ -269,6 +269,10 @@ type Server struct {
 	recent   []*liveTurn
 	maxTurns int
 
+	// dayMu guards dayLimits, which stay for dayLimitsFor: the page asks for them often.
+	dayMu     sync.Mutex
+	dayLimits map[string]turn.DayLimit
+	dayRead   time.Time
 	// newsMu guards news: the teams that ended a run, by the conversation of the general
 	// lead that did not hear of it yet. It is taken before turnMu.
 	newsMu sync.Mutex
