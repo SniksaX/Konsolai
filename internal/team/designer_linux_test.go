@@ -1,7 +1,6 @@
 package team
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -54,6 +53,7 @@ func TestDesignerSeesItsPage(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var team *Team
 			var during Board
+			var button []look.Part
 			b, c := designBench(t, reads, map[string][]step{
 				leadName: {agree("", nil), give(order{"id": "one", "worker": "ada", "goal": "Make the page."}), do("team_wait", obj{}), do("team_join", obj{"task": "one"}), done("The page is there.")},
 				"ada": {
@@ -61,7 +61,15 @@ func TestDesignerSeesItsPage(t *testing.T) {
 					do(seePageName, obj{}),
 					write("index.html", shopPage),
 					do(seePageName, obj{}),
-					then(func() { during = team.Board() }, done("The page is there.")),
+					then(func() {
+						during = team.Board()
+						_, parts := team.PagePicture(during.Members[1].Page.Views[0].Hash)
+						for _, p := range parts {
+							if p.Element == "button" && p.Text == "Save it" {
+								button = append(button, p)
+							}
+						}
+					}, done("The page is there.")),
 				},
 			})
 			team = b.start(c)
@@ -81,6 +89,9 @@ func TestDesignerSeesItsPage(t *testing.T) {
 			p := during.Members[1].Page
 			if p == nil || len(p.Found) != 0 || len(p.Views) != 2 || p.Path != "/" || p.Views[0].Hash == "" {
 				t.Fatalf("the board shows %+v", p)
+			}
+			if len(button) != 1 || button[0].Name != "#save" || button[0].Width < 20 {
+				t.Errorf("the picture shows the button as %+v", button)
 			}
 			lead := strings.Join(b.model.results(leadName), "\n")
 			if !strings.Contains(lead, "Konsolai opened its page / last with this result: nothing wrong was found") {
@@ -103,27 +114,26 @@ func TestDesignerSeesItsPage(t *testing.T) {
 	}
 }
 
-// The pictures of a run lie with its files, only the newest ones, and nothing else can be read
-// as one.
+// Only the pictures of the last looks stay, in memory, and the board names those of the newest.
 func TestPagePictures(t *testing.T) {
-	dir := t.TempDir()
-	team := &Team{o: Options{Dir: dir}, st: &State{}, news: make(chan struct{})}
-	show := func(hash, text string) {
-		t.Helper()
-		look := &interaction.ReviewLook{Page: "/", Views: []interaction.ReviewView{{Name: "phone", Width: 390, Hash: hash, Picture: []byte(text)}}}
-		if err := team.showPage("ada", agent.PageSeen{Look: look}); err != nil {
+	team := &Team{o: Options{Dir: t.TempDir()}, st: &State{Card: card("ada")}, news: make(chan struct{})}
+	for _, hash := range []string{"h1", "h2", "h3", "h4"} {
+		shown := &interaction.ReviewLook{Page: "/", Views: []interaction.ReviewView{{Name: "phone", Width: 390, Hash: hash, Picture: []byte("of " + hash)}}}
+		if err := team.showPage("ada", agent.PageSeen{Look: shown, Parts: [][]look.Part{{{Element: "button", Text: hash}}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	show("aa", "one")
-	show("bb", "two")
-	if got, err := PagePicture(dir, "bb"); err != nil || string(got) != "two" {
-		t.Errorf("the newest: %q, %v", got, err)
-	}
-	writeFiles(t, dir, map[string]string{"secret.jpg": "no"})
-	for _, hash := range []string{"aa", "", "../secret", "zz", filepath.Join("..", "secret")} {
-		if got, err := PagePicture(dir, hash); err == nil {
-			t.Errorf("%q gives %q", hash, got)
+	for hash, want := range map[string]string{"h1": "", "h2": "of h2", "h4": "of h4", "": "", "other": ""} {
+		got, parts := team.PagePicture(hash)
+		if string(got) != want || want != "" && (len(parts) != 1 || parts[0].Text != hash) {
+			t.Errorf("%q gives %q with %v", hash, got, parts)
 		}
+	}
+	if p := team.Board().Members[1].Page; p == nil || p.Views[0].Hash != "h4" {
+		t.Errorf("the board has %+v", p)
+	}
+	team.shots = nil // a new start of Konsolai
+	if p := team.Board().Members[1].Page; p == nil || p.Views[0].Hash != "" || p.Path != "/" {
+		t.Errorf("after a new start the board has %+v", p)
 	}
 }
