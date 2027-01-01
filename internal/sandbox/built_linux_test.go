@@ -334,6 +334,7 @@ func TestExtras(t *testing.T) {
 		"build info":             {files: map[string]string{"old.tsbuildinfo": "1\n"}, add: "old.tsbuildinfo", run: []string{"echo 2 > old.tsbuildinfo; echo 2 > tsconfig.tsbuildinfo"}, want: "tsconfig.tsbuildinfo 1 0", other: "old.tsbuildinfo"},
 		"left by tests":          {run: []string{"echo 1 > server.log; echo 1 > notes.txt; echo x > cookies.txt", `printf '# Netscape HTTP Cookie File\n' > jar`}, want: " 3 0", other: "notes.txt"},
 		"a folder for tries":     {stage: "scratch/try.mjs", run: []string{"mkdir -p scratch/db; echo 1 > scratch/db/a.db; echo 1 > notes.txt"}, want: " 2 0", other: "notes.txt"},
+		"not a try":              {run: []string{"mkdir scratch; echo 1 > scratch/a.txt; printf 'SQLite format 3\\000x' > scratch/a.db; echo 1 > scratch/Makefile; printf 'a\\342\\200\\256b\\n' > scratch/hidden.txt; printf 'x\\000y' > scratch/prog; printf '#!/bin/sh\\n' > scratch/run.sh; chmod +x scratch/run.sh"}, want: " 3 1", other: "scratch/Makefile scratch/hidden.txt scratch/prog"},
 		"scratch of the project": {files: map[string]string{"scratch/a.txt": "1\n"}, run: []string{"echo 2 > scratch/b.txt"}, other: "scratch/b.txt"},
 		"moved into scratch":     {files: map[string]string{"src/a.js": page}, add: "src", run: []string{"mkdir scratch; mv src/a.js scratch/a.js"}, other: "scratch/a.js src/a.js"},
 		"a log of git":           {files: map[string]string{"server.log": "1\n"}, add: "server.log", run: []string{"echo 2 >> server.log"}, other: "server.log"},
