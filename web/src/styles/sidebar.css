@@ -106,7 +106,7 @@
 }
 
 .side-switch--teams[data-side="team"] {
-  grid-template-columns: minmax(0, 1fr) 10px minmax(0, 1fr) 10px minmax(0, 1.9fr);
+  grid-template-columns: minmax(0, 1fr) 10px minmax(0, 1fr) 10px minmax(0, 3fr);
 }
 
 /* The ground has the width of the open one, so 100% is 1.9 parts. */
@@ -118,8 +118,10 @@
   transform: translateX(calc(100% / 1.9 + 10px));
 }
 
+/* Teams has its name and the word beta, so it gets 3 parts. */
 .side-switch--teams[data-side="team"] .side-switch__ground {
-  transform: translateX(calc(100% / 1.9 * 2 + 20px));
+  width: calc((100% - 28px) / 5 * 3);
+  transform: translateX(calc(100% / 3 * 2 + 20px));
 }
 
 .side-switch__side {
@@ -831,4 +833,16 @@
   .team-group__dots {
     opacity: 1;
   }
+}
+
+/* Says that a part of Konsolai is still being worked on. */
+.beta-mark {
+  margin-left: 5px;
+  padding: 1px 5px;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 500;
+  vertical-align: 1px;
 }
