@@ -175,6 +175,9 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 		t.leadSees = cfg.Look.Why == "" && (cfg.Look.NoPicture == nil || cfg.Look.NoPicture() == "")
 		t.mu.Unlock()
 		cfg.PendingPictures = t.picturesForLead
+		if t.o.Tools.Look && cfg.Look.Why == "" && t.designRule(card) != "" {
+			cfg.Prompt += eyesRule
+		}
 		cfg.Look.Tell, cfg.Look.Said = true, func(line string) { _ = t.change(func(s *State) { s.Look = redact.String(line) }) }
 	}
 	t.listen(true)
