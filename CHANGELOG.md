@@ -22,6 +22,8 @@
 - A command that runs outside the sandbox, or that can change a database, says in one plain sentence what it changes, and its yes is held for one second.
 - Undo after a picture is removed, "Settings saved", "2 new messages", and a word when the connection is gone.
 - A right click on a project in the list of the Teams side offers "Edit project".
+- Notifications, off until you switch them on in Settings: your system tells you when a conversation needs you or its work is over while you look at another window. In the page a short message with "Open" says the same about the other conversations.
+- Undo after a conversation is moved to another project.
 - New dependency of the page: `lucide-react` (ISC), for the icons.
 - New: `page` in the board of a member, `pick` in the message to a worker, and the routes `/api/sessions/{id}/team/pages/{hash}`. Details in docs/web-api.md. There is no migration.
 
@@ -36,6 +38,7 @@
 - The page beside the chat follows who works on one.
 - The question about files that are not text says what they are, such as fonts or pictures, and what they are for.
 - Windows open over a blurred page, and buttons answer a press.
+- An empty list says what to do next, and a wrong price says it under its own field.
 - The lead knows that its workers check their pages in a browser, so it gives out no tool for that.
 - A new folder `scratch` in the project, where models put their own tries, is not kept unless you select it, and the workers of a team do not share it.
 - A project is made with a click on "Create the project". Before, the first letters of a name made it, and an empty name deleted it.
