@@ -141,7 +141,7 @@
 
 .menu__item--danger,
 .menu__item--danger .menu__icon {
-  color: var(--error);
+  color: var(--bad);
 }
 
 .menu-dots[aria-expanded="true"] {
