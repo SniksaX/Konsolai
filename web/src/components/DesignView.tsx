@@ -1,5 +1,6 @@
 // The page that a worker makes, beside the chat: how it looks now, what the worker does,
 // and a box to ask for a change of what was clicked.
+import { Copy, MessageSquarePlus } from "lucide-react";
 import * as React from "react";
 
 import "../styles/teams.css";
@@ -17,7 +18,9 @@ import { pictureData } from "../pictures";
 import { memberState } from "../teamBoard";
 import type { BoardMember, TeamRun } from "../teamBoard";
 import { useTalk } from "../useTalk";
+import { openMenu } from "./ContextMenu";
 import { MemberNowView } from "./MemberNow";
+import { copyOut } from "./Toast";
 import { TellBox } from "./TellBox";
 import { StepRows } from "./TurnView";
 
@@ -170,6 +173,19 @@ export function DesignView(props: DesignViewProps): React.ReactElement {
             style={{ maxWidth: `min(100%, ${look.view.width}px)` }}
             onMouseMove={(event: React.MouseEvent<HTMLDivElement>) => setOver(canPick ? at(event) : null)}
             onMouseLeave={() => setOver(null)}
+            onContextMenu={(event: React.MouseEvent<HTMLDivElement>) => {
+              const part = at(event);
+              if (part !== null) {
+                openMenu(event, {
+                  label: `Menu of ${partWords(part)}`,
+                  things: [
+                    ...(canPick ? [{ value: "ask", name: "Ask for a change here", Icon: MessageSquarePlus }] : []),
+                    ...(part.text.trim().length > 0 ? [{ value: "copy", name: "Copy its text", Icon: Copy }] : []),
+                  ],
+                  onPick: (value) => (value === "ask" ? setChosen(part) : copyOut(part.text)),
+                });
+              }
+            }}
             onClick={(event: React.MouseEvent<HTMLDivElement>) => {
               if (canPick) {
                 setChosen(at(event));
