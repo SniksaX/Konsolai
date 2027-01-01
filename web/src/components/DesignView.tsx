@@ -11,8 +11,8 @@ import { cx, reveal } from "../format";
 import { Glyph } from "../glyphs";
 import { IconClose } from "../icons";
 import type { MemberNow } from "../memberNow";
-import { pageSource, partAt, partWords, pickOf, placeOf, readParts } from "../memberPage";
-import type { MemberPage, PagePart, PageView } from "../memberPage";
+import { pageSource, partAt, partWords, pickOf, placeOf, readParts, screenNote, viewOf } from "../memberPage";
+import type { PagePart, PageView } from "../memberPage";
 import type { Picked } from "../pick";
 import { pictureData } from "../pictures";
 import { memberState } from "../teamBoard";
@@ -61,11 +61,6 @@ interface Look {
   readonly path: string;
   readonly view: PageView;
   readonly src: string;
-}
-
-function viewOf(page: MemberPage | null, size: string): PageView | null {
-  const there = page?.views.filter((view) => view.hash.length > 0) ?? [];
-  return there.find((view) => view.name === size) ?? there[0] ?? null;
 }
 
 export function DesignView(props: DesignViewProps): React.ReactElement {
@@ -130,6 +125,7 @@ export function DesignView(props: DesignViewProps): React.ReactElement {
   };
   const view = useStage(look?.view.width ?? 0);
   const [listed, setListed] = React.useState(false);
+  const note = held ? "" : screenNote(next, size, works);
   const problems = page === null ? [] : [...(page.why.length > 0 ? [page.why] : []), ...page.found];
   return (
     <aside className="right-panel app-view design-view" aria-label={`The page of ${member.title}`} hidden={props.hidden}>
@@ -205,6 +201,11 @@ export function DesignView(props: DesignViewProps): React.ReactElement {
           </div>
         )}
       </div>
+      {note.length > 0 ? (
+        <p className="design-view__newer" role="status">
+          {note}
+        </p>
+      ) : null}
       {newer ? (
         <p className="design-view__newer" role="status">
           The page changed since.{" "}
