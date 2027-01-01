@@ -20,7 +20,8 @@ var own = []string{
 	"Check, not rechecked: ", "  result: ",
 	"Nobody looked at the page: ", "Looked at the page ", " in a browser, on ", " wide)",
 	"Files:", "needs a yes of its own", "not shown (you approved it)", "you approved its diff", "you approved it", "test file", "runs or steers something later",
-	"Build output:", "folders of build output", "folder of build output", "made by",
+	"Build output, not kept unless you name its number, because the build makes it again:", "What test commands left, not kept unless you name its number:", "Build output that cannot be kept:", "made by",
+	"Only build output or what tests left is there. Keep any of it?",
 	"Installed by ", "which you approved", "packages were there before:", "package was there before:", "replaced", "deleted", "programs", "program", "packages", "package", "files", "file", " in ",
 	"Other parts of the installed packages, not shown (you approved them):", "Each of them:",
 	"Left by another command with network, without the diff:", "Not copied:",
@@ -108,9 +109,10 @@ func Question(q interaction.Question) []string {
 		for _, f := range r.Files {
 			facts = append(facts, fmt.Sprintf("+%d -%d", f.Added, f.Removed))
 		}
-		for _, b := range r.Built {
-			if b.Ignored {
-				facts = append(facts, "git ignores it")
+		for i, x := range r.Extras {
+			facts = append(facts, fmt.Sprint(i+1), "git ignores it", "with network", "no diff can show it", "of them", "more cannot be copied")
+			if x.Left > 0 {
+				facts = append(facts, fmt.Sprint(x.Left))
 			}
 		}
 		locks := slices.Clone(r.Locks)

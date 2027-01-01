@@ -12,6 +12,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/app"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/web"
 )
 
@@ -20,6 +21,7 @@ type webCore struct {
 	profile        config.Profile
 	startTurn      web.StartTurn
 	startAgentTurn web.AgentTurnFunc
+	suggestTeam    func(ctx context.Context, words string, noFolder bool, offline []string) (turn.Suggestion, error)
 }
 
 // newWebCore builds the turn starters. The clients are built when a turn needs
@@ -64,7 +66,7 @@ func newWebCore(o app.WebStarterOptions) *webCore {
 		clients[key] = built{model: m, llm: prof.LLM, client: c}
 		return c, nil
 	}
-	return &webCore{profile: profile, startTurn: app.WebStarter(o), startAgentTurn: app.AgentStarter(o)}
+	return &webCore{profile: profile, startTurn: app.WebStarter(o), startAgentTurn: app.AgentStarter(o), suggestTeam: app.TeamSuggester(o)}
 }
 
 // testSetupModel sends one short message and succeeds on the first piece of

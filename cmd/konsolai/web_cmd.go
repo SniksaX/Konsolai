@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/SniksaX/Konsolai/internal/app"
 	"github.com/SniksaX/Konsolai/internal/commands"
@@ -33,6 +34,10 @@ import (
 	"github.com/SniksaX/Konsolai/internal/web"
 )
 
+// databaseWait is how long the start waits for a database that is still starting.
+// Without it nothing of this run would be saved.
+const databaseWait = 10 * time.Second
+
 // runWebCommand serves the local web UI. It is the "web" subcommand and is
 // handled before the normal request parser because "web" is not a request.
 func runWebCommand(args []string) int {
@@ -41,6 +46,7 @@ func runWebCommand(args []string) int {
 	noOpen := fs.Bool("no-open", false, "do not open a browser")
 	maxTurns := fs.Int("max-turns", web.DefaultMaxTurns, "maximum number of turns running at once in this process")
 	traceFlag := fs.Bool("trace", false, "write structured trace logs to stderr and the state-dir log file")
+	traceFull := fs.Bool("trace-full", false, "keep every model call whole in the state dir, for debugging")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -52,8 +58,13 @@ func runWebCommand(args []string) int {
 		fmt.Fprintln(os.Stderr, "konsolai web: --max-turns must be at least 1")
 		return 2
 	}
-	if *traceFlag || trace.EnabledFromEnv() {
-		logger, traceErr := trace.Open(memory.StateDir(), os.Stderr)
+	full := *traceFull || trace.FullFromEnv()
+	if *traceFlag || full || trace.EnabledFromEnv() {
+		var out io.Writer = os.Stderr
+		if full && !*traceFlag {
+			out = io.Discard // the file has all of it
+		}
+		logger, traceErr := trace.Open(memory.StateDir(), out)
 		if traceErr != nil {
 			fmt.Fprintln(os.Stderr, "konsolai web: trace:", traceErr)
 			return 1
@@ -61,6 +72,11 @@ func runWebCommand(args []string) int {
 		trace.Install(logger)
 		defer logger.Close()
 		fmt.Fprintf(os.Stderr, "konsolai web: trace log %s\n", logger.Path())
+		if full {
+			trace.KeepCalls(true)
+			defer trace.KeepCalls(false)
+			fmt.Fprintf(os.Stderr, "konsolai web: keeps every model call, with your files and messages in it, in %s\n", trace.CallsDir())
+		}
 	}
 	configSvc := configsvc.New(configsvc.Options{})
 	profile, err := configSvc.Load()
@@ -90,7 +106,15 @@ func runWebCommand(args []string) int {
 	var svc session.Service
 	var st *store.Store
 	if strings.TrimSpace(profile.Database.URL) != "" {
-		st, err = store.Open(ctx, profile.Database.URL)
+		st, err = store.OpenWhenReady(ctx, profile.Database.URL, databaseWait, func() {
+			fmt.Fprintf(os.Stderr, "konsolai web: the database is not ready yet; waiting up to %d seconds, Ctrl+C stops\n", int(databaseWait.Seconds()))
+		})
+		if ctx.Err() != nil {
+			if err == nil {
+				st.Close()
+			}
+			return 130
+		}
 		if err != nil {
 			var schemaErr *store.SchemaError
 			if errors.As(err, &schemaErr) {
@@ -247,6 +271,9 @@ func runWebCommand(args []string) int {
 			},
 			StartAgentTurn: func(ctx context.Context, req web.AgentTurnRequest) (web.AgentTurn, error) {
 				return core.Load().startAgentTurn(ctx, req)
+			},
+			SuggestTeam: func(ctx context.Context, words string, noFolder bool, offline []string) (turn.Suggestion, error) {
+				return core.Load().suggestTeam(ctx, words, noFolder, offline)
 			},
 			Setup: &web.SetupOptions{
 				Test: func(ctx context.Context, m config.Model) error {

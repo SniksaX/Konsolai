@@ -28,6 +28,8 @@ func setMCP(env *Env, args []string, session bool) int {
 		return mcpSetEnabled(env, args[0], args[1:], session)
 	case "trust":
 		return mcpSetTrust(env, args[1:], session)
+	case "strangers":
+		return mcpSetStrangers(env, args[1:], session)
 	case "allow", "deny":
 		return mcpSetToolGlob(env, args[0], args[1:], session)
 	case "readonly":
@@ -42,7 +44,7 @@ func setMCP(env *Env, args []string, session bool) int {
 	}
 }
 
-const mcpSetUsage = "usage: /set mcp [add stdio <name> <command> [args...] | add http <name> <url> | remove|enable|disable|trust|allow|deny <name> ... | readonly <name> <glob...>|all|--none | header|env <name> <KEY> <value>]"
+const mcpSetUsage = "usage: /set mcp [add stdio <name> <command> [args...] | add http <name> <url> | remove|enable|disable|trust|allow|deny <name> ... | strangers <name> yes|no | readonly <name> <glob...>|all|--none | header|env <name> <KEY> <value>]"
 
 func showMCP(env *Env) int {
 	c := env.Profile
@@ -61,6 +63,9 @@ func showMCP(env *Env) int {
 		private := ""
 		if s.Private {
 			private = ", private"
+		}
+		if s.Known {
+			private += ", only yours"
 		}
 		fmt.Fprintf(env.out(), "%s  %s  %s, trust %s, timeout %dms%s\n",
 			name, s.Transport, state, s.TrustMode(), s.Timeout(), private)
@@ -198,6 +203,36 @@ func mcpSetTrust(env *Env, args []string, session bool) int {
 		return code
 	}
 	fmt.Fprintf(env.out(), "%s trust %s\n", name, level)
+	return 0
+}
+
+// mcpSetStrangers says whether people the user does not know can write what a server
+// shows. Teams go by it, see docs/design/teams.md.
+func mcpSetStrangers(env *Env, args []string, session bool) int {
+	const usage = "usage: /set mcp strangers <name> yes|no\nyes: people you don't know can write what it shows you, such as mail; no: only you or your team"
+	answer := ""
+	if len(args) == 2 {
+		answer = strings.ToLower(strings.TrimSpace(args[1]))
+	}
+	if answer != "yes" && answer != "no" {
+		fmt.Fprintln(env.errw(), usage)
+		return 2
+	}
+	name := strings.TrimSpace(args[0])
+	s, ok := env.Profile.MCPServer(name)
+	if !ok {
+		fmt.Fprintf(env.errw(), "no MCP server %q\n", name)
+		return 2
+	}
+	s.Known = answer == "no"
+	if code := mcpApply(env, name, s, session); code != 0 {
+		return code
+	}
+	if s.Known {
+		fmt.Fprintf(env.out(), "%s: only you or your team can write what it shows; a worker that sees the project can have it\n", name)
+	} else {
+		fmt.Fprintf(env.out(), "%s: people you don't know can write what it shows; only a worker that does not see the project can have it\n", name)
+	}
 	return 0
 }
 
@@ -376,11 +411,15 @@ func mcpSetValue(env *Env, kind string, args []string, session bool) int {
 // writeMCPServer routes the MCP server write through the config service when
 // one is installed, keeping the direct atomic editor fallback.
 func writeMCPServer(env *Env, name string, server config.MCPServer, remove bool) error {
+	profile := ""
+	if env != nil {
+		profile = env.Profile.Name
+	}
 	if env != nil && env.ConfigSvc != nil {
 		_, err := env.ConfigSvc.ApplyMCPServer(name, server, remove)
 		return err
 	}
-	return config.UpsertMCPServer(configPath(env), name, server, remove)
+	return config.UpsertMCPServer(configPath(env), profile, name, server, remove)
 }
 
 func mcpApply(env *Env, name string, server config.MCPServer, session bool) int {
@@ -461,6 +500,19 @@ func mcpSetLevel(env *Env) []Choice {
 				{Value: config.MCPTrustAsk, Description: "Ask before a mutating tool runs"},
 				{Value: config.MCPTrustReadOnly, Description: "Allow read-only tools only"},
 				{Value: config.MCPTrustAuto, Description: "Trust the server's read-only hint; mutating calls still ask"},
+			},
+		},
+		{
+			Value: "strangers", Description: "Can people you don't know write what a server shows?",
+			Dynamic: func() []Choice {
+				var out []Choice
+				for _, name := range envProfile(env).MCPServerNames() {
+					out = append(out, Choice{Value: name, Description: "MCP server " + name, Next: []Choice{
+						{Value: "yes", Description: "Yes, such as mail or public issues", Terminal: true},
+						{Value: "no", Description: "No, only me or my team", Terminal: true},
+					}})
+				}
+				return out
 			},
 		},
 		{

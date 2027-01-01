@@ -27,10 +27,26 @@ func IsDropped(err error) bool {
 	return errors.As(err, &d)
 }
 
-// ConnectionFailed reports a call that failed because of the connection and not
-// because of what was asked, so that the same work can go on later.
+// ConnectionFailed reports a call that failed because of the connection or the
+// server and not because of what was asked, so that the same work can go on later.
 func ConnectionFailed(err error) bool {
-	return IsDropped(err) || errors.Is(err, ErrIdleTimeout) || isDeadHostError(err)
+	return IsDropped(err) || errors.Is(err, ErrIdleTimeout) || isDeadHostError(err) || IsUnavailable(err)
+}
+
+// statusOverloaded is what some providers answer when they have too much to do.
+const statusOverloaded = 529
+
+// IsUnavailable reports an answer that says that the server has a problem now.
+func IsUnavailable(err error) bool {
+	var he *HTTPError
+	if !errors.As(err, &he) {
+		return false
+	}
+	switch he.Status {
+	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout, statusOverloaded:
+		return true
+	}
+	return false
 }
 
 // dropped marks an error of the transport. A refused connection, a stop and a
@@ -97,17 +113,17 @@ func (r Retry) Why() string {
 }
 
 // retriesFor is how many extra tries an error gets. A silence has lasted the
-// whole idle timeout already, so it gets one.
+// whole idle timeout already, so it gets one. A fast model with an error of its
+// own gets none: the main model takes over at once.
 func (c *Client) retriesFor(err error) int {
 	n := max(c.retries, 0)
 	var he *HTTPError
 	switch {
 	case errors.As(err, &he):
-		switch he.Status {
-		case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-			return n
+		if !IsUnavailable(err) || c.fast && (he.Status == http.StatusInternalServerError || he.Status == statusOverloaded) {
+			return 0
 		}
-		return 0
+		return n
 	case IsDropped(err):
 		return n
 	case errors.Is(err, ErrIdleTimeout):

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +28,14 @@ type flakyModel struct {
 }
 
 const cutHere = "<cut>"
+
+// serverSays stands between the status and the body of an answer that is an error.
+const serverSays = "<status>"
+
+const (
+	broken     = "500" + serverSays + `{"error":{"message":"Internal error","type":"server_error"}}`
+	overloaded = "529" + serverSays + `{"error":{"message":"Overloaded","type":"overloaded_error"}}`
+)
 
 // say, half and call are one streamed answer: a whole text, the start of a text
 // and a tool call.
@@ -67,6 +76,12 @@ func (m *flakyModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	m.bodies = append(m.bodies, string(raw))
 	answer, cut := strings.CutSuffix(m.answers[k], cutHere)
 	m.mu.Unlock()
+	if status, body, ok := strings.Cut(answer, serverSays); ok {
+		code, _ := strconv.Atoi(status)
+		w.WriteHeader(code)
+		_, _ = io.WriteString(w, body)
+		return
+	}
 	if answer != "" {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, answer)
@@ -144,6 +159,32 @@ func TestAnswerWhenTheConnectionStaysAway(t *testing.T) {
 	if got := errs.String(); !strings.Contains(got, "the connection to the provider dropped and did not come back") ||
 		!strings.Contains(got, `Send "continue" to go on.`) || strings.Contains(got, "EOF") {
 		t.Errorf("message %q", got)
+	}
+}
+
+// A model that only thinks, at every try, leaves the same question to go on with.
+func TestAnswerWhenTheModelOnlyThinks(t *testing.T) {
+	m := &flakyModel{answers: []string{sseDelta(map[string]any{"reasoning_content": "hmm"}, "") + sseDelta(map[string]any{}, "length") + "data: [DONE]\n\n"}}
+	r, _, _, errs := answerRunner(t, m)
+	res := r.RunTurn(context.Background(), Request{Text: "capital of France?", Intent: "answer", Cwd: t.TempDir(), New: true})
+	if res.ExitCode != 1 || !res.GoOn || !strings.Contains(errs.String(), "spent all its output on reasoning") {
+		t.Fatalf("%+v\n%s", res, errs)
+	}
+}
+
+// The server has a problem at every try. The message is one short sentence
+// first, and the same question can go on.
+func TestAnswerWhenTheServerHasAProblem(t *testing.T) {
+	for _, answer := range []string{broken, overloaded} {
+		m := &flakyModel{answers: []string{answer}}
+		r, _, sink, errs := answerRunner(t, m)
+		res := r.RunTurn(context.Background(), Request{Text: "capital of France?", Intent: "answer", Cwd: t.TempDir(), New: true})
+		if res.ExitCode != 1 || !res.GoOn || len(m.bodies) != 4 || len(sink.retries()) != 3 {
+			t.Fatalf("%+v after %d calls", res, len(m.bodies))
+		}
+		if got := errs.String(); !strings.Contains(got, `konsolai: the model server is not available right now. The work so far stays. Send "continue" to go on. (HTTP `+answer[:3]) || strings.Contains(got, "{") {
+			t.Errorf("message %q", got)
+		}
 	}
 }
 

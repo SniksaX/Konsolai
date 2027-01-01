@@ -9,6 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/SniksaX/Konsolai/internal/quote"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/store"
@@ -41,8 +42,11 @@ const autoTitleRunes = 80
 
 // AutoTitle makes the title of a session from its first message. A long one ends
 // after a whole word, with an ellipsis. One that is a single long word is only
-// cut.
+// cut. A quote is no title when there is a question below it.
 func AutoTitle(message string) string {
+	if said := quote.Without(message); said != "" {
+		message = said
+	}
 	runes := []rune(message)
 	if len(runes) <= autoTitleRunes {
 		return message

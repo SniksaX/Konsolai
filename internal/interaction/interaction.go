@@ -369,7 +369,8 @@ func KeepFilesQuestion(title, detail string, groups []string) Question {
 }
 
 // ReviewQuestion is the KeepFiles question at the end of a try-first turn. It
-// has no groups: a yes keeps everything that diff and detail show.
+// has no groups: a yes keeps everything that diff and detail show, except the
+// Extras of its Review. keep_some does the same and keeps those extras too.
 func ReviewQuestion(title, detail, diff string, choices []Choice) Question {
 	return Question{Kind: KeepFiles, Title: title, Detail: detail, Diff: diff, Choices: choices, Default: ChoiceReject}
 }
@@ -398,13 +399,21 @@ func (q Question) KeptGroups(a Answer) []int {
 	return nil
 }
 
+// groups counts what the numbers of keep_some can name.
+func (q Question) groups() int {
+	if q.Review != nil {
+		return len(q.Review.Extras)
+	}
+	return len(q.Options)
+}
+
 // groupNumbers reads "1,3" or "1 3" as indexes, sorted and without doubles.
 func (q Question) groupNumbers(text string) ([]int, error) {
 	var groups []int
 	for _, f := range strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ' ' }) {
 		n, err := strconv.Atoi(f)
-		if err != nil || n < 1 || n > len(q.Options) {
-			return nil, fmt.Errorf("%q is not one of the numbers 1 to %d", f, len(q.Options))
+		if err != nil || n < 1 || n > q.groups() {
+			return nil, fmt.Errorf("%q is not one of the numbers 1 to %d", f, q.groups())
 		}
 		groups = append(groups, n-1)
 	}
@@ -531,15 +540,26 @@ func SharedFilesQuestion(project, host string, files []string) Question {
 	return Question{Kind: RemoteConfirm, Choices: yesNoChoices(), Default: ChoiceNo,
 		Title: fmt.Sprintf("May %s read the files of %s?", host, project),
 		Detail: what + " this machine. A yes counts for every session of the project, and for files that you add later, until you take it back in the web page. " +
-			"With a no, this session goes on without them. The rules of the project go along either way.",
+			"With a no, this session goes on without them. What you wrote about the project goes along either way.",
 		Shared: &SharedCard{Project: project, Host: host, Files: files}}
 }
 
+// TeamReportsQuestion asks before the general lead sends the reports of the teams to
+// another computer.
+func TeamReportsQuestion(host string) Question {
+	return Question{Kind: RemoteConfirm, Choices: yesNoChoices(), Default: ChoiceNo, Title: "Send the reports of your teams to " + host + "?",
+		Detail: "The general lead works with a model there. It gets what the teams reported and what you write here, never the files. A yes counts for this conversation."}
+}
+
 // SearchQuestion asks before the first web search with a provider. host is who
-// gets the words.
-func SearchQuestion(provider, host string) Question {
+// gets the words, and query are those of the first search.
+func SearchQuestion(provider, host, query string) Question {
+	detail := "The words of each search go to " + host + ". Your files do not."
+	if query != "" {
+		detail += "\nThe first search: " + query
+	}
 	return Question{Kind: RemoteConfirm, Title: "Search the web with " + provider + "?",
-		Detail: "The words of each search go to " + host + ". Your files do not.", Choices: yesNoChoices(), Default: ChoiceNo}
+		Detail: detail, Choices: yesNoChoices(), Default: ChoiceNo}
 }
 
 // MCPPrivateQuestion asks to send a private MCP server's results to a remote model.

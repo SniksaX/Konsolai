@@ -138,6 +138,9 @@ type Options struct {
 	ShellMaxTimeout     time.Duration
 	ShellWaitDelay      time.Duration
 	DisableWeb          bool
+	// AskHosts asks before every web_fetch, also of a host that is known to be public,
+	// and lets no page send the call on to another host.
+	AskHosts bool
 	// Search is the web search of the turn, see NewSearch; nil offers none.
 	Search *Search
 	// Chat makes recall the one of a chat, see ChatRegistry.
@@ -221,7 +224,7 @@ func NewRegistry(g *safety.Guard, out io.Writer, files FileLister, cache WebCach
 	}
 	if !o.DisableWeb {
 		web := newWebFetch(cache, o.OnWebFetch)
-		web.busy = o.Busy
+		web.busy, web.askHosts = o.Busy, o.AskHosts
 		list = append(list, web)
 		if o.Search != nil && !o.Search.off.Load() {
 			list = append(list, &webSearchTool{search: o.Search, busy: o.Busy})

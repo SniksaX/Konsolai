@@ -23,7 +23,7 @@ import {
 import type { FolderRef } from "../composer";
 import { DEFAULT_EFFORT, EFFORT_PRESETS, effortLabel, effortNote } from "../effort";
 import type { EffortPreset } from "../effort";
-import { cx, modelDisplayName } from "../format";
+import { cx, modelDisplayName, modelFullName } from "../format";
 import type { AgentFlow } from "../home";
 import { IconClose, IconFile, IconFolder, IconPicture } from "../icons";
 import { applyMention, mentionAt, mentionFiles, readMentions } from "../mention";
@@ -33,6 +33,7 @@ import type { Picked } from "../pick";
 import { MAX_PICTURES, PICTURE_TYPES, TEXT_NEEDED, TOO_MANY, pastesFiles, readPicture } from "../pictures";
 import type { Picture } from "../pictures";
 import type { ApprovalPolicy, Bootstrap, CommandInfo, ModelInfo } from "../types";
+import { keepBoxText, readBoxText } from "../teams";
 import { SUB_AGENTS_MODES, subAgentsNote } from "../subAgents";
 import type { SubAgentsMode } from "../subAgents";
 import { MenuButton, MenuOptions, MenuSwitch } from "./Menu";
@@ -69,8 +70,22 @@ export function applyComposerDraft(
 export interface ComposerFolder {
   readonly current: FolderRef | null;
   readonly recent: readonly FolderRef[];
+  /** The home folder, so that a path is short. */
+  readonly home?: string;
   readonly onPick: (path: string) => void;
   readonly onBrowse: () => void;
+}
+
+/** ComposerTeam makes the box the one of a team: a lead has its model and limits from the card. */
+export interface ComposerTeam {
+  /** What the box is for, read out. */
+  readonly label: string;
+  /** The choice of the team, only on the start screen. */
+  readonly menu?: React.ReactNode;
+  /** What stands at the right side, such as "Up to $5". */
+  readonly note?: string;
+  /** The first message has a button with a word. */
+  readonly start?: boolean;
 }
 
 /** ContextRing says how full the context of the session is. */
@@ -178,6 +193,8 @@ export function Composer({
   picked = null,
   pickLevels = null,
   onRemovePick,
+  team = null,
+  storage = null,
 }: {
   readonly bootstrap: Bootstrap;
   readonly models?: readonly ModelInfo[];
@@ -241,12 +258,21 @@ export function Composer({
   /** What is around it, while the app is shown. */
   readonly pickLevels?: PickLevels | null;
   readonly onRemovePick?: () => void;
+  readonly team?: ComposerTeam | null;
+  /** Keeps the text that is not sent, for this tab. */
+  readonly storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
 }): React.ReactElement {
   const listed = models ?? bootstrap.models;
   const displayModels = (Array.isArray(listed) ? listed : []).filter(
     (option): option is ModelInfo => option !== null && typeof option === "object",
   );
-  const [text, setText] = React.useState(initialText ?? "");
+  const [text, setText] = React.useState(() => (initialText.length > 0 ? initialText : readBoxText(storage)));
+  React.useEffect(() => keepBoxText(storage, text), [storage, text]);
+  // The first message can replace this box at once, before the effect above runs.
+  const emptyBox = (): void => {
+    setText("");
+    keepBoxText(storage, "");
+  };
   const [pictures, setPictures] = React.useState<readonly Picture[]>(initialPictures);
   /** So many files are being read. */
   const [reading, setReading] = React.useState(0);
@@ -289,7 +315,8 @@ export function Composer({
     }
     const current = textRef.current;
     // Words of the user stay; an untouched starter is replaced by the next one.
-    const next = current.trim().length === 0 || current === starterRef.current ? starter.text : `${current}\n${starter.text}`;
+    // A box that is drawn again has the starter already.
+    const next = current.trim().length === 0 || current === starterRef.current ? starter.text : current.includes(starter.text) ? current : `${current}\n${starter.text}`;
     starterRef.current = next;
     setText(next);
     textareaRef.current?.focus();
@@ -302,7 +329,7 @@ export function Composer({
     onChoose?.(name);
   };
   const shownPictures = takesPictures ? pictures : [];
-  const blocked = goneBlock(displayModels, gone) ?? (shownPictures.length > 0 ? pictureBlock(displayModels, selectedModel) : null);
+  const blocked = team !== null ? null : goneBlock(displayModels, gone) ?? (shownPictures.length > 0 ? pictureBlock(displayModels, selectedModel) : null);
   const addFiles = (files: readonly File[]): void => {
     const taken = files.slice(0, Math.max(0, MAX_PICTURES - pictures.length - reading));
     setPictureNote(files.length > taken.length ? TOO_MANY : "");
@@ -457,7 +484,7 @@ export function Composer({
         return;
       }
       const command = lookupCommand(serverCommands, parsed.name);
-      setText("");
+      emptyBox();
       setPaletteHidden(false);
       if (command === null) {
         onUnknownCommand?.(parsed.name);
@@ -478,7 +505,7 @@ export function Composer({
       onSend(trimmed, model);
     }
     setPictureNote("");
-    setText("");
+    emptyBox();
     setPaletteHidden(false);
   };
   // The setting is the old one until the server has answered; the button shows the choice.
@@ -577,7 +604,7 @@ export function Composer({
         }}
       >
         <label className="sr-only" htmlFor="composer-text">
-          Ask Konsolai
+          {team?.label ?? "Ask Konsolai"}
         </label>
         {suggestions.length > 0 ? (
           <ul className="slash-palette" role="listbox" aria-label="Slash commands">
@@ -693,6 +720,10 @@ export function Composer({
           }}
           aria-autocomplete="list"
           onKeyDown={(event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+            // This Enter or Esc belongs to a word that is still being put together.
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+              return;
+            }
             if (mentionEntries.length > 0) {
               if (event.key === "ArrowDown") {
                 event.preventDefault();
@@ -786,7 +817,8 @@ export function Composer({
               </button>
             </>
           ) : null}
-          {chat && folder === undefined ? null : (
+          {team?.menu}
+          {team !== null || (chat && folder === undefined) ? null : (
             <div className={cx("composer__fold", chat && "composer__fold--closed")}>
               <div className="composer__fold-in">
                 {folder !== undefined ? (
@@ -795,7 +827,7 @@ export function Composer({
                     text={folder.current?.name ?? "Choose a folder"}
                     icon={<IconFolder size={16} />}
                     value={folder.current?.path ?? null}
-                    choices={folderChoices(folder.current, folder.recent)}
+                    choices={folderChoices(folder.current, folder.recent, folder.home)}
                     accent={folder.current === null}
                     open={folderOpen}
                     onOpenChange={(open) => {
@@ -840,7 +872,7 @@ export function Composer({
               </div>
             </div>
           )}
-          {onEffortChange !== undefined ? (
+          {onEffortChange !== undefined && team === null ? (
             <MenuButton
               label="Effort"
               text={`${effortLabel(effort ?? DEFAULT_EFFORT)} effort`}
@@ -852,9 +884,13 @@ export function Composer({
           ) : null}
           <span className="composer__end">
             {usedContext !== null ? <ContextRing percent={usedContext} /> : null}
+            {team !== null ? (
+              (team.note ?? "").length > 0 ? <span className="composer__note">{team.note}</span> : null
+            ) : (
             <MenuButton
               label="Model"
               text={selectedModel !== null ? modelDisplayName(selectedModel) : gone.length > 0 ? gone : "No model"}
+              {...(selectedModel !== null && modelFullName(selectedModel).length > 0 ? { full: modelFullName(selectedModel) } : {})}
               tail={selectedModel !== null ? modelPlace(selectedModel) : gone.length > 0 ? "not in the settings" : ""}
               warn={gone.length > 0}
               detail={notUp}
@@ -865,7 +901,9 @@ export function Composer({
               disabled={disabled || displayModels.length === 0}
               align="right"
             />
-            {active ? (
+            )}
+            {/* While a team works a message goes to its lead, so with words in the box it is Send. */}
+            {active && (team === null || text.trim().length === 0) ? (
               <button
                 type="button"
                 className="composer__send composer__send--stop"
@@ -880,7 +918,8 @@ export function Composer({
                 </svg>
               </button>
             ) : (
-              <button type="button" className="composer__send" aria-label="Send" title="Send" disabled={disabled || blocked !== null || reading > 0} onClick={submit}>
+              <button type="button" className={cx("composer__send", team?.start === true && "composer__send--start")} aria-label={team?.start === true ? "Start" : "Send"} title={team?.start === true ? "Start" : "Send"} disabled={disabled || blocked !== null || reading > 0} onClick={submit}>
+                {team?.start === true ? <span>Start</span> : null}
                 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
                 </svg>

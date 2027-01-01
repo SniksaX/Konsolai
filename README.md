@@ -8,13 +8,11 @@
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/github/license/SniksaX/Konsolai?color=green"></a>
 </p>
 
-**You approve the plan. Linux enforces it.**
+**It tries in a sealed copy. You approve what already works.**
 
-It tries in a sealed copy. You approve what already works.
+Konsolai is a coding agent for your own computer, in the browser or in the terminal. You choose the model: one on your machine, or one with an API key. One agent does the job, or a team shares it.
 
-Konsolai is a coding agent for your own computer, in the browser or in the terminal. You choose the model: one on your machine, or one with an API key.
-
-![The chat with the question at the end: what changed, and whether the check passed](docs/assets/screens/chat.png)
+![The question at the end: what changed, whether the check passed, and how the page looks on a phone and on a desktop](docs/assets/screens/chat.png)
 
 On Linux the model edits and tests in a copy of your project, without network and without your home folder. At the end you see every change and the last check, and answer once. Until then your files stay as they are. Commands that need the network or the rest of your machine ask first, apart from a few that only look, such as ps.
 
@@ -23,9 +21,9 @@ On Linux the model edits and tests in a copy of your project, without network an
 On Linux, install the sandbox and git first:
 
 ```sh
-sudo apt update && sudo apt install bubblewrap git    # Ubuntu, Debian
-sudo dnf install bubblewrap git                       # Fedora
-sudo pacman -S bubblewrap git                         # Arch
+sudo apt update && sudo apt install bubblewrap git curl    # Ubuntu, Debian
+sudo dnf install bubblewrap git                            # Fedora
+sudo pacman -S bubblewrap git                              # Arch
 ```
 
 Then Konsolai. On ARM, write `arm64` in place of `amd64`.
@@ -65,6 +63,14 @@ The page opens in your browser. If it does not, open the link from the terminal;
 
   Your messages and the files that the model reads then go to that provider. Konsolai asks first: the page once in each chat or, if you choose so, never again for a host; the terminal once after each start.
 
+## A team for one job
+
+A lead splits the job, up to eight workers do the parts at the same time, each in a sealed copy of its own, and you are asked once at the end. You see who works and who waits, and you can write to one of them.
+
+![A team at work: who does what, who waits for whom, and what it costs](docs/assets/screens/team.png)
+
+**Teams are new, and a team costs more than one agent**, because every member reads and writes on its own. For a small job use a normal session. Teams need Linux with the sandbox, and in the page a [database](docs/install.md#keep-your-sessions). [How teams work](docs/teams.md)
+
 ## What else it does
 
 - Shows a short plan first when the work is new or big. You build it, change it or stop. [More](docs/configuration.md#work-first-or-plan-first)
@@ -78,8 +84,6 @@ The page opens in your browser. If it does not, open the link from the terminal;
 
 ![A project: its sessions, and the rules and files that every one of them knows](docs/assets/screens/project.png)
 
-![The question at the end, with a picture of the changed page on a phone and on a desktop](docs/assets/screens/look.png)
-
 ## macOS
 
 There is no sandbox on macOS. Nothing is tried in a copy, and nothing enforces the plan from outside. Commands run on your Mac, with your rights and with network. Unless you skip the questions, nothing changes without your yes, to the plan or to the command. Commands that only look do not ask. `--yes` answers for you: then commands change things on your Mac without a question. There is no memory limit either. The full tests run on Linux only; macOS gets a short check. The program is not signed. [Install on macOS](docs/install.md#macos)
@@ -90,6 +94,6 @@ The sandbox shares the Linux kernel; it is not a virtual machine. It cannot tell
 
 ## Documentation
 
-[Install and update](docs/install.md) · [The page](docs/web.md) · [Commands](docs/commands.md) · [Configuration](docs/configuration.md) · [Safety](docs/safety.md) · [MCP](docs/mcp.md) · [Known issues](docs/known-issues.md) · [Development](docs/development.md) · [Changelog](CHANGELOG.md)
+[Install and update](docs/install.md) · [The page](docs/web.md) · [Commands](docs/commands.md) · [Teams](docs/teams.md) · [Configuration](docs/configuration.md) · [Safety](docs/safety.md) · [MCP](docs/mcp.md) · [Known issues](docs/known-issues.md) · [Development](docs/development.md) · [Changelog](CHANGELOG.md)
 
 MIT, see [LICENSE](LICENSE).

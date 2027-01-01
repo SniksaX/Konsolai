@@ -9,6 +9,7 @@ import {
   hasOlderMessages,
   mergeOlderMessages,
   messageServerTruncated,
+  keepOlderPages,
   prependOlderPage,
   readMessage,
   truncateAfterLastUserPrompt,
@@ -123,4 +124,17 @@ test("truncateAfterLastUserPrompt keeps the last user prompt and drops the answe
   // No user prompt at all: nothing is removed.
   assert.equal(truncateAfterLastUserPrompt([message(1)]).length, 1);
   assert.deepEqual(truncateAfterLastUserPrompt([]), []);
+});
+
+test("keepOlderPages keeps the pages that the user loaded when the newest one comes again", () => {
+  const row = (seq: number): Message => ({ ...message(seq), created_at: "2026-12-01T10:00:00Z" });
+  const loaded = { ...DETAIL, messages: [row(1), row(2), row(3)], has_more: false, next_cursor: null };
+  const newest = { ...DETAIL, messages: [row(3), row(4)], has_more: true, next_cursor: "c3" };
+  const next = keepOlderPages(loaded, newest);
+  assert.deepEqual(next.messages.map((one) => one.seq), [1, 2, 3, 4]);
+  assert.equal(next.has_more, false);
+  assert.equal(keepOlderPages({ ...loaded, id: "another" }, newest), newest);
+  assert.equal(keepOlderPages({ ...loaded, messages: [row(1)] }, newest), newest, "something is missing between them");
+  const merged = prependOlderPage({ ...DETAIL, messages: [row(3)] }, { messages: [row(1)], has_more: false });
+  assert.equal(merged.messages[0]?.created_at, "2026-12-01T10:00:00Z");
 });

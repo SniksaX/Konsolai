@@ -1,6 +1,6 @@
 import * as React from "react";
 import type { ApprovalPolicy, UseModel } from "../types";
-import { cx } from "../format";
+import { cx, formatSentAt, formatTimestamp } from "../format";
 import { answerHtmlFromMarkdown, plainText } from "../markdown";
 import type { FileLinkResolver } from "../markdown";
 import { appAddress } from "../apps";
@@ -10,6 +10,7 @@ import type { TurnAnswerView, WorkRow } from "../answerView";
 import { stepsLine, turnTime, workingLine } from "../workSummary";
 import { shouldRenderPlanCard } from "../approval";
 import { mentionSegments } from "../mention";
+import { splitQuote } from "../quote";
 import type { LiveAgent } from "../agents";
 import { subAgentsWhy } from "../subAgents";
 import type { TodoView } from "../todo";
@@ -117,6 +118,7 @@ function AnswerPanel({
 export function MessageActions({
   of,
   text,
+  at = null,
   onCopy,
   onRegenerate,
   regenerating = false,
@@ -124,6 +126,8 @@ export function MessageActions({
 }: {
   readonly of: "answer" | "message";
   readonly text: string;
+  /** When it was sent (RFC 3339); without it no time stands here. */
+  readonly at?: string | null | undefined;
   readonly onCopy: (value: string) => Promise<boolean> | void;
   /** Only the last answer can be made again. */
   readonly onRegenerate?: (() => void) | undefined;
@@ -131,8 +135,14 @@ export function MessageActions({
   readonly regenerateUnavailable?: boolean;
 }): React.ReactElement {
   const [copied, copy] = useCopied(() => onCopy(text));
+  const sent = formatSentAt(at);
   return (
     <div className={cx("message-actions", `message-actions--${of}`, regenerating && "message-actions--busy")}>
+      {sent.length > 0 ? (
+        <time className="message-time" dateTime={at ?? undefined} title={formatTimestamp(at)}>
+          {sent}
+        </time>
+      ) : null}
       {text.trim().length > 0 ? (
         <button type="button" className="message-action" aria-label={copied === "idle" ? `Copy ${of}` : copied === "copied" ? `Copy ${of}: Copied` : `Copy ${of}: Copy failed`} onClick={copy}>
           {copied === "copied" ? <IconCheck /> : <IconCopy />} {copied === "copied" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy"}
@@ -171,7 +181,7 @@ function rowMark(row: WorkRow): { readonly name: GlyphName; readonly label: stri
     return { name: "run", label: "running" };
   }
   if (row.status === "not_run") {
-    return { name: "dot", label: "not run" };
+    return { name: "dot", label: row.chip ?? "not run" };
   }
   return row.status === "ok" ? { name: "ok", label: "done" } : row.status === "waiting" ? { name: "warn", label: "waiting" } : { name: "bad", label: "failed" };
 }
@@ -336,6 +346,18 @@ function WorkGroupLine({
         </ul>
       ) : null}
     </li>
+  );
+}
+
+/** StepRows is the plain list of steps of one worker of a team. */
+export function StepRows({ rows, noSandbox }: { readonly rows: readonly WorkRow[]; readonly noSandbox: boolean }): React.ReactElement {
+  const opened = (): void => undefined;
+  return (
+    <ul className="work__row-list">
+      {stepItems(rows, []).map((item) =>
+        isAgentItem(item) ? null : isWorkGroup(item) ? <WorkGroupLine key={item.id} group={item} noSandbox={noSandbox} onOpened={opened} /> : <WorkRowLine key={item.id} row={item} noSandbox={noSandbox} onOpened={opened} />,
+      )}
+    </ul>
   );
 }
 
@@ -525,14 +547,16 @@ function UserBubble({
   /** Its buttons, below it. */
   readonly children?: React.ReactNode;
 }): React.ReactElement {
+  // A quote names no file, so nothing in it is a link.
+  const { quote, text: said } = splitQuote(text);
   // A file picked with @ opens in the right panel; without a folder to open
   // from, the message stays plain text.
   const body =
     text.length === 0
       ? "(empty message)"
       : onOpenMention === undefined
-        ? text
-        : mentionSegments(text).map((segment, index) =>
+        ? said
+        : mentionSegments(said).map((segment, index) =>
             segment.path === undefined ? (
               <React.Fragment key={index}>{segment.text}</React.Fragment>
             ) : (
@@ -569,9 +593,12 @@ function UserBubble({
             ))}
           </ul>
         ) : null}
-        <div className="message__body">
-          <p>{body}</p>
-        </div>
+        {quote !== null ? <blockquote className="message__quote">{quote}</blockquote> : null}
+        {quote === null || said.length > 0 ? (
+          <div className="message__body">
+            <p>{body}</p>
+          </div>
+        ) : null}
       </article>
       {children}
     </div>
@@ -663,6 +690,8 @@ export interface TurnViewProps {
   readonly onBringBack?: (() => void) | undefined;
   /** Why the work of this turn could not come back. */
   readonly bringError?: string | undefined;
+  /** A turn of a team: what stands in place of the steps, and what follows the report. */
+  readonly team?: { readonly work: React.ReactNode; readonly after: React.ReactNode } | undefined;
 }
 
 /**
@@ -686,7 +715,7 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
   const actions = {
     onCopy: props.copyValue,
     // The report of a sub-agent cannot be made again.
-    onRegenerate: props.agent === undefined && hasAnswer && !turn.running && turn.last && !turn.answerGenerated ? props.onRegenerate : undefined,
+    onRegenerate: props.agent === undefined && props.team === undefined && hasAnswer && !turn.running && turn.last && !turn.answerGenerated ? props.onRegenerate : undefined,
     regenerating: props.regenerating,
     regenerateUnavailable: props.regenerateUnavailable,
   };
@@ -700,10 +729,10 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
       ) : null}
       {turn.userSeq !== null || turn.userText.length > 0 ? (
         <UserBubble text={turn.userText} pictures={turn.pictures ?? []} picked={turn.picked ?? null} onOpenFile={turn.live ? undefined : props.onOpenFile} onOpenPicture={props.onOpenPicture} {...(onOpenMention !== undefined ? { onOpenMention } : {})}>
-          <MessageActions of="message" text={turn.userText} {...actions} />
+          <MessageActions of="message" text={turn.userText} at={turn.sentAt} {...actions} />
         </UserBubble>
       ) : null}
-      <WorkCard
+      {props.team !== undefined ? props.team.work : <WorkCard
         view={turn.work}
         live={turn.running && turn.reviewing !== true}
         tryFirst={turn.tryFirst}
@@ -726,7 +755,7 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
         }
         onOpenFile={props.onOpenFile}
         onOpenAgent={props.onOpenAgent}
-      />
+      />}
       {turn.failureReason !== null ? (
         <div className="answer__failure" role="alert">
           <strong>Turn failed</strong>
@@ -766,10 +795,11 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
           streaming={turn.streaming}
           {...linkProps}
         >
-          <MessageActions of="answer" text={turn.running ? "" : turn.answerText} {...actions} />
+          <MessageActions of="answer" text={turn.running ? "" : turn.answerText} at={turn.answeredAt} {...actions} />
         </AnswerPanel>
       ) : null}
       {hasAnswer && !turn.running && (turn.shared ?? null) !== null ? <SharedLine shared={turn.shared as TurnShared} onOpen={props.onOpenProject} /> : null}
+      {props.team?.after}
       {turn.live ? liveTurnCards?.trailing : null}
       {stopped !== undefined ? <StoppedPlan plan={stopped.plan} /> : null}
       {props.started !== undefined && props.started !== null ? <StartedLine {...props.started} /> : null}

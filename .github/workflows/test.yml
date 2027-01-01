@@ -158,17 +158,17 @@ jobs:
   release-files:
     # Runs the files that a release publishes where the other jobs do not run.
     # Go builds the same bytes on every system, so each runner builds its own.
+    # GitHub sometimes has no Mac for hours, and that must not hold a release: a
+    # tag leaves the Mac out. The same commit had it already, on the push to dev.
     name: release-files (${{ matrix.runner }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-latest
-            file: konsolai-darwin-arm64
-            sandbox: "no"
-          - runner: ubuntu-24.04-arm
-            file: konsolai-linux-arm64
-            sandbox: "yes"
+        include: >-
+          ${{ fromJSON(startsWith(github.ref, 'refs/tags/')
+          && '[{"runner": "ubuntu-24.04-arm", "file": "konsolai-linux-arm64", "sandbox": "yes"}]'
+          || '[{"runner": "macos-latest", "file": "konsolai-darwin-arm64", "sandbox": "no"},
+          {"runner": "ubuntu-24.04-arm", "file": "konsolai-linux-arm64", "sandbox": "yes"}]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:

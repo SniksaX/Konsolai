@@ -1,0 +1,209 @@
+// The work of a team in its conversation: one card with who does what and what
+// it costs, and what a general lead offers.
+import * as React from "react";
+
+import "../styles/teams.css";
+import { cx } from "../format";
+import { Glyph } from "../glyphs";
+import { LEAD, WAITS_FOR_USER, busyWorkers, leadLine, memberLine, memberState, runFoot } from "../teamBoard";
+import type { Board, BoardMember, TeamRun } from "../teamBoard";
+import { dollars, sentence } from "../teams";
+import type { WaitingRow } from "../teams";
+import type { WorkRow } from "../answerView";
+import type { TeamWords as Said } from "../teamTurns";
+import { TeamWords } from "./TeamWords";
+
+/** LeadWords is what the lead says between two steps. */
+export function LeadWords({ text }: { readonly text: string }): React.ReactElement | null {
+  return text.trim().length === 0 ? null : <TeamWords text={text} label="What the lead says" />;
+}
+
+/** TeamTalk is what was said while the team worked. */
+export function TeamTalk({ words }: { readonly words: readonly Said[] }): React.ReactElement | null {
+  return words.length === 0 ? null : (
+    <>
+      {words.map((word, index) =>
+        word.by === "lead" ? (
+          <LeadWords key={index} text={word.text} />
+        ) : (
+          <article key={index} className="message message--user" aria-label="Your message to the lead">
+            <div className="message__body">
+              <p>{word.text}</p>
+            </div>
+          </article>
+        ),
+      )}
+    </>
+  );
+}
+
+/** pauseText says why a run waits, and when it can go on. While it goes on, the old reason is over. */
+function pauseText(run: TeamRun, works: boolean): string {
+  const { state, why } = run.board.line;
+  if (state === "queued") {
+    return "It waits for another team. It starts by itself.";
+  }
+  if (state !== "paused" || works) {
+    return "";
+  }
+  return sentence(why);
+}
+
+export interface TeamRunCardProps {
+  readonly run: TeamRun;
+  /** What the lead did itself in it. */
+  readonly steps?: readonly WorkRow[];
+  readonly now: number;
+  /** Its turn works in this page. */
+  readonly live: boolean;
+  readonly stopping: boolean;
+  /** The member that asks the user something now, by its name. */
+  readonly asks?: string | undefined;
+  readonly onStop?: (() => void) | undefined;
+  readonly onWatch?: (() => void) | undefined;
+  /** Only for the newest run that is paused. */
+  readonly onGoOn?: (() => void) | undefined;
+  readonly onEdit?: (() => void) | undefined;
+}
+
+/**
+ * TeamRunCard is the card in the conversation. It stays there after the run. A run in which
+ * only the lead worked leaves no card, only the line with its cost and its time.
+ */
+export function TeamRunCard({ run, steps = [], now, live, stopping, asks = "", onStop, onWatch, onGoOn, onEdit }: TeamRunCardProps): React.ReactElement {
+  const { board } = run;
+  const workers = busyWorkers(board);
+  const lead = board.members.find((member) => member.name === LEAD);
+  const works = live && run.live;
+  const why = pauseText(run, works);
+  const alone = workers.length === 0 && !works;
+  const row = (member: BoardMember, does: { readonly text: string; readonly quiet: boolean }): React.ReactElement => {
+    const waits = asks === member.name;
+    const state = waits ? WAITS_FOR_USER : memberState(board, member);
+    const line = waits ? { text: state.text, quiet: false } : does;
+    return (
+      <li key={member.name} className="team-run__row">
+        <Glyph name={state.mark} label={state.text} className={`tone--${state.tone}`} />
+        <span className="team-run__name" title={member.title}>
+          {member.title}
+        </span>
+        <span className={cx("team-run__text", line.quiet && "team-run__text--quiet")} title={line.text}>
+          {line.text}
+        </span>
+        <span className="team-run__cost">{dollars(member.spent)}</span>
+      </li>
+    );
+  };
+  return (
+    <section className={cx("team-run", alone && "team-run--alone")} aria-label={alone ? "What it cost" : "Who does what"}>
+      {alone ? null : (
+        <ul className="team-run__rows">
+          {lead === undefined ? null : row(lead, { text: leadLine(board, works ? steps : []), quiet: false })}
+          {workers.map((member) => row(member, memberLine(board, member)))}
+        </ul>
+      )}
+      {board.newCard ? <p className="team-run__note">Goes on with the new card</p> : null}
+      {board.look.length > 0 ? <p className="team-run__note">{board.look}</p> : null}
+      {why.length > 0 ? (
+        <p className="team-run__why" role="status">
+          {why}
+        </p>
+      ) : null}
+      {why.length > 0 && board.line.details.length > 0 ? (
+        <details className="team-run__details">
+          <summary>Details</summary>
+          <p>{board.line.details}</p>
+        </details>
+      ) : null}
+      <div className="team-run__foot">
+        <span className="team-run__sum" aria-live="off">{runFoot(run, now, true)}</span>
+        {works && onStop !== undefined ? (
+          <button type="button" className="button button--ghost" disabled={stopping} aria-busy={stopping} onClick={onStop}>
+            {stopping ? "Stopping…" : "Stop all"}
+          </button>
+        ) : null}
+        {onWatch !== undefined && (!alone || steps.length > 0) ? (
+          <button type="button" className="button button--ghost" onClick={onWatch}>
+            {works ? "Watch the work" : "Show the work"}
+          </button>
+        ) : null}
+        {onGoOn !== undefined && onEdit !== undefined && board.line.trouble ? (
+          <button type="button" className="button button--ghost" onClick={onEdit}>
+            Edit team
+          </button>
+        ) : null}
+        {onGoOn !== undefined ? (
+          <button type="button" className="button button--primary" onClick={onGoOn}>
+            Go on
+          </button>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+/** GeneralChoices are the ways that a general lead offers. A click writes a message, and never sends it. */
+export function GeneralChoices({ board, onWrite, onOpenReport }: { readonly board: Board; readonly onWrite: (teamId: number, message: string) => void; readonly onOpenReport: (sessionId: string) => void }): React.ReactElement | null {
+  const { choices, reports } = board;
+  if (choices.length === 0 && reports.length === 0) {
+    return null;
+  }
+  return (
+    <>
+      {choices.length > 0 ? (
+        <ul className="team-choices" aria-label="What you can do">
+          {choices.map((choice, index) => (
+            <li key={`${index}-${choice.title}`} className="team-choices__row">
+              <div className="team-choices__what">
+                <p className="team-choices__title">{choice.title}</p>
+                <p className="team-choices__line">{choice.line}</p>
+              </div>
+              <button type="button" className="button button--ghost team-choices__button" title="Opens its conversation with a message to check. Nothing is sent." onClick={() => onWrite(choice.teamId, choice.message)}>
+                Write to {choice.team}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {reports.length > 0 ? (
+        <p className="team-from">
+          From the reports of
+          {reports.map((report, index) => (
+            <React.Fragment key={`${index}-${report.sessionId}`}>
+              {report.sessionId.length > 0 ? (
+                <button type="button" className="team-from__report" title={report.title} onClick={() => onOpenReport(report.sessionId)}>
+                  {report.team}
+                </button>
+              ) : (
+                <span className="team-from__report">{report.team}</span>
+              )}
+            </React.Fragment>
+          ))}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/** WaitingList is what waits for the user in the teams of every project. */
+export function WaitingList({ rows, onOpen }: { readonly rows: readonly WaitingRow[]; readonly onOpen: (sessionId: string) => void }): React.ReactElement | null {
+  return rows.length === 0 ? null : (
+    <section className="team-waiting" aria-labelledby="team-waiting-title">
+      <h2 id="team-waiting-title" className="team-waiting__title">
+        Waiting for you
+      </h2>
+      <ul>
+        {rows.map((row) => (
+          <li key={row.sessionId}>
+            <button type="button" className="team-waiting__row" onClick={() => onOpen(row.sessionId)}>
+              <Glyph name="warn" className="tone--warn" />
+              <span className="team-waiting__name">{row.team}</span>
+              <span className="team-waiting__text">{row.text}</span>
+              <span className="team-waiting__of">{row.project}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}

@@ -59,6 +59,8 @@ agent
   agent.approve                ask
   agent.flow                   auto
   agent.look                   auto
+  agent.team                   true
+  agent.team_runs              2
   agent.plan.act_low           false
   agent.plan.act_high          true
   agent.plan.build             true

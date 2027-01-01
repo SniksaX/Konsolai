@@ -119,7 +119,8 @@
             "name": "exa_search",
             "set": false
           }
-        ]
+        ],
+        "unused": []
       }
     }
   ],

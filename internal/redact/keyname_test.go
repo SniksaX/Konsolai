@@ -81,3 +81,36 @@ func TestJSONMasksValuesBySecretKeyName(t *testing.T) {
 		t.Errorf("other keys changed: %v", m)
 	}
 }
+
+// TestNamesThatOnlySoundSecret: the folder of the shell, a path or a time stays
+// readable. The same names with another value, and names that can hold a real
+// password, are masked as before.
+func TestNamesThatOnlySoundSecret(t *testing.T) {
+	for _, in := range []string{
+		"PWD=/work/shop", "OLDPWD=/work/other", `PWD="/work/my shop"`, "SSH_AUTH_SOCK=/run/user/1000/agent.sock",
+		"DB_PASSWORD_FILE=/run/secrets/db1", "SSH_PRIVATE_KEY_PATH=~/.ssh/id_ed25519", "PASSWORD_STORE_DIR: /work/store1",
+		"ACCESS_TOKEN_EXPIRE_MINUTES = 30", "TOKEN_TTL=3600",
+	} {
+		if got := String(in); got != in {
+			t.Errorf("%q became %q", in, got)
+		}
+	}
+	for _, in := range []string{
+		"PWD=hunter22", "pwd: 1234", "pwd=/work/shop1", "DB_PWD=/work/shop1", "MYSQL_PWD=/abc1", "OLD_PWD=/work/shop1", "AUTH=/work/a1",
+		"DB_PASSWORD_FILE=hunter22", "SSH_AUTH_SOCK=hunter22", "TOKEN_TTL=a1b2c3d4", "TOKEN_DAYS=1234567890123", "SECRET=3600", "API_KEY=/work/a1",
+	} {
+		if got := String(in); !strings.Contains(got, "[REDACTED") {
+			t.Errorf("%q stayed %q", in, got)
+		}
+	}
+	var m map[string]any
+	_ = json.Unmarshal(JSON([]byte(`{"PWD":"/work/shop","pwd":"/work/shop","DB_PWD":"x","TOKEN_TTL":3600,"TOKEN_FILE":"hunter22"}`)), &m)
+	if m["PWD"] != "/work/shop" || m["TOKEN_TTL"] != float64(3600) {
+		t.Errorf("a path or a time was masked: %v", m)
+	}
+	for _, k := range []string{"pwd", "DB_PWD", "TOKEN_FILE"} {
+		if s, _ := m[k].(string); !strings.HasPrefix(s, "[REDACTED") {
+			t.Errorf("%s stayed: %v", k, m[k])
+		}
+	}
+}

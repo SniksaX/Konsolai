@@ -52,7 +52,7 @@ func (s *Store) WelcomeMemory(ctx context.Context, profile string, projectID *in
 				WHEN $2::bigint IS NULL THEN 0
 				ELSE (SELECT count(*) FROM project_facts WHERE project_id = $2)
 			  END,
-			(SELECT count(*) FROM sessions WHERE profile = $1)`,
+			(SELECT count(*) FROM sessions WHERE profile = $1 AND team_id IS NULL)`,
 		profile, projectID).Scan(&facts, &sessions)
 	if err != nil {
 		return 0, 0, fmt.Errorf("store: welcome memory: %w", err)
@@ -75,7 +75,7 @@ func (s *Store) WelcomeRecent(ctx context.Context, profile string, projectID *in
 	err = s.pool.QueryRow(ctx, `
 		SELECT `+welcomeSessionCols+`
 		FROM sessions s
-		WHERE s.profile = $1
+		WHERE s.profile = $1 AND s.team_id IS NULL
 		ORDER BY s.last_activity_at DESC
 		LIMIT 1`, profile).Scan(&latest.Title, &latest.FirstUser, &latest.Intent, &latest.Kind, &latest.CWD, &latest.LastAt)
 	if errors.Is(err, pgx.ErrNoRows) {

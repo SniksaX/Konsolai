@@ -133,10 +133,19 @@
   background: transparent;
   border: 0;
   border-radius: 16px;
-  outline-offset: -4px;
   font: inherit;
   resize: none;
   field-sizing: content;
+}
+
+/* The ring goes around the whole box, not around the text in it. */
+.composer:has(.composer__text:focus-visible) {
+  outline: 2px solid var(--accent);
+}
+
+.composer__text:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
 .composer__text::placeholder {
@@ -299,6 +308,26 @@
 .composer__send--stop:hover:not(:disabled) {
   color: var(--bg);
   background: var(--text);
+}
+
+/* The first message to a team, with a word on the button. */
+.composer__send--start {
+  width: auto;
+  padding: 0 18px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.composer__send--start svg {
+  display: none;
+}
+
+.composer__note {
+  padding: 0 10px;
+  color: var(--muted);
+  font-size: 13.5px;
+  white-space: nowrap;
 }
 
 .slash-palette {

@@ -136,6 +136,11 @@ function ManualForm({
   );
 }
 
+const KEY_COMMANDS = `konsolai /set model add gpt --provider openai
+konsolai /set model id gpt MODEL-ID
+konsolai /set key gpt
+konsolai /set model main gpt`;
+
 export function SetupView(props: SetupViewProps): React.ReactElement {
   const { state } = props;
   const { detection, choice, test, saving, saveError } = state;
@@ -246,6 +251,18 @@ export function SetupView(props: SetupViewProps): React.ReactElement {
             <details className="setup__manual" open={!pickable}>
               <summary>Enter a server by hand</summary>
               <ManualForm saving={saving} onSave={props.onSaveManual} />
+            </details>
+          )}
+          {detection.phase === "looking" ? null : (
+            <details className="setup__manual">
+              <summary>Use a provider with an API key</summary>
+              <p className="setup__note setup__note--key">
+                Stop Konsolai and run this in the terminal. Then start it again. The provider is openai, openrouter, groq,
+                together, mistral, deepseek, gemini or anthropic. The key is typed hidden.
+              </p>
+              <div className="setup__commands">
+                <code>{KEY_COMMANDS}</code>
+              </div>
             </details>
           )}
         </div>

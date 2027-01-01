@@ -69,7 +69,7 @@ chmod 600 ~/.pgpass
 konsolai /set database "postgres://postgres@127.0.0.1:55434/konsolai?sslmode=disable"
 ```
 
-Now run `konsolai /doctor` until it says `database  reachable`; a new database needs a few seconds. Then start Konsolai: it makes the tables. A Konsolai that starts before the database is ready saves nothing until you start it again, and the page says so. A Postgres of your own works too: it needs the extension `vector`, and the user must be allowed to create it. The password belongs in `~/.pgpass` or `KONSOLAI_DATABASE_URL`, not in the config file.
+Now run `konsolai /doctor` until it says `database  reachable`; a new database needs a few seconds. Then start Konsolai: it makes the tables. `konsolai web` waits about 10 seconds for a database that is still starting; Ctrl+C stops it. When the database takes longer, nothing is saved until you start Konsolai again, and the page says so. A Postgres of your own works too: it needs the extension `vector`, and the user must be allowed to create it. The password belongs in `~/.pgpass` or `KONSOLAI_DATABASE_URL`, not in the config file.
 
 ## Update
 
@@ -106,4 +106,4 @@ What each release changes is in its notes, in [docs/releases](releases).
 | `no sandbox` | `konsolai /doctor` says why. In your home folder itself there is none: start Konsolai in a project folder. |
 | Exit code 6 | A command or a file needed a yes that `--yes` never gives, see [commands.md](commands.md#one-shot). |
 | Which config file is used? | `konsolai /config path`. |
-| A turn failed and you want to know why | `konsolai web --trace` writes one line for each request, model call and tool, with secrets masked, and prints where. |
+| A turn failed and you want to know why | `konsolai web --trace` writes one line for each request, model call and tool, with secrets masked, and prints where. `--trace-full` also keeps every model call whole, see [safety.md](safety.md#the-full-trace). |

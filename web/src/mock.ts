@@ -147,8 +147,8 @@ export function createMockClient(): WebClient {
 
   function appendMessage(sessionId: string, message: Omit<Message, "seq">): void {
     const detail = detailFor(sessionId);
-    const next: Message = { ...message, seq: detail.messages.length + 1 };
     const now = new Date().toISOString();
+    const next: Message = { ...message, seq: detail.messages.length + 1, created_at: now };
     patchSummary(sessionId, { updated_at: now, age_ms: 0 });
     details.set(sessionId, { ...detail, updated_at: now, messages: [...detail.messages, next] });
   }

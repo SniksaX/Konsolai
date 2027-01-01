@@ -33,6 +33,31 @@ export function keepReviewDraft(id: string, draft: ReviewDraft): void {
   }
 }
 
+/** The selected extras of each review question, as "1,3". The card in the chat and the Changes page show the same. */
+const selections = new Map<string, string>();
+const listeners = new Set<() => void>();
+
+export function selectedExtras(id: string): string {
+  return selections.get(id) ?? "";
+}
+
+export function selectExtra(id: string, number: number, on: boolean): void {
+  const now = new Set(selectedExtras(id).split(",").map(Number).filter((one) => one > 0));
+  if (on) {
+    now.add(number);
+  } else {
+    now.delete(number);
+  }
+  selections.set(id, [...now].sort((a, b) => a - b).join(","));
+  listeners.forEach((listener) => { listener(); });
+}
+
+/** onSelection calls listener after each change and returns the end of that. */
+export function onSelection(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
 /** answerRequest sends a text only where the server accepts one. */
 export function answerRequest(question: Question, decision: Decision, text?: string): AnswerRequest {
   const takesText =
@@ -53,14 +78,19 @@ export function answerLabel(question: Question, decision: Decision, text?: strin
   }
   if (question.kind === "keep_files") {
     if (decision === "keep_some") {
-      const names = (text ?? "").split(",").map((number) => question.options?.[Number(number) - 1] ?? "");
-      return `keep ${names.filter((name) => name.length > 0).join(", ")}`;
+      const extras = question.review?.extras;
+      const names = (text ?? "").split(",").map((number) => (extras !== undefined ? extras[Number(number) - 1]?.folder : question.options?.[Number(number) - 1]?.split(" · ")[0]) ?? "");
+      const all = extras !== undefined && question.choices.some((choice) => choice.decision === "approve") ? "keep all, also" : "keep";
+      return `${all} ${names.filter((name) => name.length > 0).join(", ")}`;
     }
     if (decision === "change") {
       return `change: ${text ?? ""}`;
     }
     if (decision === "continue") {
       return "go on";
+    }
+    if ((question.options ?? []).length > 0) {
+      return decision === "approve" ? "keep all of these" : "keep none of these"; // the other changes have their own question
     }
     return decision === "approve" ? "keep all" : "keep nothing";
   }

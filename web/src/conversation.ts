@@ -59,6 +59,9 @@ export interface TurnView {
   /** Seq of the turn's user message; null for the head of a paged session. */
   readonly userSeq: number | null;
   readonly userText: string;
+  /** When the user sent it, and when the answer came (RFC 3339); null: not known. */
+  readonly sentAt?: string | null;
+  readonly answeredAt?: string | null;
   /** The pictures of the user message. */
   readonly pictures?: readonly ShownPicture[];
   /** The element of the running app that went with it. */
@@ -104,6 +107,7 @@ export interface TurnView {
 interface StoredTurn {
   readonly userSeq: number | null;
   readonly userText: string;
+  readonly sentAt?: string | null;
   readonly pictures?: readonly ShownPicture[];
   /** The element of the running app that went with it. */
   readonly picked?: Picked | null;
@@ -228,6 +232,7 @@ function splitStoredTurns(session: SessionDetail): readonly StoredTurn[] {
     turns.push({
       userSeq: from,
       userText: text(user.content),
+      sentAt: storedTime(user),
       pictures: storedPictures(session.id, user.attachments),
       picked: readPicked(user.picked),
       messages: messages.slice(index + 1, nextIndex ?? messages.length),
@@ -238,6 +243,10 @@ function splitStoredTurns(session: SessionDetail): readonly StoredTurn[] {
     });
   });
   return turns;
+}
+
+function storedTime(message: Message | null | undefined): string | null {
+  return text(message?.created_at) || null;
 }
 
 /** finalAnswer is the turn's last assistant message with text and no tool call. */
@@ -350,6 +359,8 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
     key: turn.userSeq !== null ? `turn-${turn.userSeq}` : `turn-head-${index}`,
     userSeq: turn.userSeq,
     userText: turn.userText,
+    sentAt: turn.sentAt ?? null,
+    answeredAt: storedTime(answer),
     pictures: turn.pictures ?? [],
     picked: turn.picked ?? null,
     live: false,
@@ -397,6 +408,7 @@ function liveWorkView(
       summary: item.summary,
       status: item.status,
       reason: item.reason,
+      ...(item.repeated === true ? { repeated: true } : {}),
       ...(item.target !== undefined ? { target: item.target } : {}),
       ...(item.path !== undefined ? { path: item.path } : {}),
       ...(item.exitCode !== undefined ? { exitCode: item.exitCode } : {}),
@@ -443,7 +455,11 @@ export function agentAnswerView(live: LiveState, now: number): TurnAnswerView {
   return liveWorkView(live, running, outcome, [], liveDuration(live, running, now));
 }
 
-function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: boolean, now: number, last: boolean): TurnView {
+function isoTime(ms: number | null): string | null {
+  return ms === null || !Number.isFinite(ms) ? null : new Date(ms).toISOString();
+}
+
+function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: boolean, now: number, last: boolean, latest = base): TurnView {
   const running = turnActive || live.turn !== null;
   // "Start it" asks before it does anything, so there is no work yet.
   const asksToStart = live.question?.kind === "start_app" && live.activity.every((item) => item.tool === START_APP_TOOL);
@@ -468,10 +484,15 @@ function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: bool
   const fallback = failureReason === null && !atPlan ? text(live.fallbackSummary).trim() : "";
   const answerText = streamText.length > 0 ? streamText : !running ? fallback : "";
   const warningReason = outcome !== null && outcome.status === "done_with_warnings" ? sanitize(outcome.reason) || null : null;
+  const streaming = running && !reviewing && streamText.length > 0;
+  // The stored time comes first: after a reload the frames arrive once more, and later.
+  const stored = latest !== null ? storedTime(finalAnswer(latest.messages)) : null;
   return {
     key: base?.userSeq !== null && base?.userSeq !== undefined ? `turn-${base.userSeq}` : "turn-live",
     userSeq: base?.userSeq ?? null,
     userText: live.optimisticUser ?? base?.userText ?? "",
+    sentAt: base?.sentAt ?? isoTime(live.turnStartedAt),
+    answeredAt: streaming || streamText.length === 0 ? null : (stored ?? isoTime(live.answerAt ?? null)),
     pictures: live.optimisticPictures ?? base?.pictures ?? [],
     picked: live.optimisticPick ?? base?.picked ?? null,
     live: true,
@@ -481,7 +502,7 @@ function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: bool
     answerHtml: null,
     answerText,
     answerGenerated: streamText.length === 0 && answerText.length > 0,
-    streaming: running && !reviewing && streamText.length > 0,
+    streaming,
     failureReason,
     warningReason,
     files: changedPaths(fileChanges),
@@ -598,7 +619,7 @@ export function buildConversation(input: ConversationInput): readonly TurnView[]
   }
   const before = own >= 0 ? stored.slice(0, own) : stored;
   const views = before.map((turn, index) => storedTurnView(session, turn, index, false));
-  views.push(liveTurnView(live, own >= 0 ? (stored[own] as StoredTurn) : null, input.turnActive, input.now, true));
+  views.push(liveTurnView(live, own >= 0 ? (stored[own] as StoredTurn) : null, input.turnActive, input.now, true, own >= 0 ? lastStored : null));
   return views;
 }
 
@@ -765,8 +786,11 @@ const STORED_SKIP_TOOLS: ReadonlySet<string> = new Set(["finish", "final", "scou
 
 /** storedShellOutcome reads a shell result preview: its exit code, error line
  *  and timeout marker (the page shows the same chips as a stored lead row). */
-function storedShellOutcome(result: string): { exitCode: number | null; status: "ok" | "error" | "timeout"; reason: string } {
+function storedShellOutcome(result: string): { exitCode: number | null; status: "ok" | "error" | "timeout" | "denied"; reason: string } {
   const text = result.trim();
+  if (/^user rejected\b/.test(text)) {
+    return { exitCode: null, status: "denied", reason: text.replace(/^user rejected:?\s*/, "").split("\n")[0]?.slice(0, STORED_REASON_MAX) || "you said no" };
+  }
   const exitMatch = /(?:^|\n)exit_code:\s*(-?\d+)/.exec(text);
   const exitCode = exitMatch !== null ? Number.parseInt(exitMatch[1] as string, 10) : null;
   const timedOut = /^timed out\b/i.test(text) || /\btimed out\b/i.test(text.split("\n")[0] ?? "");
@@ -775,7 +799,7 @@ function storedShellOutcome(result: string): { exitCode: number | null; status: 
   if (timedOut) {
     return { exitCode, status: "timeout", reason: reason || "timed out" };
   }
-  const ok = exitCode === null ? true : exitCode === 0;
+  const ok = exitCode === null ? !/^error: /.test(text) : exitCode === 0;
   return { exitCode, status: ok ? "ok" : "error", reason: ok ? "" : reason };
 }
 
@@ -838,7 +862,7 @@ function storedAgentActivityFromSteps(agent: LiveAgent, workspace: string): Stor
  *  assistant tool call is one running row and its tool message closes it; the
  *  intermediate assistant text is narration and the reasoning_content is the
  *  Thinking block. The scout's finish call and final report are not rows. */
-function storedAgentActivityFromTranscript(messages: readonly AgentTranscriptMessage[], workspace: string): StoredAgentActivity {
+function storedAgentActivityFromTranscript(messages: readonly AgentTranscriptMessage[], workspace: string, steps: readonly AgentStep[] = []): StoredAgentActivity {
   const activity: LiveActivityLike[] = [];
   const byCall = new Map<string, number>();
   const narration: NarrationEntry[] = [];
@@ -861,7 +885,10 @@ function storedAgentActivityFromTranscript(messages: readonly AgentTranscriptMes
           continue;
         }
         const args = storedArgs(call.arguments);
-        const view = storedToolView(tool, args, workspace);
+        // The page gets a long call cut, such as one with a whole file in it. The step has its target.
+        const own = storedToolView(tool, args, workspace);
+        const step = own.target.length > 0 || call.id.length === 0 ? undefined : steps.find((one) => one.id === call.id);
+        const view = step === undefined ? own : { target: step.target, path: step.path };
         const indexInActivity = activity.length;
         if (call.id.length > 0) {
           byCall.set(call.id, indexInActivity);
@@ -912,7 +939,7 @@ function storedAgentActivityFromTranscript(messages: readonly AgentTranscriptMes
 export function storedAgentActivity(agent: LiveAgent, workspace = ""): StoredAgentActivity {
   const transcript = agent.transcript ?? [];
   if (transcript.length > 0) {
-    return storedAgentActivityFromTranscript(transcript, workspace);
+    return storedAgentActivityFromTranscript(transcript, workspace, agent.steps);
   }
   return storedAgentActivityFromSteps(agent, workspace);
 }

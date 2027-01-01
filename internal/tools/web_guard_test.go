@@ -117,6 +117,26 @@ func TestWebFetchRedirectRules(t *testing.T) {
 	}
 }
 
+// In a team every host is a question of its own, also a listed one.
+func TestWebFetchAsksHosts(t *testing.T) {
+	resolveAs(t, map[string]string{"github.com": "140.82.112.3", "gitlab.com": "172.65.251.78"})
+	tool := newWebFetch(NopWebCache{}, nil)
+	tool.askHosts = true
+	a, err := tool.Prepare(`{"url":"https://github.com/a"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Kind() != Mutating {
+		t.Error("nobody is asked")
+	}
+	for to, ok := range map[string]bool{"https://github.com/b": true, "https://gitlab.com/": false} {
+		u, _ := url.Parse(to)
+		if err := a.(*webFetchAction).checkRedirect(u); (err == nil) != ok {
+			t.Errorf("to %s: %v", to, err)
+		}
+	}
+}
+
 // The name was public when the user was asked and is private when it is dialed.
 func TestWebFetchRefusesAPrivateAddressAtDialTime(t *testing.T) {
 	hit := false

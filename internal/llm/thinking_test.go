@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -198,6 +199,43 @@ func TestCutReasoningGetsMoreRoomThenNoThinking(t *testing.T) {
 	}
 }
 
+// In the middle of long work the second try gets no more room, but the word to take one
+// small step. The word is for these tries only.
+func TestCutReasoningOfASmallStep(t *testing.T) {
+	tool := ToolSpec{Type: "function", Function: FunctionSpec{Name: "write_file", Parameters: json.RawMessage(`{"type":"object"}`)}}
+	for name, tt := range map[string]struct {
+		listens bool
+		tools   []ToolSpec
+		caps    []int
+		want    string
+	}{
+		"listens":  {true, []ToolSpec{tool}, []int{5096, 5096}, "thorough"},
+		"goes on":  {false, []ToolSpec{tool}, []int{5096, 5096, 1000}, "quick"},
+		"no tools": {true, nil, []int{5096, 1000 + 32768, 1000}, "quick"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, got := thinkServer(t, func(w http.ResponseWriter, r thinkRequest) {
+				if tt.listens && strings.Contains(string(r.Messages[len(r.Messages)-1]), "Take one small step now") {
+					thinker(100)(w, r)
+					return
+				}
+				thinker(1<<30)(w, r)
+			})
+			c.SetThinkingOff(ThinkingOffToggle)
+			c.SetReasoningHeadroom(4096, true)
+			msgs := []Message{{Role: RoleUser, Content: "go"}}
+			msg, _, err := c.Complete(context.Background(), msgs, tt.tools, ChatOptions{MaxTokens: 1000, ModelDecides: true, SmallSteps: true})
+			var caps []int
+			for _, r := range *got {
+				caps = append(caps, r.MaxTokens)
+			}
+			if err != nil || msg.Content != tt.want || !slices.Equal(caps, tt.caps) || len(msgs) != 1 {
+				t.Fatalf("%q %v, caps %v, want %v", msg.Content, err, caps, tt.caps)
+			}
+		})
+	}
+}
+
 // A model that cannot be told not to think is asked to answer now.
 func TestLastTryWithoutASwitch(t *testing.T) {
 	c, got := thinkServer(t, func(w http.ResponseWriter, r thinkRequest) {
@@ -305,5 +343,97 @@ func TestMissingReasoningOfEarlierCalls(t *testing.T) {
 	c.SetReasoningHeadroom(4096, true)
 	if text, err := ask(c, ChatOptions{MaxTokens: 100, ModelDecides: true}); err != nil || text != "quick" || len(*got) != 2 {
 		t.Fatalf("%q %v after %d calls", text, err, len(*got))
+	}
+}
+
+// After one call without thinking the next ones think again: an answer without reasoning
+// goes back with an empty field. The provider says it once, and the next call knows it.
+func TestThinkingGoesOnAfterACallWithoutIt(t *testing.T) {
+	for _, picky := range []bool{false, true} {
+		c, got := thinkServer(t, func(w http.ResponseWriter, r thinkRequest) {
+			for _, raw := range r.Messages {
+				var m map[string]any
+				_ = json.Unmarshal(raw, &m)
+				field, has := m["reasoning_content"]
+				if m["role"] == "user" && has {
+					t.Errorf("a message of the user has the field: %s", raw)
+				}
+				if !r.off() && m["role"] == "assistant" && (!has || picky && field == "") {
+					http.Error(w, `{"error":{"message":"The `+"`reasoning_content`"+` in the thinking mode must be passed back to the API."}}`, http.StatusBadRequest)
+					return
+				}
+			}
+			if r.off() {
+				sseReply(w, "", "quick", "stop", 0, 3)
+				return
+			}
+			sseReply(w, "hmm", "thorough", "stop", 5, 9)
+		})
+		c.SetThinkingOff(ThinkingOffToggle)
+		c.SetReasoningHeadroom(4096, true)
+		msgs := []Message{{Role: RoleUser, Content: "go"},
+			{Role: RoleAssistant, ReasoningContent: "why", ToolCalls: []ToolCall{testCall("a")}}, {Role: RoleTool, ToolCallID: "a", Content: "1"},
+			{Role: RoleAssistant, ToolCalls: []ToolCall{testCall("b")}}, {Role: RoleTool, ToolCallID: "b", Content: "2"}}
+		tools := []ToolSpec{{Type: "function", Function: FunctionSpec{Name: "x", Parameters: json.RawMessage(`{}`)}}}
+		want, calls := "thorough", 3
+		if picky {
+			want, calls = "quick", 5 // it thinks no more, as before
+		}
+		for range 2 {
+			if msg, _, err := c.Complete(context.Background(), msgs, tools, ChatOptions{Thinking: true}); err != nil || msg.Content != want {
+				t.Errorf("picky %v: %q %v", picky, msg.Content, err)
+			}
+		}
+		if len(*got) != calls {
+			t.Errorf("picky %v: %d calls, want %d", picky, len(*got), calls)
+		}
+		if last := (*got)[1].Messages; !strings.Contains(string(last[1]), `"reasoning_content":"why"`) || !strings.Contains(string(last[3]), `"reasoning_content":""`) {
+			t.Errorf("picky %v: sent %s", picky, last)
+		}
+	}
+}
+
+// A provider that takes less output than asked for gets what it takes, once: the
+// next calls know it.
+func TestRefusedOutputCapIsLowered(t *testing.T) {
+	for name, tc := range map[string]struct {
+		message string
+		most    int
+	}{
+		"a range":    {`Invalid max_tokens value, the valid range of max_tokens is [1, 393216] (request_id: c938d889-f3eb-46d4-b9f1-ec177d089558)`, 393216},
+		"a sentence": {`max_tokens is too large: 900000. This model supports at most 16000 completion tokens, whereas you provided 900000.`, 16000},
+		"no number":  {`max_completion_tokens is too large`, saferMaxOutput},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, got := thinkServer(t, func(w http.ResponseWriter, r thinkRequest) {
+				if r.MaxTokens > tc.most {
+					w.WriteHeader(http.StatusBadRequest)
+					_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"message": tc.message}})
+					return
+				}
+				sseReply(w, "", "done", "stop", 0, 3)
+			})
+			c.PinContext(1000000)
+			for range 2 {
+				if text, err := ask(c, ChatOptions{MaxTokens: 900000}); err != nil || text != "done" {
+					t.Fatalf("%q %v", text, err)
+				}
+			}
+			if len(*got) != 3 || (*got)[1].MaxTokens != tc.most || (*got)[2].MaxTokens != tc.most {
+				t.Fatalf("%+v", *got)
+			}
+		})
+	}
+}
+
+func TestOtherRefusalsDoNotLowerTheOutputCap(t *testing.T) {
+	for _, message := range []string{
+		"max_tokens: this model's maximum context length is 32768 tokens and your messages have 31000",
+		"unknown model, see page 4000",
+	} {
+		c, got := thinkServer(t, func(w http.ResponseWriter, _ thinkRequest) { http.Error(w, message, http.StatusBadRequest) })
+		if _, err := ask(c, ChatOptions{MaxTokens: 40000}); err == nil || len(*got) != 1 {
+			t.Fatalf("%q: %v after %d calls", message, err, len(*got))
+		}
 	}
 }

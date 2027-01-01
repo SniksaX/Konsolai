@@ -11,7 +11,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"time"
 )
 
@@ -111,6 +113,15 @@ type Turn struct {
 	// Throwaway gives the layer its own empty caches. Scouts and git commands
 	// use it: nothing an earlier command left behind can reach them.
 	Throwaway bool
+	// SealGit mounts .git of the project read-only: no command can even change a
+	// copy of it.
+	SealGit bool
+	// Packages is a folder that SharePackages of another layer filled, or "". Its
+	// packages and downloads are there read-only, below what this layer writes.
+	Packages string
+	// Downloads lets a Throwaway layer read what commands with network of earlier
+	// turns downloaded.
+	Downloads bool
 	// Since is when the turn began, or zero for the time of Open. A setting of the
 	// project that changed later is not the one the user started with.
 	Since time.Time
@@ -214,8 +225,9 @@ type Layer interface {
 	// needs them.
 	Lend(ctx context.Context, paths []string) ([]Loan, error)
 	// Preview reads everything the layer would bring to the project, planned or
-	// not, and writes nothing.
-	Preview(ctx context.Context) (Preview, error)
+	// not, and writes nothing. With extras, build output and what test commands
+	// left are Extras, and in none of the other lists.
+	Preview(ctx context.Context, extras bool) (Preview, error)
 	// PackageLinks finds the links to another package in node_modules among the
 	// chosen files and folders of a Preview. kept are those whose target will be
 	// in the project with this choice; left are the others, with the reason. without is Selection.Without.
@@ -231,6 +243,14 @@ type Layer interface {
 	// Save copies what waits into memory, for a layer that gets lost. last is
 	// the copy before, or nil; it saves reading files again.
 	Save(ctx context.Context, last Saved) (Saved, error)
+	// Fill puts files that another layer staged into this one, as if a file tool
+	// had written them. A later version replaces an earlier one.
+	Fill(ctx context.Context, files map[string]Put) error
+	// SharePackages copies the installed packages that wait in this layer, and the
+	// modules it downloaded, into the empty or missing folder dir, for
+	// Turn.Packages of other layers. mark changes with them, and "" means that
+	// there are none. With last as the mark nothing is copied.
+	SharePackages(ctx context.Context, dir, last string) (mark string, err error)
 	// Restore puts a copy into this fresh layer. A file that changed in the
 	// project since is a conflict, as before.
 	Restore(ctx context.Context, s Saved) error
@@ -265,8 +285,26 @@ type File struct {
 	Dir    bool
 	Data   []byte
 	Mode   os.FileMode
-	// Path is where the staged file lies until the next command runs.
-	Path string
+	// Path is where the staged file lies until the next command runs. For a folder
+	// it is the one in Turn.Packages, if there is one, and Alone says that the
+	// project's folder is not seen below it.
+	Path  string
+	Alone bool
+	// Moved says that the project has another version now than the one that this
+	// was made from.
+	Moved bool
+}
+
+// Put is one file for Fill.
+type Put struct {
+	// Gone deletes the file.
+	Gone bool
+	Data []byte
+	Mode os.FileMode
+	// Was is the SHA-256 in hex of the project's version that this one was made
+	// from, or "" when the project had none. When the project has another one now,
+	// the file is a conflict, as after an edit of the user during a turn.
+	Was string
 }
 
 // Loan is a waiting file that a command with network can get.
@@ -304,6 +342,8 @@ type Preview struct {
 	Refused []Refusal
 	// Conflicts are files that also changed in the project.
 	Conflicts []string
+	// Extras are not kept without a yes to each. They are in none of the lists.
+	Extras []Extra
 	// Packages sort those of Offers and Folders that are in folders of installed
 	// packages.
 	Packages
@@ -355,6 +395,26 @@ type Changes struct {
 	folders []string
 	// same are staged files that do not differ from the project's.
 	same []Waiting
+}
+
+// Since compares with an older state of the same layer. other are the paths that
+// waited then and wait in another version now, or not at all, and added those
+// that did not wait then.
+func (c Changes) Since(old Changes) (other, added []string) {
+	then := make(map[string]Waiting, len(old.List))
+	for _, w := range old.List {
+		then[w.Path] = w
+	}
+	for _, w := range c.List {
+		was, ok := then[w.Path]
+		if !ok {
+			added = append(added, w.Path)
+		} else if was.Kind != w.Kind || was.stamp != w.stamp {
+			other = append(other, w.Path)
+		}
+		delete(then, w.Path)
+	}
+	return append(other, slices.Sorted(maps.Keys(then))...), added
 }
 
 // Waiting is one path of Changes. A deleted folder is one path.
@@ -462,6 +522,8 @@ type Held struct {
 	Late bool
 	// Within is the new folder that this file is kept with, see Built.Odd.
 	Within string
+	// Extra says that it is one of Extra.Offers.
+	Extra bool
 }
 
 // Refusal is a file that was not copied, with the reason.
@@ -521,8 +583,9 @@ type Entry struct {
 	// question about the folder. Installed and Others count its files there.
 	Packages          bool
 	Installed, Others int
-	// Install and Other are those of Held, for a single file.
-	Install, Other bool
+	// Install and Other are those of Held, for a single file. Extra says that a
+	// Folder is Extra.Entry.
+	Install, Other, Extra bool
 	// Built is set for a Folder of build output that needs no question of its
 	// own: offline commands of this turn made every file in it.
 	Built *Built
