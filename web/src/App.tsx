@@ -17,7 +17,7 @@ import { MenuButton } from "./components/Menu";
 import { PageBar } from "./components/PageBar";
 import { TeamCardPage } from "./components/TeamCard";
 import type { CardDraft, TeamsClient } from "./components/TeamCard";
-import { MissingLine, TeamNew } from "./components/TeamNew";
+import { DayLine, MissingLine, TeamNew } from "./components/TeamNew";
 import { WaitingList } from "./components/TeamRun";
 import { TeamPath } from "./components/TeamPath";
 import { TeamWork } from "./components/TeamWork";
@@ -27,7 +27,7 @@ import type { Board, BoardMember, TeamRun } from "./teamBoard";
 import { teamTurns } from "./teamTurns";
 import { toMember } from "./teamMember";
 import { hasPicture } from "./memberPage";
-import { NO_PLACE, cardsSaved, conversationState, dollars, dropTeamWords, generalOver, keepCard, keepTeamEdit, keepTeamWords, newCard, newWorker, placeName, questionsOf, readKeptCard, readPlace, readTeams, readTeamWords, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
+import { NO_PLACE, cardsSaved, conversationState, dayWarning, dollars, dropTeamWords, generalOver, keepCard, keepTeamEdit, keepTeamWords, newCard, newWorker, placeName, questionsOf, readKeptCard, readPlace, readTeams, readTeamWords, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
 import type { KeptCard, Team, TeamPlace } from "./teams";
 import { useTeamRuns, useTeams } from "./useTeams";
 import { apiFetch } from "./key";
@@ -1847,7 +1847,14 @@ export function App(): React.ReactElement {
             // F10: the stored detail now owns the conversation; drop the live
             // activity/trajectory/outcome so tool lines and the finished notice
             // are not shown twice. The plan/answered state stays for R4.
-            setLiveFor(turnSessionKey, (previous) => settleStoredTurn(previous));
+            // Konsolai can have begun the next turn by itself, and no list of running turns has
+            // one of a team: join it here, or its question waits without a button.
+            const running = readActiveTurn(detail.active_turn);
+            if (running !== null) {
+              attachTurn(client, running, false);
+            } else {
+              setLiveFor(turnSessionKey, (previous) => settleStoredTurn(previous));
+            }
             setAnswering(false);
             try {
               const trail = await client.trajectory(turnSessionKey);
@@ -1873,7 +1880,7 @@ export function App(): React.ReactElement {
         }
       })();
     },
-    [client, setLiveFor],
+    [client, setLiveFor, attachTurn],
   );
   refreshRef.current = (turnSessionKey: string): void => {
     refreshAfterTurn(turnSessionKey);
@@ -3902,6 +3909,7 @@ export function App(): React.ReactElement {
           money: chosenTeam === null ? "" : `Up to ${dollars(chosenTeam.card.limits.money)}`,
           below: waitsForUser,
           missing: chosenTeam?.general === true ? null : <MissingLine why={teamWhy} fix={teamFix} />,
+          today: <DayLine text={dayWarning((selectedId === null ? chosenTeam : openTeam)?.card ?? null, teamsList.state?.days ?? {})} onLimits={openLimits} />,
           blocked: selectedId === null && chosenTeam?.general !== true && teamWhy.length > 0,
           onGoOn: goOnWithTeam,
           onEdit: editTeam,
