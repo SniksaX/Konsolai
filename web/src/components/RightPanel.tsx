@@ -11,6 +11,8 @@ export interface RightPanelProps {
   readonly filesCapability?: boolean;
   /** Injected fetch; without it the file comes from this server. */
   readonly fetchFile?: FetchFile;
+  /** The tab over it has the cross; Esc puts the side away. */
+  readonly tabbed?: boolean;
   readonly onClose: () => void;
 }
 
