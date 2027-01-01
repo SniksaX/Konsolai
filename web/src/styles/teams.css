@@ -1164,6 +1164,37 @@ button.team-from__report:hover {
   line-height: 20px;
 }
 
+/* What a worker does right now. The newest thought stays in view. */
+.team-now {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.team-now > p {
+  margin: 0;
+}
+
+.team-now__text {
+  display: flex;
+  flex-direction: column-reverse;
+  max-height: 200px;
+  padding: 10px 14px;
+  overflow: auto;
+  color: var(--text-soft);
+  background: var(--well);
+  border-radius: 10px;
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.team-now__text p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .team-tell__note {
   margin: 0;
   padding: 0 18px 8px;
