@@ -130,6 +130,20 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+.menu__item--plain:has(.menu__icon) {
+  grid-template-columns: 15px minmax(0, 1fr);
+}
+
+.menu__icon {
+  margin-top: 2px;
+  color: var(--muted);
+}
+
+.menu__item--danger,
+.menu__item--danger .menu__icon {
+  color: var(--error);
+}
+
 .menu-dots[aria-expanded="true"] {
   background: var(--panel-3);
 }
@@ -280,4 +294,36 @@
 
 .menu__option[aria-disabled="true"] {
   cursor: default;
+}
+
+/* What is done, in a few words (components/Toast.tsx). */
+.toast-place {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  z-index: 80;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 32px);
+  margin: 0;
+  padding: 9px 14px;
+  color: var(--text);
+  background: var(--panel-2);
+  border-radius: 10px;
+  font-size: 13.5px;
+  box-shadow: 0 0 0 1px var(--border-soft), 0 14px 34px -12px var(--shadow-strong);
+  animation: toast-in 180ms ease-out;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
 }
