@@ -19,6 +19,7 @@
 - A team without a worker that changes files can get one: when the job needs files, the lead asks "Add a builder?". After a yes the builder stays in the team card. Before, the lead did all the work alone without a word.
 - `scripts/session-trace.py` prints what happened in one session. It only reads the database.
 - `konsolai web --trace-full` keeps every model call whole on this machine, also failed and cut ones, for finding a bug. It is off by default, secrets are masked, and the files go with their session. `scripts/session-trace.py --calls` shows them.
+- The lead and the workers that change files are told that a page for people must look finished: a design, readable dates and money, a layout that fits a phone. A page that you want plain stays plain.
 - The card of a team keeps your own words, and the lead gets them with every message. What stands in the files of the project does not replace them.
 - A model that is added without a price gets the known one of its provider. Today that is only `deepseek-flash`.
 - When you delete a model, you can delete its stored key too, on the page and with `/set model remove`. Settings, API keys lists the keys that no model uses, by name. `/set key` lists them in the terminal, and `/set key remove <name>` deletes one.
@@ -28,6 +29,7 @@
 - The card that a model makes gives nobody a model that is offline, takes the most capable one for the lead, and sets the effort by how hard each part is.
 - Web page: a project with nothing in it goes when you make its name empty. With a session, note, file, host, folder or team it gets its name back.
 - Web page, Code and Teams: the header shows the path of the folder from your home folder. A click shows the whole path and "Copy path". After the files are kept, the line says where, such as "Kept in ~/shop". The project page, the folder menu and the team card write paths the same way. `GET /api/bootstrap` has `home`.
+- Konsolai also looks at a page that only the code of the server writes, when the model names it. When nobody knows how to start the app, the model is asked once for the command.
 - "Run the app" also works for a folder with only an HTML page: Konsolai shows the folder on this machine, after the usual question.
 - When a file changed in your project while Konsolai worked on it, the question has the button "Put both together". Before, you had to find the words for it.
 - `konsolai web` waits up to 10 seconds for a database that is still starting.
