@@ -100,6 +100,9 @@ type model struct {
 	// stops are the requests for an answer after a stop, and proposal gives it.
 	stops    []asked
 	proposal step
+	// judged are the looks of the strict customer, and judge is what it says one after the other.
+	judged []asked
+	judge  []string
 }
 
 var workerName = regexp.MustCompile(`You are ([a-z0-9-]+), a worker in a team`)
@@ -142,6 +145,17 @@ func newModel(t *testing.T, scripts map[string][]step) *model {
 			if r.Context().Err() == nil {
 				_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": msg}}, "usage": map[string]int{"prompt_tokens": 90, "completion_tokens": 10}})
 			}
+			return
+		}
+		if strings.Contains(req.Messages[0].Content, judgeRule) {
+			m.mu.Lock()
+			m.judged = append(m.judged, a)
+			said := "Nothing."
+			if n := len(m.judged); n <= len(m.judge) {
+				said = m.judge[n-1]
+			}
+			m.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": llm.Message{Role: llm.RoleAssistant, Content: said}}}, "usage": map[string]int{"prompt_tokens": 90, "completion_tokens": 10}})
 			return
 		}
 		m.mu.Lock()
