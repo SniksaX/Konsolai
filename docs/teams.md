@@ -70,6 +70,9 @@ A worker that "Builds and designs" chooses one style for the pages of its task a
 
 You see the same page while it works, beside the chat: the newest picture for the desktop or the phone, what it did last and what it thinks. It opens by itself with the first picture; on a small screen press "Show the page". Click what should change and write how. While something is chosen the picture stays, and a line says when there is a newer one. The worker gets your words with the element before its next step. Without a click your words are about the whole page. A click on the worker opens its conversation: the page stands beside it there too, and its older steps are one line each below what it said. To stop it, press "Stop" there.
 
+- The tools over the page: desktop or phone, an arrow to point (V), a hand to move the page (H, or hold Space), and the zoom (+, -, 0 fits it).
+- A new page comes to you first. The team writes no tests of its looks until you say that it is good. What computes, saves or sends something is tested as always.
+- A page that you closed stands in the list behind the button at the right of the bar.
 - A picture is how the page looked at the last look, not the running app. Nobody can click through it.
 - The pictures are in memory only. They go when the run is over or Konsolai stops; what was found stays. The one that you look at stays until you leave the page.
 - A page behind a sign-in is opened with the test account that the app makes itself.
