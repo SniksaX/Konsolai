@@ -120,6 +120,8 @@ export interface TeamMemberProps {
   readonly question?: React.ReactNode;
   readonly asksForWork?: boolean;
   readonly onBack: () => void;
+  /** Opens its page beside the chat. */
+  readonly onOpenPage?: ((member: string, size: string) => void) | undefined;
   readonly onOpenQuestion: () => void;
   readonly onStopWorker: (name: string) => void;
   /** pick is what the words are about, in the picture of its page. */
@@ -176,15 +178,7 @@ export function TeamMember(props: TeamMemberProps): React.ReactElement {
             </div>
           ))}
           {page !== null ? (
-            <MemberPageView
-              client={props.client}
-              sessionId={props.sessionId}
-              page={page}
-              title={member.title}
-              box={`${props.sessionId} ${member.name} page`}
-              hears={live && !props.asks && member.state !== "gone"}
-              onTell={(text, pick) => props.onTell(member, text, pick ?? undefined)}
-            />
+            <MemberPageView sessionId={props.sessionId} page={page} title={member.title} onOpen={(size) => props.onOpenPage?.(member.name, size)} />
           ) : null}
           {doesNow !== null ? <MemberNowView now={doesNow} title={member.title} unread={last?.by === "you"} /> : null}
           {member.state === "stopped" && last?.by !== "you" ? <p className="team-talk__none">It is stopped. Write what it should do, and it gets that as new work.</p> : null}
