@@ -85,6 +85,7 @@ export interface TeamPlan {
 export interface TeamChoice {
   readonly title: string;
   readonly line: string;
+  /** "" for a team that is not there yet; message is what it should do. */
   readonly team: string;
   readonly teamId: number;
   readonly message: string;
