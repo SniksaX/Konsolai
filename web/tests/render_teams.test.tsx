@@ -410,14 +410,17 @@ test("the card of a general lead: the switch is off, and brings the money for al
   assert.deepEqual(mayStart(mayStart(card, true), false), { ...card, limits: { ...card.limits, all_teams: 10 } });
 });
 
-test("the page of a designer stands in its conversation, with its pictures while they are there", () => {
-  const page = (views: readonly unknown[], more: Record<string, unknown> = {}): string => {
+test("the page of a designer has a button in its conversation while there are pictures, and what was found after that", () => {
+  const page = (views: readonly unknown[], more: Record<string, unknown> = {}, props: Record<string, unknown> = {}): string => {
     const members = [{ ...(member("ada", "Ada", "working", "routes") as Record<string, unknown>), page: { path: "/", found: ["phone: Wider than the screen"], views, ...more } }];
-    return draw(TeamMember, { client: {}, sessionId: "s1", member: readBoard({ ...RAW, members })!.members[0], runs: [run()], messages: [], said: [], now: START, live: true, noSandbox: false, asks: false, onBack: nothing, onOpenQuestion: nothing, onStopWorker: nothing, onTell: nothing });
+    return draw(TeamMember, { client: {}, sessionId: "s1", member: readBoard({ ...RAW, members })!.members[0], runs: [run()], messages: [], said: [], now: START, live: true, noSandbox: false, asks: false, onBack: nothing, onOpenQuestion: nothing, onStopWorker: nothing, onTell: nothing, ...props });
   };
-  const live = page([{ name: "phone", width: 390, hash: "ab", picture_width: 780, picture_height: 1688 }]);
-  assert.match(words(live), /Its page \/, as it looks now\|phone: Wider than the screen/);
-  assert.match(live, /aria-label="phone, 390 wide, open it beside the chat"/);
-  assert.doesNotMatch(page([{ name: "phone", width: 390 }]), /look-picture/);
+  const pictures = [{ name: "phone", width: 390, hash: "ab", picture_width: 780, picture_height: 1688 }];
+  assert.match(words(page(pictures)), /\|Show the page\|/);
+  assert.doesNotMatch(page(pictures), /look-picture|Its page/);
+  assert.doesNotMatch(page(pictures, {}, { pageShown: true }), /Show the page|Its page/);
+  const after = page([{ name: "phone", width: 390 }]);
+  assert.match(words(after), /Its page \/, as it looked last\|phone: Wider than the screen/);
+  assert.doesNotMatch(after, /Show the page/);
   assert.match(words(page([], { why: "it took too long" })), /Its page could not be opened\|it took too long/);
 });
