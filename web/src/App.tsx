@@ -77,6 +77,12 @@ import {
 import { agentModels, boxModel, entryKey, modelKey } from "./composer";
 import type { CommandRun } from "./commands";
 import type { OptimisticSession } from "./history";
+import { keepBeside, keepLook, readBeside, readLook } from "./spots";
+import type { OpenedFile, Spot } from "./spots";
+import { dropUnsent, isNewOwner } from "./unsent";
+import type { Keeper } from "./useFollow";
+import { NO_SPOTS, useSpots } from "./useSpots";
+import type { Spots } from "./useSpots";
 import { selectScopeData } from "./scope";
 import type { Scope } from "./scope";
 import { copyText } from "./clipboard";
@@ -414,13 +420,8 @@ export function App(): React.ReactElement {
   );
   // WEB-32 A3: the file opened from an answer/narration/action link. It stands
   // beside the page until it is closed, and is cleared per session.
-  const [openFile, setOpenFile] = React.useState<{
-    readonly path: string;
-    readonly lineStart: number | null;
-    readonly lineEnd: number | null;
-    /** A file picked with @ is read from this project, by the server's id (a new session has no id yet). */
-    readonly project: string | null;
-  } | null>(null);
+  // A file picked with @ is read from its own project: a new session has no id yet.
+  const [openFile, setOpenFile] = React.useState<OpenedFile | null>(null);
   const openFileProject = openFile?.project ?? null;
   // One reader per project: a new function each render would make the file view
   // fetch again on every render.
@@ -429,13 +430,42 @@ export function App(): React.ReactElement {
     [openFileProject],
   );
   const openFileSessionRef = React.useRef<string | null>(null);
+  // The places for Back and Forward. What they are is known at the end of the render.
+  const spotsRef = React.useRef<Spots>(NO_SPOTS);
+  spotsRef.current = NO_SPOTS;
+  const quiet = useSpots(spotsRef);
+  React.useEffect(() => {
+    // The first message makes the conversation: it takes the place of Home.
+    if (selectedId === OPTIMISTIC_SESSION_ID) {
+      quiet();
+    }
+  }, [selectedId, quiet]);
+  const readingKeeper = React.useMemo<Keeper>(
+    () => ({
+      read: (page) => readLook(safeLocalStorage(), page).reading,
+      keep: (page, reading) => {
+        if (!isNewOwner(page)) {
+          keepLook(safeLocalStorage(), page, { reading });
+        }
+      },
+    }),
+    [],
+  );
   React.useEffect(() => {
     const current = session?.id ?? null;
+    const keeps = current !== null && !isNewOwner(current);
     if (openFileSessionRef.current !== current) {
       openFileSessionRef.current = current;
-      setOpenFile(null);
+      // On a narrow window a file covers the chat, so nobody finds it open.
+      const kept = keeps && !isOverlayLayout(window.innerWidth) ? readLook(safeLocalStorage(), current).file : null;
+      if (kept !== null) {
+        quiet();
+      }
+      setOpenFile(kept);
+    } else if (keeps) {
+      keepLook(safeLocalStorage(), current, { file: openFile });
     }
-  }, [session?.id]);
+  }, [session?.id, openFile]);
 
   const [statusModels, setStatusModels] = React.useState<readonly StatusModel[] | null>(null);
   // The poll follows a changed setting; until it answers the bootstrap counts.
@@ -447,10 +477,18 @@ export function App(): React.ReactElement {
   const [outputOf, setOutputOf] = React.useState<{ readonly id: string; readonly command: string } | null>(null);
   // The app that is shown beside the chat. Hidden, it stays loaded.
   // It is the app of a project: its dev version comes in the same place.
-  const [appShown, setAppShown] = React.useState<{ readonly project: string; readonly hidden: boolean } | null>(null);
+  const [appShown, setAppShown] = React.useState<{ readonly project: string; readonly hidden: boolean } | null>(() =>
+    readBeside(safeLocalStorage(), "app", (kept) => (typeof kept["project"] === "string" ? { project: kept["project"], hidden: kept["hidden"] === true || isOverlayLayout(window.innerWidth) } : null)),
+  );
+  React.useEffect(() => keepBeside(safeLocalStorage(), "app", appShown), [appShown]);
   // The page of a designer beside the chat. It opens by itself with its first picture, and a
   // close counts for the whole conversation.
-  const [design, setDesign] = React.useState<{ readonly session: string; readonly member: string; readonly size: string; readonly open: boolean } | null>(null);
+  const [design, setDesign] = React.useState<{ readonly session: string; readonly member: string; readonly size: string; readonly open: boolean } | null>(() =>
+    readBeside(safeLocalStorage(), "design", ({ session: of, member, size, open }) =>
+      typeof of === "string" && typeof member === "string" && typeof size === "string" ? { session: of, member, size, open: open === true && !isOverlayLayout(window.innerWidth) } : null,
+    ),
+  );
+  React.useEffect(() => keepBeside(safeLocalStorage(), "design", design), [design]);
   // The element picked in it. It waits above the message box of its session.
   const [pick, setPick] = React.useState<{
     readonly session: string;
@@ -2681,6 +2719,8 @@ export function App(): React.ReactElement {
       .then(() => {
         setDeleteTarget(null);
         setDeleteBusy(false);
+        void dropUnsent(safeLocalStorage(), (owner) => owner === deletedId);
+        keepLook(safeLocalStorage(), deletedId, { file: null, reading: null });
         const known = sidebarProjectsFor({
           readyProjects: boot.phase === "ready" ? boot.projects : null,
           workspaceData,
@@ -2794,6 +2834,7 @@ export function App(): React.ReactElement {
           .sessions()
           .then((sessions) => {
             const projects: readonly ProjectGroup[] = Array.isArray(sessions.projects) ? sessions.projects : [];
+            void dropUnsent(safeLocalStorage(), (owner) => findSession(projects, owner) === null && teamOf(teamsRef.current, owner) === null);
             const known = selectedIdRef.current;
             if (known !== null && findSession(projects, known) === null) {
               const next = firstSessionId(onSide(withChats(projects), sideRef.current));
@@ -3612,6 +3653,76 @@ export function App(): React.ReactElement {
         }
       : null;
   const shownTab: ViewTab = isTeam ? (generalLead || (isChat && tab === "changes") || tab === "trajectory" ? "chat" : tab) : (isChat && tab === "changes") || tab === "work" ? "chat" : tab;
+  // ---- Back and Forward of the browser
+  const goTo = (there: Spot, first: boolean): void => {
+    const id = there.session;
+    if (id !== null && id !== selectedId && sideOf(projectSourcesRef.current, id) === null && teamOf(teamsRef.current, id) === null && turnForSession(activeTurns, id) === null) {
+      openHome(); // it was deleted since
+      return;
+    }
+    if (there.side !== side) {
+      setSideMoves(true);
+      setHomeSide(there.side);
+    }
+    const file = isOverlayLayout(windowWidth) && first ? null : there.file;
+    if (id === selectedId) {
+      setOpenFile(file);
+    } else if (id === null) {
+      openHome();
+    } else {
+      keepLook(safeLocalStorage(), id, { file });
+      setSelectedId(id);
+    }
+    setTab(there.tab);
+    setUsageOpen(there.page?.kind === "usage");
+    const project = there.page?.kind === "project" ? there.page : null;
+    setProjectPage((previous) => (project === null ? null : previous !== null && previous.id === project.id && previous.folder === project.folder ? previous : { id: project.id, folder: project.folder, visit: (previous?.visit ?? 0) + 1 }));
+    const kept = keptCardRef.current;
+    setTeamPage((previous) =>
+      there.page?.kind === "team"
+        ? { kind: "card", id: there.page.id }
+        : there.page?.kind !== "new-team"
+          ? null
+          : previous !== null && previous.kind !== "card"
+            ? previous
+            : kept !== null
+              ? { kind: "draft", draft: { card: kept.card, general: kept.general, why: "" }, nonce: Date.now() }
+              : { kind: "new" },
+    );
+  };
+  // What lies over the page goes first.
+  const closeOver = (): boolean => {
+    if (settingsOpen) {
+      setSettingsOpen(false);
+    } else if (pickerOpen) {
+      setPickerOpen(false);
+    } else if (sidebarOpen && isOverlayLayout(windowWidth)) {
+      setSidebarOpen(false);
+    } else {
+      return false;
+    }
+    return true;
+  };
+  const arrived = boot.phase === "ready" && session !== null && selectedId !== OPTIMISTIC_SESSION_ID;
+  const spot: Spot | null = !arrived
+    ? null
+    : {
+        session: selectedId,
+        side,
+        tab: selectedId === null ? "chat" : shownTab,
+        page: usageOpen
+          ? { kind: "usage" }
+          : projectPage !== null
+            ? { kind: "project", id: projectPage.id, folder: projectPage.folder }
+            : cardOpen === null
+              ? null
+              : cardOpen.kind === "card"
+                ? { kind: "team", id: cardOpen.id }
+                : { kind: "new-team" },
+        // Until the conversation is there the file is still that of the last one.
+        file: openFileSessionRef.current === (selectedId ?? DRAFT_ID) ? openFile : null,
+      };
+  spotsRef.current = { spot, go: goTo, closeOver };
   const noSessions = safeProjects.every((project) => !Array.isArray(project.sessions) || project.sessions.length === 0);
 
   // 0.7.1 A13: the resize widths reach the grid as CSS variables (CSSOM, so
@@ -4096,7 +4207,8 @@ export function App(): React.ReactElement {
                       })}
                   onStop={stopTurn}
                   onAnswer={agentScope ? () => undefined : answerQuestion}
-                  storage={safeSessionStorage()}
+                  storage={safeLocalStorage()}
+                  keeper={readingKeeper}
                   onRegenerate={agentScope ? () => undefined : regenerate}
                   regenerating={agentScope ? false : regenBusy}
                   workspaceRoot={linkWorkspaceRoot}
