@@ -195,7 +195,7 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 		t.mu.Unlock()
 		cfg.PendingPictures = t.picturesForLead
 		if t.o.Tools.Look && cfg.Look.Why == "" && t.pagesRule(card) != "" {
-			cfg.Prompt += eyesRule
+			cfg.Prompt += eyesRule + showFirstRule
 		}
 		cfg.Look.Tell, cfg.Look.Said = true, func(line string) { _ = t.change(func(s *State) { s.Look = redact.String(line) }) }
 	}
