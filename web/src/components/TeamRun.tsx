@@ -64,6 +64,8 @@ export interface TeamRunCardProps {
   readonly noSandbox?: boolean;
   /** Opens the conversation of a worker. */
   readonly onOpenMember?: ((name: string) => void) | undefined;
+  /** Opens the page of the designer beside the chat, when it is not there. */
+  readonly onOpenPage?: (() => void) | undefined;
   readonly now: number;
   /** Its turn works in this page. */
   readonly live: boolean;
@@ -81,10 +83,11 @@ export interface TeamRunCardProps {
  * TeamRunCard is the card in the conversation. It stays there after the run. A run in which
  * only the lead worked leaves no card, only the line with its cost and its time.
  */
-export function TeamRunCard({ run, steps = [], thinks = "", leadNow = null, noSandbox = false, onOpenMember, now, live, stopping, asks = "", onStop, onWatch, onGoOn, onEdit }: TeamRunCardProps): React.ReactElement {
+export function TeamRunCard({ run, steps = [], thinks = "", leadNow = null, noSandbox = false, onOpenMember, onOpenPage, now, live, stopping, asks = "", onStop, onWatch, onGoOn, onEdit }: TeamRunCardProps): React.ReactElement {
   const { board } = run;
   const [open, setOpen] = React.useState(false);
   const workers = busyWorkers(board);
+  const did = steps.filter((step) => step.narration !== true); // its words stand in the chat
   const lead = board.members.find((member) => member.name === LEAD);
   const works = live && run.live;
   const why = pauseText(run, works);
@@ -120,10 +123,10 @@ export function TeamRunCard({ run, steps = [], thinks = "", leadNow = null, noSa
         )}
         {isLead && open ? (
           <div className="team-run__lead">
-            {steps.length > 0 ? <StepRows rows={steps} noSandbox={noSandbox} /> : null}
+            {did.length > 0 ? <StepRows rows={did} noSandbox={noSandbox} /> : null}
             <ThinkingBlock text={thinks} />
             {works && leadNow !== null ? <MemberNowView now={leadNow} title={member.title} /> : null}
-            {steps.length === 0 && thinks.trim().length === 0 && (!works || leadNow === null) ? <p className="team-talk__none">{works ? "It waits for its workers." : "Nothing more of it is stored."}</p> : null}
+            {did.length === 0 && thinks.trim().length === 0 && (!works || leadNow === null) ? <p className="team-talk__none">{works ? "It waits for its workers." : "Nothing more of it is stored."}</p> : null}
           </div>
         ) : null}
       </li>
@@ -155,6 +158,11 @@ export function TeamRunCard({ run, steps = [], thinks = "", leadNow = null, noSa
         {works && onStop !== undefined ? (
           <button type="button" className="button button--ghost" disabled={stopping} aria-busy={stopping} onClick={onStop}>
             {stopping ? "Stopping…" : "Stop all"}
+          </button>
+        ) : null}
+        {onOpenPage !== undefined ? (
+          <button type="button" className="button button--ghost" onClick={onOpenPage}>
+            Show the page
           </button>
         ) : null}
         {onWatch !== undefined && (!alone || steps.length > 0) ? (
