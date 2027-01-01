@@ -300,6 +300,14 @@ func open(ctx context.Context, o Options, s *State, now *Card) (*Team, error) {
 	if err := writeState(o.Dir, s); err != nil {
 		return fail(err)
 	}
+	if !s.Closed {
+		var files []string
+		for _, k := range s.Tasks {
+			files = append(files, k.Files...)
+		}
+		hold(o.Dir, o.Project, s.Card.Shown(), files)
+		t.shots = takeShots(o.Dir)
+	}
 	return t, nil
 }
 
@@ -748,6 +756,8 @@ func (t *Team) Close() {
 	if t.recheck != nil {
 		t.recheck.Stop()
 	}
+	letGo(t.o.Dir, t.st.Closed)
+	t.keepShots()
 	t.mu.Unlock()
 	t.lock.Close()
 }
