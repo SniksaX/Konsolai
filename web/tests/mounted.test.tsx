@@ -9,6 +9,7 @@ import { ApiError } from "../src/api";
 import { Composer } from "../src/components/Composer";
 import { ContextMenuHost, leavesToBrowser, openMenu } from "../src/components/ContextMenu";
 import { DesignView } from "../src/components/DesignView";
+import { HOLD_MS, HoldButton } from "../src/components/HoldButton";
 import { ProjectPage } from "../src/components/ProjectPage";
 import { SettingsPage } from "../src/components/SettingsPage";
 import { TeamCardPage } from "../src/components/TeamCard";
@@ -16,6 +17,7 @@ import { TeamNew } from "../src/components/TeamNew";
 import { TeamWork } from "../src/components/TeamWork";
 import { TeamRunCard } from "../src/components/TeamRun";
 import { readBoard } from "../src/teamBoard";
+import { ToastHost, toast } from "../src/components/Toast";
 import { newCard, readTeams } from "../src/teams";
 import { useTeams } from "../src/useTeams";
 
@@ -504,6 +506,52 @@ test("Work opens the worker that the path names, and the whole team again", asyn
   const again = has("button", "Back to the team");
   await view.end();
   assert.deepEqual({ talk, all, again, members }, { talk: true, all: true, again: true, members: ["mail", null, "mail"] });
+});
+
+test("a yes that is held counts once, and a short press does not", async () => {
+  let yes = 0;
+  const view = await mount(React.createElement(HoldButton as never, { label: "Hold", disabled: false, onDone: () => { yes += 1; } } as never));
+  const button = (): any => on(find("button", "Hold"));
+  const key = (name: string, repeat = false): any => ({ key: name, nativeEvent: { repeat }, preventDefault: nothing });
+  button().onPointerDown({ button: 0 });
+  await tick();
+  button().onPointerUp();
+  button().onClick();
+  await tick(HOLD_MS + 100);
+  const short = { yes, says: page.body.textContent.includes("Hold it for a second") };
+  button().onKeyDown(key("Enter"));
+  await tick();
+  button().onKeyDown(key("Enter", true));
+  button().onKeyUp(key("Enter"));
+  await tick(HOLD_MS + 100);
+  const tapped = yes;
+  button().onPointerDown({ button: 0 });
+  await tick(HOLD_MS + 100);
+  button().onPointerUp();
+  button().onClick();
+  await tick();
+  const held = yes;
+  button().onClick(); // a screen reader, which cannot hold
+  await tick();
+  const once = yes;
+  button().onClick();
+  await tick();
+  await view.end();
+  assert.deepEqual({ short, tapped, held, once, twice: yes }, { short: { yes: 0, says: true }, tapped: 0, held: 1, once: 1, twice: 2 });
+});
+
+test("Undo in the words at the edge takes it back and closes them", async () => {
+  let back = 0;
+  const view = await mount(React.createElement(ToastHost as never, null as never));
+  toast("a.png removed", () => { back += 1; });
+  await tick();
+  await click(find("button", "Undo"));
+  const gone = !page.body.textContent.includes("a.png removed");
+  toast("Settings saved");
+  await tick();
+  const plain = has("button", "Undo");
+  await view.end();
+  assert.deepEqual({ back, gone, plain }, { back: 1, gone: true, plain: false });
 });
 
 test("a choice in the settings counts only after Save", async () => {
