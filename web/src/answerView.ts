@@ -238,6 +238,8 @@ export interface WorkRow {
   readonly place?: CommandPlace;
   /** It starts an app that goes on running. */
   readonly app?: boolean;
+  /** A designer looked at the page that it makes. */
+  readonly look?: boolean;
 }
 
 function outcomeOf(action: SessionAction): {
@@ -521,9 +523,9 @@ function startsApp(tool: string, running: boolean): Pick<WorkRow, "description" 
 }
 
 /** agentWords gives the steps that start sub-agents and wait for them their words. */
-function agentWords(tool: string, target: string, status: WorkRowStatus): Partial<Pick<WorkRow, "description" | "target">> {
+function agentWords(tool: string, target: string, status: WorkRowStatus): Partial<Pick<WorkRow, "description" | "target" | "look">> {
   if (tool === SEE_PAGE_TOOL) {
-    return { description: status === "running" ? "Looking at its page" : status === "ok" ? "Looked at its page" : "Tried to look at its page", target: "" };
+    return { look: true, description: status === "running" ? "Looking at its page" : status === "ok" ? "Looked at its page" : "Tried to look at its page", target: "" };
   }
   if (status !== "ok" && status !== "running") {
     return {};
