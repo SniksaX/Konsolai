@@ -121,6 +121,7 @@ func (t *Team) Board() Board {
 	defer t.mu.Unlock()
 	b := t.st.board(t.o.Project == "", t.tight, t.o.Reach)
 	b.NewCard = t.newCard
+	t.showPages(&b)
 	return b
 }
 
@@ -157,7 +158,7 @@ func (s *State) board(paper bool, tight map[string]bool, reach map[string]Reach)
 		members, gone[g.Name] = append(members, g.Member), g.Why
 	}
 	for _, m := range members {
-		row := BoardMember{Name: m.Name, Title: m.Shown(), Role: clip(m.Role, boardText), Model: m.Model, Effort: m.Effort, Spent: s.Spent[m.Name], State: "idle", Page: s.shownPage(m.Name)}
+		row := BoardMember{Name: m.Name, Title: m.Shown(), Role: clip(m.Role, boardText), Model: m.Model, Effort: m.Effort, Spent: s.Spent[m.Name], State: "idle"}
 		if m.Name == leadName {
 			row.State = "working"
 			if b.Line.State != RunWorks {
