@@ -1,3 +1,4 @@
+import { ClipboardType, Copy, RefreshCw } from "lucide-react";
 import * as React from "react";
 import type { ApprovalPolicy, UseModel } from "../types";
 import { cx, formatSentAt, formatTimestamp } from "../format";
@@ -20,7 +21,11 @@ import { EndLine } from "./EndLine";
 import { ShownPlanLine, StoppedPlan } from "./ShownPlan";
 import { CodeBlock, CopyButton, MarkdownBlock, useCopied } from "./CodeBlock";
 import { CollapsibleText } from "./CollapsibleText";
+import { openMenu } from "./ContextMenu";
 import { DiffBlock } from "./DiffBlock";
+import { MenuButton } from "./Menu";
+import type { MenuThing } from "./Menu";
+import { copyOut } from "./Toast";
 import { ToolResult } from "./ToolResult";
 import { foldedLabel, isAgentItem, isWorkGroup, rateLimitSummary, stepCount, stepItems, stepParts, thinkingHeadline } from "../transcript";
 import type { StepItem, StepPart, WorkRowGroup } from "../transcript";
@@ -111,6 +116,27 @@ function AnswerPanel({
   );
 }
 
+/** messageThings is what can be done with a message or an answer. */
+function messageThings(of: "answer" | "message", text: string, again: boolean): readonly MenuThing[] {
+  return [
+    ...(text.trim().length > 0
+      ? [
+          { value: "copy", name: `Copy the ${of}`, Icon: Copy },
+          ...(of === "answer" ? [{ value: "plain", name: "Copy without formatting", Icon: ClipboardType }] : []),
+        ]
+      : []),
+    ...(again ? [{ value: "again", name: "Regenerate", Icon: RefreshCw }] : []),
+  ];
+}
+
+function pickThing(value: string, text: string, again: (() => void) | undefined): void {
+  if (value === "again") {
+    again?.();
+  } else {
+    copyOut(value === "plain" ? plainText(answerHtmlFromMarkdown(text)) : text);
+  }
+}
+
 /**
  * MessageActions is Copy and Regenerate below a message. The row always takes
  * its place, so nothing moves when the buttons show; without a text it is empty.
@@ -136,6 +162,7 @@ export function MessageActions({
 }): React.ReactElement {
   const [copied, copy] = useCopied(() => onCopy(text));
   const sent = formatSentAt(at);
+  const things = messageThings(of, text, onRegenerate !== undefined && !regenerating && !regenerateUnavailable);
   return (
     <div className={cx("message-actions", `message-actions--${of}`, regenerating && "message-actions--busy")}>
       {sent.length > 0 ? (
@@ -160,6 +187,7 @@ export function MessageActions({
           <IconRegenerate className="regenerate-icon" /> {regenerating ? "Regenerating…" : "Regenerate"}
         </button>
       ) : null}
+      {of === "answer" && things.length > 0 ? <MenuButton dots label="Menu of the answer" text="" value={null} choices={things} onPick={(value: string) => pickThing(value, text, onRegenerate)} /> : null}
     </div>
   );
 }
@@ -763,8 +791,17 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
     regenerating: props.regenerating,
     regenerateUnavailable: props.regenerateUnavailable,
   };
+  const onContextMenu = (event: React.MouseEvent<HTMLElement>): void => {
+    const target = event.target instanceof Element ? event.target : null;
+    const of = target?.closest(".message-block") != null ? "message" : target?.closest(".answer") != null ? "answer" : null;
+    const text = of === "message" ? turn.userText : of === "answer" && !turn.running ? turn.answerText : "";
+    if (of !== null) {
+      const again = actions.onRegenerate !== undefined && !actions.regenerating && !actions.regenerateUnavailable;
+      openMenu(event, { label: `Menu of the ${of}`, things: messageThings(of, text, again), onPick: (value) => pickThing(value, text, actions.onRegenerate) });
+    }
+  };
   return (
-    <section className={cx("turn", turn.live && "turn--live")} data-seq={turn.userSeq ?? undefined} aria-label={`Turn ${index + 1}`}>
+    <section onContextMenu={onContextMenu} className={cx("turn", turn.live && "turn--live")} data-seq={turn.userSeq ?? undefined} aria-label={`Turn ${index + 1}`}>
       {props.agent !== undefined ? (
         <ul className="work__row-list">
           <AgentStep agent={props.agent.run} turnRunning={props.agent.turnRunning} onOpen={props.onOpenAgent} onStop={props.onStopAgent} onRename={props.onRenameAgent} />
