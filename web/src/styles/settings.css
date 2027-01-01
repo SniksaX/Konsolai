@@ -350,6 +350,23 @@
   color: var(--ok);
 }
 
+/* A change that waits for Save. */
+.sx-unsaved {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  background: var(--warn);
+  border-radius: 50%;
+}
+
+.sx-row-status--unsaved {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--warn);
+}
+
 .sx-view-error,
 .sx-warning {
   padding: 10px 14px;
