@@ -134,7 +134,7 @@ func (t *Team) Run(ctx context.Context, text string, afterStop func(atQuestion b
 	}
 	finish, _ := cfg.Tools.Get("finish")
 	cfg.Tools = cfg.Tools.Replace("finish", lastTool{finish, t})
-	cfg.Prompt = fmt.Sprintf(rules, m.Role, t.who()) + t.fileRules(card) + away + shared.System
+	cfg.Prompt = fmt.Sprintf(rules, m.Role, t.who()) + t.fileRules(card) + retireRule(card) + away + shared.System
 	if _, ok := cfg.Tools.Get(tools.StartAppName); ok {
 		cfg.Prompt = tools.WithStartCommand(cfg.Prompt) + startRules
 	}
@@ -351,6 +351,14 @@ func (t *Team) leadTools(card Card) []tools.Tool {
 				}
 				return a.Task + " is stopped.", nil
 			}),
+		tool("team_retire", "Take a worker out that this job does not need. What it did stays. It must have no open task.",
+			`{"type":"object","properties":{"worker":{"type":"string"},"why":{"type":"string","description":"One short sentence for the user."}},"required":["worker","why"],"additionalProperties":false}`,
+			func(_ context.Context, a struct {
+				Worker string `json:"worker"`
+				Why    string `json:"why"`
+			}) (string, error) {
+				return t.Retire(a.Worker, a.Why)
+			}),
 		tool("team_card", "Change the team card. Inside the limits of the user it counts at once; more money, more access or a new provider asks the user.",
 			`{"type":"object","properties":{"card":{"type":"string","description":"The whole card as YAML."}},"required":["card"],"additionalProperties":false}`,
 			func(ctx context.Context, a struct {
@@ -364,7 +372,7 @@ func (t *Team) leadTools(card Card) []tools.Tool {
 	}
 	return slices.DeleteFunc(list, func(tool tools.Tool) bool {
 		name := tool.Spec().Function.Name
-		return card.Fixed && name == "team_card" || t.o.Project == "" && (name == "team_join" || name == "team_send_back")
+		return card.Fixed && (name == "team_card" || name == "team_retire") || t.o.Project == "" && (name == "team_join" || name == "team_send_back")
 	})
 }
 
@@ -417,6 +425,7 @@ func (t *Team) ChangeCard(ctx context.Context, text []byte) (string, error) {
 			}
 		}
 		t.forget(s.Card, next)
+		s.leave(next, "")
 		s.Card = next
 		for _, m := range next.members() {
 			if p := t.o.Provider(m.Model); p != "" && !slices.Contains(s.Approved, p) {
