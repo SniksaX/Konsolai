@@ -140,6 +140,75 @@ export function stepCount(items: readonly StepItem[]): number {
   return items.filter((item) => isAgentItem(item) || isWorkGroup(item) || item.narration !== true).length;
 }
 
+/** One thing that a worker said, and the steps that it did after it. */
+export interface StepPart {
+  readonly id: string;
+  /** What it said, or null for the steps before its first words. */
+  readonly said: WorkRow | null;
+  /** Steps that are folded into one line. */
+  readonly folded: readonly StepItem[];
+  readonly shown: readonly StepItem[];
+}
+
+/** How many of the newest steps stay open while a worker works. */
+const OPEN_STEPS = 4;
+
+/**
+ * stepParts cuts the steps at the words of the worker. The steps of a part that is over are
+ * folded; of the one it works on, the newest stay open. One step alone is never folded.
+ */
+export function stepParts(items: readonly StepItem[], live: boolean): readonly StepPart[] {
+  const cut: { readonly said: WorkRow | null; readonly items: StepItem[] }[] = [];
+  for (const item of items) {
+    const said = !isAgentItem(item) && !isWorkGroup(item) && item.narration === true ? item : null;
+    const last = cut.at(-1);
+    if (said !== null || last === undefined) {
+      cut.push({ said, items: said === null ? [item] : [] });
+    } else {
+      last.items.push(item);
+    }
+  }
+  return cut.map((part, index) => {
+    const open = live && index === cut.length - 1 ? OPEN_STEPS : 0;
+    const at = Math.max(0, part.items.length - open);
+    const folds = at > 1;
+    return {
+      id: part.said?.id ?? part.items[0]?.id ?? String(index),
+      said: part.said,
+      folded: folds ? part.items.slice(0, at) : [],
+      shown: folds ? part.items.slice(at) : part.items,
+    };
+  });
+}
+
+function countWords(count: number, [one, many]: readonly [string, string]): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+/** foldedLabel says what folded steps did: "Edited 2 files, ran 1 command, 1 failed". */
+export function foldedLabel(items: readonly StepItem[]): string {
+  const rows = items.flatMap((item): readonly WorkRow[] => (isAgentItem(item) ? [] : isWorkGroup(item) ? item.rows : [item]));
+  const agents = items.reduce((sum, item) => sum + (isAgentItem(item) ? item.agents.length : 0), 0);
+  const kinds = [...new Set(rows.filter((row) => row.look !== true).map((row) => row.kind))];
+  const words = kinds.map((kind) => {
+    const same = rows.filter((row) => row.kind === kind && row.look !== true);
+    // The same file again is not one more file.
+    return groupLabel(kind, kind === "edit" || kind === "create" || kind === "read" ? new Set(same.map((row) => row.filePath ?? row.target)).size : same.length);
+  });
+  const looks = rows.filter((row) => row.look === true).length;
+  if (looks > 0) {
+    words.push(looks === 1 ? "Looked at its page" : `Looked at its page ${looks} times`);
+  }
+  if (agents > 0) {
+    words.push(`Started ${countWords(agents, ["agent", "agents"])}`);
+  }
+  const failed = rows.filter((row) => row.status !== "ok" && !row.running).length;
+  if (failed > 0) {
+    words.push(`${failed} did not work`);
+  }
+  return words.map((word, index) => (index === 0 ? word : word.charAt(0).toLowerCase() + word.slice(1))).join(", ");
+}
+
 const HEADLINE_MAX = 120;
 
 /** thinkingHeadline is the first non-empty line of the reasoning, shortened. */

@@ -99,7 +99,15 @@ func (l *layer) findExtras(ctx context.Context, files []Entry) (*extras, error) 
 			}
 		}
 	}
+	tries, err := l.scratchFiles(ctx, files)
+	if err != nil {
+		return nil, err
+	}
 	for _, e := range files {
+		if tries[e.Path] && x.of[e.Path] == "" && !moved(e.Path) {
+			x.of[e.Path] = testLeft
+			continue
+		}
 		if e.Kind != Added || x.of[e.Path] != "" || l.named[e.Path] || l.top(e.Path) != "" {
 			continue
 		}
@@ -116,6 +124,43 @@ func (l *layer) findExtras(ctx context.Context, files []Entry) (*extras, error) 
 		}
 	}
 	return x, ctx.Err()
+}
+
+// scratchFiles are the files in a new scratch folder that one yes can keep together: text
+// and databases. What needs a yes of its own, such as a program or a file with invisible
+// characters, stays a question.
+func (l *layer) scratchFiles(ctx context.Context, files []Entry) (map[string]bool, error) {
+	if _, err := os.Lstat(filepath.Join(l.turn.Project, safety.ScratchFolder)); !errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	root, err := os.OpenRoot(l.turn.Project)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	var list []Held
+	used := 0
+	for _, e := range files {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if e.Kind != Added || e.Never || !safety.InScratch(e.Path) {
+			continue
+		}
+		if v := l.prepare(root, e.Path, KeepRequest{}); v.write != nil {
+			if used += len(v.write.After); used > maxKeepBytes {
+				break // the rest is judged like every other file
+			}
+			list = append(list, Held{Change: v.write.Change, Reason: v.held})
+		}
+	}
+	data, tries := Databases(list), map[string]bool{}
+	for _, h := range list {
+		if h.Reason == "" || data[h.Path] != "" {
+			tries[h.Path] = true
+		}
+	}
+	return tries, nil
 }
 
 // buildFolders are the folders above rel that can be build output, the topmost

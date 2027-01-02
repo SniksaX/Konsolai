@@ -286,10 +286,18 @@ type Config struct {
 	// agent chat's follow-ups). The loop delivers them at the next step
 	// boundary, before the model call; nil ignores the queue.
 	PendingMessages func() []string
+	// PendingPictures returns what a tool wants to show the model, see PagePictures. Those
+	// of an earlier look go then. nil has none. The transcript does not get them.
+	PendingPictures func() []llm.Message
 	// StepHandoff returns one bounded system note about finished background
 	// agent tasks; the loop appends it at the next step boundary. nil keeps no
 	// note (agents disabled).
 	StepHandoff func() string
+	// ShowNow says what is ready to be kept before the turn is over, in one sentence, or "".
+	// Only a try-first turn asks it, before each step.
+	ShowNow func() string
+	// KeptPart runs when the user kept such a part. nil does nothing.
+	KeptPart func(context.Context) error
 	// StoredTask is what the transcript records as the user message. Empty means
 	// task itself; a frontend that adds model-only context sets it so the stored
 	// message stays exactly what the user typed.
@@ -763,6 +771,11 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 		if cfg.Stop != nil && cfg.Stop() {
 			break
 		}
+		if cfg.TryFirst && !cfg.Part && cfg.ShowNow != nil {
+			if c.part = cfg.ShowNow(); c.part != "" {
+				return errShowNow
+			}
+		}
 		if cfg.PendingMessages != nil {
 			for _, text := range cfg.PendingMessages() {
 				if strings.TrimSpace(text) == "" {
@@ -771,6 +784,12 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				queued := llm.Message{Role: llm.RoleUser, Content: text}
 				msgs = append(msgs, queued)
 				_ = rec.Message(ctx, queued)
+			}
+		}
+		if cfg.PendingPictures != nil {
+			if shown := cfg.PendingPictures(); len(shown) > 0 {
+				dropPagePictures(msgs)
+				msgs = append(msgs, shown...)
 			}
 		}
 		if cfg.StepHandoff != nil {
@@ -1211,10 +1230,9 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				err = errElidedArgs
 			}
 			repeatedOK, told := false, ""
-			if err == nil && call.Function.Name == "run_shell" {
-				if ran, dup := state.shellOK[shellOKKey(action, cfg.Guard)]; dup {
-					var reason string
-					reason, told = ran.repeated()
+			if err == nil {
+				var reason string
+				if reason, told = state.askedBefore(call, action, cfg.Guard); reason != "" {
 					err, repeatedOK = errors.New(reason), true
 				}
 			}
@@ -1275,6 +1293,10 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Decision: decision, IsError: true, Meta: meta, Output: tm.Content, ToolCallID: call.ID})
 				if state.prepRejects >= identicalRejectLimit(cfg) {
 					what := shortArgSummary(call.Function.Arguments)
+					if repeatedOK && call.Function.Name == pageTool {
+						return state.circle(fmt.Sprintf("the model asked %d more times for the same look at a page while nothing changed", state.prepRejects),
+							"You asked again and again for the same look at the page, although nothing changed: "+inShort(what, deedWhatMax))
+					}
 					if repeatedOK {
 						return state.circle(fmt.Sprintf("the model asked %d more times for a command that had already run while nothing changed, %s", state.prepRejects, shownCmd(what)),
 							"You asked again and again for this command, although it had already run with exit 0 and nothing changed: "+inShort(what, deedWhatMax))
@@ -1866,6 +1888,9 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 						}
 					}
 				}
+			}
+			if call.Function.Name == pageTool && !result.IsError {
+				state.noteLook(call, st.Steps)
 			}
 			if kind == tools.Mutating && !result.IsError {
 				state.acted = true

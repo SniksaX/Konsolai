@@ -118,6 +118,11 @@ export function isAgentFrame(type: string, data: unknown): boolean {
   return AGENT_FRAME_TYPES.has(type) && frameAgent(data) !== "";
 }
 
+/** isWorkerFrame is a frame of a worker of a team, which has a name. The board and its own conversation show it, so it is none of the lead. */
+export function isWorkerFrame(type: string, data: unknown): boolean {
+  return (AGENT_FRAME_TYPES.has(type) || type === "agent_started" || type === "agent_ended") && isRecord(data) && readTrimmed(data["agent"]).length > 0 && frameAgent(data) === "";
+}
+
 function readStatus(value: unknown): AgentStatus {
   const text = readTrimmed(value);
   return text === "done" || text === "partial" || text === "failed" || text === "stopped" ? text : "failed";

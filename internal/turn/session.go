@@ -84,6 +84,27 @@ func lastUserOf(msgs []llm.Message) string {
 	return ""
 }
 
+// saidBefore are the texts of the user in a conversation, the oldest first. A conversation
+// that was made shorter begins with a summary, so its first texts come from the history.
+func saidBefore(ctx context.Context, mem *memory.Guard, sessionID string, history []llm.Message) []string {
+	if hasSummaryNote(history) {
+		rest := history[1:]
+		if mem != nil && mem.Service() != nil && sessionID != "" {
+			if stored, err := mem.Service().LoadMessages(ctx, sessionID); err == nil {
+				rest = memory.ToLLM(stored)
+			}
+		}
+		history = rest
+	}
+	var out []string
+	for _, m := range history {
+		if m.Role == llm.RoleUser {
+			out = append(out, quote.Without(m.Content))
+		}
+	}
+	return out
+}
+
 func ToIntentCandidates(cands []ResumeCandidate) []intent.Candidate {
 	out := make([]intent.Candidate, len(cands))
 	for i, c := range cands {

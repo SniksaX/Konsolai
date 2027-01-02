@@ -148,6 +148,16 @@
   background: var(--panel-3);
 }
 
+.sx-nav__icon {
+  flex: none;
+  color: var(--muted);
+}
+
+.sx-nav__item:hover .sx-nav__icon,
+.sx-nav__item--active .sx-nav__icon {
+  color: inherit;
+}
+
 .sx-nav__chevron {
   order: 1;
   margin-left: auto;
@@ -206,6 +216,10 @@
   font-size: 16px;
   font-weight: 600;
   letter-spacing: -0.01em;
+}
+
+.sx-switch + .sx-block__title {
+  margin-top: 26px;
 }
 
 .sx-block__title .sx-note {
@@ -306,6 +320,10 @@
   gap: 6px;
 }
 
+.sx-row-actions--block {
+  margin-top: 12px;
+}
+
 /* The text of a button without a plane starts where the other text does. */
 .sx-key-row__control > .button--ghost {
   margin-left: -10px;
@@ -330,6 +348,23 @@
 
 .sx-row-status--ok {
   color: var(--ok);
+}
+
+/* A change that waits for Save. */
+.sx-unsaved {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  background: var(--warn);
+  border-radius: 50%;
+}
+
+.sx-row-status--unsaved {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--warn);
 }
 
 .sx-view-error,

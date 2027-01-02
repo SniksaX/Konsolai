@@ -398,6 +398,11 @@ func (t *shellTool) Prepare(rawArgs string) (Action, error) {
 		return nil, fmt.Errorf("tools: run_shell: %s", sensitive)
 	}
 	if err := pathGuard.CheckCommandPaths(cmd, resolved); err != nil {
+		var denied *safety.DeniedError
+		if t.scratch != nil && errors.As(err, &denied) && denied.Rule == "escape" {
+			// The word can be code or an address in quotes. Without a way on, models try again.
+			return nil, fmt.Errorf("%w\n%s", err, pathHint)
+		}
 		return nil, err
 	}
 	if name, ok := t.config.shellProtected(cmd); ok {
@@ -428,6 +433,9 @@ func (t *shellTool) Prepare(rawArgs string) (Action, error) {
 	}
 	return a, nil
 }
+
+// pathHint says how to go on after a command was refused for a path.
+const pathHint = `A command may name only paths in the project, and each word that begins with / or ../ counts as one, also in code in quotes or in an address. Write such code into a file with write_file, such as scratch/try.mjs, and run the file. For a temporary folder use "$(mktemp -d)" in the same command.`
 
 // scratchHint points a cwd error at the scratch directory when the turn has one.
 func (t *shellTool) scratchHint() string {

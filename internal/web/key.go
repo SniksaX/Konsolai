@@ -87,5 +87,5 @@ func open(r *http.Request) bool {
 		return false
 	}
 	p := r.URL.Path
-	return p == "/" || p == "/favicon.ico" || p == "/favicon.svg" || strings.HasPrefix(p, "/assets/")
+	return pageAddress.MatchString(p) || p == "/favicon.ico" || p == "/favicon.svg" || strings.HasPrefix(p, "/assets/")
 }

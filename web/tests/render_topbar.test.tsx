@@ -68,6 +68,13 @@ test("header: a team shows the folder in the same way", () => {
   assert.match(html, /aria-label="Folder: \/work\/slug-demo, \/ main"/);
 });
 
+test("header: the way back to the general lead is there, also before the first message", () => {
+  const lead = { name: "The boss", onOpen: () => undefined };
+  assert.match(topBar({ lead }), /title="Back to the conversation with The boss"[\s\S]*General lead/);
+  assert.match(topBar({ lead, session: null, sidebarOpen: true }), /General lead/);
+  assert.doesNotMatch(topBar({}), /General lead/);
+});
+
 test("header: the menu of the folder has the whole path and copies it", () => {
   const html = renderToString(React.createElement(PathEntry, { path: "/work/slug-demo" }));
   assert.match(html, /<p class="menu__path">\/work\/slug-demo<\/p>/);
@@ -86,8 +93,8 @@ test("header: the button for the sidebar is there only while it is closed", () =
 
 test("header: the connection is shown only when there is trouble", () => {
   assert.equal(topBar().includes("badge"), false);
-  assert.match(topBar({ connection: "reconnecting" }), /class="badge badge--warn"[^>]*>reconnecting</);
-  assert.match(topBar({ connection: "offline" }), /class="badge badge--failed"[^>]*>offline</);
+  assert.match(topBar({ connection: "reconnecting" }), /class="badge badge--warn"[^>]*>Connecting again</);
+  assert.match(topBar({ connection: "offline" }), /class="badge badge--failed"[^>]*>No connection, the work goes on</);
 });
 
 test("header: the view of an agent has its name and a way back", () => {

@@ -275,6 +275,12 @@ func (i *Interactor) lookClarify(ctx context.Context, q interaction.Question) (a
 	}
 	d := drawn{frame: frame{tone: asAccent, title: q.Title, keys: []fkey{{"1-4", "choose", ""}, {"s", "skip", ""}, {"c", "cancel", ""}}}}
 	d.frame.blocks = []block{func(width int) (out []string) {
+		if q.Detail != "" { // the plan that the question is about
+			for _, said := range strings.Split(q.Detail, "\n") {
+				out = append(out, hang("   ", nil, said, nil, width)...)
+			}
+			out = append(out, "")
+		}
 		for n, opt := range append(append([]string(nil), q.Options...), "something else") {
 			if n >= len(q.Options) {
 				n = 3

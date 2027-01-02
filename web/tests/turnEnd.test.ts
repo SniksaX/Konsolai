@@ -64,6 +64,10 @@ test("kept: the line says where, now and after a reload", () => {
   assert.equal(end({ kept: KEPT, folder: "", changes: 3 })?.text, "Kept in your project");
 });
 
+test("a paused team does not say that its work is lost", () => {
+  assert.match(end({ flow: flow("stopped"), teamPaused: true })?.text ?? "", /team paused here and kept its work/);
+});
+
 test("dropped and stopped: nothing was kept", () => {
   assert.deepEqual(end({ flow: flow("dropped") }), { kind: "dropped", text: "Nothing was kept. The project is unchanged.", commit: false, undo: false });
   assert.deepEqual(end({ flow: flow("stopped") }), { kind: "dropped", text: "The turn stopped. Nothing was kept. The project is unchanged.", commit: false, undo: false });

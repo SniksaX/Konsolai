@@ -13,6 +13,19 @@
   grid-template-columns: minmax(0, 1fr) var(--layout-panel-w, 288px);
 }
 
+.main__body--side {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.main__body--side > .main__page {
+  grid-row: 1 / -1;
+}
+
+.main__body--side > .right-panel {
+  grid-row: 2;
+  grid-column: 2;
+}
+
 .main__page {
   min-width: 0;
   min-height: 0;

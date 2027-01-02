@@ -236,6 +236,49 @@ func TestCutReasoningOfASmallStep(t *testing.T) {
 	}
 }
 
+// Thoughts that go on and on in a small step are ended before they used the whole room, and
+// what they cost is counted. Thoughts that end, and a first word, are left alone.
+func TestLongThoughtOfASmallStepIsEndedEarly(t *testing.T) {
+	tool := ToolSpec{Type: "function", Function: FunctionSpec{Name: "write_file", Parameters: json.RawMessage(`{"type":"object"}`)}}
+	for name, tt := range map[string]struct {
+		pieces int // of 1000 tokens
+		word   string
+		small  bool
+		calls  int
+		want   string
+	}{
+		"on and on":        {14, "", true, 2, "small"},
+		"it ends":          {8, "", true, 1, "done"},
+		"a word came":      {14, "Look. ", true, 1, "Look. done"},
+		"not a small step": {14, "", false, 1, "done"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, got := thinkServer(t, func(w http.ResponseWriter, r thinkRequest) {
+				if strings.Contains(string(r.Messages[len(r.Messages)-1]), "Take one small step now") {
+					sseReply(w, "", "small", "stop", 0, 3)
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\n", tt.word)
+				for range tt.pieces {
+					fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":%q}}]}\n\n", strings.Repeat("hmm ", 1000))
+				}
+				sseReply(w, "", "done", "stop", 1000*tt.pieces, 1000*tt.pieces+1)
+			})
+			c.SetReasoningHeadroom(4096, true)
+			var used []Usage
+			c.SetUsageHook(func(u Usage) { used = append(used, u) })
+			msg, _, err := c.StreamTools(context.Background(), []Message{{Role: RoleUser, Content: "go"}}, []ToolSpec{tool}, ChatOptions{MaxTokens: 12288, ModelDecides: true, SmallSteps: tt.small}, func(string) error { return nil })
+			if err != nil || msg.Content != tt.want || len(*got) != tt.calls || len(used) != tt.calls {
+				t.Fatalf("%q %v after %d calls, used %+v", msg.Content, err, len(*got), used)
+			}
+			if first := used[0]; tt.calls == 2 && (first.CompletionTokens <= 10240 || first.CompletionTokens > 12000 || first.PromptTokens == 0) {
+				t.Errorf("the ended try counts as %+v", first)
+			}
+		})
+	}
+}
+
 // A model that cannot be told not to think is asked to answer now.
 func TestLastTryWithoutASwitch(t *testing.T) {
 	c, got := thinkServer(t, func(w http.ResponseWriter, r thinkRequest) {

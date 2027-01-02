@@ -64,6 +64,11 @@ func Touches(files []string, read Read) (out []string) {
 	return out
 }
 
+// IsPage reports a file that is a page or its style.
+func IsPage(file string) bool {
+	return !beside(file) && slices.Contains(pageEnds, strings.ToLower(path.Ext(file)))
+}
+
 // up lists the folder of a file and those above it, "." last.
 func up(file string) (out []string) {
 	for dir := path.Dir(file); ; dir = path.Dir(dir) {

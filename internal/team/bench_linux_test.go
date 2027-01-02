@@ -62,6 +62,8 @@ type asked struct {
 	Who      string
 	Messages []llm.Message
 	Tools    []string
+	// Pictures is how many the request carries.
+	Pictures int
 	// gone is closed when the other side does not wait for the answer any more.
 	gone <-chan struct{}
 }
@@ -95,6 +97,12 @@ type model struct {
 	at      map[string]int
 	log     []asked
 	url     string
+	// stops are the requests for an answer after a stop, and proposal gives it.
+	stops    []asked
+	proposal step
+	// judged are the looks of the strict customer, and judge is what it says one after the other.
+	judged []asked
+	judge  []string
 }
 
 var workerName = regexp.MustCompile(`You are ([a-z0-9-]+), a worker in a team`)
@@ -108,6 +116,7 @@ func newModel(t *testing.T, scripts map[string][]step) *model {
 	})
 	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
+		raw, pictures := withoutPictures(raw)
 		var req struct {
 			Messages []llm.Message `json:"messages"`
 			Tools    []llm.ToolSpec
@@ -115,12 +124,39 @@ func newModel(t *testing.T, scripts map[string][]step) *model {
 		if err := json.Unmarshal(raw, &req); err != nil {
 			t.Errorf("a strange request: %v", err)
 		}
-		a := asked{Who: leadName, Messages: req.Messages, gone: r.Context().Done()}
+		a := asked{Who: leadName, Messages: req.Messages, Pictures: pictures, gone: r.Context().Done()}
 		for _, s := range req.Tools {
 			a.Tools = append(a.Tools, s.Function.Name)
 		}
 		if n := workerName.FindStringSubmatch(req.Messages[0].Content); n != nil {
 			a.Who = n[1]
+		}
+		if strings.Contains(req.Messages[0].Content, stopRule) {
+			m.mu.Lock()
+			m.stops = append(m.stops, a)
+			say := m.proposal
+			m.mu.Unlock()
+			if say == nil {
+				say = func(asked) llm.Message {
+					return llm.Message{Role: llm.RoleAssistant, Content: "All stand still. Go on?"}
+				}
+			}
+			msg := say(a)
+			if r.Context().Err() == nil {
+				_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": msg}}, "usage": map[string]int{"prompt_tokens": 90, "completion_tokens": 10}})
+			}
+			return
+		}
+		if strings.Contains(req.Messages[0].Content, judgeRule) {
+			m.mu.Lock()
+			m.judged = append(m.judged, a)
+			said := "Nothing."
+			if n := len(m.judged); n <= len(m.judge) {
+				said = m.judge[n-1]
+			}
+			m.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": llm.Message{Role: llm.RoleAssistant, Content: said}}}, "usage": map[string]int{"prompt_tokens": 90, "completion_tokens": 10}})
+			return
 		}
 		m.mu.Lock()
 		m.log = append(m.log, a)
@@ -146,6 +182,38 @@ func newModel(t *testing.T, scripts map[string][]step) *model {
 	t.Cleanup(srv.Close)
 	m.url = srv.URL + "/v1"
 	return m
+}
+
+// withoutPictures makes plain text of the messages with pictures, and counts those.
+func withoutPictures(raw []byte) ([]byte, int) {
+	var req map[string]any
+	if json.Unmarshal(raw, &req) != nil {
+		return raw, 0
+	}
+	n := 0
+	list, _ := req["messages"].([]any)
+	for _, one := range list {
+		msg, _ := one.(map[string]any)
+		parts, ok := msg["content"].([]any)
+		if !ok {
+			continue
+		}
+		var text []string
+		for _, part := range parts {
+			p, _ := part.(map[string]any)
+			if said, ok := p["text"].(string); ok {
+				text = append(text, said)
+			} else {
+				n++
+			}
+		}
+		msg["content"] = strings.Join(text, "\n")
+	}
+	out, err := json.Marshal(req)
+	if n == 0 || err != nil {
+		return raw, n
+	}
+	return out, n
 }
 
 // calls returns the requests of a member, or of all with "".

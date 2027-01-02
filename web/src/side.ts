@@ -8,10 +8,10 @@ import type { ProjectGroup, SessionKind, SessionSummary } from "./types.ts";
 export type Side = SessionKind | "team";
 
 /** Teams stand on their side only when the setting is on. */
-export const SIDES: readonly { readonly kind: Side; readonly name: string }[] = [
+export const SIDES: readonly { readonly kind: Side; readonly name: string; readonly beta?: boolean }[] = [
   { kind: "chat", name: "Chat" },
   { kind: "code", name: "Code" },
-  { kind: "team", name: "Teams" },
+  { kind: "team", name: "Teams", beta: true },
 ];
 
 /** nextSide is where an arrow key goes: round through all of them. */

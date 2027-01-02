@@ -49,6 +49,9 @@ func (s *Server) sessionAgentTasks(ctx context.Context, sessionID string) []agen
 	if err != nil {
 		return out
 	}
+	if len(tasks) == 0 {
+		return out // the stored talks can be long
+	}
 	tokens := map[int64]int{}
 	if runs, runErr := s.opts.Sessions.ListAgentRuns(ctx, sessionID); runErr == nil {
 		for _, run := range runs {

@@ -1,10 +1,10 @@
 // Runs in a world of its own in the page: the page cannot replace the functions
 // used here. What it returns is still the word of the page.
-(function (most) {
+(function (most, parts, tall) {
   const root = document.documentElement, width = root.clientWidth, height = root.clientHeight;
   const out = { width, full: Math.max(root.scrollWidth, document.body ? document.body.scrollWidth : 0), height: root.scrollHeight,
     title: document.title, url: location.href, viewport: !!document.querySelector("meta[name=viewport i]"),
-    wide: [], away: [], cut: [], short: [], broken: [], login: false, empty: true, many: false };
+    wide: [], away: [], cut: [], short: [], broken: [], login: false, empty: true, many: false, parts: [] };
   const short = (s) => (s || "").replace(/\s+/g, " ").trim().slice(0, 80);
   const label = (el) => {
     let name = el.localName;
@@ -43,6 +43,10 @@
       if (style(el).display === "none" || el.closest("[aria-hidden=true],[inert]")) return;
     } else {
       const b = el.getBoundingClientRect();
+      if (b.width >= 8 && b.height >= 8 && b.top < tall && el !== document.body && !el.ownerSVGElement && out.parts.length < parts) {
+        const { name, text } = label(el);
+        out.parts.push({ element: el.localName, name: name.slice(el.localName.length), text, x: Math.round(b.left), y: Math.round(b.top + scrollY), width: Math.round(b.width), height: Math.round(b.height) });
+      }
       if (b.width > 1 && b.height > 1) {
         if (el.matches("input[type=password]")) out.login = true;
         if (/^(img|svg|canvas|video|iframe|input|button)$/.test(el.localName)) out.empty = false;

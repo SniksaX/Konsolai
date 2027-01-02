@@ -19,6 +19,13 @@ type Job struct {
 	Port  int    `json:"port,omitempty"`
 	// Path is the address of the page in the app.
 	Path string `json:"path,omitempty"`
+	// Login is the test account of the app to sign in with first, or nil.
+	Login *Login `json:"login,omitempty"`
+	// Steps are done on the page first, Measure is asked of it then, and Width is the one
+	// screen to use. See Acts.
+	Steps   []Step `json:"steps,omitempty"`
+	Measure string `json:"measure,omitempty"`
+	Width   int    `json:"width,omitempty"`
 	// Browser is the program in the box.
 	Browser string `json:"browser"`
 	// Seconds and Memory (in bytes) end the look.
@@ -29,6 +36,13 @@ type Job struct {
 	// and the page can. 0 is 1.
 	Slow     int `json:"slow,omitempty"`
 	SlowPage int `json:"slow_page,omitempty"`
+}
+
+// Login is a test account of the app. Path is the page with its form, "" for the first one.
+type Login struct {
+	Path     string `json:"path,omitempty"`
+	User     string `json:"user"`
+	Password string `json:"password"`
 }
 
 // Report is what a look found.
@@ -76,12 +90,28 @@ type View struct {
 	Stuck   bool `json:"stuck,omitempty"`
 	Login   bool `json:"login,omitempty"`
 
+	// Measured is what Job.Measure gave.
+	Measured string    `json:"measured,omitempty"`
 	Findings []Finding `json:"findings,omitempty"`
+	// Parts are what one can see in the picture, the outer ones first.
+	Parts []Part `json:"parts,omitempty"`
 	// Outside are the other computers that the page asked. The box has no
 	// network, so nobody knows whether they answer.
 	Outside []string `json:"outside,omitempty"`
 	More    int      `json:"more,omitempty"`
 	Millis  int64    `json:"ms"`
+}
+
+// Part is an element that lies at this place of the page, in its own pixels.
+type Part struct {
+	Element string `json:"element"`
+	// Name is its id or its first class, as a selector, and Text what it says.
+	Name   string `json:"name,omitempty"`
+	Text   string `json:"text,omitempty"`
+	X      int    `json:"x"`
+	Y      int    `json:"y"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
 }
 
 // Finding is one thing that can be wrong.
@@ -94,16 +124,13 @@ type Finding struct {
 }
 
 // screens are the two widths. The picture shows at most tall pixels of the page.
-var screens = []struct {
-	name                       string
-	width, height, tall, scale int
-	phone                      bool
-}{
+var screens = []screen{
 	{"phone", 390, 844, 1688, 2, true},
 	{"desktop", 1280, 800, 1600, 1, false},
 }
 
 const (
+	maxParts    = 600 // of one view
 	maxFindings = 12  // of one kind and view
 	maxSaid     = 300 // characters
 	maxLines    = 30  // for the model
@@ -113,6 +140,8 @@ const (
 
 // The kinds, with what they mean.
 var kinds = []struct{ kind, says string }{
+	{"missing", "There is no page at this address"},
+	{"step", "A step did not work"},
 	{"empty", "The page is empty"},
 	{"error", "Script error"},
 	{"console", "Error in the console"},
@@ -127,6 +156,7 @@ var kinds = []struct{ kind, says string }{
 	{"left", "The page tried to leave the app"},
 	{"popup", "The page opened a window"},
 	{"download", "The page started a download"},
+	{"signin", "The sign-in with the test account did not work"},
 	{"reload", "The page loads itself again and again"},
 	{"crash", "The page crashed"},
 }
@@ -152,10 +182,22 @@ func (r Report) Text() string {
 	for _, l := range append(wrong, open...) {
 		b.WriteString("- " + l + "\n")
 	}
+	for _, v := range r.Views {
+		if v.Measured != "" {
+			fmt.Fprintf(&b, "Measured on %s, %d wide: %s\n", v.Name, v.Width, clean(v.Measured, maxMeasured))
+		}
+	}
 	if r.Output != "" {
 		fmt.Fprintf(&b, "The end of the output of the app: %s\n", quote(r.Output, maxOutput))
 	}
 	return b.String()
+}
+
+// Missing says that the app has no page at the address, on any screen.
+func (r Report) Missing() bool {
+	return len(r.Views) > 0 && !slices.ContainsFunc(r.Views, func(v View) bool {
+		return !slices.ContainsFunc(v.Findings, func(f Finding) bool { return f.Kind == "missing" })
+	})
 }
 
 // Lines are what can be wrong, and what nobody could check.

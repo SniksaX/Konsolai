@@ -5,8 +5,7 @@ import assert from "node:assert/strict";
 import { nextSide, onSide, readSide, waitingWords } from "../src/side.ts";
 import {
   anyTeamWorks, cardGap, cardHosts, cardSaves, cardsSaved, conversationState, dollars, findTeams, keepCard, minutes, newCard, newWorker, withWorker, NO_PLACE, placeRows, projectLine, questionsOf, readCard, readKeptCard, readLine, readPlace, readTeams, serverNote,
-  dropTeamWords, keepBoxText, keepTeamWords, readBoxText, readTeamWords, teamOf, teamsAt, waitingRows, writePlace,
-} from "../src/teams.ts";
+  dropTeamWords, keepTeamWords, readTeamWords, teamOf, teamsAt, waitingRows, writePlace, dayWarning } from "../src/teams.ts";
 import type { TeamsState } from "../src/teams.ts";
 import type { SharedProject } from "../src/shared.ts";
 import type { ProjectGroup } from "../src/types.ts";
@@ -108,7 +107,7 @@ test("teams: a conversation says its state in words, not only with a mark", () =
   assert.deepEqual(say(line("works", { working: 2 })), ["2 of 3 work", "2 of 3 work"]);
   assert.deepEqual(say(line("works")), ["The lead works", "The lead works"]);
   assert.deepEqual(say(line("works"), true), ["Reads the reports", "Reads the reports"]);
-  assert.deepEqual(say(line("queued")), ["Waits for another team", "Waits for another team"]);
+  assert.deepEqual(say(line("queued")), ["Waits for a free place", "Waits for a free place"]);
   assert.deepEqual(say(line("paused")), ["Stopped", ""]);
   assert.deepEqual(say(line("over")), ["Finished", ""]);
   assert.deepEqual(say(null), ["No work yet", ""]);
@@ -214,10 +213,15 @@ test("team: the typed words stay until the team is saved, and the box keeps its 
   dropTeamWords(storage, [0, 3, 4], "Find a gap in the market.");
   assert.equal(readTeamWords(storage, 3), "");
   assert.equal(readTeamWords(storage, 4), "Another team.");
-  keepBoxText(storage, "half a thought");
-  assert.equal(readBoxText(storage), "half a thought");
-  keepBoxText(storage, "");
-  assert.equal(readBoxText(storage), "");
   assert.equal(readCard({ words: "As I wrote it." }).words, "As I wrote it.");
   assert.equal(newCard(false, "m", "medium", { money: 5, workers: 4, tries: 3 }, "My goal").words, "My goal");
+});
+
+test("the page says before a run that the daily limit of a model is nearly used up", () => {
+  const card = { ...newCard(false, "deepseek", "", { money: 5, workers: 4, tries: 3 }) };
+  const days = (spent: number): ReturnType<typeof readTeams> => readTeams({ on: true, teams: [], day_limits: { deepseek: { limit: 0.3, spent }, other: { limit: 1, spent: 1 }, bad: 3 } });
+  assert.equal(dayWarning(card, days(0.1)!.days), "");
+  assert.equal(dayWarning(card, days(0.29)!.days), "The daily limit of deepseek is nearly used up: $0.29 of $0.30 today. The team will stop when it is reached.");
+  assert.equal(dayWarning(null, days(0.29)!.days), "");
+  assert.deepEqual(readTeams({ on: true, teams: [] })!.days, {});
 });

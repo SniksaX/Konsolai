@@ -1,6 +1,6 @@
 # Teams
 
-Teams are new. A team is a lead and up to eight workers that share one job: the lead splits it, the workers do the parts at the same time, the lead joins and checks them, and you get one question at the end.
+**Teams is in beta: it works, and it is still being worked on.** A team is a lead and up to eight workers that share one job: the lead splits it, the workers do the parts at the same time, the lead joins and checks them, and you get one question at the end.
 
 **A team costs more than one agent**, because every member reads and writes on its own, and the lead pays for splitting and joining. Whether the result is better depends on the job. For a small job, or one that cannot be split, use a normal session in Code.
 
@@ -17,7 +17,7 @@ Teams are new. A team is a lead and up to eight workers that share one job: the 
 Open Teams, the third tab next to Chat and Code. A team belongs to one project, or to "No project".
 
 1. Say in your own words what the team should do. One call to your main model makes a card from it. A remote model gets these words, the names and prices of your models and the names of your MCP servers. You are asked first, unless you chose "Always for this host". This call belongs to no session, so it is not in Consumption.
-2. Check the card. Nothing is saved and nothing starts before you say so. "Fill in the card myself" skips the call. A card that is not saved, and your words, stay in this browser tab. After "Save the team" the words stand in the message box, so you can send them as the first job. When your words ask for files and there is no project yet, the workers still get "Changes files", and the card asks you to choose a project first.
+2. Check the card. Nothing is saved and nothing starts before you say so. "Fill in the card myself" skips the call. A card that is not saved, and your words, stay in this browser tab. After "Save the team" the words stand in the message box, so you can send them as the first job. When your words ask for files and there is no project yet, the workers still get "Builds and designs", and the card asks you to choose a project first.
 
 ![The card of a team: the lead, three workers, what each may do, and the limits](assets/screens/team-card.png)
 
@@ -35,10 +35,10 @@ The card has:
 | Failed tries before it stops | 3 when you do not change it, for each task |
 | The lead may change the team | only inside your limits. A new provider, more access or more money asks you. It can take out a worker that the job does not need, for this run: the board says why, and what the worker did stays there. Your card keeps the worker |
 
-What a worker may do is one of three:
+What a worker may do is one of four:
 
 - **Reads only**: it sees the project and writes notes.
-- **Changes files**: in a sealed copy of its own. Nothing reaches your project before your yes.
+- **Builds and designs**: it changes files in a sealed copy of its own. Nothing reaches your project before your yes. It decides how the pages it makes look, and opens them in a browser while it works, and so do you. See [the pages of a worker](#the-pages-of-a-worker).
 - **Reads the web**: it never sees the project. Its notes count as text of strangers, and whoever reads them has no way out any more.
 
 A team without a folder has only workers that write notes. Its result is the report.
@@ -64,7 +64,26 @@ Each message is one run of the team. The card in the conversation shows who does
 
 **One worker.** On "Work", a double click on a worker, or "Open conversation" below, shows all that it did in this conversation. While it works, you see what it thinks as it comes, or that it writes its next step. In the box there you write to this worker. While it works, it reads the message before its next step, and the lead gets the message too. When it has nothing to do while the team works, only the lead gets the message. While the question at the end is open, the message counts as a change to the work. When the team is done, it starts a new run: the lead gives the task to this worker, joins and checks it, and you get one question at the end. Your message can change the task, but not the rights, the tools or the limits of the worker.
 
-At the end the lead looks at a changed page in a browser, like a normal session. The pictures stand next to the question, and when it could not look, the reason stands in the card. Then you get a report of at most 150 words and one question about the files: keep all, some, or nothing. When somebody changed the same files in the meantime, for example another team, you are told, and "Put both together" lets the team join both versions. Nothing is overwritten without a question. After your yes, the line says where the files are, such as "Kept in ~/shop". With "Keep nothing" the run is over, and its report says so.
+### The pages of a worker
+
+A worker that "Builds and designs" chooses one style for the pages of its task and makes them with it, unless you, the project or the agreement said how they look. When more than one worker builds, the lead gives all pages to one of them, so that they look like one app. After each page it opens it in a browser in the sandbox, on a phone and on a desktop, repairs what is wrong and looks again. A model that cannot read pictures gets what is wrong as text. Chromium or Chrome must be on this machine, and [the look](safety.md#looking-at-the-page) must be on.
+
+You see the same page while it works, beside the chat: the newest picture for the desktop or the phone, what it did last and what it thinks. It opens by itself with the first picture; on a small screen press "Show the page". Click what should change and write how. While something is chosen the picture stays, and a line says when there is a newer one. The worker gets your words with the element before its next step. Without a click your words are about the whole page. A click on the worker opens its conversation: the page stands beside it there too, and its older steps are one line each below what it said. To stop it, press "Stop" there.
+
+- The tools over the page: desktop or phone, an arrow to point (V), a hand to move the page (H, or hold Space), and the zoom (+, -, 0 fits it).
+- A new page comes to you first. The team writes no tests of its looks until you say that it is good. What computes, saves or sends something is tested as always.
+- A page that you closed stands in the list behind the button at the right of the bar.
+- A picture is how the page looked at the last look, not the running app. Nobody can click through it.
+- The pictures are in memory only. A pause and the end of the run keep the newest. They go when Konsolai stops; what was found stays. The one that you look at stays until you leave the page.
+- A page behind a sign-in is opened with the test account that the app makes itself.
+- The worker can click, type and press keys on its page, and measure it. This is the only browser that a team has: nobody installs another one. A worker that only reads can open the page too.
+- While the question at the end is open, write the change there.
+
+The lead gets the last pictures of the page with the work of this worker, or what was found as text.
+
+**A page that is ready** comes to you while the others go on: its pictures, and "Keep it now?". Keep it, change something, or decide later; then the question at the end covers it.
+
+At the end the lead looks at a changed page in a browser, like a normal session. The pictures stand next to the question, and when it could not look, the reason stands in the card. Then you get a report of at most 150 words and one question about the files: keep all, some, or nothing. When somebody changed the same files in the meantime, you are told, and "Put both together" lets the team join both versions. Nothing is overwritten without a question. After your yes, the line says where the files are, such as "Kept in ~/shop". With "Keep nothing" the run is over, and its report says so.
 
 ![The question at the end: the check, the pictures of the page, and the files of each worker](assets/screens/team-question.png)
 
@@ -72,17 +91,42 @@ At the end the lead looks at a changed page in a browser, like a normal session.
 
 **A model that does not answer.** When a model cannot be reached, its key is wrong, its provider has no money left or does not know it, the run pauses and says so in one sentence. "Edit team" opens the card, where you can choose another model, and "Go on" goes on. What the program said is behind "Details".
 
-**Limits.** At the limit of the run, or at the daily limit of a model, the run pauses and says which limit it was. That is no failed try. Give more money, or wait for the next day, and press "Go on". The same after Stop, or after Konsolai was closed. When the lead ends before all tasks are joined, the run waits too, and "Go on" continues it. What waits for you, in all projects, stands on the start screen of Teams under "Waiting for you", and a small square on the switch says that there is something. A run that you stopped yourself is not in that list. At most two teams work at the same time (`agent.team_runs`, 1 to 4), one more waits in a line. A team keeps its place while its question is open. When memory is short, a worker waits for another one to finish.
+**A small plan first.** When your request leaves much open, the lead shows in two or three lines what it will make and asks at most three questions. Click an answer, write your own, or skip. A clear request starts at once.
+
+**Good pages.** A worker that makes pages starts from a good example: yours, when you give a picture or a link, else one that comes with Konsolai. Before it finishes, somebody else looks at the page like a strict customer and names the three worst defects, at most twice. A page about a product shows real pictures of it, never an imitation.
+
+**Stop.** All workers stand still at once and nothing is lost, also not their own tries. The lead says where each one is and what it would do next. Nobody goes on before you answer. A second Stop ends that answer too.
+
+**Limits.** At a limit the run pauses, and a button leads to that limit: the money of the team, or the daily limit of a model in the settings. Then press "Go on". When less than 15 percent of a daily limit is left, a line over the message box says it before you start. At most two teams work at the same time (`agent.team_runs`, 1 to 4); one more waits in a line.
+
+**One file, one team.** The first team that writes a file holds it. Other teams in the project can read it and are refused when they write it, with the name of the team that has it. The file is free again when you kept or refused the work, or one hour after a pause. Files that every team needs, such as `package.json`, are never held.
+
+**Waiting for you.** The start screen of Teams lists what waits for you in all projects. A run that you stopped yourself is not in it.
+
+**A command that hangs.** After one minute the card shows it with its time, and you can stop that worker. A command that only tries a page ends after two minutes.
 
 **In the terminal** `/team` lists the teams of this folder and your YAML cards, `/team <name> <job>` starts one. When a file and a team of the page have the same name, the file counts. What a team does in the terminal is not shown under Teams in the page. See [commands.md](commands.md#teams).
 
 ## The general lead
 
-Each project can have one general lead. It reads the reports of the teams that report to it, compares them and advises. It has no folder, no files, no shell, no network and no MCP server, and it starts nothing by itself. It can offer up to three choices, each with a message for one team. A choice opens the conversation of that team with the message in the box, and you send it, or not. When no team fits the work, it can offer a new one: "Make this team" opens New team with its words, and you check the card before anything is saved.
+Each project can have one general lead, also before its first team: New team, "Create the general lead". It reads the reports of the teams that report to it, compares them and advises. It has no folder, no files, no shell, no network and no MCP server, and it starts no team by itself. It can offer up to three choices, each with a message for one team. A choice shows the message first: change it, send it from there, or open the conversation of that team with it. When no team fits the work, it can offer a new one: "Make this team" opens New team with its words, and you check the card before anything is saved.
+
+**Ask it where the work is.** It sees each team that reports to it at that moment: who works on what and since when, the last step, what is done, what waits, why a team paused, and what it costs.
+
+**It follows all teams that report to it**, also those that you started elsewhere. What you began from one of its conversations comes back there, the rest in its newest one.
+
+- One line for each team says how it stands and what it costs.
+- A question of the team stands there too. You answer it in place, and only you do.
+- When the team is over, the general lead reads the report and writes what came out. That is one more short answer of its model, with its cost.
+- After your Stop or a pause it writes nothing. Ask it, and it says why the team stands still.
+
+**In the sidebar** its teams stand inside it. An arrow folds a team, and its title then says what works or waits for you in it. A right click or the three dots on a team give New conversation, Edit and Delete. "General lead" at the top of every team page leads back to its conversation.
+
+**Work** shows all its teams with who does what. A click opens the work of a team or of one worker.
 
 **It can start teams.** The switch "May start teams" on its card is off by default. With it on, you write a goal, and the general lead answers with a plan and one question: which team gets which message, which team waits for the files of another, and the most that all of it can cost. You start it, change it with your own words, or say no. Nothing starts before your yes.
 
-- Each team then does a normal run in a conversation of its own, with the limits of its card, and asks you itself about its files. The general lead never answers for you.
+- Each team then does a normal run in a conversation of its own, with the limits of its card, and asks you about its files. The question also stands in the conversation of the general lead, which never answers for you.
 - A team that needs the files of another waits until you kept them. When you keep nothing, it does not start.
 - "Money for all teams" on the card ($10 when you do not change it) is the most that the teams of one plan use together. What the general lead itself may use is "Money for one answer".
 - The conversation shows one line for each team: how it stands, what it costs, and "Open". "Stop all" stops the general lead and its teams.
@@ -98,13 +142,15 @@ The notes and shared files of the project go to the lead and to every worker tha
 
 ## What it cannot do
 
-- No worker installs packages. The lead does, after the usual question.
+- No worker installs packages. The lead does, after the usual question. After a pause a lead without network gets them back for its checks; its report says what you install in the project.
 - You cannot write to one worker in the terminal.
 - There are no schedules: a team works only after a message of yours or a plan that you agreed to.
 - A file cannot take the place of a folder with the same name. The folder stays, and the lead is told.
 - An answer of a team cannot be written again. Send a new message.
 
 ## Going back
+
+A run that is open must be over before you go back to v1.2.1.
 
 v1.2.0 does not know "May start teams". Switch it off before you go back. Otherwise the general lead does not start there and says "invalid team card", until you change something on its card once.
 

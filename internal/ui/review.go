@@ -62,6 +62,9 @@ func (i *Interactor) askReview(ctx context.Context, q interaction.Question, out 
 		texts[0].text = "[y] keep anyway"
 		texts[0], texts[1], texts[2] = texts[2], texts[0], texts[1]
 	}
+	if q.Review != nil && q.Review.Part != "" {
+		texts[0].text, texts[2].text = "[y] keep it", "[g] decide later"
+	}
 	if q.Review != nil && q.Review.SameAgain {
 		texts = append(texts[1:3:3], texts[0], texts[3]) // going on brought the same
 	}

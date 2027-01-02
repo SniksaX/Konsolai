@@ -1,6 +1,7 @@
 package look
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -63,7 +64,7 @@ func TestWithout(t *testing.T) {
 		"needs build": {map[string]string{"index.html": `<script src="/src/main.tsx"></script>`}, "src/App.tsx", Place{}, false},
 		"nothing":     {map[string]string{}, "templates/a.gohtml", Place{}, false},
 	} {
-		if got, ok := Without([]string{c.file}, files(c.in)); got != c.want || ok != c.ok {
+		if got, ok := Without([]string{c.file}, files(c.in)); !reflect.DeepEqual(got, c.want) || ok != c.ok {
 			t.Errorf("%s: %+v %v", name, got, ok)
 		}
 	}

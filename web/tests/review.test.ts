@@ -303,6 +303,12 @@ test("the title and the buttons: keeping is the main answer only when nothing sp
   assert.equal(reviewHead(question("keep_files")).title, "Keep these changes?");
 });
 
+test("a part that is ready is asked about early, and no answer throws work away", () => {
+  const head = reviewHead(question("keep_files", { review: { ...EMPTY, check: check(), part: "The page is ready, the others go on." } }, ["approve", "change", "continue"]));
+  assert.equal(head.title, "The page is ready, the others go on. Keep it now?");
+  assert.deepEqual(head.buttons.map((button) => `${button.label}${button.main ? "*" : ""}`), ["Change something", "Decide later", "Keep all*"]);
+});
+
 test("after a stop by the user: the title asks about the work, and the check did not run on it", () => {
   const ALL: readonly Decision[] = ["approve", "change", "continue", "reject"];
   const head = (facts: Partial<Review>, decisions = ALL) => {

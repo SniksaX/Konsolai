@@ -62,6 +62,8 @@ type looked struct {
 	page   string
 	took   time.Duration
 	notes  []string
+	// did are the steps that were done on the page, in words, or "".
+	did string
 	// told says that the model got it, and ran that somebody looked.
 	told, ran bool
 }
@@ -131,7 +133,7 @@ func (cfg Config) lookAt(ctx context.Context, rec Recorder, c *carry, p sandbox.
 		return not("it already looked twice")
 	}
 	job, dir, built, ok := cfg.lookJob(ctx, c.state, pr, touched, written, read)
-	if named := c.state.look; !ok && !c.askedStart && stop == nil && !(cfg.Reopen && c.st.Steps == 0) &&
+	if named := c.state.look; !ok && !c.askedStart && stop == nil && c.part == "" && !(cfg.Reopen && c.st.Steps == 0) &&
 		named != nil && named.Page != "" && named.Start.Command == "" && c.state.appArgs == "" {
 		c.askedStart = true
 		cfg.say("nobody knows how to start the app of the page; the model is asked for the command")
@@ -143,26 +145,12 @@ func (cfg Config) lookAt(ctx context.Context, rec Recorder, c *carry, p sandbox.
 	if !ok {
 		return not("nobody knows how to start the app; the model named no command, and the project has no start script")
 	}
-	secrets, err := cfg.secrets(ctx, read)
-	if err != nil {
-		return false, err
-	}
 
 	c.looks++
 	seen, output := pr.withBuilt(pr.recheck())
-	open := cfg.Look.Look
-	if open == nil {
-		open = look.Look
-	}
 	busy := startBusy(cfg, "look", "looking at the page")
 	start := time.Now()
-	report, err := open(ctx, cfg.Look.Tools, job, func(ctx context.Context, line string, programs map[string]string, out *look.Output) error {
-		check := seen
-		check.Line, check.Dir = "cd "+quoteWord(dir)+" && "+line, cfg.Guard.Root()
-		check.Programs, check.Memory, check.Out = programs, look.MaxMemory, out
-		_, _, err := cfg.Box.Recheck(ctx, check)
-		return err
-	})
+	report, secret, err := cfg.openPage(ctx, job, dir, seen, read)
 	busy.Stop()
 	if err != nil {
 		return false, err
@@ -174,7 +162,6 @@ func (cfg Config) lookAt(ctx context.Context, rec Recorder, c *carry, p sandbox.
 	if output != "" {
 		l.notes = append(l.notes, "It also saw the build output in "+output+", which is not kept unless you name it.")
 	}
-	secret := report.Hide(secrets)
 	l.report, l.why = report, report.Failed
 	c.st.Looks, c.st.LookTime = c.st.Looks+1, c.st.LookTime+l.took
 	first := c.look
@@ -199,7 +186,8 @@ func (cfg Config) lookAt(ctx context.Context, rec Recorder, c *carry, p sandbox.
 		pics = picturesOf(report)
 	}
 	works := len(wrong) > 0 || report.Failed != "" && report.Output != "" || len(pics) > 0 || cfg.Look.Tell
-	if c.looks > 1 || stop != nil || cfg.Reopen && c.st.Steps == 0 || !works {
+	// A part that is ready goes to the user as it is: its maker looked at it already.
+	if c.looks > 1 || stop != nil || c.part != "" || cfg.Reopen && c.st.Steps == 0 || !works {
 		if secret != "" {
 			l.notes = append(l.notes, send)
 		}
@@ -242,20 +230,7 @@ func (cfg Config) again(c *carry, p sandbox.Preview) {
 func (cfg Config) tellLook(ctx context.Context, rec Recorder, c *carry, pics []llm.Picture, without string) {
 	l := c.look
 	l.told = true
-	text := lookOpen + strings.TrimSpace(l.report.Text()) + lookClose
-	switch {
-	case len(pics) > 0:
-		text += "\nThe pictures show the page on "
-		for i, p := range pics {
-			if i > 0 {
-				text += " and on "
-			}
-			text += strings.TrimSuffix(p.Name, ".jpg")
-		}
-		text += "."
-	case len(l.report.Views) > 0 && without != "":
-		text += "\n" + without
-	}
+	text := lookSaid(l.report, pics, without)
 	rule := lookRule
 	if cfg.Look.Tell {
 		rule += lookTold
@@ -266,14 +241,7 @@ func (cfg Config) tellLook(ctx context.Context, rec Recorder, c *carry, pics []l
 
 // dropLookPictures takes the pictures of a look out of the conversation: the
 // model saw them, and work that comes back can go on with another model.
-func (c *carry) dropLookPictures() {
-	for i, m := range c.msgs {
-		if m.Role == llm.RoleUser && len(m.Pictures) > 0 && strings.HasPrefix(m.Content, lookOpen) {
-			c.msgs[i].Pictures = nil
-			c.msgs[i].Content += "\n[the pictures are no longer attached]"
-		}
-	}
-}
+func (c *carry) dropLookPictures() { dropPagePictures(c.msgs) }
 
 // answerStands returns the answer from before a look when the model changed
 // nothing after it. The user has read it. text is the new answer: with Tell it counts
@@ -343,7 +311,11 @@ func (l *looked) facts(pr proposal) *interaction.ReviewLook {
 			}
 			f.Views = append(f.Views, view)
 		}
-		if len(f.Found) == 0 {
+		switch {
+		case len(f.Found) > 0:
+		case l.did != "":
+			f.Notes = append([]string{"Nothing wrong was found after these steps: " + l.did + "."}, f.Notes...)
+		default:
 			f.Notes = append([]string{"Nothing wrong was found. It was only opened: nobody clicked anything."}, f.Notes...)
 		}
 	}

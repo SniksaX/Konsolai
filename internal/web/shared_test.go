@@ -90,16 +90,8 @@ func newSharedSite(t *testing.T, opts Options) sharedSite {
 	// A turn still reads the store after StartTurn returned, so the store of the
 	// test closes only after the last one ended.
 	t.Cleanup(func() {
-		running := func() int {
-			site.srv.turnMu.Lock()
-			defer site.srv.turnMu.Unlock()
-			return len(site.srv.turns)
-		}
-		for until := time.Now().Add(time.Minute); running() > 0; time.Sleep(time.Millisecond) {
-			if time.Now().After(until) {
-				t.Error("a turn still runs")
-				return
-			}
+		if !site.srv.waitTurns(time.Minute) {
+			t.Error("a turn still runs")
 		}
 	})
 	return sharedSite{site, svc}

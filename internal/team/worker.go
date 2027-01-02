@@ -160,6 +160,9 @@ func (t *Team) round(ctx context.Context, id string, r *round) error {
 	if err == nil {
 		err = t.fill(ctx, box, fs, nil)
 	}
+	if err == nil {
+		err = t.giveTries(ctx, box, m.Name)
+	}
 	if err != nil {
 		return err
 	}
@@ -191,6 +194,39 @@ func (t *Team) round(ctx context.Context, id string, r *round) error {
 	if t.o.Configure != nil {
 		t.o.Configure(m, &cfg)
 	}
+	sees := cfg.Look != nil && cfg.Look.Why == ""
+	if m.May == MayChange {
+		reg = reg.Add(examplesTool())
+		cfg.Tools = reg
+	}
+	switch {
+	case m.May == MayChange && sees:
+		cfg.Prompt += designRules + exampleRules + seeRules + firstLookRules + shotRules + onlyBrowser
+	case m.May == MayChange:
+		cfg.Prompt += designRules + exampleRules
+	case m.May == MayRead && sees:
+		cfg.Prompt += checkRules + onlyBrowser
+	default:
+		sees = false // a card with tools by name has only those
+	}
+	if sees {
+		var pics, unjudged []llm.Picture
+		cfg.Tools = reg.Add(t.pageTool(m, cfg, func(seen []llm.Picture) { pics, unjudged = seen, seen }))
+		if finish, ok := reg.Get("finish"); ok && m.May == MayChange {
+			cfg.Tools = cfg.Tools.Replace("finish", judged{finish, t, k, model, func() []llm.Picture {
+				one := unjudged
+				unjudged = nil
+				return one
+			}})
+		}
+		cfg.PendingPictures = func() (out []llm.Message) {
+			if len(pics) > 0 {
+				out, pics = append(out, agent.PagePictures("the page", pics)), nil
+			}
+			return out
+		}
+	}
+	cfg.Look = nil // the lead looks at the end
 	err = agent.Run(ctx, cfg, "The team works on this: "+goal, t.taskText(k))
 	if err != nil || r.cannot != "" {
 		return err
@@ -202,7 +238,7 @@ func (t *Team) round(ctx context.Context, id string, r *round) error {
 	if err != nil {
 		return err
 	}
-	return t.report(ctx, id, head, left, out.text())
+	return t.report(ctx, id, head, left, out.text()+t.sawLast(m.Name))
 }
 
 // newCopy starts the branch of a worker from what is joined now.
@@ -596,6 +632,9 @@ func (t *Team) hold(guard *safety.Guard, m Member, tool tools.Tool, more map[str
 	}
 	if fileTools[name] {
 		tool = insideTool{tool, guard}
+		if name == "write_file" || name == "edit_file" {
+			tool = heldTool{tool, guard, t.o.Dir}
+		}
 	}
 	if r.Kind == Acts {
 		return actTool{Tool: tool, who: m.Shown(), mayNot: func() string { return t.mayNotAct(member) }, after: func(call string) error {
@@ -610,7 +649,7 @@ func (t *Team) hold(guard *safety.Guard, m Member, tool tools.Tool, more map[str
 		tool = strangerTool{tool, func() { t.sawStranger(member) }}
 	}
 	if name == "run_shell" {
-		tool = wayOut{tool, func() string { return t.mayNotAct(member) }}
+		tool = shortTry{wayOut{tool, func() string { return t.mayNotAct(member) }}}
 	}
 	return tool
 }
@@ -650,14 +689,19 @@ func (v voice) ConfirmRunWritten(string, string) (interaction.Decision, string, 
 func (v voice) CanAnswer() bool { return v.t.o.Ask != nil }
 
 func (v voice) AskQuestion(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
-	if v.who == leadName && q.Kind == interaction.KeepFiles {
+	part := q.Review != nil && q.Review.Part != ""
+	if v.who == leadName && q.Kind == interaction.KeepFiles && !part {
 		v.t.Pause() // no worker spends money while the user reads
 	}
 	if q.Kind == interaction.HostCommand && v.t.mayNotAct(v.who) != "" {
 		// Nothing asks for this any more. If something does, the answer is no.
 		return interaction.Answer{Choice: interaction.ChoiceReject}, nil
 	}
-	return v.t.ask(ctx, v.who, q)
+	a, err := v.t.ask(ctx, v.who, q)
+	if part && v.who == leadName && err == nil && a.Choice == interaction.ChoiceApprove {
+		v.t.Pause() // the project is below their copies, and it changes now
+	}
+	return a, err
 }
 
 // answerSink keeps the last answer of a round.
@@ -700,9 +744,11 @@ type keeper struct {
 	// drops is Box.Drops at the start: with another one the copy is a new empty
 	// one, and what it shows is not the work.
 	drops int
-	mark  string
-	head  string
-	left  []string
+	// lent says that the packages in the box are the shared ones already.
+	lent bool
+	mark string
+	head string
+	left []string
 }
 
 func (k *keeper) Message(ctx context.Context, m llm.Message) error {
@@ -729,7 +775,7 @@ func (k *keeper) Action(ctx context.Context, a agent.ActionRecord) error {
 		return err
 	}
 	_, _, saveErr := k.save(ctx)
-	if saveErr == nil && k.member == leadName {
+	if saveErr == nil && k.member == leadName && !k.lent {
 		saveErr = k.t.sharePackages(ctx, k.box)
 	}
 	return errors.Join(err, saveErr)
@@ -759,6 +805,11 @@ func (k *keeper) save(ctx context.Context) (head string, left []string, err erro
 	if head == "" || !sameFiles(old, fs) {
 		parents := slices.DeleteFunc([]string{head}, func(c string) bool { return c == "" })
 		if head, err = k.t.repo.commit(ctx, k.line, "work of "+k.member, parents, fs, data); err != nil {
+			return "", nil, err
+		}
+	}
+	if k.member != leadName {
+		if err := k.t.keepTries(ctx, k.box, k.member, c); err != nil {
 			return "", nil, err
 		}
 	}
@@ -794,10 +845,13 @@ func (t *Team) collect(ctx context.Context, box *staging.Box, c sandbox.Changes,
 			left = append(left, s)
 		}
 	}
+	newScratch := t.ownScratch()
 	for _, w := range c.List {
 		switch {
 		case !goodPath(w.Path):
 			note(w.Path, "not shared")
+		case newScratch && safety.InScratch(w.Path+"/x"):
+			note(safety.ScratchFolder, "only for tries, so it stays with the worker")
 		case safety.ToolCache(w.Path+"/x") != "": // no word: it can be made again
 		case safety.DependencyFolder(w.Path+"/x") != "":
 			note(safety.DependencyFolder(w.Path+"/x"), "installed packages")
@@ -833,6 +887,11 @@ func (t *Team) collect(ctx context.Context, box *staging.Box, c sandbox.Changes,
 	for _, rel := range paths {
 		if ignored[rel] {
 			note(rel, "named in .gitignore")
+			continue
+		}
+		// A command can write what the file tools refuse.
+		if other := take(t.o.Dir, rel); other != "" {
+			note(rel, fmt.Sprintf("the team %q works on it", other))
 			continue
 		}
 		f, err := box.Read(ctx, rel)
@@ -1029,7 +1088,7 @@ func (t *Team) bringIn(ctx context.Context, paths []string) (note string, rest [
 			// The copy of the lead is not what is joined any more, and its question at the
 			// end would leave work out. The run waits, and "Go on" makes a new copy.
 			t.mu.Lock()
-			t.haltFor("The new files of the project could not be brought in: " + redact.String(err.Error()))
+			t.haltFor("The new files of the project could not be brought in: "+redact.String(err.Error()), "")
 			t.mu.Unlock()
 		}
 	}()

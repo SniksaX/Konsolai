@@ -15,7 +15,8 @@ import { MemberPartView, TeamMember } from "../src/components/TeamMember";
 import { TeamWork } from "../src/components/TeamWork";
 import { readQuestion } from "../src/live";
 import { readBoard, whoAsks } from "../src/teamBoard";
-import { mayStart, newCard, readTeams } from "../src/teams";
+import { workOf } from "../src/news";
+import { conversationState, mayStart, newCard, questionsOf, readTeams, waitingRows } from "../src/teams";
 
 const nothing = (): void => undefined;
 const draw = (kind: unknown, props: Record<string, unknown>): string => renderToString(React.createElement(kind as never, props as never)).replace(/<!--.*?-->/g, "");
@@ -50,7 +51,7 @@ const SHOP = { id: 7, name: "Shop", named: true, folder: "/work/shop", rules: ""
 test("switch: three sides, the name of a hidden one and what waits are read out", () => {
   const html = draw(SideSwitch, { side: "code", waiting: { chat: 0, code: 0, team: 2 }, teams: true, onSide: nothing });
   assert.equal((html.match(/role="radio"/g) ?? []).length, 3);
-  assert.match(html, /aria-label="Teams, 2 questions for you"/);
+  assert.match(html, /aria-label="Teams \(beta\), 2 questions for you"/);
   assert.equal((html.match(/side-switch__wait/g) ?? []).length, 1);
   const off = draw(SideSwitch, { side: "code", waiting: { chat: 0, code: 0, team: 2 }, onSide: nothing });
   assert.doesNotMatch(off, /Teams/);
@@ -91,7 +92,7 @@ test("run: who does what, the cost and the time", () => {
 });
 
 test("run: the lead is always the first line, and its sign moves while it works", () => {
-  const first = (html: string): string => /<li class="team-run__row">.*?<\/li>/.exec(html)?.[0] ?? "";
+  const first = (html: string): string => /<li class="team-run__member">.*?<\/li>/.exec(html)?.[0] ?? "";
   assert.match(first(runCard()), /glyph--work[^>]*aria-label="Watches and joins"[\s\S]*>Lead</);
   const begins = { ...(run() as object), board: readBoard({ ...RAW, tasks: [], members: [member("lead", "Lead", "working"), member("api", "API", "idle")] }) };
   assert.match(first(runCard({ run: begins })), /glyph--work[^>]*aria-label="Makes the plan"/);
@@ -128,7 +129,7 @@ test("run: a worker that asks, a pause with its reason, and the end", () => {
   assert.doesNotMatch(paused, /Stop all/);
   // It goes on and asks for the new provider: the old reason is over.
   assert.doesNotMatch(words(runCard({ asks: "lead", run: run({ state: "paused", why: "the daily limit of m is reached" }) })), /daily limit/);
-  assert.match(words(runCard({ run: run({ state: "queued" }) })), /It waits for another team/);
+  assert.match(words(runCard({ run: run({ state: "queued" }) })), /It starts by itself when another one ends/);
   assert.doesNotMatch(words(runCard({ run: run({ state: "over" }, false), live: false })), /Stop all|Go on/);
 });
 
@@ -140,6 +141,24 @@ test("run: a model that cannot be reached is a plain sentence with two buttons",
   assert.match(words(html), /\|Edit team\|Go on\|/);
   assert.match(html, /<details class="team-run__details"><summary>/, "the address is closed at first");
   assert.doesNotMatch(words(runCard({ run: run({ state: "paused", why: "The money is used up" }, false), ...props })), /Edit team|Details/);
+});
+
+test("run: a pause has the button of the limit that stopped it", () => {
+  const props = { live: false, onGoOn: nothing, onEdit: nothing, onLimits: nothing };
+  const shows = (limit: string): string => words(runCard({ run: run({ state: "paused", why: "The money is used up", limit }, false), ...props }));
+  assert.match(shows("day"), /\|Change the daily limit\|Go on\|/);
+  assert.match(shows("team"), /\|Change the money\|Go on\|/);
+  assert.match(shows("lead"), /\|Change the money\|Go on\|/);
+  assert.doesNotMatch(shows("other"), /Change the/);
+});
+
+test("run: a command that hangs stands in the row of its worker", () => {
+  const since = START + 60_000;
+  const member = (run() as { board: { members: readonly { name: string; state: string }[] } }).board.members.find((one) => one.name !== "lead" && one.state === "working");
+  assert.ok(member !== undefined);
+  const hangs = words(runCard({ now: since + 180_000, membersNow: { [member.name]: { phase: "runs", tokens: 0, text: "npm test", since } } }));
+  assert.match(hangs, /One command runs for 3 minutes: npm test/);
+  assert.doesNotMatch(words(runCard()), /One command runs/);
 });
 
 test("run: one that goes on with a changed card says so", () => {
@@ -163,15 +182,15 @@ test("talk: a message to the lead stands as one of the user", () => {
 
 test("general lead: a choice writes and never sends, and the reports it read are links", () => {
   const board = readBoard({ ...RAW, general: true, reports: [{ team: "App", session_id: "s1", title: "Search" }, { team: "Gone", session_id: "" }, { team: "App", session_id: "s1", title: "Search" }], choices: [{ title: "Write about the search", line: "Costs one run", team: "Texts", team_id: 2, message: "Write" }] });
-  const html = draw(GeneralChoices, { board, onWrite: nothing, onNewTeam: nothing, onOpenReport: nothing });
+  const html = draw(GeneralChoices, { board, onSend: async () => undefined, onWrite: nothing, onNewTeam: nothing, onOpenReport: nothing });
   const text = words(html);
   const missing = readBoard({ ...RAW, general: true, choices: [{ title: "A team for mail", line: "Nobody answers mail yet", team_id: 0, message: "A team that answers mail." }] });
-  assert.match(words(draw(GeneralChoices, { board: missing, onWrite: nothing, onNewTeam: nothing, onOpenReport: nothing })), /\|A team for mail\|Nobody answers mail yet\|Make this team\|/);
+  assert.match(words(draw(GeneralChoices, { board: missing, onSend: async () => undefined, onWrite: nothing, onNewTeam: nothing, onOpenReport: nothing })), /\|A team for mail\|Nobody answers mail yet\|Make this team\|/);
   assert.match(text, /\|Write about the search\|Costs one run\|Write to Texts\|/);
-  assert.match(html, /Nothing is sent\./);
+  assert.match(html, /Nothing is sent yet\./);
   assert.match(text, /From the reports of\|App\|Gone\|/);
   assert.equal((html.match(/<button[^>]*team-from__report/g) ?? []).length, 1, "a deleted conversation is no link");
-  assert.equal(draw(GeneralChoices, { board: readBoard(RAW), onWrite: nothing, onOpenReport: nothing }), "");
+  assert.equal(draw(GeneralChoices, { board: readBoard(RAW), onSend: async () => undefined, onWrite: nothing, onOpenReport: nothing }), "");
 });
 
 test("waiting: one row for each question, with its project", () => {
@@ -296,7 +315,7 @@ test("card: the project stands near the top, and workers that write files need o
   const none = cardPage({ team: null, draft, place: 0 });
   assert.match(none, /aria-label="Project: No project"/);
   assert.match(words(none), /These workers write files\. Choose a project first\./);
-  assert.match(none, /What API may do: Changes files/, "it is not turned into something else");
+  assert.match(none, /What API may do: Builds and designs/, "it is not turned into something else");
   const shop = cardPage({ team: null, draft });
   assert.match(shop, /aria-label="Project: Shop"/);
   assert.match(words(shop), /\|\/work\/shop\|/);
@@ -312,7 +331,14 @@ test("new team: nothing starts, and what is missing stands there", () => {
   assert.doesNotMatch(text, /general lead/);
   const missing = words(draw(TeamNew, { ...props, why: "Teams need the sandbox.", fix: "Install bubblewrap.", canLead: true }));
   assert.match(missing, /Teams need the sandbox\. Install bubblewrap\./);
-  assert.match(missing, /Put a general lead over them/);
+  assert.match(missing, /Create the general lead/);
+});
+
+test("what a general lead offers is no question: no warning, no count, no notice", () => {
+  const card = { title: "Lead", goal: "", lead: { model: "m", effort: "medium" }, workers: [], limits: { money: 5, workers: 4, tries: 3 } };
+  const teams = readTeams({ on: true, defaults: card.limits, max_workers: 8, hosts: {}, servers: [], teams: [{ id: 1, project_id: 7, name: "Lead", general: true, card, updated_at: "a", conversations: 1, sessions: [{ id: "g", title: "The launch", updated_at: "u", needs: "decision" }] }] })?.teams ?? [];
+  const shown = conversationState(teams[0]!.sessions[0]!, true);
+  assert.deepEqual({ text: shown.text, tone: shown.tone, count: questionsOf(teams), rows: waitingRows(teams, []).length, work: workOf([], teams).length }, { text: "Offers next steps", tone: "accent", count: 0, rows: 0, work: 0 });
 });
 
 test("question: a call that acts outside shows all of it and has no yes for all", () => {
@@ -408,4 +434,19 @@ test("the card of a general lead: the switch is off, and brings the money for al
   assert.doesNotMatch(page(card), /Money for all teams/);
   assert.match(page(mayStart(card, true)), /Money for all teams\|.*\$10/s);
   assert.deepEqual(mayStart(mayStart(card, true), false), { ...card, limits: { ...card.limits, all_teams: 10 } });
+});
+
+test("the page of a designer has a button in its conversation while there are pictures, and what was found after that", () => {
+  const page = (views: readonly unknown[], more: Record<string, unknown> = {}, props: Record<string, unknown> = {}): string => {
+    const members = [{ ...(member("ada", "Ada", "working", "routes") as Record<string, unknown>), page: { path: "/", found: ["phone: Wider than the screen"], views, ...more } }];
+    return draw(TeamMember, { client: {}, sessionId: "s1", member: readBoard({ ...RAW, members })!.members[0], runs: [run()], messages: [], said: [], now: START, live: true, noSandbox: false, asks: false, onBack: nothing, onOpenQuestion: nothing, onStopWorker: nothing, onTell: nothing, ...props });
+  };
+  const pictures = [{ name: "phone", width: 390, hash: "ab", picture_width: 780, picture_height: 1688 }];
+  assert.match(words(page(pictures)), /\|Show the page\|/);
+  assert.doesNotMatch(page(pictures), /look-picture|Its page/);
+  assert.doesNotMatch(page(pictures, {}, { pageShown: true }), /Show the page|Its page/);
+  const after = page([{ name: "phone", width: 390 }]);
+  assert.match(words(after), /Its page \/, as it looked last\|phone: Wider than the screen/);
+  assert.doesNotMatch(after, /Show the page/);
+  assert.match(words(page([], { why: "it took too long" })), /Its page could not be opened\|it took too long/);
 });

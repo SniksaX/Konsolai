@@ -12,12 +12,12 @@ func TestReportOfTheApp(t *testing.T) {
 		"nothing": "", "no JSON": "hello", "no view": "{}", "a list": "[]",
 		"many views": `{"views":[{},{},{}]}`,
 	} {
-		if r := read([]byte(text)); r.Failed == "" {
+		if r := read([]byte(text), 0); r.Failed == "" {
 			t.Errorf("%s: %+v", name, r)
 		}
 	}
 	text, _ := json.Marshal(Report{Views: []View{{Name: "phone", Picture: []byte("<script>no picture</script>")}}})
-	if r := read(text); r.Views[0].Picture != nil {
+	if r := read(text, 0); r.Views[0].Picture != nil {
 		t.Errorf("a picture that is none: %+v", r)
 	}
 }

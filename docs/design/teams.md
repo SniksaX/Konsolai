@@ -75,6 +75,22 @@ no words of the lead: the name, the job and the rights of the new worker are alw
 same, because the lead can have read text of strangers and the card keeps what stands in
 it. Only a yes of the user adds the worker, also when the team runs unattended.
 
+**The pages of a worker.** A worker with `may: changes` or `may: reads` also has `see_page`. That opens a page of its copy in the box of a look (`agent.Config.SeePage`),
+without network and on a layer that is thrown away. A tool can only answer with text, so the
+pictures come as a message before the next step of the model, and those of the look before go
+(`Config.PendingPictures`). The newest look stands in the state as text; the pictures of the
+last three are in memory (`Team.PagePicture`). The lead gets the last ones with the report.
+`look.Acts` are what the call can do on the page first: up to 12 steps (click, hover, type,
+press), one JavaScript expression whose value comes back as JSON, and one width in place of the
+two. They run in the same box. What a measure gives is text of the page: data, cut to 4000
+characters, and not shown at all when the page holds a secret value, because a script can write
+it in another way. A worker that only reads cannot name a command that starts the app.
+
+**A need that nobody said.** When a goal names a file that the agreement gives to another
+worker, and a task of that worker is still open, `team_give` gives nothing and asks the lead
+once for each pair of tasks (`Team.unsaid`). The same call goes through the second time: the
+goal can also say to leave the file alone.
+
 **Tasks.**
 
 | State | Meaning |
@@ -128,7 +144,27 @@ not reached, wrong key, no money, unknown model) pauses the run. It is nobody's 
 **Stop, restart, "Go on".** After every step that can change a file, a member's files
 go to its line and its messages to a file. A stop or a crash loses at most the step
 that ran. The state is one JSON file, replaced in one step, with a lock against a
-second Konsolai.
+second Konsolai. The files that a worker puts into `scratch` have a line of their own
+(`tries/<worker>`), which is never joined.
+
+After Stop the lead gets one call without tools: the state of each task and the last
+words of each worker, but none of a worker that read strangers. It answers with a
+proposal. Until the first step of the next turn is over, or until it calls `team_wait`,
+no worker runs.
+
+**The plan.** `team_plan` asks one to three `clarify` questions, with the plan as `detail` of
+the first. It works once for a message. A first agreement after fewer than 40 words of
+the user reminds the lead of it. Before v1.3 the question of a lead never reached the user.
+
+**The strict customer.** `finish` of a worker that makes pages first sends its last pictures
+to its model in a new talk, with only the request and the goal. What comes back holds the
+finish, at most twice for a task. Without pictures (a model that reads none, a secret on
+the page) nobody judges. `see_page` with `save` stores the first screen as a JPEG, never
+of a page with a secret.
+
+**What the lead reads again.** A call with a key that stands twice is refused, because Go
+joins the two values and the model sees only the last. When nothing is open any more, the
+lead gets all that the user wrote in this run and compares it with the result.
 
 ## Tools
 
@@ -229,6 +265,12 @@ learned either.
 
 ## Two teams, one project
 
+The first team that writes a file holds it (`holds.go`). The file tools refuse it to the
+others at once, and what a command wrote is left out when the work of the worker is
+collected. The lead is told which files are taken. The hold ends with the run, after the
+user's answer, or one hour after a pause. It is in memory, for one Konsolai. Two programs, or
+a command of the lead, can still meet in one file:
+
 Both work on copies. When the second one is kept and a file changed since it began, the
 question says so and keeps nothing by itself. "Put both together" merges file by file
 and line by line into the copy of the lead. Where both changed the same lines, or the old
@@ -238,7 +280,8 @@ comes again.
 ## The general lead
 
 A turn with two tools and nothing else. `team_reports` reads the newest report of each team
-of the project that reports to it, or the last five of one team by name. `offer_choices` shows
+of the project that reports to it, or the last five of one team by name, and says where each
+team stands now (`standing.go`: the board in words, as data like a report). `offer_choices` shows
 at most three choices with the message for a team of this project. Which reports it read
 comes from the calls, not from its text. A report stands between marks that it cannot
 write, and the prompt says that it is data. A remote model is asked about once in each
@@ -247,7 +290,14 @@ conversation, before the first report goes there.
 With `starts` on its card it gets two more tools. `propose_plan` shows the plan and waits for
 the user, then for the teams. `send_back` gives a team of the plan a new message. Each team
 runs as a normal turn of the page, so its questions, locks, limits and records are the same
-as after a message of the user. Money is set aside when a team starts: a second team starts
+as after a message of the user.
+
+It follows the conversations that the user began from its own (`sent` in its board, so there
+is no migration). Its newest conversation follows all others of the teams that report to it. `general_follow.go` shows their questions there and begins a turn of the
+general lead when a run is over. The message of that turn is a quote, so it never counts as
+words of the user. A user stop, a pause and a team of a running plan begin none.
+
+Money is set aside when a team starts: a second team starts
 only when the rest is enough for both. A team never starts a team, so there are two levels.
 
 ## What is stored
@@ -328,8 +378,8 @@ together do not, and only a command is stopped, not the team.
 - The disk limit counts per copy, not per team.
 - A new `.gitignore` counts only when it is in the project.
 - A question of one worker holds the questions of the others back until it is answered.
-- When the user stops the lead before anything waits in its copy, the turn ends without
-  a question. `/team <name> <job>` goes on.
+- When the user stops the lead before anything waits in its copy, there is a proposal and
+  no question. `/team <name> <job>` goes on.
 - A regenerated answer of a team is not possible.
 - A run in the terminal is not in `team_runs`.
 

@@ -13,7 +13,6 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/llm"
-	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/store"
 )
 
@@ -636,7 +635,7 @@ func withAgentEvents(lead []trajectoryDetailEvent, calls []store.LLMCall, runs [
 			if results[run.Agent] == nil {
 				results[run.Agent] = map[string]string{}
 			}
-			results[run.Agent][m.ToolCallID] = redact.String(m.Content)
+			results[run.Agent][m.ToolCallID] = masked(m.Content)
 		}
 	}
 	byTurn := map[int][]trajectoryDetailEvent{}

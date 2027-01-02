@@ -180,6 +180,15 @@ body:has(.resize-handle:active) .app-view__frame {
   margin: 0;
 }
 
+.mention-card__quote {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-soft);
+  white-space: pre-line;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 .pick-card__line {
   display: flex;
   flex-wrap: wrap;

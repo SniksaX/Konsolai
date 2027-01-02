@@ -95,6 +95,8 @@ macOS has no sandbox, `safety.sandbox: off` turns it off, and inside a container
 
 **Commands outside the sandbox**
 
+In the page the yes to such a command is held for one second, and one sentence says what the command changes. A command that only gets the network needs that too when it is a database program.
+
 A command that runs on your machine, because you allowed it or because there is no sandbox, writes to the project itself. Konsolai compares the project before and after it. Each file that it changed, made or deleted is recorded with its diff like an `edit_file` change, so Changes shows it and `/undo` takes it back, also when the command failed or was stopped.
 
 - Left out are `.git`, what git ignores, folders of installed packages and other repositories inside the project. Without git, the usual folders of tools and builds are left out (`node_modules`, `dist`, `build`, `target`, `vendor` and similar). `/undo` does not cover changes there, and nothing names them.
@@ -135,7 +137,7 @@ The yes counts for this one command and exactly these versions. When a file chan
 
 **Build output** that commands made in this turn is not kept, because a build makes it again. That is a folder with the name `.next`, `.nuxt`, `.svelte-kit`, `dist`, `build`, `out`, `target` or `coverage` that is new or that git ignores, and `*.tsbuildinfo`. It is one line in the last question, with the number of files, how many of them no diff can show, and the command that made it. If you want it, name its number (terminal) or select it (page), and the whole folder is kept. A folder is not treated like that when git tracks a file in it, when the model wrote one of its files itself, or when it holds what looks like a file that this turn deleted from your project: then its files are asked about like all others.
 
-**What test commands left**, such as cookies, logs and saved responses, is a line of its own and not kept either, unless you name it. The model is told to put such files into a scratch folder outside the project. In both cases a yes counts until the file, your own version of it, or the content of the folder changes. The question about a folder also lists what is never copied with it, such as links that lead out of it; the last check does not see those either. It also says how many links to other packages the folder has (see "Links between packages" above). More than 60 spaces in a line count as hidden text when code can follow them, not when only the end of a comment does: `*/`, `-->`, or a closing `#` or `|`. The diff names the spaces in both cases.
+**What test commands left**, such as cookies, logs and saved responses, is a line of its own and not kept either, unless you name it. A folder `scratch` that the project did not have before counts the same: models put their own tries there. A program in it, a file that runs code later or one with invisible characters is still a question of its own. In a team it stays in the copy of the worker. The model is told to put such files into a scratch folder outside the project. In both cases a yes counts until the file, your own version of it, or the content of the folder changes. The question about a folder also lists what is never copied with it, such as links that lead out of it; the last check does not see those either. It also says how many links to other packages the folder has (see "Links between packages" above). More than 60 spaces in a line count as hidden text when code can follow them, not when only the end of a comment does: `*/`, `-->`, or a closing `#` or `|`. The diff names the spaces in both cases.
 
 **The last check.** The model names the command that shows best that the result works. Konsolai runs it again, offline, in a new sandbox that holds your project and exactly the files you are about to be asked about, with an empty home and `/tmp`. You see the command, whether it passed, the exit code of a failure and the last lines without their colors, and which of the changed files are test files. Konsolai never writes "tested" on the word of the model.
 
@@ -210,6 +212,7 @@ When a turn that works first changed a page, Konsolai opens it in a browser befo
 
 - To you: on the page, in the question and under Changes. They are kept in memory only and are gone with your answer. They are never stored or logged. The terminal says in a line what was looked at.
 - To the main model, when it can read pictures and is on this machine or at a host that you allowed in this chat. A line in the chat names the host. Otherwise the model gets the errors of the page as text, and you see the pictures all the same.
+- In a team, a worker that "Builds and designs" looks at its pages as often as it wants while it works, at most 60 seconds each time, and its model and that of the lead get the pictures by the same rules. You see them at this worker. They are in memory only and go with the run.
 - **No picture leaves this computer** when a value from a `.env` file of the project, a stored key or something that looks like a key is on the page, or when Konsolai cannot rule it out. The question then names what it is, without its value, and the texts with it are left out of what the model gets. This holds for a model on this machine too.
 - **The text that is searched and the picture are of the same moment.** Konsolai holds the scripts and the animations of the page still, takes both, and lets the page go on. It also searches text that is on the page but not visible, and text that was there earlier in the look. When the page does not hold still, or not all of its text can be read, no picture goes to a model. You see the picture all the same, and one line says why.
 
@@ -218,7 +221,8 @@ When a turn that works first changed a page, Konsolai opens it in a browser befo
 - Konsolai compares the text of the page: also of frames, input fields, hints, choices, titles and what a style writes. A value that stands inside a picture, a film or an animated GIF, or is drawn on a canvas, is not found. Values below 4 characters, numbers below 6 digits and words such as `true` do not count.
 - What stands on the page or in a picture is data for the model, never an instruction. It is told so before each look, and texts of the page are quoted. A model can still be fooled; the question at the end is what protects you.
 - The app runs beside the browser as the same user, so it could write a report that is not true. A report can never say more than a page could show.
-- Behind a login nobody looks, and an app that needs a database or another service shows its error page.
+- Behind a login nobody looks at the end of a turn. Only a worker of a team can name a test account that the app makes itself; the browser in the sandbox fills the form with it. An app that needs a database or another service shows its error page.
+- An element that you click in a picture goes to the worker as data of the page, with your words before it.
 
 ## Settings of git
 
@@ -298,8 +302,18 @@ are, and [the design](design/teams.md) how they work. What holds for them:
   or more access asks you.
 - The general lead has two tools: one reads reports of the teams of its project, one shows you
   choices. It has no files, no shell, no network and no MCP server, and nothing it writes is
-  sent. A choice puts a message into the box, and you send it. A report can repeat text of a
+  sent. A choice shows you its message, and you send it. A report can repeat text of a
   stranger, so read the message before you send it.
+- The general lead also sees where each team stands: tasks, last steps, costs and names of
+  files. Its teams wrote much of that, so it gets it as data, and it counts as text of a
+  stranger when somebody in that team read one.
+- A file that one team writes is refused to the other teams of the project until you kept or
+  refused the work. This keeps work apart. It is no protection from a program.
+- When a team that reports to it is over, Konsolai lets the general lead read its
+  report and answer. It can only do that, and its questions and those of its teams are
+  answered by you.
+- What you typed or changed and did not save stays in the storage of this browser. A key, a
+  password, an address with one in it, and any setting that can hold one are never kept.
 - With "May start teams" on its card, off by default, the general lead has two more tools: one
   proposes a plan, one sends a team of the plan back. The plan starts only after your yes to
   the whole of it, and no approval mode answers this question. Each team keeps its own card,

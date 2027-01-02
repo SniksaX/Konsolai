@@ -69,6 +69,8 @@ export interface TurnEndInput {
   readonly start?: AppStart | undefined;
   /** It stopped at the plan, and the plan says so. */
   readonly atPlan?: boolean | undefined;
+  /** The team paused, so its work is not in the project but still there. */
+  readonly teamPaused?: boolean | undefined;
 }
 
 /** What is in the project although the user kept nothing at the end. */
@@ -116,6 +118,9 @@ function filesEnd(input: TurnEndInput): TurnEnd | null {
     }
     if (flow.outcome === "dropped") {
       return dropped(rest(still, onMachine));
+    }
+    if (flow.outcome === "stopped" && input.teamPaused === true && !still) {
+      return dropped("The team paused here and kept its work for the next run. The project is unchanged.");
     }
     if (flow.outcome === "stopped") {
       return dropped(`The turn stopped. ${rest(still, onMachine)}`);

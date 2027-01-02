@@ -27,6 +27,9 @@ import (
 //go:embed page.js
 var pageScript string
 
+//go:embed signin.js
+var signinScript string
+
 //go:embed watch.js
 var watchScript string
 
@@ -150,8 +153,8 @@ func (l *looker) run() string {
 	l.report.Cost.Browser = time.Since(began).Milliseconds()
 	began = time.Now()
 	var wait sync.WaitGroup
-	for _, s := range screens {
-		v := &view{View: View{Name: s.name, Width: s.width}, l: l, base: base, open: map[string]string{}, said: map[string]bool{}}
+	for _, s := range screensOf(l.job.Width) {
+		v := &view{View: View{Name: s.name, Width: s.width}, l: l, base: base, open: map[string]string{}, said: map[string]bool{}, pages: map[string]string{}}
 		l.mu.Lock()
 		l.views = append(l.views, v)
 		l.mu.Unlock()
@@ -336,11 +339,17 @@ type view struct {
 	frame  string
 	loads  int // how often the page came again
 	loaded bool
+	// pages has the answer of the app for the page of a frame when it was an error.
+	pages map[string]string
 	// open are the requests that are not finished, by id.
 	open   map[string]string
 	busy   time.Time
 	said   map[string]bool
 	events int
+	// signing is true while the sign-in goes on, refused is what answered with an error then,
+	// and signed says that it was sent.
+	signing, signed bool
+	refused         string
 	// over says that the look has what it needs: later events do not count.
 	over bool
 }
@@ -444,8 +453,15 @@ func (v *view) event(method string, params json.RawMessage) {
 			v.l.b.send(v.session, "Emulation.setScriptExecutionDisabled", map[string]any{"value": true})
 		}
 		// What the page before it said does not count any more.
-		v.Findings = slices.DeleteFunc(v.Findings, func(f Finding) bool { return f.Kind != "left" && f.Kind != "popup" && f.Kind != "dialog" })
+		v.Findings = slices.DeleteFunc(v.Findings, func(f Finding) bool {
+			return f.Kind != "left" && f.Kind != "step" && f.Kind != "signin" && f.Kind != "popup" && f.Kind != "dialog"
+		})
 		v.said, v.More, v.loaded, v.open = map[string]bool{}, 0, false, map[string]string{}
+		if status := v.pages[p.Frame.ID]; status == "status 404" || status == "status 410" {
+			v.add("missing", v.short(p.Frame.URL), status)
+		} else if status != "" {
+			v.add("request", "GET "+v.short(p.Frame.URL), status)
+		}
 	case "Page.loadEventFired":
 		v.loaded, v.busy = true, time.Now()
 	case "Page.javascriptDialogOpening":
@@ -527,16 +543,25 @@ func (v *view) event(method string, params json.RawMessage) {
 		}
 	case "Network.responseReceived":
 		var p struct {
-			RequestID string
-			Response  struct {
+			RequestID, LoaderID, FrameID string
+			Response                     struct {
 				URL    string
 				Status int
 			}
 			Type string
 		}
 		_ = json.Unmarshal(params, &p)
+		if p.Type == "Document" && p.RequestID == p.LoaderID {
+			// The page itself. It comes before the page is there.
+			if delete(v.pages, p.FrameID); p.Response.Status >= 400 {
+				v.pages[p.FrameID] = fmt.Sprintf("status %d", p.Response.Status)
+			}
+		}
 		if what := v.open[p.RequestID]; what != "" && p.Response.Status >= 400 {
 			v.add("request", what, fmt.Sprintf("status %d", p.Response.Status))
+			if v.signing {
+				v.refused = fmt.Sprintf("%s, status %d", what, p.Response.Status)
+			}
 		}
 		if p.Type == "EventSource" {
 			delete(v.open, p.RequestID) // it stays open on purpose
@@ -614,18 +639,24 @@ func (v *view) look(width, height, tall, scale int, phone bool) {
 	_ = v.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": height, "deviceScaleFactor": scale, "mobile": phone}, nil, askTime)
 	_ = v.call("Emulation.setTouchEmulationEnabled", map[string]any{"enabled": phone}, nil, askTime)
 	_ = v.call("Emulation.setEmulatedMedia", map[string]any{"features": []any{map[string]any{"name": "prefers-reduced-motion", "value": "reduce"}}}, nil, askTime)
-	at := *v.base
-	if u, err := v.base.Parse("/" + strings.TrimLeft(v.l.job.Path, "/")); err == nil && u.Host == v.base.Host {
-		at = *u
+	if v.l.job.Login != nil {
+		v.signIn(*v.l.job.Login)
 	}
-	b.send(v.session, "Page.navigate", map[string]any{"url": at.String()})
-	v.settle()
+	v.goTo(v.l.job.Path)
+	v.act(v.l.job.Steps)
+	if v.l.job.Measure != "" {
+		measured := v.measureWith(v.l.job.Measure)
+		v.mu.Lock()
+		v.Measured = measured
+		v.mu.Unlock()
+	}
 
 	var page struct{ Result struct{ Value pageFacts } }
-	err := v.ask(&page, width)
+	facts := fmt.Sprintf("%s(%d, %d, %d)", strings.TrimSpace(pageScript), maxFindings, maxParts, tall)
+	err := v.ask(&page, facts)
 	if err != nil && err != errSlow && err != errGone {
 		v.settle() // the page came again meanwhile
-		err = v.ask(&page, width)
+		err = v.ask(&page, facts)
 	}
 	v.mu.Lock()
 	if err != nil {
@@ -656,6 +687,44 @@ func (v *view) look(width, height, tall, scale int, phone bool) {
 	}
 	v.mu.Unlock()
 	v.goOn()
+}
+
+// goTo opens a page of the app and waits for it.
+func (v *view) goTo(path string) {
+	at := *v.base
+	if u, err := v.base.Parse("/" + strings.TrimLeft(path, "/")); err == nil && u.Host == v.base.Host {
+		at = *u
+	}
+	v.l.b.send(v.session, "Page.navigate", map[string]any{"url": at.String()})
+	v.settle()
+}
+
+// signIn sends the form of the app with the test account. What the app then keeps in this
+// browser stays for the page that is looked at.
+func (v *view) signIn(with Login) {
+	v.goTo(with.Path)
+	v.mu.Lock()
+	v.signing = true
+	v.mu.Unlock()
+	user, _ := json.Marshal(with.User)
+	password, _ := json.Marshal(with.Password)
+	var missing struct{ Result struct{ Value string } }
+	err := v.ask(&missing, fmt.Sprintf("%s(%s, %s)", strings.TrimSpace(signinScript), user, password))
+	if err != nil {
+		missing.Result.Value = "the page did not answer"
+	}
+	if missing.Result.Value != "" {
+		v.find("signin", "", missing.Result.Value)
+		return
+	}
+	time.Sleep(300 * time.Millisecond) // the script sends it after a moment
+	v.mu.Lock()
+	v.busy = time.Now()
+	v.mu.Unlock()
+	v.settle()
+	v.mu.Lock()
+	v.signed, v.signing, v.loads = true, false, 0
+	v.mu.Unlock()
 }
 
 // hold stops the scripts and the animations of the page, and reports whether
@@ -811,7 +880,8 @@ func (v *view) ping() chan answer {
 	return c
 }
 
-func (v *view) ask(into any, width int) error {
+// ask runs a script of Konsolai in a world of its own in the page.
+func (v *view) ask(into any, expression string) error {
 	v.mu.Lock()
 	frame := v.frame
 	v.mu.Unlock()
@@ -820,7 +890,7 @@ func (v *view) ask(into any, width int) error {
 		return err
 	}
 	var raw json.RawMessage
-	if err := v.call("Runtime.evaluate", map[string]any{"expression": pageScript + "(" + strconv.Itoa(maxFindings) + ")",
+	if err := v.call("Runtime.evaluate", map[string]any{"expression": expression,
 		"contextId": made.ExecutionContextID, "returnByValue": true, "timeout": askTime.Milliseconds()}, &raw, askTime+time.Second); err != nil {
 		return err
 	}
@@ -831,6 +901,7 @@ type pageFacts struct {
 	Width, Full, Height          int
 	Title, URL                   string
 	Viewport, Login, Empty, Many bool
+	Parts                        []Part
 	Wide, Away, Cut, Broken      []struct {
 		Name, Text, Way, URL string
 		Left, Right          int
@@ -839,6 +910,10 @@ type pageFacts struct {
 
 func (v *view) facts(p pageFacts, phone bool) {
 	v.Title, v.URL, v.Login = p.Title, v.short(p.URL), p.Login
+	v.Parts = p.Parts
+	if v.signed && p.Login {
+		v.add("signin", v.refused, "the page still asks for a password")
+	}
 	if p.Empty {
 		v.add("empty", "", "")
 	}

@@ -1,3 +1,4 @@
+import { PanelRight, Plus } from "lucide-react";
 import * as React from "react";
 import { readFlow } from "./home";
 import { SIDES, onSide, readSide, sideOf, waitingBySide, waitingWords, writeSide } from "./side";
@@ -16,23 +17,30 @@ import { MenuButton } from "./components/Menu";
 import { PageBar } from "./components/PageBar";
 import { TeamCardPage } from "./components/TeamCard";
 import type { CardDraft, TeamsClient } from "./components/TeamCard";
-import { MissingLine, TeamNew } from "./components/TeamNew";
+import { DayLine, MissingLine, TeamNew } from "./components/TeamNew";
 import { WaitingList } from "./components/TeamRun";
+import { TeamPath } from "./components/TeamPath";
 import { TeamWork } from "./components/TeamWork";
 import { buildConversation } from "./conversation";
-import { whoAsks, withLive, withModelNames } from "./teamBoard";
-import type { BoardMember, TeamRun } from "./teamBoard";
+import { LEAD, pageNow, whoAsks, withLive, withModelNames } from "./teamBoard";
+import type { Board, BoardMember, TeamRun } from "./teamBoard";
 import { teamTurns } from "./teamTurns";
 import { toMember } from "./teamMember";
-import { NO_PLACE, cardsSaved, dollars, dropTeamWords, keepCard, keepTeamWords, newCard, newWorker, placeName, questionsOf, readKeptCard, readPlace, readTeams, readTeamWords, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
+import { hasPicture } from "./memberPage";
+import { NO_PLACE, cardsSaved, conversationState, dayWarning, dollars, dropTeamWords, generalOver, keepCard, keepTeamEdit, keepTeamWords, newCard, newWorker, placeName, questionsOf, readKeptCard, readPlace, readTeams, readTeamWords, teamOf, teamsAt, waitingRows, writePlace } from "./teams";
 import type { KeptCard, Team, TeamPlace } from "./teams";
 import { useTeamRuns, useTeams } from "./useTeams";
 import { apiFetch } from "./key";
 import { changedFileCount } from "./changeCount";
 import { ChatView } from "./components/ChatView";
+import { ContextMenuHost } from "./components/ContextMenu";
+import { ShelfButton, ShelfPanel } from "./components/ShelfButton";
+import { SideTabs } from "./components/SideTabs";
+import { ToastHost, toast } from "./components/Toast";
 import type { ComposerDraft } from "./components/Composer";
 import { AppBar, AppOutputDialog } from "./components/AppBar";
 import { AppView } from "./components/AppView";
+import { DesignView } from "./components/DesignView";
 import type { Level } from "./components/AppView";
 import { ChangesView } from "./components/ChangesView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -45,7 +53,15 @@ import { markAgentRenamed, markAgentStopping, mergeAgents, readAgentRuns } from 
 import { workspaceFetchFile } from "./components/FileView";
 import { SettingsPage } from "./components/SettingsPage";
 import { SetupScreen } from "./components/SetupScreen";
-import type { SettingsSection } from "./components/SettingsPage";
+import { askForNotices, readNotices, workOf, writeNotices } from "./news";
+import { useNews } from "./useNews";
+import { alsoAtWork, followed, sentFrom } from "./generalLead";
+import type { TeamAsk } from "./generalLead";
+import { useAsks } from "./useGeneral";
+import { GeneralWork } from "./components/GeneralWork";
+import { TeamAskDock } from "./components/TeamAskDock";
+import type { Mention } from "./quote";
+import type { Look, SettingsSection } from "./components/SettingsPage";
 import { WorkspacePicker } from "./components/WorkspacePicker";
 import { fileResolveInputs } from "./markdown";
 import type { ResolvedFileLink } from "./markdown";
@@ -53,7 +69,8 @@ import { Sidebar } from "./components/Sidebar";
 import { cx } from "./format";
 import { UndoDialog, sentence } from "./components/UndoDialog";
 import { TopBar } from "./components/TopBar";
-import type { ViewTab } from "./components/TopBar";
+import type { LeadWay, ViewTab } from "./components/TopBar";
+import { DeleteTeamDialog } from "./components/TeamsSide";
 import type { UsageAnswer } from "./usage";
 import { UsagePage } from "./components/UsagePage";
 import { ProjectPage } from "./components/ProjectPage";
@@ -75,6 +92,15 @@ import {
 import { agentModels, boxModel, entryKey, modelKey } from "./composer";
 import type { CommandRun } from "./commands";
 import type { OptimisticSession } from "./history";
+import { shelfOf, withOpened } from "./shelf";
+import type { ShelfThing } from "./shelf";
+import { APP_TAB, PAGE_TAB, fileTab, tabAfter, tabsOf, withTab, withoutTab } from "./sideTabs";
+import { NO_LOOK, keepBeside, keepLook, readAddress, readBeside, readLook, readSpot } from "./spots";
+import type { Address, OpenedFile, Spot } from "./spots";
+import { dropUnsent, isNewOwner } from "./unsent";
+import type { Keeper } from "./useFollow";
+import { NO_SPOTS, useSpots } from "./useSpots";
+import type { Spots } from "./useSpots";
 import { selectScopeData } from "./scope";
 import type { Scope } from "./scope";
 import { copyText } from "./clipboard";
@@ -350,6 +376,11 @@ function safeSessionStorage(): Storage | null {
   }
 }
 
+/** openedAddress is the place of a link that the user opened. After a reload the history knows more than the address. */
+function openedAddress(): Address | null {
+  return typeof window === "undefined" || readSpot(window.history.state) !== null ? null : readAddress(window.location.pathname);
+}
+
 /** safeLocalStorage is window.localStorage, or null where reading it throws. */
 function safeLocalStorage(): Storage | null {
   if (typeof window === "undefined") {
@@ -390,6 +421,7 @@ export function App(): React.ReactElement {
   const [dingEnabled, setDingEnabled] = React.useState<boolean>(() =>
     typeof window !== "undefined" ? readDingEnabled(window.localStorage) : true,
   );
+  const [noticesOn, setNoticesOn] = React.useState<boolean>(() => readNotices(safeLocalStorage()));
   const dingPlayerRef = React.useRef<DingPlayer | null>(null);
   const lastDingedQuestionRef = React.useRef<string | null>(null);
   const [session, setSession] = React.useState<SessionDetail | null>(null);
@@ -412,13 +444,8 @@ export function App(): React.ReactElement {
   );
   // WEB-32 A3: the file opened from an answer/narration/action link. It stands
   // beside the page until it is closed, and is cleared per session.
-  const [openFile, setOpenFile] = React.useState<{
-    readonly path: string;
-    readonly lineStart: number | null;
-    readonly lineEnd: number | null;
-    /** A file picked with @ is read from this project, by the server's id (a new session has no id yet). */
-    readonly project: string | null;
-  } | null>(null);
+  // A file picked with @ is read from its own project: a new session has no id yet.
+  const [openFile, setOpenFile] = React.useState<OpenedFile | null>(null);
   const openFileProject = openFile?.project ?? null;
   // One reader per project: a new function each render would make the file view
   // fetch again on every render.
@@ -427,13 +454,59 @@ export function App(): React.ReactElement {
     [openFileProject],
   );
   const openFileSessionRef = React.useRef<string | null>(null);
+  // The files with a tab at the right, and whether that side is put away. of: the
+  // conversation that they belong to. list: the list stands there while no tab is open.
+  const [beside, setBeside] = React.useState<{ readonly of: string | null; readonly tabs: readonly OpenedFile[]; readonly hidden: boolean; readonly list: boolean }>({ of: null, tabs: [], hidden: false, list: false });
+  React.useEffect(() => {
+    if (beside.of !== null && !isNewOwner(beside.of)) {
+      keepLook(safeLocalStorage(), beside.of, { tabs: beside.tabs, hidden: beside.hidden });
+    }
+  }, [beside]);
+  // The places for Back and Forward. What they are is known at the end of the render.
+  const spotsRef = React.useRef<Spots>(NO_SPOTS);
+  spotsRef.current = NO_SPOTS;
+  const quiet = useSpots(spotsRef);
+  React.useEffect(() => {
+    // The first message makes the conversation: it takes the place of Home.
+    if (selectedId === OPTIMISTIC_SESSION_ID) {
+      quiet();
+    }
+  }, [selectedId, quiet]);
+  const readingKeeper = React.useMemo<Keeper>(
+    () => ({
+      read: (page) => readLook(safeLocalStorage(), page).reading,
+      keep: (page, reading) => {
+        if (!isNewOwner(page)) {
+          keepLook(safeLocalStorage(), page, { reading });
+        }
+      },
+    }),
+    [],
+  );
   React.useEffect(() => {
     const current = session?.id ?? null;
+    const keeps = current !== null && !isNewOwner(current);
     if (openFileSessionRef.current !== current) {
       openFileSessionRef.current = current;
-      setOpenFile(null);
+      // On a narrow window a file covers the chat, so nobody finds it open.
+      const kept = keeps && !isOverlayLayout(window.innerWidth) ? readLook(safeLocalStorage(), current).file : null;
+      if (kept !== null) {
+        quiet();
+      }
+      setOpenFile(kept);
+      const look = keeps ? readLook(safeLocalStorage(), current) : NO_LOOK;
+      setBeside({ of: current, tabs: kept !== null ? withTab(look.tabs, kept) : look.tabs, hidden: look.hidden, list: false });
+      return;
     }
-  }, [session?.id]);
+    if (openFile !== null) {
+      // What is opened is also seen.
+      setBeside((previous) => ({ ...previous, tabs: withTab(previous.tabs, openFile), hidden: false, list: false }));
+    }
+    if (keeps) {
+      const opened = readLook(safeLocalStorage(), current).opened;
+      keepLook(safeLocalStorage(), current, { file: openFile, ...(openFile !== null ? { opened: withOpened(opened, openFile) } : {}) });
+    }
+  }, [session?.id, openFile]);
 
   const [statusModels, setStatusModels] = React.useState<readonly StatusModel[] | null>(null);
   // The poll follows a changed setting; until it answers the bootstrap counts.
@@ -445,8 +518,21 @@ export function App(): React.ReactElement {
   const [outputOf, setOutputOf] = React.useState<{ readonly id: string; readonly command: string } | null>(null);
   // The app that is shown beside the chat. Hidden, it stays loaded.
   // It is the app of a project: its dev version comes in the same place.
-  const [appShown, setAppShown] = React.useState<{ readonly project: string; readonly hidden: boolean } | null>(null);
+  const [appShown, setAppShown] = React.useState<{ readonly project: string; readonly hidden: boolean } | null>(() =>
+    readBeside(safeLocalStorage(), "app", (kept) => (typeof kept["project"] === "string" ? { project: kept["project"], hidden: kept["hidden"] === true || isOverlayLayout(window.innerWidth) } : null)),
+  );
+  React.useEffect(() => keepBeside(safeLocalStorage(), "app", appShown), [appShown]);
+  // The page of a designer beside the chat. It opens by itself with its first picture, and a
+  // close counts for the whole conversation.
+  const [design, setDesign] = React.useState<{ readonly session: string; readonly member: string; readonly size: string; readonly open: boolean; readonly chosen?: boolean } | null>(() =>
+    readBeside(safeLocalStorage(), "design", ({ session: of, member, size, open }) =>
+      typeof of === "string" && typeof member === "string" && typeof size === "string" ? { session: of, member, size, open: open === true && !isOverlayLayout(window.innerWidth) } : null,
+    ),
+  );
+  React.useEffect(() => keepBeside(safeLocalStorage(), "design", design), [design]);
   // The element picked in it. It waits above the message box of its session.
+  // Marked parts of answers that wait for the next message, by conversation.
+  const [mentions, setMentions] = React.useState<Readonly<Record<string, readonly Mention[]>>>({});
   const [pick, setPick] = React.useState<{
     readonly session: string;
     readonly picked: Picked;
@@ -508,7 +594,7 @@ export function App(): React.ReactElement {
   draftWorkspaceRef.current = draftWorkspace;
   // The side of the sidebar while no session is open: what Home starts. An open
   // session decides the side itself (see side below).
-  const [homeSide, setHomeSide] = React.useState<Side>(() => readSide(safeSessionStorage(), safeLocalStorage()));
+  const [homeSide, setHomeSide] = React.useState<Side>(() => openedAddress()?.side ?? readSide(safeSessionStorage(), safeLocalStorage()));
   // Only a change of the side moves, and only for the time of the motion.
   const [sideMoves, setSideMoves] = React.useState(false);
   // The session last open on each side; null after "New session" or "New chat".
@@ -530,18 +616,35 @@ export function App(): React.ReactElement {
   const teamPageRef = React.useRef(teamPage);
   teamPageRef.current = teamPage;
   // The card that is not saved yet. It stays for this tab when its page closes.
-  const [firstKept] = React.useState(() => readKeptCard(safeSessionStorage()));
+  const [firstKept] = React.useState(() => readKeptCard(safeLocalStorage()));
   const keptCardRef = React.useRef<KeptCard | null>(firstKept);
   const [, setKeptChanges] = React.useState(0);
+  // The worker whose conversation the Work page opens with.
+  const [workGoes, setWorkGoes] = React.useState<{ readonly to: string | null; readonly number: number }>({ to: null, number: 0 });
+  const openMember = React.useCallback((to: string | null): void => setWorkGoes((previous) => ({ to, number: previous.number + 1 })), []);
+  // The worker whose conversation is open there, or null.
+  const [talksWith, setTalksWith] = React.useState<string | null>(null);
   const keepTeamCard = (kept: KeptCard | null): void => {
     keptCardRef.current = kept;
-    keepCard(safeSessionStorage(), kept);
+    keepCard(safeLocalStorage(), kept);
   };
   // Messages to a lead at work that the history does not have yet.
   const [saidToLead, setSaidToLead] = React.useState<Readonly<Record<string, readonly string[]>>>({});
   // A message that a general lead wrote. It waits in the box of that team.
   const [written, setWritten] = React.useState<(ComposerDraft & { readonly session: string }) | null>(null);
   const writtenCount = React.useRef(0);
+  // The conversation of a general lead whose words the user took to a team. It follows that team.
+  const [deleteTeam, setDeleteTeam] = React.useState<Team | null>(null);
+  const [deletingTeam, setDeletingTeam] = React.useState(false);
+  const fromGeneralRef = React.useRef<{ readonly general: string; readonly team: number | null; readonly session: string | null; /** What the general lead calls the work. */ readonly title?: string } | null>(null);
+  const takeGeneral = (team: number | null, session: string | null): { readonly from_general?: string; readonly title?: string } => {
+    const from = fromGeneralRef.current;
+    if (from === null || session === null ? from?.team !== team || team === null : from.session !== session) {
+      return {};
+    }
+    fromGeneralRef.current = null;
+    return from === null ? {} : { from_general: from.general, ...(session === null && from.title !== undefined ? { title: from.title } : {}) };
+  };
   // The choice of the user for each session; without one the setting counts.
   // It is saved with the session; here it is until the page reads it again.
   const [subAgentChoices, setSubAgentChoices] = React.useState<Readonly<Record<string, SubAgentsMode>>>({});
@@ -604,6 +707,8 @@ export function App(): React.ReactElement {
   const [remoteHosts, setRemoteHosts] = React.useState<readonly string[] | null>(null);
   const [themeName, setThemeName] = React.useState("");
   const [appearanceMode, setAppearanceMode] = React.useState("");
+  // A look that the settings show before it is saved.
+  const [triedLook, setTriedLook] = React.useState<Look | null>(null);
   const [paletteEpoch, setPaletteEpoch] = React.useState(0);
   // F3: remember that this server has no regenerate routes (404/405/501).
   const [regenerateUnavailable, setRegenerateUnavailable] = React.useState(false);
@@ -816,11 +921,13 @@ export function App(): React.ReactElement {
   const themes = React.useMemo(() => readThemes(boot.phase === "ready" ? boot.bootstrap.themes : undefined), [boot]);
   const themeContract = readThemePreference(boot.phase === "ready" ? boot.bootstrap.theme : undefined);
   const appearanceContract = readAppearance(boot.phase === "ready" ? boot.bootstrap.appearance : undefined);
-  const effectiveAppearance = appearanceMode.length > 0 ? appearanceMode : appearanceContract?.current ?? "auto";
+  const savedAppearance = appearanceMode.length > 0 ? appearanceMode : appearanceContract?.current ?? "auto";
+  const effectiveAppearance = triedLook?.appearance ?? savedAppearance;
   // WEB-24 F13: configured theme > bootstrap.theme.current > amber (never the
   // old stylesheet default).
   const resolvedThemeName = effectiveThemeName(themeName, themeContract?.current);
-  const theme = React.useMemo(() => resolveTheme(themes, resolvedThemeName), [themes, resolvedThemeName]);
+  const savedTheme = React.useMemo(() => resolveTheme(themes, resolvedThemeName), [themes, resolvedThemeName]);
+  const theme = React.useMemo(() => (triedLook === null ? savedTheme : resolveTheme(themes, triedLook.theme)), [themes, savedTheme, triedLook]);
   React.useEffect(() => {
     const root = typeof document !== "undefined" ? document.documentElement : null;
     if (root === null) {
@@ -894,6 +1001,16 @@ export function App(): React.ReactElement {
     if (typeof window !== "undefined") {
       writeDingEnabled(window.localStorage, enabled);
     }
+  }, []);
+
+  const saveNotices = React.useCallback(async (on: boolean): Promise<string> => {
+    const why = on ? await askForNotices() : "";
+    if (why.length === 0) {
+      setNoticesOn(on);
+      writeNotices(safeLocalStorage(), on);
+      toast("Settings saved");
+    }
+    return why;
   }, []);
 
   // R5: workspaces group sessions by their cwd; "current" starts new sessions.
@@ -1155,17 +1272,17 @@ export function App(): React.ReactElement {
   };
 
   const saveConfigKey = React.useCallback(
-    (key: string, value: unknown, failed: (message: string) => void = setConfigError): void => {
+    (key: string, value: unknown, failed: (message: string) => void = setConfigError): Promise<void> => {
       if (client === null) {
-        return;
+        return Promise.resolve();
       }
       if (client.setConfig === undefined) {
         failed("This server does not expose configuration writes.");
-        return;
+        return Promise.resolve();
       }
       setSavingKey(key);
       setConfigError(null);
-      void client
+      return client
         .setConfig({ key, value })
         .then((saved) => {
           const savedValue =
@@ -1176,6 +1293,9 @@ export function App(): React.ReactElement {
           }
           if (key === "ui.appearance" && typeof value === "string") {
             setAppearanceMode(value);
+          }
+          if (key !== "agent.flow") {
+            toast("Settings saved");
           }
         })
         .catch((error: unknown) => {
@@ -1190,24 +1310,29 @@ export function App(): React.ReactElement {
 
   const changeFlow = React.useCallback(
     (flow: AgentFlow): void => {
-      saveConfigKey("agent.flow", flow, (message) => {
+      void saveConfigKey("agent.flow", flow, (message) => {
         setBanner({ message: `Could not change the flow: ${message}`, actions: [] });
       });
     },
     [saveConfigKey],
   );
 
-  const applyTheme = React.useCallback(
-    (name: string): void => {
-      setThemeName(name);
-      saveConfigKey("ui.theme", name);
-    },
-    [saveConfigKey],
-  );
-  const applyAppearance = React.useCallback(
-    (mode: string): void => {
-      setAppearanceMode(mode);
-      saveConfigKey("ui.appearance", mode);
+  const saveLook = React.useCallback(
+    (look: Partial<Look>): void => {
+      // One after the other: both go into the same file, and an error of the first stays to read.
+      let failed = false;
+      const fail = (message: string): void => {
+        failed = true;
+        setConfigError(message);
+      };
+      void (async () => {
+        if (look.theme !== undefined) {
+          await saveConfigKey("ui.theme", look.theme, fail);
+        }
+        if (look.appearance !== undefined && !failed) {
+          await saveConfigKey("ui.appearance", look.appearance, fail);
+        }
+      })();
     },
     [saveConfigKey],
   );
@@ -1437,6 +1562,18 @@ export function App(): React.ReactElement {
       }
       setApprovalMode(bootstrap.approval);
       setBoot({ phase: "ready", bootstrap, projects: projectGroups });
+      const linked = openedAddress()?.session;
+      if (linked !== undefined && selectedIdRef.current === null) {
+        const found = linked !== null && (inTeams ? teamOf(bootTeams.teams, linked) !== null : sideOf(withChats(projectGroups), linked) !== null);
+        selectedIdRef.current = found ? linked : null;
+        setSelectedId(selectedIdRef.current);
+        if (!found) {
+          setSession(draftSession());
+        }
+        if (linked !== null && !found) {
+          setBanner({ message: "The conversation of this address is not here any more.", actions: [] });
+        }
+      }
       // P1: the commands registry is optional; a 501/404 keeps the static
       // display-only palette instead of blocking the page.
       if (nextClient.commands !== undefined) {
@@ -1471,6 +1608,9 @@ export function App(): React.ReactElement {
         for (const turn of bootstrapTurns) {
           attachTurn(nextClient, turn, false);
         }
+      }
+      if (linked !== undefined) {
+        return;
       }
       if (bootstrapTurns.length > 0 && !inTeams) {
         // A turn of the other side goes on there; the switch says when it waits.
@@ -1707,7 +1847,14 @@ export function App(): React.ReactElement {
             // F10: the stored detail now owns the conversation; drop the live
             // activity/trajectory/outcome so tool lines and the finished notice
             // are not shown twice. The plan/answered state stays for R4.
-            setLiveFor(turnSessionKey, (previous) => settleStoredTurn(previous));
+            // Konsolai can have begun the next turn by itself, and no list of running turns has
+            // one of a team: join it here, or its question waits without a button.
+            const running = readActiveTurn(detail.active_turn);
+            if (running !== null) {
+              attachTurn(client, running, false);
+            } else {
+              setLiveFor(turnSessionKey, (previous) => settleStoredTurn(previous));
+            }
             setAnswering(false);
             try {
               const trail = await client.trajectory(turnSessionKey);
@@ -1733,7 +1880,7 @@ export function App(): React.ReactElement {
         }
       })();
     },
-    [client, setLiveFor],
+    [client, setLiveFor, attachTurn],
   );
   refreshRef.current = (turnSessionKey: string): void => {
     refreshAfterTurn(turnSessionKey);
@@ -1849,7 +1996,7 @@ export function App(): React.ReactElement {
           if (sentPick !== null) {
             setPick((previous) => previous ?? { session: currentKey, picked: sentPick });
           }
-          client.tellLead(id, text).then(() => {
+          client.tellLead(id, text, takeGeneral(null, id).from_general).then(() => {
             setComposerDraft((previous) => (previous?.session === currentKey ? undefined : previous));
           }, (error: unknown) => {
             setSaidToLead((previous) => ({ ...previous, [id]: (previous[id] ?? []).filter((_one, at, all) => at !== all.lastIndexOf(text)) }));
@@ -1910,8 +2057,9 @@ export function App(): React.ReactElement {
         ),
       );
       setWritten(null);
+      const general = teaming ? takeGeneral(team?.id ?? null, continueSession) : {};
       const create = (): ReturnType<WebClient["createTurn"]> =>
-        client.createTurn(teaming ? { text, ...(continueSession !== null ? { session_id: continueSession } : team !== null ? { team: team.id } : {}), ...(sentPick !== null ? { pick: sentPick } : {}) } : {
+        client.createTurn(teaming ? { text, ...general, ...(continueSession !== null ? { session_id: continueSession } : team !== null ? { team: team.id } : {}), ...(sentPick !== null ? { pick: sentPick } : {}) } : {
           text,
           model,
           approval: approvalForTurn(session?.approval_mode, approvalMode),
@@ -2381,6 +2529,8 @@ export function App(): React.ReactElement {
         return;
       }
       const last = team.sessions[0];
+      const general = selectedIdRef.current;
+      fromGeneralRef.current = general === null ? null : { general, team: team.id, session: last?.id ?? null };
       if (last === undefined) {
         startWithTeam(team);
       } else {
@@ -2391,12 +2541,66 @@ export function App(): React.ReactElement {
     },
     [selectSession, startWithTeam],
   );
+  /** Sends it from the conversation of the general lead, where the user stays. */
+  const sendToTeam = async (teamId: number, message: string, title: string): Promise<void> => {
+    const team = teamsRef.current.find((one) => one.id === teamId);
+    const general = selectedIdRef.current;
+    if (client === null || team === undefined || general === null) {
+      throw new Error("This team is not there any more.");
+    }
+    const last = team.sessions[0];
+    if (last?.needs === "keep" || last?.needs === "yes") {
+      throw new Error(`${team.name} waits for your answer first.`);
+    }
+    try {
+      await cardsSaved();
+      if (last?.line?.state === "works" && client.tellLead !== undefined) {
+        await client.tellLead(last.id, message, general);
+      } else {
+        await client.createTurn({ text: message, from_general: general, ...(last !== undefined ? { session_id: last.id } : { team: team.id, title }) }, []);
+      }
+    } catch (error: unknown) {
+      throw new Error(describeError(error));
+    }
+    refreshTeamsRef.current();
+    setRunsAgain((number) => number + 1);
+  };
   /** A team that a general lead misses: its words stand in New team, below those that are there. */
-  const describeTeam = (words: string): void => {
-    const storage = safeSessionStorage();
+  const describeTeam = (words: string, title: string): void => {
+    const storage = safeLocalStorage();
     const typed = readTeamWords(storage, shownPlace).trim();
+    fromGeneralRef.current = selectedIdRef.current === null ? null : { general: selectedIdRef.current, team: null, session: null, title };
     keepTeamWords(storage, shownPlace, typed.includes(words.trim()) ? typed : [typed, words.trim()].filter((part) => part.length > 0).join("\n\n"));
     openTeamPage({ kind: "new" });
+  };
+  const teamDeleted = (team: Team): void => {
+    const many = team.conversations;
+    // What the user has open stays, unless it went with the team.
+    const gone = (teamPage?.kind === "card" && teamPage.id === team.id) || team.sessions.some((session) => session.id === selectedIdRef.current) || startTeam === team.id;
+    if (gone) {
+      openPlace(team.projectId ?? NO_PLACE);
+    }
+    teamsList.refresh();
+    refreshWorkspacesRef.current();
+    toast(`Deleted the team \u201c${team.name}\u201d${many === 0 ? "" : many === 1 ? " and its conversation" : ` and its ${many} conversations`}.`);
+  };
+  const confirmDeleteTeam = (): void => {
+    const team = deleteTeam;
+    if (client?.deleteTeam === undefined || team === null || deletingTeam) {
+      return;
+    }
+    setDeletingTeam(true);
+    client
+      .deleteTeam(team.id)
+      .then(() => {
+        keepTeamEdit(safeLocalStorage(), team.id, null);
+        teamDeleted(team);
+      })
+      .catch((error: unknown) => setBanner({ message: describeError(error), actions: [] }))
+      .finally(() => {
+        setDeletingTeam(false);
+        setDeleteTeam(null);
+      });
   };
   const openUsage = React.useCallback((): void => {
     setProjectPage(null);
@@ -2420,14 +2624,20 @@ export function App(): React.ReactElement {
   const closeProject = React.useCallback((): void => {
     setProjectPage(null);
   }, []);
+  const moveRef = React.useRef<(sessionId: string, to: number | null, back: boolean) => void>(() => undefined);
   const moveToProject = React.useCallback(
-    (sessionId: string, to: number | null): void => {
+    (sessionId: string, to: number | null, back = false): void => {
       if (client?.moveToProject === undefined) {
         return;
       }
+      const moved = findSession(projectSourcesRef.current, sessionId);
+      const from = moved === null ? to : (moved.project_id ?? null);
       client.moveToProject(sessionId, to).then(
         () => {
           refreshWorkspacesRef.current();
+          if (!back) {
+            toast("Moved", from === to ? null : () => moveRef.current(sessionId, from, true));
+          }
         },
         (error: unknown) => {
           setBanner({ message: `Could not move the session: ${describeError(error)}`, actions: [] });
@@ -2437,6 +2647,7 @@ export function App(): React.ReactElement {
     },
     [client],
   );
+  moveRef.current = moveToProject;
   /** The next session starts in this project: a chat belongs to it, a coding session works in its folder. */
   const startInProject = React.useCallback(
     (kind: SessionKind, project: SharedProject): void => {
@@ -2663,6 +2874,8 @@ export function App(): React.ReactElement {
       .then(() => {
         setDeleteTarget(null);
         setDeleteBusy(false);
+        void dropUnsent(safeLocalStorage(), (owner) => owner === deletedId);
+        keepLook(safeLocalStorage(), deletedId, NO_LOOK);
         const known = sidebarProjectsFor({
           readyProjects: boot.phase === "ready" ? boot.projects : null,
           workspaceData,
@@ -2776,6 +2989,7 @@ export function App(): React.ReactElement {
           .sessions()
           .then((sessions) => {
             const projects: readonly ProjectGroup[] = Array.isArray(sessions.projects) ? sessions.projects : [];
+            void dropUnsent(safeLocalStorage(), (owner) => findSession(projects, owner) === null && teamOf(teamsRef.current, owner) === null);
             const known = selectedIdRef.current;
             if (known !== null && findSession(projects, known) === null) {
               const next = firstSessionId(onSide(withChats(projects), sideRef.current));
@@ -2848,6 +3062,9 @@ export function App(): React.ReactElement {
           event.preventDefault();
           setSidebarOpen(false);
           return;
+        }
+        if (event.defaultPrevented) {
+          return; // it closed something already, so it does not stop the turn too
         }
         const action = escAction({
           settingsOpen: settingsOpenRef.current,
@@ -3172,7 +3389,37 @@ export function App(): React.ReactElement {
       cancelled = true;
     };
   }, [filesEnabled, session, linkWorkspaceRoot, isChat]);
-  const teamRuns = useTeamRuns(client, isTeam ? selectedId : null, turnActive ? (selectedTurnId ?? "") : "");
+  const [runsAgain, setRunsAgain] = React.useState(0);
+  const teamRuns = useTeamRuns(client, isTeam ? selectedId : null, turnActive ? (selectedTurnId ?? "") : "", runsAgain);
+  // Konsolai writes to a general lead by itself, also while this window is hidden. The list says so.
+  const stamp = openTeam?.sessions.find((one) => one.id === selectedId)?.updatedAt ?? "";
+  const seenStamp = React.useRef<{ readonly id: string | null; readonly stamp: string }>({ id: null, stamp: "" });
+  React.useEffect(() => {
+    const before = seenStamp.current;
+    seenStamp.current = { id: selectedId, stamp };
+    if (selectedId !== null && before.id === selectedId && before.stamp.length > 0 && before.stamp !== stamp && !turnActive) {
+      refreshAfterTurn(selectedId);
+      setRunsAgain((number) => number + 1);
+    }
+  }, [selectedId, stamp, turnActive, refreshAfterTurn]);
+  // The questions of the teams that the open general lead follows.
+  const asksFor = (openTeam?.general === true ? openTeam.sessions.find((one) => one.id === selectedId)?.asksFor : undefined) ?? [];
+  const teamAsks = useAsks(client, asksFor.length > 0 ? selectedId : null, asksFor.join(" "), asksFor.length > 0);
+  const [answeringTeam, setAnsweringTeam] = React.useState("");
+  const answerTeam = (ask: TeamAsk, decision: Decision, text?: string): void => {
+    if (client === null || answeringTeam.length > 0) {
+      return;
+    }
+    setAnsweringTeam(ask.question.question_id);
+    client
+      .answer(ask.turnId, answerRequest(ask.question, decision, text))
+      .catch((error: unknown) => setBanner({ message: isExpiredQuestionError(error) ? "That question is over." : describeError(error), actions: [] }))
+      .finally(() => {
+        setAnsweringTeam("");
+        teamAsks.refresh();
+        refreshTeamsRef.current();
+      });
+  };
   // The list says what waits for the user, so it follows each question at once.
   const askedNow = isTeam ? `${turnActive} ${live.question?.question_id ?? ""}` : "";
   React.useEffect(() => {
@@ -3207,6 +3454,17 @@ export function App(): React.ReactElement {
       showPlace(openPlaceId);
     }
   }, [openPlaceId, showPlace]);
+  const narrow = isOverlayLayout(windowWidth);
+  const designRun = isTeam && selectedId !== null ? (withLive(teamRuns?.runs ?? NO_RUNS, live.teamBoard).at(-1) ?? null) : null;
+  const painted = designRun?.board.members.find((member) => hasPicture(member.page)) ?? null;
+  React.useEffect(() => {
+    if (painted !== null && !narrow && design?.session !== selectedKey) {
+      setDesign({ session: selectedKey, member: painted.name, size: "desktop", open: true });
+    }
+  }, [painted?.name, narrow, selectedKey, design?.session]);
+
+  useNews(workOf(nowRows({ projects: sidebarProjects, views: runningViews, runningIds: runningSessions }), teams), boot.phase === "ready" && teamsList.asked, selectedKey, noticesOn, selectSession);
+
   if (boot.phase === "loading") {
     // WEB-28 Q15: the boot brand lives inside StateViews now.
     return <LoadingApp />;
@@ -3345,6 +3603,7 @@ export function App(): React.ReactElement {
     events: visibleTrajectory(storedEvents, [...live.trajectory, ...liveAgentTrajectory(live)], live.turn !== null),
   };
   const agentScope = scope.kind === "agent";
+  const mentionsOf = `${selectedKey} ${scope.kind === "agent" ? scope.id : ""}`;
   // WEB-33 group 3e: one chat page, scoped to the lead or one agent. The pure
   // selector returns the exact data for the ChatView, Trajectory, Changes,
   // composer and status bar below; no agent page is rendered anywhere.
@@ -3418,16 +3677,87 @@ export function App(): React.ReactElement {
         }
       : undefined;
   const shownFile = !pageOpen && openFile !== null && (session !== null || openFile.project !== null) ? openFile : null;
-  const fileOpen = shownFile !== null;
+  // On a narrow window there are no tabs: one thing covers the chat, as before.
+  const away = !narrow && beside.hidden;
+  const fileOpen = shownFile !== null && !away;
   // The app beside the page. A file covers it, and it stays loaded behind that.
   const canShowApp = client?.showApp !== undefined && client.pickElement !== undefined && app !== null && app.state === "running" && app.url.length > 0;
   const appOpen = canShowApp && appShown !== null && appShown.project === app.project;
-  const appVisible = appOpen && !appShown.hidden && !pageOpen && !fileOpen;
-  const sideOpen = fileOpen || appVisible;
-  const narrow = isOverlayLayout(windowWidth);
-  const sideKind = appVisible ? ("app" as const) : ("panel" as const);
+  const appFront = appOpen && !appShown.hidden && !pageOpen && shownFile === null;
+  const appVisible = appFront && !away;
+  const designShown = design?.session === selectedKey && design.open ? design : null;
+  // On Work it is the page of the worker whose conversation is open.
+  const besideTalk = tab === "work" && talksWith !== null;
+  // It follows who works, until the user opens the page of one worker.
+  const pageOf = designShown === null ? "" : designShown.chosen === true || !turnActive || designRun === null ? designShown.member : pageNow(designRun.board, designShown.member);
+  const designer = designShown === null ? null : (designRun?.board.members.find((member) => member.name === (besideTalk ? talksWith : pageOf)) ?? null);
+  const designHere = designer !== null && (tab === "chat" || (besideTalk && (hasPicture(designer.page) || designer.name === pageOf))) && !pageOpen;
+  const designFront = designHere && shownFile === null && !appFront;
+  const designVisible = designFront && !away;
+  const showDesign = (member: string, size: string): void => {
+    setOpenFile(null);
+    setAppShown((previous) => (previous === null ? null : { ...previous, hidden: true }));
+    setBeside((previous) => ({ ...previous, hidden: false, list: false }));
+    setDesign({ session: selectedKey, member, size, open: true, chosen: true });
+  };
+  const openDesign = (member: string, size: string): void => {
+    showDesign(member, size);
+    setTab("chat");
+  };
+  // ---- the tabs at the right
+  const sideTabs = narrow || pageOpen ? [] : tabsOf(appOpen ? (app?.command ?? "") : null, designHere ? `Page of ${designer.title}` : null, beside.tabs);
+  const frontTab = shownFile !== null ? fileTab(shownFile) : appFront ? APP_TAB : designFront ? PAGE_TAB : "";
+  const pickTab = (next: { readonly id: string; readonly file: OpenedFile | null }): void => {
+    setBeside((previous) => ({ ...previous, hidden: false, list: false }));
+    setOpenFile(next.file);
+    if (next.file === null) {
+      setAppShown((previous) => (previous === null ? null : { ...previous, hidden: next.id !== APP_TAB }));
+    }
+  };
+  const closeTabs = (ids: readonly string[]): void => {
+    setBeside((previous) => ({ ...previous, tabs: ids.reduce(withoutTab, previous.tabs) }));
+    if (ids.includes(frontTab)) {
+      const next = ids.length === 1 ? tabAfter(sideTabs, frontTab) : (sideTabs.find((one) => !ids.includes(one.id)) ?? null);
+      if (next !== null) {
+        pickTab(next);
+      } else {
+        setOpenFile(null);
+      }
+    }
+    if (ids.includes(APP_TAB)) {
+      setAppShown(null);
+    }
+    if (ids.includes(PAGE_TAB) && designShown !== null) {
+      setDesign({ ...designShown, open: false });
+    }
+  };
+  const listShown = !narrow && !pageOpen && !away && frontTab === "" && beside.list;
+  const sideOpen = fileOpen || appVisible || designVisible || listShown;
+  const toggleSide = (): void => {
+    const first = sideTabs.at(-1);
+    if (sideOpen) {
+      setBeside((previous) => ({ ...previous, hidden: true, list: false }));
+    } else if (frontTab === "" && first !== undefined) {
+      pickTab(first);
+    } else {
+      setBeside((previous) => ({ ...previous, hidden: false, list: frontTab === "" }));
+    }
+  };
+  const openThing = (thing: ShelfThing): void => {
+    if (thing.kind === "page") {
+      openDesign(thing.member, narrow ? "phone" : "desktop");
+    } else {
+      setOpenFile(thing.file);
+    }
+  };
+  const shelf =
+    selectedId === null || selectedId === OPTIMISTIC_SESSION_ID || session === null || session.id !== selectedId || agentScope
+      ? null
+      : shelfOf(readFileChanges(session.file_changes), designRun?.board.members ?? [], readLook(safeLocalStorage(), selectedId).opened);
+  // One width for all tabs, so the chat does not jump between two of them.
+  const sideKind = narrow ? ("panel" as const) : ("app" as const);
   const sideRoom = { windowWidth, other: sidebarOpen ? panelWidths.sidebar : 0 };
-  const sideWidth = appVisible ? clampPanelWidth("app", panelWidths.app, sideRoom) : panelWidths.panel;
+  const sideWidth = narrow ? panelWidths.panel : clampPanelWidth("app", panelWidths.app, sideRoom);
   const folderPath = selectedId !== null ? linkWorkspaceRoot : "";
   const home = boot.phase === "ready" ? (boot.bootstrap.home ?? "") : "";
   const waitingReview = live.question?.kind === "keep_files" ? live.question.review : undefined;
@@ -3459,10 +3789,28 @@ export function App(): React.ReactElement {
   startTeamRef.current = chosenTeam;
   const teamName = openTeam?.name ?? teamOfSession?.name ?? "";
   const generalLead = openTeam?.general ?? teamOfSession?.general ?? false;
+  /** The way to the general lead of a project, from the pages of its teams. */
+  const leadOver = (team: Pick<Team, "id" | "projectId"> | null): LeadWay | null => {
+    const lead = generalOver(teams, team);
+    return lead === null
+      ? null
+      : {
+          name: lead.name,
+          onOpen: () => {
+            const last = lead.sessions[0];
+            if (last === undefined) {
+              startWithTeam(lead);
+            } else {
+              selectSession(last.id);
+            }
+          },
+        };
+  };
   // The board of the stream counts until the finished run is loaded.
   const runLoaded = teamRuns !== null && !turnActive && teamRuns.runs.at(-1)?.live === false;
   const runsNow = teamRuns === null ? withLive(NO_RUNS, live.teamBoard) : withLive(teamRuns.runs, runLoaded ? null : live.teamBoard);
   const workRuns = withModelNames(runsNow, displayModels);
+  const generalState = conversationState(openTeam?.sessions.find((one) => one.id === selectedId) ?? { line: null, needs: null }, true);
   const teamWhy = teamsList.state?.why ?? "";
   const teamFix = teamsList.state?.fix ?? "";
   const startsNew = isTeam && selectedId === null && !hasTurn && chosenTeam === null;
@@ -3479,8 +3827,8 @@ export function App(): React.ReactElement {
       place={shownPlace}
       why={teamWhy}
       fix={teamFix}
-      canLead={here.some((team) => !team.general) && !here.some((team) => team.general)}
-      storage={safeSessionStorage()}
+      canLead={!here.some((team) => team.general)}
+      storage={safeLocalStorage()}
       kept={keptCardRef.current !== null}
       onOpenKept={() => {
         const kept = keptCardRef.current;
@@ -3515,9 +3863,9 @@ export function App(): React.ReactElement {
   const workBoard = workRuns.at(-1)?.board;
   const asksOnWork = turnActive && live.question !== null && workBoard !== undefined ? whoAsks(workBoard, live.question.title) : "";
   const asksForWork = turnActive && live.question?.kind === "keep_files" && live.question.choices.some((choice) => choice.decision === "change");
-  const tellWorker = async (id: string, member: BoardMember, text: string): Promise<void> => {
+  const tellWorker = async (id: string, member: BoardMember, text: string, sentPick?: Picked): Promise<void> => {
     if (!turnActive || client?.tellWorker === undefined) {
-      sendTurnRef.current(toMember(member.title, text), "");
+      sendTurnRef.current(toMember(member.title, text), "", [], sentPick ?? null);
       return;
     }
     if (asksForWork) {
@@ -3527,11 +3875,15 @@ export function App(): React.ReactElement {
       return;
     }
     try {
-      const said = await client.tellWorker(id, member.name, text);
+      const said = await client.tellWorker(id, member.name, text, sentPick);
       setSaidToLead((previous) => ({ ...previous, [id]: [...(previous[id] ?? []), said] }));
     } catch (error: unknown) {
       throw new Error(error instanceof ApiError && error.code === "idle" ? sentence(error.message) : describeError(error));
     }
+  };
+  const openLimits = (): void => {
+    openSettings();
+    setSettingsSection("models");
   };
   const goOnWithTeam = (): void => {
     setTab("chat");
@@ -3557,22 +3909,116 @@ export function App(): React.ReactElement {
           money: chosenTeam === null ? "" : `Up to ${dollars(chosenTeam.card.limits.money)}`,
           below: waitsForUser,
           missing: chosenTeam?.general === true ? null : <MissingLine why={teamWhy} fix={teamFix} />,
+          today: <DayLine text={dayWarning((selectedId === null ? chosenTeam : openTeam)?.card ?? null, teamsList.state?.days ?? {})} onLimits={openLimits} />,
           blocked: selectedId === null && chosenTeam?.general !== true && teamWhy.length > 0,
           onGoOn: goOnWithTeam,
           onEdit: editTeam,
-          onWatch: () => setTab("work"),
+          onLimits: openLimits,
+          onWatch: () => {
+            openMember(null);
+            setTab("work");
+          },
+          onOpenMember: (name: string) => {
+            openMember(name);
+            setTab("work");
+          },
+          onOpenPage: painted !== null && designShown === null ? (name?: string) => openDesign(name ?? painted.name, narrow ? "phone" : "desktop") : undefined,
+          onSendTo: sendToTeam,
+          follow: (board: Board) => {
+            const sent = sentFrom(board, runsNow);
+            // Below the newest answer stand all teams that work, also those that the user began elsewhere.
+            return followed(generalLead && board === runsNow.at(-1)?.board ? [...sent, ...alsoAtWork(teams, openTeam?.projectId ?? null, sent)] : sent, teams);
+          },
+          ask:
+            teamAsks.asks.length === 0 ? null : (
+              <TeamAskDock asks={teamAsks.asks} answering={answeringTeam} onAnswer={answerTeam} onOpen={selectSession} />
+            ),
           onWrite: writeToTeam,
           onNewTeam: describeTeam,
           onOpenReport: selectSession,
         }
       : null;
-  const shownTab: ViewTab = isTeam ? (generalLead || (isChat && tab === "changes") || tab === "trajectory" ? "chat" : tab) : (isChat && tab === "changes") || tab === "work" ? "chat" : tab;
+  const shownTab: ViewTab = isTeam ? (((generalLead || isChat) && tab === "changes") || tab === "trajectory" ? "chat" : tab) : (isChat && tab === "changes") || tab === "work" ? "chat" : tab;
+  // ---- Back and Forward of the browser
+  const goTo = (there: Spot, first: boolean): void => {
+    const id = there.session;
+    if (id !== null && id !== selectedId && sideOf(projectSourcesRef.current, id) === null && teamOf(teamsRef.current, id) === null && turnForSession(activeTurns, id) === null) {
+      openHome(); // it was deleted since
+      return;
+    }
+    if (there.side !== side) {
+      setSideMoves(true);
+      setHomeSide(there.side);
+    }
+    const file = isOverlayLayout(windowWidth) && first ? null : there.file;
+    if (id === selectedId) {
+      setOpenFile(file);
+    } else if (id === null) {
+      openHome();
+    } else {
+      keepLook(safeLocalStorage(), id, { file });
+      setSelectedId(id);
+    }
+    setTab(there.tab);
+    openMember(there.tab === "work" ? there.member : null);
+    setUsageOpen(there.page?.kind === "usage");
+    const project = there.page?.kind === "project" ? there.page : null;
+    setProjectPage((previous) => (project === null ? null : previous !== null && previous.id === project.id && previous.folder === project.folder ? previous : { id: project.id, folder: project.folder, visit: (previous?.visit ?? 0) + 1 }));
+    const kept = keptCardRef.current;
+    setTeamPage((previous) =>
+      there.page?.kind === "team"
+        ? { kind: "card", id: there.page.id }
+        : there.page?.kind !== "new-team"
+          ? null
+          : previous !== null && previous.kind !== "card"
+            ? previous
+            : kept !== null
+              ? { kind: "draft", draft: { card: kept.card, general: kept.general, why: "" }, nonce: Date.now() }
+              : { kind: "new" },
+    );
+  };
+  // What lies over the page goes first.
+  const closeOver = (): boolean => {
+    if (settingsOpen) {
+      setSettingsOpen(false);
+    } else if (pickerOpen) {
+      setPickerOpen(false);
+    } else if (sidebarOpen && isOverlayLayout(windowWidth)) {
+      setSidebarOpen(false);
+    } else {
+      return false;
+    }
+    return true;
+  };
+  const arrived = boot.phase === "ready" && session !== null && selectedId !== OPTIMISTIC_SESSION_ID;
+  const spot: Spot | null = !arrived
+    ? null
+    : {
+        session: selectedId,
+        side,
+        tab: selectedId === null ? "chat" : shownTab,
+        page: usageOpen
+          ? { kind: "usage" }
+          : projectPage !== null
+            ? { kind: "project", id: projectPage.id, folder: projectPage.folder }
+            : cardOpen === null
+              ? null
+              : cardOpen.kind === "card"
+                ? { kind: "team", id: cardOpen.id }
+                : { kind: "new-team" },
+        member: shownTab === "work" ? talksWith : null,
+        // Until the conversation is there the file is still that of the last one.
+        file: openFileSessionRef.current === (selectedId ?? DRAFT_ID) ? openFile : null,
+      };
+  spotsRef.current = { spot, go: goTo, closeOver };
   const noSessions = safeProjects.every((project) => !Array.isArray(project.sessions) || project.sessions.length === 0);
 
   // 0.7.1 A13: the resize widths reach the grid as CSS variables (CSSOM, so
   // the strict CSP needs no inline style exception).
   return (
     <div className={shellClass(sidebarOpen, sideOpen, sideMoves)} style={{ "--layout-sidebar-w": `${panelWidths.sidebar}px`, "--layout-panel-w": `${sideWidth}px` }}>
+      <ContextMenuHost />
+      <ToastHost />
       <a className="skip-link" href="#main">
         Skip to content
       </a>
@@ -3599,9 +4045,12 @@ export function App(): React.ReactElement {
                 projects: teamProjects,
                 place: shownPlace,
                 onPlace: openPlace,
+                onEditProject: (id: number) => openProject({ id, folder: "" }),
                 openCard: cardOpen === null ? null : cardOpen.kind === "card" ? cardOpen.id : 0,
                 onOpenCard: (id: number) => openTeamPage({ kind: "card", id }),
                 onNewTeam: () => openTeamPage({ kind: "new" }),
+                onStart: startWithTeam,
+                onDelete: setDeleteTeam,
               }
             : null
         }
@@ -3654,6 +4103,7 @@ export function App(): React.ReactElement {
             title={cardTeam?.name ?? (cardOpen?.kind === "draft" ? (cardOpen.draft.general ? "General lead" : "New team") : cardOpen === null ? placeName(shownPlace, teamProjects) : "New team")}
             sidebarOpen={sidebarOpen}
             onOpenSidebar={openSidebar}
+            lead={leadOver(cardTeam ?? { id: 0, projectId: shownPlace === NO_PLACE ? null : shownPlace })}
           />
         ) : pageOpen ? null : (
           <TopBar
@@ -3670,7 +4120,17 @@ export function App(): React.ReactElement {
                 ? { name: teamName, general: generalLead, noFolder: isChat, onOpen: () => openTeamPage({ kind: "card", id: openTeamId }) }
                 : undefined
             }
+            lead={isTeam ? leadOver(selectedId === null ? chosenTeam : openTeam) : null}
             waiting={hiddenWaiting}
+            shelf={
+              narrow ? (
+                shelf !== null ? <ShelfButton shelf={shelf} Icon={PanelRight} onOpen={openThing} /> : undefined
+              ) : shelf !== null || sideTabs.length > 0 ? (
+                <button type="button" className={cx("icon-button", sideOpen && "icon-button--on")} aria-pressed={sideOpen} aria-label={sideOpen ? "Hide the right side" : "Show the right side"} title={sideOpen ? "Hide the right side. Its tabs stay open." : "Show the right side"} onClick={toggleSide}>
+                  <PanelRight size={17} strokeWidth={1.7} aria-hidden="true" />
+                </button>
+              ) : undefined
+            }
             onTab={(next) => {
               if (isOverlayLayout(windowWidth)) {
                 // On a narrow window the file or the app covers the page of the tab.
@@ -3678,6 +4138,9 @@ export function App(): React.ReactElement {
                 setAppShown((previous) => (previous === null ? null : { ...previous, hidden: true }));
               }
               setFocusPath(null);
+              if (next === "work" && tab === "work") {
+                openMember(null); // from the conversation with a worker back to the whole team
+              }
               setTab(next);
             }}
             changeCount={changeCount}
@@ -3724,6 +4187,18 @@ export function App(): React.ReactElement {
             </span>
           </div>
         ) : null}
+        {isTeam && !generalLead && !pageOpen && !agentScope && workBoard !== undefined && (shownTab === "chat" || shownTab === "work") ? (
+          <TeamPath
+            board={workBoard}
+            open={shownTab === "chat" ? LEAD : (talksWith ?? "")}
+            onOpen={(name) => {
+              if (name !== LEAD) {
+                openMember(name);
+              }
+              setTab(name === LEAD ? "chat" : "work");
+            }}
+          />
+        ) : null}
         <div className={cx("main__body", sideOpen && "main__body--side")}>
           <div className="main__page">
           <ErrorBoundary
@@ -3757,14 +4232,14 @@ export function App(): React.ReactElement {
                 }}
                 onOpenProject={openProject}
                 onChanged={() => refreshWorkspacesRef.current()}
-                onDeleted={(project, empty) => {
+                onDeleted={(project) => {
                   setProjectPage(null);
                   if (shownPlace === project.id) {
                     showPlace(NO_PLACE);
                   }
                   setDraftProject((previous) => (previous === project.id ? null : previous));
                   refreshWorkspacesRef.current();
-                  setBanner({ message: `Deleted the project \u201c${project.name}\u201d.${empty ? "" : ` Its sessions${project.folder.length > 0 ? " and its folder" : ""} are still there.`}`, actions: [] });
+                  setBanner({ message: `Deleted the project \u201c${project.name}\u201d. Its sessions${project.folder.length > 0 ? " and its folder" : ""} are still there.`, actions: [] });
                 }}
                 onOpenSession={selectSession}
                 onStart={startInProject}
@@ -3782,7 +4257,7 @@ export function App(): React.ReactElement {
                 }}
                 onMove={(moved, to) => moveToProject(moved.id, to)}
                 onClose={closeProject}
-                storage={safeSessionStorage()}
+                storage={safeLocalStorage()}
               />
             ) : cardOpen !== null && cardOpen.kind === "new" ? (
               newTeamPage
@@ -3800,9 +4275,12 @@ export function App(): React.ReactElement {
                 sidebarOpen={sidebarOpen}
                 onSaved={(team, note) => {
                   const job = keptCardRef.current?.job ?? "";
-                  dropTeamWords(safeSessionStorage(), [NO_PLACE, ...teamProjects.map((project) => project.id)], job.length > 0 ? job : team.card.words);
+                  dropTeamWords(safeLocalStorage(), [NO_PLACE, ...teamProjects.map((project) => project.id)], job.length > 0 ? job : team.card.words);
                   keepTeamCard(null);
                   teamsList.refresh();
+                  if (fromGeneralRef.current?.team === null) {
+                    fromGeneralRef.current = { ...fromGeneralRef.current, team: team.id };
+                  }
                   startWithTeam(team);
                   if (job.length > 0) {
                     writtenCount.current += 1;
@@ -3814,18 +4292,16 @@ export function App(): React.ReactElement {
                 }}
                 onDraft={(card) => keepTeamCard({ place: shownPlace, general: cardOpen.kind === "draft" && cardOpen.draft.general, card, job: keptCardRef.current?.job ?? "" })}
                 onChanged={teamsList.refresh}
-                onLost={(team, why) => setBanner({ message: `The last change in the card of ${team.name} was not saved. ${why}`, actions: [] })}
-                onDeleted={(team, conversations) => {
-                  openPlace(team.projectId ?? NO_PLACE);
-                  refreshWorkspacesRef.current();
-                  setBanner({ message: `Deleted the team \u201c${team.name}\u201d${conversations === 0 ? "" : conversations === 1 ? " and its conversation" : ` and its ${conversations} conversations`}.`, actions: [] });
-                }}
+                onLost={(team, why) => setBanner({ message: `The changes in the card of ${team.name} are not saved. ${why.length > 0 ? why : "They are still there when you open the card."}`, actions: [] })}
+                onDeleted={teamDeleted}
                 onCopied={(team) => {
                   teamsList.refresh();
                   showPlace(team.projectId ?? NO_PLACE);
                   openPlace(team.projectId ?? NO_PLACE);
                   openTeamPage({ kind: "card", id: team.id });
                 }}
+                onProjects={() => refreshWorkspacesRef.current()}
+                storage={safeLocalStorage()}
                 onPlace={(place) => {
                   if (cardOpen.kind === "draft" && keptCardRef.current !== null) {
                     keepTeamCard({ ...keptCardRef.current, place });
@@ -3848,12 +4324,31 @@ export function App(): React.ReactElement {
               <p className="team-page__gone">{teamsList.state === null ? "Loading the team" : "This team is not there any more."}</p>
             ) : startsNew ? (
               newTeamPage
+            ) : shownTab === "work" && selectedId !== null && generalLead ? (
+              <GeneralWork
+                client={client as WebClient}
+                name={teamName}
+                state={generalState}
+                teams={teams.filter((team) => team.projectId === (openTeam?.projectId ?? null))}
+                now={clock}
+                onOpen={(id, member) => {
+                  selectSession(id);
+                  openMember(member);
+                  setTab("work");
+                }}
+                onStart={startWithTeam}
+              />
             ) : shownTab === "work" && selectedId !== null ? (
               <TeamWork
                 key={selectedId}
                 client={client as WebClient}
                 sessionId={selectedId}
                 job={session?.title ?? ""}
+                goes={workGoes}
+                onOpenPage={openDesign}
+                onMember={setTalksWith}
+                pageOf={designVisible && besideTalk ? designer.name : ""}
+                onShowPage={(name) => showDesign(name, narrow ? "phone" : "desktop")}
                 run={workRuns.at(-1) ?? null}
                 now={clock}
                 membersNow={live.membersNow}
@@ -3864,6 +4359,7 @@ export function App(): React.ReactElement {
                 onEdit={editTeam}
                 onStop={stopTurn}
                 onGoOn={goOnWithTeam}
+                onLimits={openLimits}
                 onStopWorker={(name) => {
                   client?.stopWorker?.(selectedId, name).catch((error: unknown) => setBanner({ message: describeError(error), actions: [] }));
                 }}
@@ -3873,7 +4369,6 @@ export function App(): React.ReactElement {
                 }}
                 runs={workRuns}
                 turns={session === null ? [] : teamTurns(buildConversation({ session, live, turnActive, now: clock }), workRuns, [], session.messages)}
-                storage={safeSessionStorage()}
                 messages={session?.messages ?? NO_MESSAGES}
                 said={[...(saidToLead[selectedId] ?? []), ...(live.optimisticUser === null ? [] : [live.optimisticUser])]}
                 asks={asksOnWork}
@@ -3883,7 +4378,7 @@ export function App(): React.ReactElement {
                   ) : null
                 }
                 asksForWork={asksForWork}
-                onTellWorker={(member, text) => tellWorker(selectedId, member, text)}
+                onTellWorker={(member, text, sentPick) => tellWorker(selectedId, member, text, sentPick)}
                 onChat={() => setTab("chat")}
               />
             ) : shownTab === "chat" ? (
@@ -3974,10 +4469,12 @@ export function App(): React.ReactElement {
                             {...(canShowApp
                               ? {
                                   onShow: () => {
-                                    if (appVisible) {
+                                    if (appVisible && !narrow) {
+                                      toggleSide();
+                                    } else if (appVisible) {
                                       setAppShown(null);
                                     } else {
-                                      closeFile();
+                                      pickTab({ id: APP_TAB, file: null });
                                       setAppShown({ project: app.project, hidden: false });
                                     }
                                   },
@@ -4025,13 +4522,8 @@ export function App(): React.ReactElement {
                     }
                     sendTurnRef.current(text, model, pictures, sent);
                   }}
-                  onMention={(text, model) => {
-                    if (agentScope) {
-                      scopeData.composer.send(text);
-                      return;
-                    }
-                    sendTurnRef.current(text, model);
-                  }}
+                  mentions={mentions[mentionsOf] ?? []}
+                  onMentions={(next) => setMentions((previous) => ({ ...previous, [mentionsOf]: next }))}
                   now={clock}
                   {...(composerDraft !== undefined && composerDraft.session === selectedKey ? { draft: composerDraft } : {})}
                   {...(agentScope
@@ -4043,7 +4535,8 @@ export function App(): React.ReactElement {
                       })}
                   onStop={stopTurn}
                   onAnswer={agentScope ? () => undefined : answerQuestion}
-                  storage={safeSessionStorage()}
+                  storage={safeLocalStorage()}
+                  keeper={readingKeeper}
                   onRegenerate={agentScope ? () => undefined : regenerate}
                   regenerating={agentScope ? false : regenBusy}
                   workspaceRoot={linkWorkspaceRoot}
@@ -4141,12 +4634,15 @@ export function App(): React.ReactElement {
               onCommit={(width) => commitPanel(sideKind, width)}
             />
           ) : null}
+          {sideOpen && !narrow ? <SideTabs tabs={sideTabs} front={frontTab} onPick={pickTab} onClose={closeTabs} more={shelf !== null ? <ShelfButton shelf={shelf} Icon={Plus} label="Open something else" onOpen={openThing} /> : null} /> : null}
+          {listShown && shelf !== null ? <ShelfPanel shelf={shelf} onOpen={openThing} /> : null}
           {appOpen && client?.showApp !== undefined && client.pickElement !== undefined ? (
             <AppView
               key={app.id}
               app={app}
               hidden={!appVisible}
               alone={narrow}
+              tabbed={!narrow}
               show={client.showApp.bind(client)}
               find={client.pickElement.bind(client)}
               level={pickLevel !== null && pickLevel.app === app.id ? pickLevel : null}
@@ -4171,15 +4667,38 @@ export function App(): React.ReactElement {
               onClose={() => setAppShown(narrow ? { project: app.project, hidden: true } : null)}
             />
           ) : null}
-          {shownFile !== null ? (
+          {designer !== null && designRun !== null && designShown !== null && client !== null && selectedId !== null ? (
+            <DesignView
+              key={`${selectedId} ${designer.name}`}
+              client={client}
+              sessionId={selectedId}
+              run={designRun}
+              member={designer}
+              now={clock}
+              doesNow={live.membersNow[designer.name] ?? null}
+              live={turnActive}
+              hears={turnActive && teamRuns?.hears === true && asksOnWork === "" && designer.state !== "gone"}
+              noSandbox={false}
+              size={designShown.size}
+              hidden={!designVisible}
+              alone={narrow}
+              tabbed={!narrow}
+              besideTalk={besideTalk}
+              onTell={(text, picked) => tellWorker(selectedId, designer, text, picked ?? undefined)}
+              onClose={() => setDesign({ ...designShown, open: false })}
+            />
+          ) : null}
+          {shownFile !== null && fileOpen ? (
             <RightPanel
+              key={fileTab(shownFile)}
+              tabbed={!narrow}
               sessionId={session?.id ?? ""}
               path={shownFile.path}
               lineStart={shownFile.lineStart ?? undefined}
               lineEnd={shownFile.lineEnd ?? undefined}
               filesCapability={bootstrap.capabilities.files}
               {...(openFileFetch !== undefined ? { fetchFile: openFileFetch } : {})}
-              onClose={closeFile}
+              onClose={narrow ? closeFile : toggleSide}
             />
           ) : null}
         </div>
@@ -4189,10 +4708,12 @@ export function App(): React.ReactElement {
           bootstrap={bootstrap}
           themes={themes}
           appearanceOptions={appearanceContract?.options ?? ["auto", "dark", "light"]}
-          themeName={theme?.name ?? resolvedThemeName ?? DEFAULT_THEME_NAME}
-          appearance={effectiveAppearance}
+          themeName={savedTheme?.name ?? resolvedThemeName ?? DEFAULT_THEME_NAME}
+          appearance={savedAppearance}
           dingEnabled={dingEnabled}
           onToggleDing={toggleDing}
+          noticesOn={noticesOn}
+          onNotices={saveNotices}
           config={configData}
           configLoading={configLoading}
           configError={configError}
@@ -4211,8 +4732,8 @@ export function App(): React.ReactElement {
           onSection={setSettingsSection}
           onClose={closeSettings}
           onSaveConfig={saveConfigKey}
-          onApplyTheme={applyTheme}
-          onApplyAppearance={applyAppearance}
+          onSaveLook={saveLook}
+          onTryLook={setTriedLook}
           onSaveSecret={saveSecretHandler}
           onDeleteSecret={deleteSecretHandler}
           onSwitchProfile={switchProfileHandler}
@@ -4317,6 +4838,7 @@ export function App(): React.ReactElement {
           onCancel={cancelDeleteSession}
         />
       ) : null}
+      {deleteTeam !== null ? <DeleteTeamDialog team={deleteTeam} busy={deletingTeam} onConfirm={confirmDeleteTeam} onCancel={() => setDeleteTeam(null)} /> : null}
       {clearOpen ? (
         <ClearHistoryDialog
           metadata={clearMetadata}

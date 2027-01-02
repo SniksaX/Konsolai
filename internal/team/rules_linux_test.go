@@ -177,14 +177,14 @@ func TestScratchFolder(t *testing.T) {
 	b := newBench(t, sample, map[string][]step{
 		leadName: {agree("", nil), give(order{"id": "one", "worker": "a", "goal": "Add the page."}), joins("true")},
 		"a": {do("run_shell", obj{"command": "echo jar > cookies.txt && pwd", "cwd": "scratch"}), do("run_shell", obj{"command": "cat cookies.txt", "cwd": "scratch"}),
-			write("page.txt", "page\n"), done("Done.")},
+			write("scratch/try.txt", "try\n"), write("page.txt", "page\n"), done("Done.")},
 	})
 	team := b.run(card("a"))
 	if got := strings.Join(b.model.results("a"), "\n"); !strings.Contains(got, "/tmp/scratch") || !strings.Contains(got, "jar") {
 		t.Errorf("the scratch folder does not work:\n%s", got)
 	}
-	if k := team.Snapshot().task("one"); strings.Join(k.Files, " ") != "page.txt" {
-		t.Errorf("shared %q", k.Files)
+	if k := team.Snapshot().task("one"); strings.Join(k.Files, " ") != "page.txt" || len(k.Left) != 1 || !strings.HasPrefix(k.Left[0], "scratch (only for tries") {
+		t.Errorf("shared %q, left out %q", k.Files, k.Left)
 	}
 }
 

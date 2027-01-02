@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -68,6 +69,12 @@ type TurnRequest struct {
 	// Team is the id of the team that a NEW session is with, or 0. It decides the
 	// project, the folder and the models.
 	Team int64 `json:"team"`
+	// FromGeneral is the conversation of the general lead from which the user sends this to a
+	// team. It then hears of the end.
+	FromGeneral string `json:"from_general,omitempty"`
+	// Title is what the general lead calls that work: the name of a NEW session. The message
+	// of a general lead is long, and its first words say little.
+	Title string `json:"title,omitempty"`
 	// TeamRun or GeneralRun is what the server made of the team, and live hears it.
 	TeamRun    *turn.TeamRun    `json:"-"`
 	GeneralRun *turn.GeneralRun `json:"-"`
@@ -261,6 +268,15 @@ type Server struct {
 	turns    map[string]*liveTurn
 	recent   []*liveTurn
 	maxTurns int
+
+	// dayMu guards dayLimits, which stay for dayLimitsFor: the page asks for them often.
+	dayMu     sync.Mutex
+	dayLimits map[string]turn.DayLimit
+	dayRead   time.Time
+	// newsMu guards news: the teams that ended a run, by the conversation of the general
+	// lead that did not hear of it yet. It is taken before turnMu.
+	newsMu sync.Mutex
+	news   map[string][]string
 
 	// keyMu guards the token of the next link and the keys that this process gave.
 	keyMu sync.Mutex
@@ -535,8 +551,11 @@ func sessionErrorCause(err error) string {
 	return "database error"
 }
 
+// pageAddress are the addresses of the page (web/src/spots.ts). Each one is the same document.
+var pageAddress = regexp.MustCompile(`^/(?:(?:chat|code|teams|team|project|usage)(?:/[^/]+){0,3})?$`)
+
 func (s *Server) index(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/" {
+	if !pageAddress.MatchString(r.URL.Path) {
 		http.NotFound(w, r)
 		return
 	}
@@ -1000,6 +1019,12 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 	// v0.8: the session's stored scouts, so a reloaded page rebuilds the agent
 	// rows and lanes. Absent when the session never ran a scout.
 	if runs, err := s.opts.Sessions.ListAgentRuns(r.Context(), sess.ID); err == nil && len(runs) > 0 {
+		if sess.TeamID != nil {
+			// The page asks /team/talk for what a worker said. Each pause of a run stores it all again.
+			for i := range runs {
+				runs[i].Transcript = nil
+			}
+		}
 		detail["agent_runs"] = agentRunRows(runs, acts, sess.CWD)
 	}
 	writeJSON(w, http.StatusOK, detail)

@@ -9,6 +9,8 @@ import { isRecord, readArray, readNumber, readStringList, readText, readTrimmed 
 import { dollars, minutes, readLine, sentence } from "./teams.ts";
 import type { TeamLine, Tone } from "./teams.ts";
 import { modelFullName } from "./format.ts";
+import { hasPicture, readPage } from "./memberPage.ts";
+import type { MemberPage } from "./memberPage.ts";
 import type { ModelInfo } from "./types.ts";
 
 export const LEAD = "lead";
@@ -29,6 +31,8 @@ export interface BoardMember {
   readonly removed: number;
   /** It changes no files. */
   readonly notes: boolean;
+  /** The page of a designer as its last look saw it. */
+  readonly page?: MemberPage | null;
 }
 
 export interface BoardSpan {
@@ -112,6 +116,15 @@ export interface Board {
   readonly choices: readonly TeamChoice[];
   /** What a general lead started, or null. */
   readonly plan: TeamPlan | null;
+  /** The conversations that the user began from here. */
+  readonly sent?: readonly SentTeam[];
+}
+
+/** A conversation of a team that a general lead follows. */
+export interface SentTeam {
+  readonly team: string;
+  readonly teamId: number;
+  readonly sessionId: string;
 }
 
 export interface TeamRun {
@@ -171,6 +184,7 @@ export function readBoard(value: unknown): Board | null {
         added: readNumber(row["added"]) ?? 0,
         removed: readNumber(row["removed"]) ?? 0,
         notes: row["notes"] === true,
+        page: readPage(row["page"]),
       })),
     tasks: readArray(value["tasks"])
       .filter(isRecord)
@@ -206,6 +220,10 @@ export function readBoard(value: unknown): Board | null {
         : [];
     }),
     plan: readPlan(value["plan"]),
+    sent: readArray(value["sent"]).flatMap((row): readonly SentTeam[] => {
+      const sessionId = isRecord(row) ? readTrimmed(row["session_id"]) : "";
+      return isRecord(row) && sessionId.length > 0 ? [{ team: readTrimmed(row["team"]), teamId: readNumber(row["team_id"]) ?? 0, sessionId }] : [];
+    }),
   };
 }
 
@@ -298,6 +316,12 @@ export function needsOf(board: Board, task: BoardTask): readonly string[] {
   return [...new Set(open.map((other) => memberTitle(board, other.worker)))];
 }
 
+/** waitsFor says for whom the lead waits. Before the run begins that is a free place. */
+function waitsFor(board: Board): string {
+  const busy = workersOf(board).filter((worker) => worker.state === "working").map((worker) => worker.title);
+  return busy.length > 0 ? `Waits for ${busy.join(", ")}` : board.tasks.length > 0 ? "Waits for its workers" : "Waits for a free place";
+}
+
 /** memberState is what a member of the team does now, in a few words. */
 export function memberState(board: Board, member: BoardMember): MemberState {
   if (member.name === LEAD) {
@@ -307,7 +331,7 @@ export function memberState(board: Board, member: BoardMember): MemberState {
         return { mark: "work", tone: "accent", text: board.tasks.length === 0 ? "Makes the plan" : "Watches and joins" };
       case "waiting":
       case "queued":
-        return { mark: "sleep", tone: "muted", text: "Waits for another team" };
+        return { mark: "sleep", tone: "muted", text: waitsFor(board) };
       case "paused":
         return { mark: "warn", tone: "warn", text: "Paused" };
       default:
@@ -333,7 +357,7 @@ export function memberState(board: Board, member: BoardMember): MemberState {
     case "done":
       return { mark: "ok", tone: "ok", text: "Done" };
     default:
-      return { mark: "dot", tone: "muted", text: "No job yet" };
+      return { mark: "dot", tone: "muted", text: board.line.state === "over" ? "Had no job" : "No job yet" };
   }
 }
 
@@ -351,6 +375,11 @@ export const WAITS_FOR_USER: MemberState = { mark: "warn", tone: "warn", text: "
 /** busyWorkers are the workers that had something to do in this run. */
 export function busyWorkers(board: Board): readonly BoardMember[] {
   return workersOf(board).filter((worker) => board.tasks.some((task) => task.worker === worker.name));
+}
+
+/** hasJob is false for a worker that did nothing in this run. */
+export function hasJob(board: Board, member: BoardMember): boolean {
+  return member.name === LEAD || member.spent > 0 || (member.state !== "idle" && member.state !== "") || board.tasks.some((task) => task.worker === member.name);
 }
 
 /** leadLine is what the lead does now: it waits for its workers, or its own newest step. */
@@ -441,7 +470,7 @@ export function planState(row: PlanRow): { readonly mark: GlyphName; readonly to
     case "waits":
       return say("sleep", "muted", row.why || (row.after.length > 0 ? `Waits for the files of ${row.after.join(" and ")}` : "Waits"));
     case "queued":
-      return say("sleep", "muted", "Waits for another team to end");
+      return say("sleep", "muted", "Waits for a free place, until another team ends");
     case "works":
       return say("work", "accent", row.backs > 0 ? "Works again, it was sent back" : "Works");
     case "asks":
@@ -468,7 +497,7 @@ export function planFoot(board: Board, plan: TeamPlan): string {
 export function boardTitle(board: Board): string {
   const { line } = board;
   if (line.state === "queued") {
-    return "Waits for another team";
+    return "Waits for a free place";
   }
   if (line.state === "over") {
     return "The team is done";
@@ -646,4 +675,19 @@ export function timeLine(run: TeamRun, clock: number): TimeLine {
     { at: nowAt, text: run.live ? "now" : "end", now: true },
   ];
   return { bars, joins, now: nowAt, ticks, links: links.join("") };
+}
+
+/** pathOf are the lead and the workers with a job, and the one that is open. */
+export function pathOf(board: Board, open: string): readonly BoardMember[] {
+  return board.members.filter((member) => member.name === LEAD || member.name === open || hasJob(board, member));
+}
+
+/**
+ * pageNow is the worker whose page stands beside the chat: the one that works on
+ * its page now, else the one that was there.
+ */
+export function pageNow(board: Board, shown: string): string {
+  const makes = (member: BoardMember): boolean => member.state === "working" && hasPicture(member.page);
+  const working = board.members.filter(makes);
+  return working.length === 0 || working.some((member) => member.name === shown) ? shown : (working.at(-1)?.name ?? shown);
 }

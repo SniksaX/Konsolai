@@ -321,19 +321,23 @@ func TestExtras(t *testing.T) {
 		want  string // Folder, Files, NoDiff
 		other string // what the usual question has
 	}{
-		"new":                {run: []string{next}, want: ".next 4 2"},
-		"ignored":            {files: map[string]string{".gitignore": ".next\n"}, run: []string{next}, want: ".next 4 2"},
-		"built before":       {files: map[string]string{".next/BUILD_ID": "old\n", ".next/old": "x\n"}, run: []string{"rm .next/old; " + next}, want: ".next 5 2"},
-		"a page is gone":     {files: map[string]string{"app/page.js": page, "app/a": "1\n"}, add: "app", run: []string{next + "cp app/page.js .next/page.js; rm app/page.js"}, want: ".next 5 2", other: "app/page.js"},
-		"tracked":            {files: map[string]string{"out/a.js": "1\n"}, add: "out", run: []string{"echo 2 > out/b.js"}, other: "out/b.js"},
-		"there and not made": {files: map[string]string{"out/a.js": "1\n"}, run: []string{"echo 2 > out/b.js"}, other: "out/b.js"},
-		"a file tool wrote":  {stage: "dist/own.js", run: []string{"echo 2 > dist/b.js"}, other: "dist/b.js dist/own.js"},
-		"moved and changed":  {files: map[string]string{"src/a.js": page}, add: "src", run: []string{"mkdir build; mv src/a.js build/a.js; echo more >> build/a.js"}, other: "build/a.js src/a.js"},
-		"compiled again":     {files: map[string]string{"src/a.js": page}, add: "src", run: []string{"mkdir dist; echo compiled > dist/a.js; rm src/a.js"}, want: "dist 1 0", other: "src/a.js"},
-		"deleted":            {files: map[string]string{".next/a": "1\n"}, run: []string{"rm -r .next"}, other: ".next/a"},
-		"build info":         {files: map[string]string{"old.tsbuildinfo": "1\n"}, add: "old.tsbuildinfo", run: []string{"echo 2 > old.tsbuildinfo; echo 2 > tsconfig.tsbuildinfo"}, want: "tsconfig.tsbuildinfo 1 0", other: "old.tsbuildinfo"},
-		"left by tests":      {run: []string{"echo 1 > server.log; echo 1 > notes.txt; echo x > cookies.txt", `printf '# Netscape HTTP Cookie File\n' > jar`}, want: " 3 0", other: "notes.txt"},
-		"a log of git":       {files: map[string]string{"server.log": "1\n"}, add: "server.log", run: []string{"echo 2 >> server.log"}, other: "server.log"},
+		"new":                    {run: []string{next}, want: ".next 4 2"},
+		"ignored":                {files: map[string]string{".gitignore": ".next\n"}, run: []string{next}, want: ".next 4 2"},
+		"built before":           {files: map[string]string{".next/BUILD_ID": "old\n", ".next/old": "x\n"}, run: []string{"rm .next/old; " + next}, want: ".next 5 2"},
+		"a page is gone":         {files: map[string]string{"app/page.js": page, "app/a": "1\n"}, add: "app", run: []string{next + "cp app/page.js .next/page.js; rm app/page.js"}, want: ".next 5 2", other: "app/page.js"},
+		"tracked":                {files: map[string]string{"out/a.js": "1\n"}, add: "out", run: []string{"echo 2 > out/b.js"}, other: "out/b.js"},
+		"there and not made":     {files: map[string]string{"out/a.js": "1\n"}, run: []string{"echo 2 > out/b.js"}, other: "out/b.js"},
+		"a file tool wrote":      {stage: "dist/own.js", run: []string{"echo 2 > dist/b.js"}, other: "dist/b.js dist/own.js"},
+		"moved and changed":      {files: map[string]string{"src/a.js": page}, add: "src", run: []string{"mkdir build; mv src/a.js build/a.js; echo more >> build/a.js"}, other: "build/a.js src/a.js"},
+		"compiled again":         {files: map[string]string{"src/a.js": page}, add: "src", run: []string{"mkdir dist; echo compiled > dist/a.js; rm src/a.js"}, want: "dist 1 0", other: "src/a.js"},
+		"deleted":                {files: map[string]string{".next/a": "1\n"}, run: []string{"rm -r .next"}, other: ".next/a"},
+		"build info":             {files: map[string]string{"old.tsbuildinfo": "1\n"}, add: "old.tsbuildinfo", run: []string{"echo 2 > old.tsbuildinfo; echo 2 > tsconfig.tsbuildinfo"}, want: "tsconfig.tsbuildinfo 1 0", other: "old.tsbuildinfo"},
+		"left by tests":          {run: []string{"echo 1 > server.log; echo 1 > notes.txt; echo x > cookies.txt", `printf '# Netscape HTTP Cookie File\n' > jar`}, want: " 3 0", other: "notes.txt"},
+		"a folder for tries":     {stage: "scratch/try.mjs", run: []string{"mkdir -p scratch/db; echo 1 > scratch/db/a.db; echo 1 > notes.txt"}, want: " 2 0", other: "notes.txt"},
+		"not a try":              {run: []string{"mkdir scratch; echo 1 > scratch/a.txt; printf 'SQLite format 3\\000x' > scratch/a.db; echo 1 > scratch/Makefile; printf 'a\\342\\200\\256b\\n' > scratch/hidden.txt; printf 'x\\000y' > scratch/prog; printf '#!/bin/sh\\n' > scratch/run.sh; chmod +x scratch/run.sh"}, want: " 3 1", other: "scratch/Makefile scratch/hidden.txt scratch/prog"},
+		"scratch of the project": {files: map[string]string{"scratch/a.txt": "1\n"}, run: []string{"echo 2 > scratch/b.txt"}, other: "scratch/b.txt"},
+		"moved into scratch":     {files: map[string]string{"src/a.js": page}, add: "src", run: []string{"mkdir scratch; mv src/a.js scratch/a.js"}, other: "scratch/a.js src/a.js"},
+		"a log of git":           {files: map[string]string{"server.log": "1\n"}, add: "server.log", run: []string{"echo 2 >> server.log"}, other: "server.log"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			onEachParallel(t, func(t *testing.T, e *engine) {

@@ -11,9 +11,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SniksaX/Konsolai/internal/design"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/look"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
@@ -31,6 +33,10 @@ func init() {
 		mux.HandleFunc("/api/sessions/{id}/team", fileMethodNotAllowed)
 		mux.HandleFunc("GET /api/sessions/{id}/team/talk", s.teamRoute(s.teamTalk))
 		mux.HandleFunc("/api/sessions/{id}/team/talk", fileMethodNotAllowed)
+		mux.HandleFunc("GET /api/sessions/{id}/team/pages/{hash}", s.teamRoute(s.teamPage))
+		mux.HandleFunc("/api/sessions/{id}/team/pages/{hash}", fileMethodNotAllowed)
+		mux.HandleFunc("GET /api/sessions/{id}/team/pages/{hash}/parts", s.teamRoute(s.teamPageParts))
+		mux.HandleFunc("/api/sessions/{id}/team/pages/{hash}/parts", fileMethodNotAllowed)
 		mux.HandleFunc("POST /api/sessions/{id}/team/message", s.teamRoute(s.tellTeam))
 		mux.HandleFunc("/api/sessions/{id}/team/message", fileMethodNotAllowed)
 		mux.HandleFunc("POST /api/sessions/{id}/team/stop", s.teamRoute(s.stopWorker))
@@ -154,6 +160,8 @@ type teamSessionJSON struct {
 	// Line is the last run in one line, or null.
 	Line  *team.Line `json:"line"`
 	Needs string     `json:"needs,omitempty"`
+	// AsksFor are the conversations of its teams whose question the general lead shows.
+	AsksFor []string `json:"asks_for,omitempty"`
 }
 
 // teamSessions puts the conversations under their teams, with what each run does now.
@@ -436,9 +444,22 @@ func (s *Server) tellTeam(svc session.TeamsService, w http.ResponseWriter, r *ht
 	var body struct {
 		Text   string `json:"text"`
 		Worker string `json:"worker"`
+		// Pick is the element of a picture that the words are about.
+		Pick *design.Picked `json:"pick"`
+		// FromGeneral is TurnRequest.FromGeneral.
+		FromGeneral string `json:"from_general"`
 	}
 	if decodeProjectPrefsBody(r, &body) != nil || strings.TrimSpace(body.Text) == "" {
 		return badTeam("text is missing")
+	}
+	text := strings.TrimSpace(body.Text)
+	if body.Pick != nil {
+		// A picture does not say from which file an element comes.
+		picked, err := design.Project{}.Check(design.Picked{Element: body.Pick.Element, Text: body.Pick.Text, Selector: body.Pick.Selector})
+		if err != nil {
+			return err
+		}
+		text += picked.Block()
 	}
 	t, err := s.teamAtWork(svc, r)
 	if err != nil {
@@ -446,15 +467,19 @@ func (s *Server) tellTeam(svc session.TeamsService, w http.ResponseWriter, r *ht
 	}
 	idle := teamRefused{http.StatusConflict, "idle", "The lead does not read messages now. Answer the open question, or write when the turn is over."}
 	if body.Worker != "" {
-		said, ok := t.TellWorker(body.Worker, strings.TrimSpace(body.Text))
+		said, ok := t.TellWorker(body.Worker, text)
 		if !ok {
 			return idle
 		}
+		said, _, _ = design.Split(said)
 		writeJSON(w, http.StatusOK, map[string]string{"said": said})
 		return nil
 	}
-	if !t.Tell(strings.TrimSpace(body.Text)) {
+	if !t.Tell(text) {
 		return idle
+	}
+	if sess, of, err := s.teamSession(svc, r); err == nil {
+		s.follow(r.Context(), sess.ID, of.ID, body.FromGeneral)
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
@@ -471,6 +496,45 @@ func (s *Server) teamAtWork(svc session.TeamsService, r *http.Request) (*team.Te
 		}
 	}
 	return nil, errNoTeamWorks
+}
+
+// teamPage answers with a picture of a page that a worker of this team looked at. It is in
+// memory alone: a pause and the end keep the newest one until Konsolai starts again.
+func (s *Server) teamPage(svc session.TeamsService, w http.ResponseWriter, r *http.Request) error {
+	data, _, err := s.pagePicture(svc, r)
+	if err != nil {
+		return err
+	}
+	writeLookPicture(w, data)
+	return nil
+}
+
+// teamPageParts answers with the elements that such a picture shows.
+func (s *Server) teamPageParts(svc session.TeamsService, w http.ResponseWriter, r *http.Request) error {
+	_, parts, err := s.pagePicture(svc, r)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"parts": append([]look.Part{}, parts...)})
+	return nil
+}
+
+func (s *Server) pagePicture(svc session.TeamsService, r *http.Request) ([]byte, []look.Part, error) {
+	sess, _, err := s.teamSession(svc, r)
+	if err != nil {
+		return nil, nil, err
+	}
+	if lt := s.runningTurnForSession(sess.ID); lt != nil && lt.team != nil {
+		if t := lt.team.team(); t != nil {
+			data, parts := t.PagePicture(r.PathValue("hash"))
+			return data, parts, nil
+		}
+	}
+	data, parts := team.PausedPicture(turn.TeamSessionDir(sess.ID), r.PathValue("hash"))
+	if data == nil {
+		return nil, nil, errNoTeamWorks
+	}
+	return data, parts, nil
 }
 
 // stopWorker ends what one worker does. The others go on, and the lead hears it.

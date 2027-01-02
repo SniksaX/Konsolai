@@ -3,11 +3,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import type { TurnView } from "../src/conversation.ts";
-import { stepsOf, teamTurns } from "../src/teamTurns.ts";
+import { stepsOf, teamTurns, thinksOf } from "../src/teamTurns.ts";
 import type { TeamRun } from "../src/teamBoard.ts";
 
 const turn = (userSeq: number | null, userText: string, more: Partial<TurnView> = {}): TurnView =>
-  ({ key: `t${userSeq}`, userSeq, userText, live: false, running: false, work: { rows: [] }, answerHtml: null, answerText: "", failureReason: null, files: [], notes: [], ...more }) as unknown as TurnView;
+  ({ key: `t${userSeq}`, userSeq, userText, live: false, running: false, work: { rows: [], reasoning: "" }, answerHtml: null, answerText: "", failureReason: null, files: [], notes: [], ...more }) as unknown as TurnView;
 const run = (userSeq: number | null, live = false): TeamRun => ({ turn: 1, userSeq, live, board: { line: { state: "over", why: "" } }, report: "", startedAt: null, endedAt: null }) as unknown as TeamRun;
 const user = (seq: number, content: string) => ({ seq, role: "user", content }) as const;
 const lead = (seq: number, content: string, name = "x") => ({ seq, role: "assistant", content, tool_calls: [{ id: "c", function: { name, arguments: "{}" } }] }) as never;
@@ -73,7 +73,7 @@ test("the report stands only after the card, also its beginning and one that was
     assert.equal(one!.first, "I split it.\n\n- One\n- Two", "whole");
     assert.deepEqual(one!.then, []);
   }
-  const [live] = teamTurns([turn(1, "a", { live: true, running: true, work: { rows: [row] } as never })], [run(1, true)], [], messages.slice(0, 2));
+  const [live] = teamTurns([turn(1, "a", { live: true, running: true, work: { rows: [row], reasoning: "" } as never })], [run(1, true)], [], messages.slice(0, 2));
   assert.deepEqual(live!.then, [], "the cut words of the stream do not stand there");
 });
 
@@ -86,10 +86,11 @@ test("a pause is no failure: the card of the run says why", () => {
 
 test("the steps of the lead stay with their run, without the tools that the board shows", () => {
   const step = (id: string, verb: string, target: string) => ({ id, verb, target });
-  const did = (...rows: readonly unknown[]): Partial<TurnView> => ({ work: { rows } as never });
+  const did = (...rows: readonly any[]): Partial<TurnView> => ({ work: { rows, reasoning: `thought ${rows[0].id}` } as never });
   const runs = [run(1), run(5)];
   const parts = teamTurns([turn(1, "a", did(step("1", "Read", "x.md"), step("2", "Used", "team_give"))), turn(3, "more", did(step("3", "Wrote", "y.js"))), turn(5, "b", { ...did(step("4", "Ran", "npm test")), answerHtml: "<p>x</p>" })], runs, [], []);
   assert.deepEqual(stepsOf(parts, runs[0]!).map((row) => row.id), ["1", "3"]);
   assert.deepEqual(stepsOf(parts, runs[1]!).map((row) => row.id), ["4"]);
   assert.deepEqual(stepsOf(parts, run(9)), []);
+  assert.deepEqual([runs[0]!, runs[1]!, run(9)].map((one) => thinksOf(parts, one)), ["thought 1\n\nthought 3", "thought 4", ""]);
 });

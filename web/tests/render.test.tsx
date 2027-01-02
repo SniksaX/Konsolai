@@ -1925,8 +1925,7 @@ test("F13 the settings page loads and writes through the real ApiClient", async 
         onSection: () => undefined,
         onClose: () => undefined,
         onSaveConfig: () => undefined,
-        onApplyTheme: () => undefined,
-        onApplyAppearance: () => undefined,
+        onSaveLook: () => undefined,
         onSaveSecret: () => undefined,
         onSwitchProfile: () => undefined,
         onProbeModel: () => undefined,
@@ -2145,8 +2144,7 @@ test("WEB-24 F11 the ding switch is in Settings", () => {
     onSection: () => undefined,
     onClose: () => undefined,
     onSaveConfig: () => undefined,
-    onApplyTheme: () => undefined,
-    onApplyAppearance: () => undefined,
+    onSaveLook: () => undefined,
     onSaveSecret: () => undefined,
     onSwitchProfile: () => undefined,
     onProbeModel: () => undefined,
@@ -2159,7 +2157,7 @@ test("WEB-24 F11 the ding switch is in Settings", () => {
   const settingsHtml = renderToString(React.createElement(SettingsPage, settingsProps as never));
   assert.match(settingsHtml, /Notifications/);
   assert.match(settingsHtml, /Play a short sound when a question needs you/);
-  assert.match(settingsHtml, /stored in this browser only/);
+  assert.match(settingsHtml, /counts for this browser only/);
   assert.equal((settingsHtml.match(/type="checkbox"/g) ?? []).length >= 1, true);
   const forcedOff = renderToString(
     React.createElement(SettingsPage, { ...settingsProps, dingEnabled: false } as never),
@@ -2630,7 +2628,7 @@ test("WEB-32 A1 the answer has Copy and Regenerate, and no model, tokens or time
   const footer = /<div class="message-actions message-actions--answer">.*?<\/div>/s.exec(html)?.[0] ?? "";
   assert.match(footer, /aria-label="Copy answer"/);
   assert.match(footer, /Regenerate/);
-  assert.equal((footer.match(/<button/g) ?? []).length, 2);
+  assert.equal((footer.match(/<button/g) ?? []).length, 3, "and the three dots");
   assert.doesNotMatch(html, /1\.2k|completion|View trajectory/);
 });
 
@@ -2970,6 +2968,8 @@ test("WEB-33 3d: the lead turn DOM structure is pinned across the TurnView extra
     "button.message-action",
     "button.message-action",
     "svg.regenerate-icon",
+    "span.menu-button",
+    "button.icon-button.menu-dots",
   ]);
   // The same turn with recorded work adds the line of its steps, before the answer, and its end.
   const workTurn = turnSection(renderChat({ session: workSession }));
@@ -2994,6 +2994,8 @@ test("WEB-33 3d: the lead turn DOM structure is pinned across the TurnView extra
     "button.message-action",
     "button.message-action",
     "svg.regenerate-icon",
+    "span.menu-button",
+    "button.icon-button.menu-dots",
     "div.turn-end.turn-end--changed",
     "svg.glyph.glyph--dot",
     "p.turn-end__text",
@@ -3009,7 +3011,7 @@ test("WEB-33 3d: the lead turn DOM structure is pinned across the TurnView extra
     "Changed in your project",
   ]);
   // The section wrapper and the landmark labels stay identical.
-  assert.match(workTurn, /^<section class="turn" aria-label="Turn 1">/);
+  assert.match(workTurn, /^<section class="turn" data-seq="1" aria-label="Turn 1">/);
   assert.match(workTurn, /<article class="message message--user">/);
   assert.match(workTurn, /<section class="work" aria-label="Steps">/);
   assert.match(workTurn, /<section class="answer" aria-label="Answer">/);

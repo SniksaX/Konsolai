@@ -48,6 +48,7 @@ declare module "react" {
   export function useRef<T>(initial: T | null): { current: T | null };
   export function useCallback<T extends (...args: never[]) => unknown>(fn: T, deps: readonly unknown[]): T;
   export interface MouseEvent<T = Element> {
+    readonly defaultPrevented: boolean;
     readonly target: T;
     readonly currentTarget: T;
     readonly button: number;

@@ -162,6 +162,12 @@ type News struct {
 	Text string `json:"text"`
 }
 
+// Tokens is what the model of a member read and wrote.
+type Tokens struct {
+	In  int `json:"in"`
+	Out int `json:"out"`
+}
+
 // State is all that a run has to remember. Together with the private repository
 // and the talks it is enough to go on after a restart. It is one file here; what of
 // it belongs into the database is in docs/design/teams.md.
@@ -175,6 +181,7 @@ type State struct {
 	Tasks     []*Task            `json:"tasks,omitempty"`
 	News      []News             `json:"news,omitempty"`
 	Spent     map[string]float64 `json:"spent,omitempty"`
+	Used      map[string]Tokens  `json:"used,omitempty"`
 	// Strangers are the members that saw text of a stranger, also through a report
 	// or a file of another member. StrangeFiles says so of the joined files.
 	Strangers    map[string]bool `json:"strangers,omitempty"`
@@ -198,11 +205,19 @@ type State struct {
 	Closed bool `json:"closed,omitempty"`
 	// Halted says which limit paused the whole run, or is "".
 	Halted string `json:"halted,omitempty"`
+	// Limit says which money paused it: LimitTeam, LimitLead, LimitDay, or "".
+	Limit string `json:"limit,omitempty"`
+	// Asked is what the user wrote in this run, the oldest first.
+	Asked []string `json:"asked,omitempty"`
+	// UserStop says that the user stopped the run, which waits for an answer now.
+	UserStop bool `json:"user_stop,omitempty"`
 	// Trouble says that a model does not answer, and Details is the error of the program.
 	Trouble bool   `json:"trouble,omitempty"`
 	Details string `json:"details,omitempty"`
 	// Gone are the workers that this run began with or got, and that left.
 	Gone []Gone `json:"gone,omitempty"`
+	// Pages are how the page of each designer looked last.
+	Pages map[string]*Page `json:"pages,omitempty"`
 	// NewCard is what the lead still has to hear about a card that the user changed.
 	NewCard []string `json:"new_card,omitempty"`
 	// Skip is how many messages at the start of a member's talk its model does not get.
@@ -433,5 +448,7 @@ func Drop(dir string) error {
 		return err
 	}
 	defer lock.Close()
+	letGo(dir, true)
+	takeShots(dir)
 	return removeAll(dir)
 }

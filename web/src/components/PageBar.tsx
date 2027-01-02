@@ -2,8 +2,10 @@
 import * as React from "react";
 
 import { IconSidebar } from "../icons";
+import { LeadButton } from "./LeadButton";
+import type { LeadWay } from "./TopBar";
 
-export function PageBar({ title, sidebarOpen, onOpenSidebar }: { readonly title: string; readonly sidebarOpen: boolean; readonly onOpenSidebar: () => void }): React.ReactElement {
+export function PageBar({ title, sidebarOpen, onOpenSidebar, lead = null }: { readonly title: string; readonly lead?: LeadWay | null; readonly sidebarOpen: boolean; readonly onOpenSidebar: () => void }): React.ReactElement {
   return (
     <header className="topbar">
       <div className="topbar__leading">
@@ -12,6 +14,7 @@ export function PageBar({ title, sidebarOpen, onOpenSidebar }: { readonly title:
             <IconSidebar size={18} />
           </button>
         )}
+        {lead !== null ? <LeadButton name={lead.name} onClick={lead.onOpen} /> : null}
         <div className="topbar__heading">
           <h1>{title}</h1>
         </div>

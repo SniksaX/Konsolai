@@ -10,7 +10,9 @@ import (
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/redact"
+	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
+	"github.com/SniksaX/Konsolai/internal/tools"
 )
 
 // ErrStoppedKept ends a turn that stopped early and whose changes the user kept.
@@ -43,9 +45,47 @@ func stoppedKept(reason string, stop error) error {
 const circleCmdMax = 90
 
 // okRun is a command that ended with exit 0: its step and the end of its output.
+// For a look at a page, looks counts how often it was opened in the same way.
 type okRun struct {
-	step int
-	tail string
+	step  int
+	tail  string
+	looks int
+}
+
+// pageTool opens a page in a browser. Its steps and measures are all in the call,
+// so the same call shows the same as long as nothing changed.
+const pageTool = "see_page"
+
+// sameLooks is how often the same look is taken: once more can show what moves.
+const sameLooks = 2
+
+func lookKey(call llm.ToolCall) string {
+	return pageTool + "\x00" + canonicalJSON(call.Function.Arguments)
+}
+
+// noteLook remembers a look that worked. It goes away with the commands that
+// ran: as soon as a file changed or another command ran.
+func (s *runState) noteLook(call llm.ToolCall, step int) {
+	key := lookKey(call)
+	s.shellOK[key] = okRun{step: step, looks: s.shellOK[key].looks + 1}
+}
+
+// askedBefore says whether a call asks again for what it got while nothing
+// changed: the reason for the user and what the model reads, or "".
+func (s *runState) askedBefore(call llm.ToolCall, action tools.Action, g *safety.Guard) (reason, told string) {
+	switch call.Function.Name {
+	case "run_shell":
+		if ran, ok := s.shellOK[shellOKKey(action, g)]; ok {
+			return ran.repeated()
+		}
+	case pageTool:
+		if ran := s.shellOK[lookKey(call)]; ran.looks >= sameLooks {
+			reason = fmt.Sprintf("it already looked at this page %d times in this way, the last time at step %d, and nothing changed since", ran.looks, ran.step)
+			// The words of the page are not said again: they stand above, marked as text of the page.
+			return reason, fmt.Sprintf("you already looked at this page %d times in exactly this way, the last time at step %d, and nothing changed since. The answer stands above and stays the same. Go on to the next point, change something, or finish.", ran.looks, ran.step)
+		}
+	}
+	return "", ""
 }
 
 // repeated is what the model reads when it asks again for a command that ran

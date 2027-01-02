@@ -146,7 +146,13 @@ func (v webVoice) Confirm(summary, _ string) (interaction.Decision, string, erro
 	} else {
 		title += " A yes counts for this host until the run ends."
 	}
-	yes, err := v.t.askUser(v.ctx, v.who, interaction.HostCommandQuestion(sandbox.VisibleName(title), sandbox.VisibleName(addr)))
+	// Two workers can want the same host at once. The yes to the first counts for the second too.
+	allowed := func() bool {
+		v.t.mu.Lock()
+		defer v.t.mu.Unlock()
+		return v.t.hosts[host] && !private && !once
+	}
+	yes, err := v.t.askUnless(v.ctx, v.who, interaction.HostCommandQuestion(sandbox.VisibleName(title), sandbox.VisibleName(addr)), allowed)
 	if err != nil || !yes {
 		return interaction.Reject, "the user said no", err
 	}

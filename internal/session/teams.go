@@ -26,6 +26,8 @@ type TeamsService interface {
 	SetTeamRun(ctx context.Context, run store.TeamRun) error
 	TeamRuns(ctx context.Context, sessionID string) ([]store.TeamRun, error)
 	TeamReports(ctx context.Context, profile string, projectID int64, name string, limit int) ([]store.TeamReport, error)
+	// GeneralOf is the conversation of the general lead that follows this one, or "".
+	GeneralOf(ctx context.Context, profile, sessionID string) (string, error)
 }
 
 // Teams returns the teams of a service, or ErrNoTeams.
@@ -134,4 +136,12 @@ func (p *Postgres) TeamReports(ctx context.Context, profile string, projectID in
 		return nil, err
 	}
 	return s.TeamReports(ctx, profile, projectID, name, limit)
+}
+
+func (p *Postgres) GeneralOf(ctx context.Context, profile, sessionID string) (string, error) {
+	s, err := p.store()
+	if err != nil {
+		return "", err
+	}
+	return s.GeneralOf(ctx, profile, sessionID)
 }
