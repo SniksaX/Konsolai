@@ -413,6 +413,19 @@ kbd.kbd {
   flex: none;
 }
 
+.topbar__lead {
+  flex: none;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+/* With the way back in front of it, the title needs the room of the folder. */
+@media (max-width: 1320px) {
+  .topbar__lead ~ .topbar__heading .topbar__folder {
+    display: none;
+  }
+}
+
 .topbar__back-icon {
   transform: rotate(180deg);
 }
@@ -734,6 +747,10 @@ kbd.kbd {
   background: transparent;
   border: 0;
   border-radius: 8px;
+}
+
+.icon-button--on {
+  color: var(--accent);
 }
 
 .icon-button:hover {
@@ -2659,4 +2676,85 @@ kbd.kbd {
   .resize-handle {
     display: none;
   }
+}
+
+/* ---- finishing touches: windows over a blurred page, and buttons that answer ---- */
+
+.overlay,
+.sx-settings {
+  backdrop-filter: blur(7px);
+}
+
+.button:active:not(:disabled),
+.icon-button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .overlay,
+  .sx-settings {
+    animation: veil-in 140ms ease-out;
+  }
+
+  .modal,
+  .sx-window {
+    animation: window-in 180ms cubic-bezier(0.2, 0.8, 0.3, 1);
+  }
+
+  .menu {
+    animation: menu-in 110ms ease-out;
+  }
+}
+
+@keyframes veil-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes window-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+/* A yes that one holds (components/HoldButton.tsx). */
+.hold__button {
+  position: relative;
+  /* as wide with any of its words, so that no button beside it moves */
+  min-width: 192px;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+
+.hold__button::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--accent-contrast) 28%, transparent);
+  transform: scaleX(0);
+  transform-origin: left;
+}
+
+.hold__button--on::before {
+  transform: scaleX(1);
+  /* HOLD_MS of components/HoldButton.tsx */
+  transition: transform 1000ms linear;
+}
+
+.hold__label {
+  position: relative;
+}
+
+.card__effect {
+  font-weight: 600;
 }

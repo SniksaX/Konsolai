@@ -455,6 +455,10 @@ export interface TurnRequest {
   readonly project?: number;
   /** Only for a new session: the team that works in it. */
   readonly team?: number;
+  /** The conversation of the general lead from which the user sends it. It hears of the end. */
+  readonly from_general?: string;
+  /** Only with from_general and for a new session: its short name. */
+  readonly title?: string;
 }
 
 export interface TurnCreated {
@@ -653,6 +657,8 @@ export interface Review {
   readonly not_whole?: string;
   /** The user stopped the turn, and this asks about the work so far. */
   readonly by_user?: boolean;
+  /** What is ready while the turn still works on the rest. Then no answer throws work away. */
+  readonly part?: string;
   readonly problem?: string;
   readonly check?: ReviewCheck;
   readonly not_tested?: string;
@@ -1112,6 +1118,8 @@ export interface AgentNowData {
   readonly phase: string;
   readonly tokens: number;
   readonly text: string;
+  /** When a command or a look began. */
+  readonly since?: number;
 }
 
 /** A model call failed on its way and is made again. What came of it is void. */
@@ -1120,6 +1128,8 @@ export interface ModelRetryData {
   readonly attempt: number;
   readonly of: number;
   readonly wait_ms: number;
+  /** The call waits until the connection is back, at most wait_ms. */
+  readonly offline?: boolean;
   readonly agent?: string;
 }
 

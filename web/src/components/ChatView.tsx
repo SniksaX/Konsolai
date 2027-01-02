@@ -39,8 +39,9 @@ import type { ComposerDraft, ComposerFolder } from "./Composer";
 import { GeneralChoices, LeadWords, TeamPlanCard, TeamRunCard, TeamTalk } from "./TeamRun";
 import { teamTurns } from "../teamTurns";
 import type { TeamTurn } from "../teamTurns";
-import { whoAsks } from "../teamBoard";
-import type { TeamRun } from "../teamBoard";
+import { LEAD, whoAsks } from "../teamBoard";
+import type { Board, TeamRun } from "../teamBoard";
+import type { FollowedTeam } from "../generalLead";
 import { Home } from "./Home";
 import { MentionBox } from "./MentionBox";
 import { PictureDialog } from "./Pictures";
@@ -54,9 +55,13 @@ import type { OpenAgent, TurnViewProps } from "./TurnView";
 import { homePath } from "../workspace";
 import { contextOf } from "../status";
 import { useFollow } from "../useFollow";
+import { TeamNowLine } from "./TeamPath";
+import type { Keeper } from "../useFollow";
+import { MOST_MENTIONS } from "../quote";
+import type { Mention } from "../quote";
 import { DEFAULT_EFFORT } from "../effort";
 import type { EffortPreset } from "../effort";
-import { boxModel, goneBlock, modelKey, placeholderFor } from "../composer";
+import { boxModel, modelKey, placeholderFor } from "../composer";
 import type { SubAgentsMode } from "../subAgents";
 import { todoView } from "../todo";
 import type { LiveAgent } from "../agents";
@@ -96,15 +101,30 @@ export interface TeamChat {
   readonly money: string;
   readonly below: React.ReactNode;
   readonly missing: React.ReactNode;
+  /** Stands over the box of a new and of an open conversation. */
+  readonly today: React.ReactNode;
   /** Nothing can start here. */
   readonly blocked: boolean;
   readonly onGoOn: () => void;
   /** Opens the card of the team. */
   readonly onEdit: () => void;
+  /** Opens the daily limits of the models. */
+  readonly onLimits: () => void;
   readonly onWatch: () => void;
+  /** Opens the conversation of one worker. */
+  readonly onOpenMember: (name: string) => void;
+  /** Opens the page of a worker beside the chat; undefined when it is there, or nowhere. */
+  readonly onOpenPage?: ((name?: string) => void) | undefined;
+  /** Sends the message of a choice, and the user stays here. */
+  readonly onSendTo: (teamId: number, message: string, title: string) => Promise<void>;
+  /** Opens that conversation with the message in its box. */
   readonly onWrite: (teamId: number, message: string) => void;
+  /** How the teams stand that the user wrote to from this answer. */
+  readonly follow: (board: Board) => readonly FollowedTeam[];
+  /** The question of a team that a general lead shows. */
+  readonly ask: React.ReactNode;
   /** Opens New team with these words in the box. */
-  readonly onNewTeam: (words: string) => void;
+  readonly onNewTeam: (words: string, title: string) => void;
   readonly onOpenReport: (sessionId: string) => void;
 }
 
@@ -151,7 +171,8 @@ export interface ChatViewProps {
   readonly sandboxFix?: string;
   readonly onSend: (text: string, model: string, pictures?: readonly Picture[]) => void;
   /** Sends a question about a marked part of an answer. What waits in the box stays there. */
-  readonly onMention?: (text: string, model: string) => void;
+  readonly mentions?: readonly Mention[];
+  readonly onMentions?: (next: readonly Mention[]) => void;
   /** The model of the box; the page holds it, because every way to send uses it. */
   readonly chosenModel?: string | null;
   readonly onChooseModel?: (model: string) => void;
@@ -160,6 +181,8 @@ export interface ChatViewProps {
   readonly onAnswer: (decision: Decision, text?: string) => void;
   /** Keeps the text of the message box that is not sent, for this tab. */
   readonly storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
+  /** Remembers where the user was reading. */
+  readonly keeper?: Keeper | null;
   readonly onRegenerate: () => void;
   /** R2: a regenerate request/dialog is in flight. */
   readonly regenerating?: boolean;
@@ -336,12 +359,14 @@ export function ChatView({
   sandboxWhy = "",
   sandboxFix = "",
   onSend,
-  onMention,
+  mentions = [],
+  onMentions,
   chosenModel = null,
   onChooseModel,
   onStop,
   onAnswer,
   storage = null,
+  keeper = null,
   onRegenerate,
   regenerating = false,
   commands,
@@ -434,11 +459,21 @@ export function ChatView({
     }
   }, [askedId]);
   const sessionId = session !== null ? safeText(session.id) : "";
-  const { model: inBox, gone } = boxModel(models ?? bootstrap.models, chosenModel);
+  const { model: inBox } = boxModel(models ?? bootstrap.models, chosenModel);
   // The picture of a message that is shown large.
   const [opened, setOpened] = React.useState<{ readonly picture: ShownPicture; readonly session: string } | null>(null);
-  const { ref: followRef, behind, follow: jumpToLatest } = useFollow(turnViews === undefined ? sessionId : `${sessionId} agent`);
+  const { ref: followRef, behind, follow: jumpToLatest } = useFollow(turnViews === undefined ? sessionId : `${sessionId} agent`, turnViews === undefined ? keeper : null);
   const logElement = React.useRef<HTMLElement | null>(null);
+  // How many messages came while the reader was further up.
+  const [unread, setUnread] = React.useState<{ readonly page: string; readonly from: number | null; readonly now: number }>({ page: "", from: null, now: 0 });
+  const readPage = turnViews === undefined ? sessionId : `${sessionId} agent`;
+  React.useLayoutEffect(() => {
+    const now = logElement.current?.querySelectorAll(".message").length ?? 0;
+    const from = !behind ? null : unread.page === readPage && unread.from !== null ? unread.from : now;
+    if (unread.page !== readPage || unread.from !== from || unread.now !== now) {
+      setUnread({ page: readPage, from, now });
+    }
+  });
   const logRef = React.useCallback(
     (node: HTMLDivElement | null): void => {
       logElement.current = node;
@@ -568,6 +603,8 @@ export function ChatView({
       picked={turnViews === undefined ? picked : null}
       pickLevels={turnViews === undefined ? pickLevels : null}
       {...(onRemovePick !== undefined ? { onRemovePick } : {})}
+      mentions={mentions}
+      {...(onMentions !== undefined ? { onMentions } : {})}
       onStop={onStop}
       chat={chat}
       {...(isHome ? { placeholder: placeholderFor({ home: true, chat, active: false, disabled: false }), autoFocus: true, ...(folder !== undefined ? { folder } : {}) } : {})}
@@ -595,6 +632,8 @@ export function ChatView({
       {...(onUnknownCommand !== undefined ? { onUnknownCommand } : {})}
     />
   );
+  const boardNow = team !== null && turnActive && pendingQuestion === null ? team.runs.at(-1) : undefined;
+  const teamNow = boardNow?.live === true && boardNow.board.plan === null ? <TeamNowLine board={boardNow.board} steps={teamParts?.at(-1)?.steps ?? []} onOpen={team?.onOpenMember ?? (() => undefined)} /> : null;
   const historyLine =
     history === "not-saved" ? <p className="history-line">History is not saved. It is gone when Konsolai restarts.</p> : null;
 
@@ -617,19 +656,23 @@ export function ChatView({
               <TeamRunCard
                 run={run}
                 steps={part.steps}
+                thinks={part.thinks}
+                leadNow={turn.live ? (live?.membersNow[LEAD] ?? null) : null}
+                {...(turn.live && live !== null && live !== undefined ? { membersNow: live.membersNow } : {})}
+                {...(turn.last ? { onOpenMember: team.onOpenMember, onOpenPage: team.onOpenPage } : {})}
                 now={clock}
                 live={turn.live && turnActive}
                 stopping={stopping}
                 asks={turn.live ? whoAsks(run.board, pendingQuestion === null ? null : safeText(pendingQuestion.title)) : ""}
                 {...(turn.live ? { onStop } : {})}
                 {...(!team.general && turn.last ? { onWatch: team.onWatch } : {})}
-                {...(paused ? { onGoOn: team.onGoOn, onEdit: team.onEdit } : {})}
+                {...(paused ? { onGoOn: team.onGoOn, onEdit: team.onEdit, onLimits: team.onLimits } : {})}
               />
             )}
             <TeamTalk words={part.then} />
           </>
         ),
-        after: run === null ? null : <GeneralChoices board={run.board} onWrite={team.onWrite} onNewTeam={team.onNewTeam} onOpenReport={team.onOpenReport} />,
+        after: run === null ? null : <GeneralChoices board={run.board} name={`${sessionId} ${run.turn}`} busy={turnActive} follow={team.follow(run.board)} onSend={team.onSendTo} onWrite={team.onWrite} onNewTeam={team.onNewTeam} onOpenReport={team.onOpenReport} />,
       },
     };
   };
@@ -642,6 +685,7 @@ export function ChatView({
             <>
               {historyLine}
               {team?.missing}
+              {team?.today}
               {composer}
             </>
           }
@@ -658,9 +702,10 @@ export function ChatView({
   }
 
   // Over the box and all that stands above it, or at the top while a question is open.
+  const fresh = behind && unread.from !== null ? Math.max(0, unread.now - unread.from) : 0;
   const jump = behind ? (
     <button type="button" className="chat__jump" onClick={jumpToLatest}>
-      <IconChevron className="chevron chevron--open" /> Jump to latest
+      <IconChevron className="chevron chevron--open" /> {fresh > 0 ? `${fresh} new message${fresh === 1 ? "" : "s"}` : "Jump to latest"}
     </button>
   ) : null;
   return (
@@ -736,6 +781,7 @@ export function ChatView({
                     bringBack: turn.last && session.bring_back === true,
                     start: turn.last && !turnActive && onStart !== undefined ? (live?.outcome?.start ?? turn.flow?.start) : undefined,
                     atPlan: turn.shownPlans?.at(-1)?.answer === "stopped",
+                    teamPaused: teamParts?.[index]?.run?.board.line.state === "paused",
                   })
             }
             {...(turn.last && undoNote.length > 0 ? { undoNote } : {})}
@@ -769,28 +815,21 @@ export function ChatView({
           <QuestionCard key={pendingQuestion.question_id} question={pendingQuestion} plan={plan} answering={answering} onAnswer={onAnswer} onCancel={onStop} {...(team !== null ? { board: teamParts?.at(-1)?.run?.board ?? null } : {})} {...(onOpenChange !== undefined ? { onOpenFile: onOpenChange } : {})} />
         </div>
       ) : null}
+      {pendingQuestion === null ? (team?.ask ?? null) : null}
       {/* The box stays mounted, so a draft in it is not lost. */}
       <div className="composer-dock" ref={composerDock} hidden={asking && turnActive}>
         {pendingQuestion === null ? jump : null}
         {historyLine}
+        {teamNow}
+        {turnActive ? null : team?.today}
         {chat ? null : appBar}
         {composer}
       </div>
-      {onMention !== undefined ? (
+      {onMentions !== undefined ? (
         <MentionBox
           key={sessionId}
           log={logElement}
-          blocked={
-            (composerDisabled ?? turnActive)
-              ? team !== null
-                ? "The team works. Write to the lead in the box."
-                : placeholderFor({ home: false, chat, active: turnActive, disabled: true })
-              : (goneBlock(safeArray(models ?? bootstrap.models), gone)?.text ?? "")
-          }
-          onSend={(text: string) => {
-            jumpToLatest();
-            onMention(text, inBox !== null ? modelKey(inBox) : (chosenModel ?? ""));
-          }}
+          onAttach={(mention: Mention) => onMentions([...mentions, mention].slice(-MOST_MENTIONS))}
         />
       ) : null}
       {opened !== null && opened.session === sessionId ? <PictureDialog picture={opened.picture} onClose={() => setOpened(null)} /> : null}

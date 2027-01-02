@@ -32,14 +32,18 @@ import { PICK_TEXT_NEEDED } from "../pick";
 import type { Picked } from "../pick";
 import { MAX_PICTURES, PICTURE_TYPES, TEXT_NEEDED, TOO_MANY, pastesFiles, readPicture } from "../pictures";
 import type { Picture } from "../pictures";
+import { MENTION_TEXT_NEEDED, mentionMessage } from "../quote";
+import type { Mention } from "../quote";
 import type { ApprovalPolicy, Bootstrap, CommandInfo, ModelInfo } from "../types";
-import { keepBoxText, readBoxText } from "../teams";
+import { isNewOwner, keepUnsent, keepUnsentPictures, readUnsent, readUnsentPictures } from "../unsent";
 import { SUB_AGENTS_MODES, subAgentsNote } from "../subAgents";
 import type { SubAgentsMode } from "../subAgents";
 import { MenuButton, MenuOptions, MenuSwitch } from "./Menu";
+import { MentionCard } from "./MentionCard";
 import { PickCard } from "./PickCard";
 import type { PickLevels } from "./PickCard";
 import { PictureImage } from "./Pictures";
+import { toast } from "./Toast";
 import "../styles/composer.css";
 
 /** ComposerDraft puts text back into the composer; a new nonce applies it. */
@@ -193,6 +197,8 @@ export function Composer({
   picked = null,
   pickLevels = null,
   onRemovePick,
+  mentions = [],
+  onMentions,
   team = null,
   storage = null,
 }: {
@@ -258,20 +264,25 @@ export function Composer({
   /** What is around it, while the app is shown. */
   readonly pickLevels?: PickLevels | null;
   readonly onRemovePick?: () => void;
+  /** Marked parts of answers that go with the next message. */
+  readonly mentions?: readonly Mention[];
+  readonly onMentions?: (next: readonly Mention[]) => void;
   readonly team?: ComposerTeam | null;
-  /** Keeps the text that is not sent, for this tab. */
+  /** Keeps what is not sent, apart for each owner. */
   readonly storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
 }): React.ReactElement {
   const listed = models ?? bootstrap.models;
   const displayModels = (Array.isArray(listed) ? listed : []).filter(
     (option): option is ModelInfo => option !== null && typeof option === "object",
   );
-  const [text, setText] = React.useState(() => (initialText.length > 0 ? initialText : readBoxText(storage)));
-  React.useEffect(() => keepBoxText(storage, text), [storage, text]);
-  // The first message can replace this box at once, before the effect above runs.
+  const [text, setText] = React.useState(() => (initialText.length > 0 ? initialText : readUnsent(storage, owner)));
+  // The first message makes the conversation: what is typed right after it goes along.
+  const sentHere = React.useRef(false);
+  // The first message can replace this box at once, before an effect runs.
   const emptyBox = (): void => {
+    sentHere.current = true;
     setText("");
-    keepBoxText(storage, "");
+    keepUnsent(storage, owner, "");
   };
   const [pictures, setPictures] = React.useState<readonly Picture[]>(initialPictures);
   /** So many files are being read. */
@@ -280,13 +291,44 @@ export function Composer({
   const [dropping, setDropping] = React.useState(false);
   const fileInput = React.useRef<HTMLInputElement | null>(null);
   const ownerRef = React.useRef(owner);
-  React.useEffect(() => {
-    if (ownerRef.current !== owner) {
-      ownerRef.current = owner;
-      setPictures([]);
-      setPictureNote("");
+  const picturesRef = React.useRef(pictures);
+  picturesRef.current = pictures;
+  const readBack = (): void => {
+    if (storage === null) {
+      return;
     }
-  }, [owner]);
+    void readUnsentPictures(owner).then((kept) => {
+      if (kept.length > 0 && ownerRef.current === owner && picturesRef.current.length === 0) {
+        setPictures(kept);
+      }
+    });
+  };
+  React.useEffect(() => {
+    if (ownerRef.current === owner) {
+      keepUnsent(storage, owner, text);
+      return;
+    }
+    const begun = sentHere.current && isNewOwner(ownerRef.current);
+    if (begun) {
+      keepUnsent(storage, ownerRef.current, "");
+      keepUnsent(storage, owner, text);
+      sentHere.current = isNewOwner(owner);
+    } else {
+      sentHere.current = false;
+      setText(readUnsent(storage, owner));
+    }
+    ownerRef.current = owner;
+    setPictures([]);
+    setPictureNote("");
+    readBack();
+  }, [storage, owner, text]);
+  React.useEffect(readBack, []);
+  const changePictures = (next: readonly Picture[]): void => {
+    setPictures(next);
+    if (storage !== null) {
+      void keepUnsentPictures(owner, next);
+    }
+  };
   const restoredPictures = React.useRef<readonly Picture[] | null>(null);
   const draftNonce = draft?.nonce ?? 0;
   const draftText = draft?.text ?? "";
@@ -343,7 +385,9 @@ export function Composer({
         return;
       }
       const read = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
-      setPictures((current) => [...current, ...read].slice(0, MAX_PICTURES));
+      if (read.length > 0) {
+        changePictures([...picturesRef.current, ...read].slice(0, MAX_PICTURES));
+      }
       const failed = results.find((result) => result.status === "rejected");
       if (failed !== undefined) {
         setPictureNote(failed.reason instanceof Error ? failed.reason.message : String(failed.reason));
@@ -437,6 +481,14 @@ export function Composer({
       textareaRef.current?.focus();
     }
   }, [picked]);
+  const mentioned = React.useRef(mentions.length);
+  React.useEffect(() => {
+    if (mentions.length > mentioned.current) {
+      setPictureNote("");
+      textareaRef.current?.focus();
+    }
+    mentioned.current = mentions.length;
+  }, [mentions.length]);
   const pickMention = (entry: MentionEntry): void => {
     if (token === null) {
       return;
@@ -465,8 +517,9 @@ export function Composer({
     if (disabled || blocked !== null || reading > 0) {
       return;
     }
-    if (trimmed.length === 0) {
-      setPictureNote(shownPictures.length > 0 ? TEXT_NEEDED : picked !== null ? PICK_TEXT_NEEDED : "");
+    const whole = mentionMessage(mentions, trimmed);
+    if (whole.length === 0) {
+      setPictureNote(shownPictures.length > 0 ? TEXT_NEEDED : picked !== null ? PICK_TEXT_NEEDED : mentions.length > 0 ? MENTION_TEXT_NEEDED : "");
       textareaRef.current?.focus();
       return;
     }
@@ -499,10 +552,13 @@ export function Composer({
       return;
     }
     if (shownPictures.length > 0) {
-      onSend(trimmed, model, shownPictures);
-      setPictures([]);
+      onSend(whole, model, shownPictures);
+      changePictures([]);
     } else {
-      onSend(trimmed, model);
+      onSend(whole, model);
+    }
+    if (mentions.length > 0) {
+      onMentions?.([]);
     }
     setPictureNote("");
     emptyBox();
@@ -603,6 +659,11 @@ export function Composer({
           }
         }}
       >
+        {dropping ? (
+          <p className="composer__drop" aria-hidden="true">
+            Let go to add it to your message
+          </p>
+        ) : null}
         <label className="sr-only" htmlFor="composer-text">
           {team?.label ?? "Ask Konsolai"}
         </label>
@@ -655,6 +716,17 @@ export function Composer({
             }}
           />
         ) : null}
+        {mentions.map((mention, at) => (
+          <MentionCard
+            key={`${at} ${mention.quote}`}
+            mention={mention}
+            onRemove={() => {
+              setPictureNote("");
+              onMentions?.(mentions.filter((_, index) => index !== at));
+              textareaRef.current?.focus();
+            }}
+          />
+        ))}
         {shownPictures.length > 0 ? (
           <ul className="composer__pictures" aria-label="Pictures">
             {shownPictures.map((picture, index) => (
@@ -666,8 +738,15 @@ export function Composer({
                   aria-label={`Remove ${picture.name}`}
                   title="Remove"
                   onClick={() => {
-                    setPictures(pictures.filter((other) => other !== picture));
+                    const from = owner;
+                    changePictures(pictures.filter((other) => other !== picture));
                     setPictureNote("");
+                    toast(`${picture.name} removed`, () => {
+                      const now = picturesRef.current;
+                      if (ownerRef.current === from && now.length < MAX_PICTURES && !now.includes(picture)) {
+                        changePictures([...now.slice(0, index), picture, ...now.slice(index)]);
+                      }
+                    });
                     textareaRef.current?.focus();
                   }}
                 >

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -139,6 +140,8 @@ type Team struct {
 	live map[string]*round
 	// news is closed and made again whenever something changed.
 	news chan struct{}
+	// waits says that the lead has nothing to do until a worker is done.
+	waits bool
 	// going is false until the first Go and after Pause: no worker starts then.
 	going bool
 	// next is what a running model call will cost about, by member.
@@ -156,6 +159,9 @@ type Team struct {
 	start  files
 	// asking lets one question of a worker stand at a time. Who has put something in it asks.
 	asking chan struct{}
+	// readyPage is the page that the user can look at while the rest goes on, in a sentence.
+	// See showReady.
+	readyPage string
 	// packN and packMark are the last copy of the lead's packages, and packUse counts
 	// who uses one. hosts are those the user let a web worker open.
 	packN    int
@@ -164,12 +170,25 @@ type Team struct {
 	hosts    map[string]bool
 	// warned says that the lead was told once what is still open.
 	warned bool
+	// asked are the pairs of tasks for which the lead was asked once about a need.
+	asked map[string]bool
 	// noBuilder says that the user wants no worker that changes files.
 	noBuilder bool
+	// seen are the pictures of the last look of each designer, and forLead those that the lead
+	// gets with its next step. leadSees says that its model may get pictures.
+	seen     map[string][]llm.Picture
+	forLead  []llm.Message
+	leadSees bool
+	// shots are the pictures of the last looks of each designer, the newest last.
+	shots map[string][][]pageShot
 	// newCard says that this turn goes on with a card that the user changed.
 	newCard bool
 	// halt ends the turn of the lead when the run is paused, and is nil without one.
 	halt context.CancelCauseFunc
+	// judges counts how often the page of a task was judged.
+	judges map[string]int
+	// planned says that the user saw a plan for this message.
+	planned bool
 	// words are messages of the user that the lead has not read yet. hears says that it
 	// will come to read them.
 	words []string
@@ -269,6 +288,9 @@ func open(ctx context.Context, o Options, s *State, now *Card) (*Team, error) {
 	if s.Spent == nil {
 		s.Spent = map[string]float64{}
 	}
+	if s.Used == nil {
+		s.Used = map[string]Tokens{}
+	}
 	if s.Seen == nil {
 		s.Seen = map[string]int{}
 	}
@@ -280,6 +302,14 @@ func open(ctx context.Context, o Options, s *State, now *Card) (*Team, error) {
 	}
 	if err := writeState(o.Dir, s); err != nil {
 		return fail(err)
+	}
+	if !s.Closed {
+		var files []string
+		for _, k := range s.Tasks {
+			files = append(files, k.Files...)
+		}
+		hold(o.Dir, o.Project, s.Card.Shown(), files)
+		t.shots = takeShots(o.Dir)
 	}
 	return t, nil
 }
@@ -343,7 +373,13 @@ func (t *Team) askProvider(ctx context.Context, card Card, provider string) erro
 
 // askUser puts one question at a time. Only a plain yes is a yes.
 func (t *Team) askUser(ctx context.Context, who string, q interaction.Question) (bool, error) {
-	a, err := t.ask(ctx, who, q)
+	return t.askUnless(ctx, who, q, nil)
+}
+
+// askUnless is askUser for a question that the answer to the one before it can settle. known
+// says so when its turn comes, or is nil.
+func (t *Team) askUnless(ctx context.Context, who string, q interaction.Question, known func() bool) (bool, error) {
+	a, err := t.askIn(ctx, who, q, known)
 	return err == nil && !a.Cancelled && a.Choice == interaction.ChoiceApprove, err
 }
 
@@ -359,6 +395,10 @@ func (t *Team) Waits(who string) (over func()) {
 }
 
 func (t *Team) ask(ctx context.Context, who string, q interaction.Question) (interaction.Answer, error) {
+	return t.askIn(ctx, who, q, nil)
+}
+
+func (t *Team) askIn(ctx context.Context, who string, q interaction.Question, known func() bool) (interaction.Answer, error) {
 	if t.o.Ask == nil {
 		return interaction.Answer{Choice: interaction.ChoiceReject}, nil
 	}
@@ -369,6 +409,9 @@ func (t *Team) ask(ctx context.Context, who string, q interaction.Question) (int
 	}
 	if ctx.Err() != nil {
 		return interaction.Answer{}, ctx.Err()
+	}
+	if known != nil && known() {
+		return interaction.Answer{Choice: interaction.ChoiceApprove}, nil
 	}
 	over := t.Waits(who)
 	if who != leadName {
@@ -546,9 +589,9 @@ func (t *Team) pause() {
 // haltFor pauses the run with mu held, for a limit that no member can do anything
 // about. That is nobody's failed try. The reason stands in the state, and the turn of the
 // lead ends with it.
-func (t *Team) haltFor(why string) {
+func (t *Team) haltFor(why, limit string) {
 	if t.st.Halted == "" {
-		t.st.Halted = why
+		t.st.Halted, t.st.Limit = why, limit
 	}
 	t.pause()
 	if t.halt != nil {
@@ -704,6 +747,7 @@ func (t *Team) Snapshot() *State {
 	for m, v := range t.st.Spent {
 		s.Spent[m] = v
 	}
+	s.Used = maps.Clone(t.st.Used)
 	return &s
 }
 
@@ -715,6 +759,8 @@ func (t *Team) Close() {
 	if t.recheck != nil {
 		t.recheck.Stop()
 	}
+	letGo(t.o.Dir, t.st.Closed)
+	t.keepShots()
 	t.mu.Unlock()
 	t.lock.Close()
 }
@@ -732,7 +778,7 @@ func (t *Team) mayPay(member, provider string) error {
 	if spent := t.st.Spent[member]; m.Money > 0 && spent+about >= m.Money {
 		err := fmt.Errorf("%w: %s used %s of %s, and the next call would pass it", ErrMoney, m.Shown(), dollars(spent), dollars(m.Money))
 		if member == leadName {
-			t.haltFor(err.Error()) // without a lead nobody can go on
+			t.haltFor(err.Error(), LimitLead) // without a lead nobody can go on
 		}
 		return err
 	}
@@ -747,19 +793,21 @@ func (t *Team) mayPay(member, provider string) error {
 	}
 	if sum >= t.st.Card.Limits.Money {
 		err := fmt.Errorf("%w: the %s for this run are used up", ErrMoney, dollars(t.st.Card.Limits.Money))
-		t.haltFor(err.Error())
+		t.haltFor(err.Error(), LimitTeam)
 		return err
 	}
 	t.next[member] = about
 	return nil
 }
 
-func (t *Team) paid(member string, cost float64) {
+func (t *Team) paid(member string, cost float64, used Tokens) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.next, member)
 	t.last[member] = cost
 	t.st.Spent[member] += cost
+	sum := t.st.Used[member]
+	t.st.Used[member] = Tokens{In: sum.In + used.In, Out: sum.Out + used.Out}
 	if t.o.Board != nil {
 		t.o.Board()
 	}
@@ -781,7 +829,7 @@ func (t *Team) hook(member string, m Model) {
 			done, err := m.Spend(id, input, output)
 			if err != nil {
 				t.mu.Lock()
-				t.haltFor(err.Error())
+				t.haltFor(err.Error()+". That limit belongs to the model, so more money for the team does not help", LimitDay)
 				t.mu.Unlock()
 			}
 			return done, err
@@ -803,11 +851,11 @@ func (t *Team) hook(member string, m Model) {
 		if t.st.Halted == "" {
 			t.st.Trouble, t.st.Details = true, short(redact.String(err.Error()), 600)
 		}
-		t.haltFor(troubleText(kind, name))
+		t.haltFor(troubleText(kind, name), "")
 	})
 	m.Client.SetUsageHook(func(u llm.Usage) {
 		cost, _ := m.Price.Cost(u.PromptTokens, u.CachedTokens, u.CompletionTokens)
-		t.paid(member, cost)
+		t.paid(member, cost, Tokens{In: u.PromptTokens, Out: u.CompletionTokens})
 		if m.OnUsage != nil {
 			m.OnUsage(u)
 		}

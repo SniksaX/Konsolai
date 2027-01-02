@@ -1,6 +1,7 @@
 // Typed client for docs/web-api.md (v1). Every request is same-origin and
 // carries the key of this page (key.ts).
 
+import type { Picked } from "./pick.ts";
 import type {
   ActiveTurn,
   AnswerRequest,
@@ -264,7 +265,7 @@ export interface WebClient {
   getProject?(id: number): Promise<unknown>;
   createProject?(project: ProjectChange & { readonly name: string }): Promise<unknown>;
   /** last: the page goes away, so the request has to outlive it. */
-  changeProject?(id: number, change: ProjectChange, last?: boolean): Promise<unknown>;
+  changeProject?(id: number, change: ProjectChange): Promise<unknown>;
   /** The notes of a project. at counts from 0 and was is the text that the page saw there. The answer is the project. */
   addProjectNote?(id: number, text: string): Promise<unknown>;
   changeProjectNote?(id: number, at: number, was: string, text: string): Promise<unknown>;
@@ -289,9 +290,13 @@ export interface WebClient {
   teamRuns?(sessionId: string): Promise<unknown>;
   /** What one member said and did in a turn, or with 0 in the whole conversation. */
   teamTalk?(sessionId: string, worker: string, turn: number): Promise<unknown>;
-  tellLead?(sessionId: string, text: string): Promise<void>;
+  tellLead?(sessionId: string, text: string, fromGeneral?: string): Promise<void>;
+  /** The questions of the teams that this general lead follows. */
+  teamAsks?(sessionId: string): Promise<unknown>;
   /** The answer is the message as it stands in the conversation of the team. */
-  tellWorker?(sessionId: string, worker: string, text: string): Promise<string>;
+  tellWorker?(sessionId: string, worker: string, text: string, pick?: Picked): Promise<string>;
+  /** What a picture of the page of a designer shows. */
+  teamPageParts?(sessionId: string, hash: string): Promise<unknown>;
   stopWorker?(sessionId: string, worker: string): Promise<void>;
   mcpServers?(): Promise<unknown>;
   changeServer?(name: string, strangers: boolean): Promise<unknown>;
@@ -936,8 +941,8 @@ export class ApiClient implements WebClient {
     return this.told(this.request<unknown>("/api/projects", { method: "POST", body: JSON.stringify(project) }));
   }
 
-  async changeProject(id: number, change: ProjectChange, last = false): Promise<unknown> {
-    return this.told(this.request<unknown>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(change), keepalive: last }));
+  async changeProject(id: number, change: ProjectChange): Promise<unknown> {
+    return this.told(this.request<unknown>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(change) }));
   }
 
   async addProjectNote(id: number, text: string): Promise<unknown> {
@@ -1007,12 +1012,20 @@ export class ApiClient implements WebClient {
     return this.request<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/team/talk?${query.toString()}`);
   }
 
-  async tellLead(sessionId: string, text: string): Promise<void> {
-    await this.requestEmpty(`/api/sessions/${encodeURIComponent(sessionId)}/team/message`, { method: "POST", body: JSON.stringify({ text }) });
+  async tellLead(sessionId: string, text: string, fromGeneral = ""): Promise<void> {
+    await this.requestEmpty(`/api/sessions/${encodeURIComponent(sessionId)}/team/message`, { method: "POST", body: JSON.stringify({ text, ...(fromGeneral.length > 0 ? { from_general: fromGeneral } : {}) }) });
   }
 
-  async tellWorker(sessionId: string, worker: string, text: string): Promise<string> {
-    const answer = await this.request<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/team/message`, { method: "POST", body: JSON.stringify({ text, worker }) });
+  async teamAsks(sessionId: string): Promise<unknown> {
+    return this.request<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/team/asks`);
+  }
+
+  async teamPageParts(sessionId: string, hash: string): Promise<unknown> {
+    return this.request<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/team/pages/${encodeURIComponent(hash)}/parts`);
+  }
+
+  async tellWorker(sessionId: string, worker: string, text: string, pick?: Picked): Promise<string> {
+    const answer = await this.request<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/team/message`, { method: "POST", body: JSON.stringify({ text, worker, ...(pick !== undefined ? { pick } : {}) }) });
     return isRecord(answer) ? String(answer["said"] ?? "") : "";
   }
 

@@ -337,7 +337,7 @@ func TestTeamConversation(t *testing.T) {
 	}
 
 	// What is not for a team, and what waits until it is still.
-	for _, one := range [][3]string{{"DELETE", fmt.Sprintf("/api/teams/%d", app.ID), ""}, {"DELETE", at, ""}, {"POST", at + "/team/message", `{"text":"More."}`}, {"POST", at + "/team/message", `{"text":"More.","worker":"weekly-numbers"}`}, {"POST", at + "/team/stop", `{"worker":"x"}`},
+	for _, one := range [][3]string{{"DELETE", fmt.Sprintf("/api/teams/%d", app.ID), ""}, {"DELETE", at, ""}, {"POST", at + "/team/message", `{"text":"More."}`}, {"POST", at + "/team/message", `{"text":"More.","worker":"weekly-numbers"}`}, {"POST", at + "/team/stop", `{"worker":"x"}`}, {"GET", at + "/team/pages/ab", ""},
 		{"POST", at + "/regenerate", `{}`}} {
 		s.call(one[0], one[1], one[2], 409, nil)
 	}
@@ -502,7 +502,7 @@ func TestSuggestRoute(t *testing.T) {
 func TestTeamRoutesNeedTheKey(t *testing.T) {
 	s, _ := newTeamsSite(t, Options{})
 	for _, one := range [][2]string{{"GET", "/api/teams"}, {"POST", "/api/teams"}, {"POST", "/api/teams/suggest"}, {"GET", "/api/teams/1"}, {"PATCH", "/api/teams/1"}, {"DELETE", "/api/teams/1"},
-		{"POST", "/api/teams/1/copy"}, {"GET", "/api/mcp"}, {"PATCH", "/api/mcp/mail"}, {"GET", "/api/sessions/x/team"}, {"GET", "/api/sessions/x/team/talk"}, {"POST", "/api/sessions/x/team/message"}, {"POST", "/api/sessions/x/team/stop"}} {
+		{"POST", "/api/teams/1/copy"}, {"GET", "/api/mcp"}, {"PATCH", "/api/mcp/mail"}, {"GET", "/api/sessions/x/team"}, {"GET", "/api/sessions/x/team/talk"}, {"GET", "/api/sessions/x/team/pages/ab"}, {"GET", "/api/sessions/x/team/pages/ab/parts"}, {"POST", "/api/sessions/x/team/message"}, {"POST", "/api/sessions/x/team/stop"}} {
 		req, err := http.NewRequest(one[0], s.base+one[1], strings.NewReader("{}"))
 		if err != nil {
 			t.Fatal(err)

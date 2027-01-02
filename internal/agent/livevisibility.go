@@ -135,7 +135,7 @@ func (cfg *Config) completeWithModelStatus(ctx context.Context, msgs []llm.Messa
 
 // RetryEvent is what a frontend hears of an extra try.
 func RetryEvent(r llm.Retry) event.ModelRetry {
-	return event.ModelRetry{Reason: r.Why(), Attempt: r.Attempt, Of: r.Of, WaitMS: r.Wait.Milliseconds()}
+	return event.ModelRetry{Reason: r.Why(), Attempt: r.Attempt, Of: r.Of, WaitMS: r.Wait.Milliseconds(), Offline: r.Offline}
 }
 
 // TrackModelStatus is the frontend seam for one streaming model call outside the

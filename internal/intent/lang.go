@@ -1,6 +1,7 @@
 package intent
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -154,17 +155,54 @@ func LanguageName(code string) string {
 	}
 }
 
-// ResolveLanguage picks a profile language for the current user text.
-// The router hint is accepted only when it is in langs.
-func ResolveLanguage(text, prevUser, routerHint, defaultLang string, langs []string) string {
-	langs, defaultLang = normalizeLangs(langs, defaultLang)
-	// Enough letters, or a short line with stopword/character evidence.
-	if d := Detect(text, langs); d != "" {
-		return d
+// asksFor are words with which a user asks for another language of the answers. They begin a
+// part of a sentence or name the user, so "the bot must reply in English" is none: that is
+// about the work.
+var asksFor = []*regexp.Regexp{
+	regexp.MustCompile(`(?:^|[.!?,;:\n])\s*(?:(?:please|now|and|but|mais|ok|okay|so|then|can you|could you|from now on|i want you to|i would like you to|maintenant|et|donc|alors|stp|s'il te pla[iî]t|tu peux|peux-tu|vous pouvez|pouvez-vous|à partir de maintenant|je veux que tu|je voudrais que tu)[\s,]+)*` +
+		`(?:answer|reply|respond|speak|talk|switch|réponds|répondez|répondre|parle|parles|parlez|parler|passe|passez)(?:[\s-]+(?:to|with|me|moi|only|always|plutôt|toujours|maintenant))*\s+(?:(?:in|to|en|à|au|l')\s*)?(english|french|anglais|français|francais)\b`),
+	regexp.MustCompile(`\b(?:(?:answer|reply|respond|speak|talk)(?:\s+(?:to|with))?\s+me|me\s+(?:parler|parles|parle|parlez|répondre|réponde|répondes|réponds|répondez))\s+(?:in|en)\s+(english|french|anglais|français|francais)\b`),
+}
+
+// Asked is the language that the user asks for in this text, or "".
+func Asked(text string, langs []string) string {
+	langs, _ = normalizeLangs(langs, "")
+	text = strings.ReplaceAll(strings.ToLower(text), "’", "'")
+	for _, asks := range asksFor {
+		for _, m := range asks.FindAllStringSubmatch(text, -1) {
+			lang := "fr"
+			if m[1] == "english" || m[1] == "anglais" {
+				lang = "en"
+			}
+			if allowedLang(lang, langs) {
+				return lang
+			}
+		}
 	}
-	if prevUser != "" {
-		if prev := Detect(prevUser, langs); prev != "" {
-			return prev
+	return ""
+}
+
+// ResolveLanguage picks the language of the answers in a conversation: the one the user asked
+// for last, else the first one the user wrote in. before are the earlier texts of the user,
+// the oldest first. So "continue" changes nothing. The router hint is accepted only when it
+// is in langs.
+func ResolveLanguage(text string, before []string, routerHint, defaultLang string, langs []string) string {
+	langs, defaultLang = normalizeLangs(langs, defaultLang)
+	all := append(append([]string{}, before...), text)
+	for i := len(all) - 1; i >= 0; i-- {
+		if asked := Asked(all[i], langs); asked != "" {
+			return asked
+		}
+	}
+	// A greeting counts only when nothing longer says more.
+	for _, least := range []int{12, 0} {
+		for _, said := range all {
+			if letterCount(said) < least {
+				continue
+			}
+			if lang := Detect(said, langs); lang != "" {
+				return lang
+			}
 		}
 	}
 	hint := strings.ToLower(strings.TrimSpace(routerHint))

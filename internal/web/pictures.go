@@ -215,7 +215,11 @@ func (s *Server) picture(w http.ResponseWriter, r *http.Request) {
 // questionPicture serves a picture that a look at the changes took, while the
 // question that shows it is open. It is only in memory, and gone with the answer.
 func (s *Server) questionPicture(w http.ResponseWriter, r *http.Request) {
-	data := s.lookPicture(r.PathValue("question"), r.PathValue("hash"))
+	writeLookPicture(w, s.lookPicture(r.PathValue("question"), r.PathValue("hash")))
+}
+
+// writeLookPicture serves a picture of a look. Nothing keeps it.
+func writeLookPicture(w http.ResponseWriter, data []byte) {
 	kind := pictures.TypeOf(data)
 	if kind == "" {
 		writeError(w, http.StatusNotFound, "not_found", "picture not found")

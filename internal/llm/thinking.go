@@ -2,6 +2,7 @@ package llm
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 )
@@ -153,6 +154,26 @@ func cutByReasoning(finish string, msg Message, usage Usage, reasoningModel, thi
 		return &cutError{outcome: ErrTruncated}
 	}
 	return nil
+}
+
+// errLongThought is a small step whose thoughts went on and on. Nearly all of these used
+// their whole room and wrote nothing, so the next try begins before that.
+var errLongThought = fmt.Errorf("%w (it was stopped early)", ErrReasoningTruncated)
+
+// leastThoughtRoom is the room that thoughts always get.
+const leastThoughtRoom = 8192
+
+// thoughtRoom is how long the thoughts of this try may be before its first word, or 0 for
+// no such limit. Only a try that is followed by the word to take a small step has one.
+func (c *Client) thoughtRoom(msgs []Message, tools []ToolSpec, opts ChatOptions) int {
+	if !opts.SmallSteps || opts.stepTold || opts.moreRoom || opts.lastTry || len(tools) == 0 {
+		return 0
+	}
+	room := c.outputTokens(msgs, tools, opts) * 5 / 8
+	if room < leastThoughtRoom {
+		return 0
+	}
+	return room
 }
 
 // roomTries is how many tries follow a reply that was cut off during its

@@ -240,6 +240,9 @@ func (s simpleTool) Prepare(raw string) (tools.Action, error) {
 	if raw = strings.TrimSpace(raw); raw != "" && !json.Valid([]byte(raw)) {
 		return nil, fmt.Errorf("%s: the arguments are not valid JSON", s.name)
 	}
+	if key := twice(raw); key != "" {
+		return nil, fmt.Errorf("%s: %q is there twice in one object, so nothing was done. Write it once, with all that belongs to it", s.name, key)
+	}
 	return simpleAction{s, cmp.Or(raw, "{}")}, nil
 }
 

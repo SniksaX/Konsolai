@@ -347,6 +347,30 @@ func TestTeamRunsAndReports(t *testing.T) {
 	names(p.ID, "Silent")
 	names(0, "", "Outside: no project")
 
+	// A general lead is found by the conversations that it follows, sent or planned.
+	over, err := s.CreateTeam(ctx, Team{Profile: "p", ProjectID: p.ID, General: true, Name: "Over all", Card: []byte(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	overID := teamSession(t, s, over, "advice")
+	state := fmt.Sprintf(`{"line":{},"sent":[{"team":"App","session_id":%q}],"plan":{"rows":[{"session_id":"planned"}]}}`, appID)
+	if err := s.SetTeamRun(ctx, TeamRun{SessionID: overID, Turn: 1, Status: "over", State: []byte(state), StartedAt: first}); err != nil {
+		t.Fatal(err)
+	}
+	// Another conversation of a team that reports to it comes back in its newest one.
+	alone, quiet, newest := teamSession(t, s, texts, "on its own"), teamSession(t, s, silent, "quiet"), teamSession(t, s, over, "newest")
+	if _, err := s.pool.Exec(ctx, `UPDATE sessions SET last_activity_at = now() + interval '1 hour' WHERE id = $1::uuid`, newest); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{appID: overID, "planned": overID, alone: newest, quiet: "", overID: "", "nobody": ""} {
+		if got, err := s.GeneralOf(ctx, "p", id); err != nil || got != want {
+			t.Errorf("the general lead of %q: %q %v", id, got, err)
+		}
+	}
+	if got, err := s.GeneralOf(ctx, "other", appID); err != nil || got != "" {
+		t.Errorf("another profile sees it: %q %v", got, err)
+	}
+
 	// A new answer to the last message takes its run away.
 	if _, err := s.DeleteRegenerateTail(ctx, "p", appID); err != nil {
 		t.Fatal(err)

@@ -11,6 +11,7 @@ import "../styles/ask.css";
 import { WithCode } from "./CodeBlock";
 import { CollapsibleText } from "./CollapsibleText";
 import { DiffBlock } from "./DiffBlock";
+import { HoldButton } from "./HoldButton";
 import { PictureDialog, PictureImage } from "./Pictures";
 import { PlanOutline } from "./ShownPlan";
 import { Glyph } from "../glyphs";
@@ -18,6 +19,7 @@ import type { GlyphName } from "../glyphs";
 import type { ShownPicture } from "../pictures";
 import { caughtLine, filesLine, workersOf } from "../teamBoard";
 import type { Board } from "../teamBoard";
+import { effectOf } from "../effect";
 import { askReason } from "../shownPlan";
 import { dollars } from "../teams";
 import { IconChevron, IconInfo, IconWarning } from "../icons";
@@ -115,13 +117,17 @@ interface AnswerButtonView {
   readonly main: boolean;
   /** It opens the field of "Change something". */
   readonly change?: boolean;
+  /** A click is not enough: it is held for a moment. */
+  readonly hold?: boolean;
   readonly onClick: () => void;
 }
 
 function AnswerButtons({ buttons, answering }: { readonly buttons: readonly AnswerButtonView[]; readonly answering: boolean }): React.ReactElement {
   return (
     <div className="question-actions">
-      {buttons.map((button) => (
+      {buttons.map((button) => button.hold === true ? (
+        <HoldButton key={button.key} label={answering ? "Sending…" : button.label} disabled={answering} onDone={button.onClick} />
+      ) : (
         <button
           key={button.key}
           type="button"
@@ -381,6 +387,7 @@ function FactLists({ lists }: { readonly lists: readonly FactList[] }): React.Re
 // ---- the last question -----------------------------------------------------
 
 export interface ChangeText {
+  readonly id: string;
   readonly typing: boolean;
   readonly draft: string;
   readonly setDraft: (text: string) => void;
@@ -409,7 +416,7 @@ export function useChangeText(id: string): ChangeText {
     clicked.current = true;
     setTyping(on);
   };
-  return { typing, draft, setDraft, show, form };
+  return { id, typing, draft, setDraft, show, form };
 }
 
 export function ChangeForm({ change, answering, onAnswer, className, children }: { readonly change: ChangeText; readonly answering: boolean; readonly onAnswer: OnAnswer | undefined; readonly className: string; readonly children: React.ReactNode }): React.ReactElement {
@@ -422,6 +429,7 @@ export function ChangeForm({ change, answering, onAnswer, className, children }:
         const wish = change.draft.trim();
         if (change.typing && wish.length > 0 && !answering) {
           onAnswer?.("change", wish);
+          keepReviewDraft(change.id, { typing: false, text: "" });
         }
       }}
     >
@@ -801,6 +809,8 @@ function AccessCard({ question, answering, onAnswer }: { readonly question: Ques
     return <ActCard question={question} answering={answering} onAnswer={onAnswer} />;
   }
   const facts = accessFacts(access);
+  const effect = effectOf(access);
+  const buttons = choiceButtons(question, onAnswer, effect.length > 0 ? { ...ACCESS_LABEL, approve: "Hold to allow once" } : ACCESS_LABEL);
   const diff = safeText(question.diff);
   const lent = fileRows({ review: { added: 0, removed: 0, packages: 0, files: access.lent ?? [] }, diff });
   const diffs = splitDiffs(diff);
@@ -810,8 +820,9 @@ function AccessCard({ question, answering, onAnswer }: { readonly question: Ques
       title={facts.title}
       tone={facts.tone}
       busy={answering}
-      actions={<AnswerButtons answering={answering} buttons={choiceButtons(question, onAnswer, ACCESS_LABEL)} />}
+      actions={<AnswerButtons answering={answering} buttons={buttons.map((button) => ({ ...button, hold: effect.length > 0 && button.main }))} />}
     >
+      {effect.length > 0 ? <p className="card__effect">{effect}</p> : null}
       <pre className="card__command">{facts.command}</pre>
       {facts.facts.length > 0 ? <p>{facts.facts.join(" ")}</p> : null}
       {lent.length > 0 ? (
@@ -1172,8 +1183,12 @@ export function ClarifyCard({
   const safe = readQuestionLoose(question);
   const title = safeText(safe.title).trim();
   const options = clarifyOptions(question);
-  const [typing, setTyping] = React.useState(initialTyping);
-  const [draft, setDraft] = React.useState("");
+  const id = question.question_id;
+  const [typing, setTyping] = React.useState(() => initialTyping || reviewDraft(id).typing);
+  const [draft, setDraft] = React.useState(() => reviewDraft(id).text);
+  React.useEffect(() => {
+    keepReviewDraft(id, { typing, text: draft });
+  }, [id, typing, draft]);
   const input = React.useRef<HTMLInputElement | null>(null);
   const typed = clarifyText(draft);
 
@@ -1216,6 +1231,8 @@ export function ClarifyCard({
   const submitTyped = (): void => {
     if (typed !== null && !answering) {
       onAnswer("option_4", typed);
+      // An answer that did not go stays in the field of this card.
+      keepReviewDraft(id, { typing: false, text: "" });
     }
   };
 
@@ -1242,6 +1259,7 @@ export function ClarifyCard({
         </div>
       }
     >
+      {safeText(safe.detail).trim().length > 0 ? <p className="clarify-plan">{safeText(safe.detail).trim()}</p> : null}
       <ol className="clarify-options">
         {options.map((option, index) => (
           <li key={`${index}-${option}`}>

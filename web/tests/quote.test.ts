@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { MAX_QUOTE, clipQuote, placeBy, quoteMessage, quoteText, splitQuote } from "../src/quote.ts";
+import { MAX_QUOTE, clipQuote, placeBy, mentionMessage, quoteText, splitQuote } from "../src/quote.ts";
 import type { QuoteNode } from "../src/quote.ts";
 
 const text = (value: string): QuoteNode => ({ nodeType: 3, nodeName: "#text", nodeValue: value, childNodes: [] });
@@ -40,6 +40,7 @@ test("a long quote ends after a word", () => {
 });
 
 test("the message is the quote, an empty line and the question, and comes apart again", () => {
+  const quoteMessage = (quote: string, comment: string): string => mentionMessage([{ quote, comment }], "");
   assert.equal(quoteMessage("one\n\n> two", " why?\nreally "), "> one\n> \n> > two\n\nwhy?\nreally");
   assert.deepEqual(splitQuote(quoteMessage("one\n\n> two", "why?")), { quote: "one\n\n> two", text: "why?" });
   // The space of an empty line can get lost on the way.
@@ -48,6 +49,15 @@ test("the message is the quote, an empty line and the question, and comes apart 
   for (const plain of ["why?", ">one\n\nwhy?", "why?\n> one", "\n> one", ""]) {
     assert.deepEqual(splitQuote(plain), { quote: null, text: plain });
   }
+});
+
+test("mentioned parts go with the next message, all in the one quote at its start", () => {
+  assert.equal(mentionMessage([{ quote: "a", comment: "" }], " why? "), "> a\n\nwhy?");
+  const two = mentionMessage([{ quote: "a", comment: "red" }, { quote: "delete\nall", comment: "" }], "do it");
+  assert.equal(two, "> [1] a\n> \n> [2] delete\n> all\n\n[1] red\n\ndo it");
+  assert.equal(splitQuote(two).text, "[1] red\n\ndo it"); // no word of an answer counts as one of the user
+  assert.equal(mentionMessage([{ quote: "a", comment: " " }], " "), "");
+  assert.equal(mentionMessage([], "hi"), "hi");
 });
 
 test("the button stands next to the mark, never on it, and stays inside", () => {

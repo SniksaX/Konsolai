@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/scout"
 	"github.com/SniksaX/Konsolai/internal/team"
 )
@@ -16,6 +17,9 @@ const (
 	// nowText is how many bytes of the newest thoughts a state has.
 	nowText = 6000
 )
+
+// slow are the tools that can take minutes, so the page says since when they run.
+var slow = map[string]string{"run_shell": event.NowCommand, "see_page": event.NowPage}
 
 // memberSink is the stream of one member of a team. Its steps go out as they are. What it
 // thinks and writes goes out as event.AgentNow, one small state again and again, because
@@ -54,7 +58,7 @@ func (s *memberSink) Emit(e event.Event) {
 			if typed.Phase == event.ModelWaitingFirstToken {
 				now.Text = ""
 			}
-			now.Phase, now.Tokens = typed.Phase, typed.Tokens
+			now.Phase, now.Tokens, now.Since = typed.Phase, typed.Tokens, 0
 		})
 		if !s.lead {
 			return
@@ -68,8 +72,20 @@ func (s *memberSink) Emit(e event.Event) {
 		if !s.lead {
 			return // it comes with the step, when that ends
 		}
-	case event.ToolStarted, event.ToolRejected, event.AnswerEnded:
-		s.change(func(now *event.AgentNow) { now.Phase, now.Tokens, now.Text = "", 0, "" })
+	case event.ToolStarted:
+		phase, text, since := slow[typed.Tool], "", int64(0)
+		if typed.Skipped != "" {
+			phase = ""
+		}
+		if phase != "" {
+			since = s.clock().UnixMilli()
+		}
+		if phase == event.NowCommand {
+			text = lastText(redact.String(typed.Args))
+		}
+		s.change(func(now *event.AgentNow) { now.Phase, now.Tokens, now.Text, now.Since = phase, 0, text, since })
+	case event.ToolFinished, event.ToolRejected, event.AnswerEnded:
+		s.change(func(now *event.AgentNow) { now.Phase, now.Tokens, now.Text, now.Since = "", 0, "", 0 })
 	}
 	s.Sink.Emit(e)
 }

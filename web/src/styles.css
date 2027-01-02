@@ -55,6 +55,12 @@
   padding: 0 4px;
 }
 
+/* Under a tab the column is wide enough for one row. */
+.file-view--tabbed .file-view__title {
+  order: 0;
+  flex-basis: 0;
+}
+
 .file-view__icon {
   display: inline-flex;
   flex: none;
@@ -189,6 +195,38 @@
   max-width: 100%;
   margin: 0 auto;
   border-radius: 10px;
+}
+
+.file-view__table-scroll {
+  min-height: 0;
+  overflow: auto;
+  background: var(--well);
+  border-radius: 10px;
+}
+
+.file-view__table-scroll table {
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.file-view__table-scroll th,
+.file-view__table-scroll td {
+  max-width: 420px;
+  padding: 7px 14px;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.file-view__table-scroll th {
+  position: sticky;
+  top: 0;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--panel-3);
 }
 
 .file-view__markdown {

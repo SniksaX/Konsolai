@@ -1,0 +1,109 @@
+/* The tabs over what stands beside the chat (components/SideTabs.tsx). */
+
+.side-tabs {
+  display: flex;
+  grid-row: 1;
+  grid-column: 2;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 12px 0 4px;
+}
+
+.side-tabs__row {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.side-tabs__tab {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 84px;
+  max-width: 210px;
+  height: 34px;
+  padding-right: 4px;
+  color: var(--muted);
+  border-radius: 9px;
+}
+
+.side-tabs__tab:hover {
+  color: var(--text);
+  background: var(--panel-2);
+}
+
+.side-tabs__tab--on,
+.side-tabs__tab--on:hover {
+  color: var(--text);
+  background: var(--panel-3);
+}
+
+.side-tabs__name {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 10px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.side-tabs__name > svg {
+  flex: none;
+}
+
+.side-tabs__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-tabs__close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.side-tabs__tab:hover .side-tabs__close,
+.side-tabs__tab--on .side-tabs__close,
+.side-tabs__close:focus-visible {
+  opacity: 0.75;
+}
+
+.side-tabs__close:hover {
+  background: var(--panel-2);
+  opacity: 1;
+}
+
+.right-panel.side-list {
+  gap: 2px;
+  padding: 12px 12px 12px 4px;
+}
+
+@media (max-width: 900px) {
+  /* There is no room beside the chat: the list is behind the button of the bar. */
+  .side-tabs {
+    display: none;
+  }
+}

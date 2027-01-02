@@ -179,8 +179,7 @@ function baseProps(overrides: Partial<SettingsPageProps> = {}): SettingsPageProp
     onSection: () => undefined,
     onClose: () => undefined,
     onSaveConfig: () => undefined,
-    onApplyTheme: () => undefined,
-    onApplyAppearance: () => undefined,
+    onSaveLook: () => undefined,
     onSaveSecret: () => undefined,
     onSwitchProfile: () => undefined,
     onProbeModel: () => undefined,
@@ -466,8 +465,7 @@ test("P4 notifications: the browser-only ding toggle", () => {
   assert.match(on, /Play a short sound when a question needs you/);
   assert.match(on, /role="switch"/);
   assert.match(on, /checked=""/);
-  assert.match(on, /stored in this browser only/);
-  assert.match(on, /no config key/);
+  assert.match(on, /counts for this browser only/);
   const off = render({ section: "notifications" as SettingsSection, dingEnabled: false });
   assert.equal(/role="switch"[^>]*checked/.test(off), false);
 });

@@ -12,9 +12,14 @@ export type Access = "reads" | "changes" | "web";
 
 export const ACCESS: readonly { readonly value: Access; readonly name: string; readonly note: string }[] = [
   { value: "reads", name: "Reads only", note: "Sees your project and writes notes for the team" },
-  { value: "changes", name: "Changes files", note: "Works in its own copy of your project" },
+  { value: "changes", name: "Builds and designs", note: "Works in its own copy of your project, and looks at its pages in a browser" },
   { value: "web", name: "Reads the web", note: "Never sees your project, only the job that the lead gives it" },
 ];
+
+/** changesFiles reports an access that needs a folder. */
+export function changesFiles(may: Access): boolean {
+  return may === "changes";
+}
 
 export const NAME_MAX = 40;
 /** The longest text about a job, as the server takes it. */
@@ -58,6 +63,9 @@ export interface TeamCard {
 
 export type RunState = "queued" | "works" | "paused" | "over";
 
+/** What can pause a run: the money of the run, that of the lead, or the daily limit of a model. */
+export type LimitKind = "team" | "lead" | "day";
+
 /** A run in one line. */
 export interface TeamLine {
   readonly state: RunState;
@@ -67,6 +75,8 @@ export interface TeamLine {
   readonly money: number;
   /** Which limit paused it. */
   readonly why: string;
+  /** Which money that was: of the run, of the lead, or the daily limit of a model. */
+  readonly limit: LimitKind | "";
   /** A model does not answer, so another one on the card can help. */
   readonly trouble: boolean;
   /** The error of the program, with addresses. */
@@ -85,6 +95,8 @@ export interface TeamConversation {
   readonly updatedAt: string;
   readonly line: TeamLine | null;
   readonly needs: TeamNeed | null;
+  /** The conversations of its teams whose question a general lead shows here. */
+  readonly asksFor?: readonly string[];
 }
 
 export interface Team {
@@ -119,6 +131,14 @@ export interface TeamsState {
   /** The hosts of the models that are remote, by their name in the settings. */
   readonly hosts: Readonly<Record<string, string>>;
   readonly teams: readonly Team[];
+  /** The daily limits of the models that have one, by their name in the settings. */
+  readonly days: Readonly<Record<string, DayLimit>>;
+}
+
+/** What a model may cost today and what it did cost, in dollars. */
+export interface DayLimit {
+  readonly limit: number;
+  readonly spent: number;
 }
 
 const DEFAULT_LIMITS: TeamLimits = { money: 5, workers: 4, tries: 3 };
@@ -160,6 +180,7 @@ export function readCard(value: unknown): TeamCard {
 }
 
 const STATES: readonly RunState[] = ["queued", "works", "paused", "over"];
+const LIMITS: readonly LimitKind[] = ["team", "lead", "day"];
 const NEEDS: readonly TeamNeed[] = ["keep", "yes", "decision", "go_on"];
 
 export function readLine(value: unknown): TeamLine | null {
@@ -174,6 +195,7 @@ export function readLine(value: unknown): TeamLine | null {
     spent: readNumber(value["spent"]) ?? 0,
     money: readNumber(value["money"]) ?? 0,
     why: readTrimmed(value["why"]),
+    limit: LIMITS.find((known) => known === value["limit"]) ?? "",
     trouble: value["trouble"] === true,
     details: readTrimmed(value["details"]),
     asks: readTrimmed(value["asks"]),
@@ -207,6 +229,7 @@ export function readTeam(value: unknown): Team | null {
               updatedAt: readText(row["updated_at"]),
               line: readLine(row["line"]),
               needs: NEEDS.find((known) => known === row["needs"]) ?? null,
+              ...(readStringList(row["asks_for"]).length > 0 ? { asksFor: readStringList(row["asks_for"]) } : {}),
             },
           ]
         : [];
@@ -219,6 +242,35 @@ export function readServers(value: unknown): readonly McpServer[] {
     const name = isRecord(row) ? readTrimmed(row["name"]) : "";
     return isRecord(row) && name.length > 0 ? [{ name, on: row["on"] === true, strangers: row["strangers"] !== false }] : [];
   });
+}
+
+function readDays(value: unknown): Readonly<Record<string, DayLimit>> {
+  return Object.fromEntries(
+    Object.entries(isRecord(value) ? value : {}).flatMap(([name, row]): readonly (readonly [string, DayLimit])[] => {
+      const limit = isRecord(row) ? (readNumber(row["limit"]) ?? 0) : 0;
+      return isRecord(row) && limit > 0 ? [[name, { limit, spent: readNumber(row["spent"]) ?? 0 }]] : [];
+    }),
+  );
+}
+
+/** Under this part of its limit a model stops a run very soon. */
+const NEARLY = 0.15;
+
+/**
+ * dayWarning says before a run that the daily limit of a model of this team is used up or
+ * nearly used up, or "". Each call is checked against the limit in any case.
+ */
+export function dayWarning(card: TeamCard | null, days: Readonly<Record<string, DayLimit>>): string {
+  const models = card === null ? [] : [...new Set([card.lead, ...card.workers].map((member) => member.model))];
+  const low = models.flatMap((name) => {
+    const day = days[name];
+    return day === undefined || day.limit - day.spent >= day.limit * NEARLY ? [] : [{ name, ...day, left: Math.max(0, day.limit - day.spent) }];
+  });
+  const worst = [...low].sort((a, b) => a.left / a.limit - b.left / b.limit)[0];
+  if (worst === undefined) {
+    return "";
+  }
+  return `The daily limit of ${worst.name} is nearly used up: ${dollars(worst.spent)} of ${dollars(worst.limit)} today. The team will stop when it is reached.`;
 }
 
 /** readTeams reads GET /api/teams; null when it is no list. */
@@ -234,6 +286,7 @@ export function readTeams(value: unknown): TeamsState | null {
     maxWorkers: readNumber(value["max_workers"]) ?? 8,
     servers: readServers(value["servers"]),
     hosts: Object.fromEntries(Object.entries(isRecord(value["hosts"]) ? value["hosts"] : {}).filter((entry): entry is [string, string] => typeof entry[1] === "string")),
+    days: readDays(value["day_limits"]),
     teams: value["teams"].map(readTeam).filter((team): team is Team => team !== null),
   };
 }
@@ -319,7 +372,7 @@ export function cardGap(card: TeamCard, general: boolean, noFolder = false): str
   if (twice !== undefined) {
     return `Two workers have the name ${twice.title.trim()}.`;
   }
-  return noFolder && card.workers.some((worker) => worker.may === "changes") ? NEEDS_FOLDER : "";
+  return noFolder && card.workers.some((worker) => changesFiles(worker.may)) ? NEEDS_FOLDER : "";
 }
 
 /** serverNote says whether a worker can have a server, in plain words. */
@@ -394,7 +447,7 @@ export function conversationState(session: Pick<TeamConversation, "line" | "need
     case "yes":
       return say("warn", "warn", "Waits for your yes");
     case "decision":
-      return say("warn", "warn", "Needs a decision");
+      return say("dot", "accent", "Offers next steps");
     case "go_on":
       return say("warn", "warn", "Paused, can go on");
     default:
@@ -404,7 +457,7 @@ export function conversationState(session: Pick<TeamConversation, "line" | "need
   }
   switch (line.state) {
     case "queued":
-      return say("sleep", "muted", "Waits for another team");
+      return say("sleep", "muted", "Waits for a free place");
     case "works":
       return general
         ? say("work", "accent", line.working === 0 ? "Reads the reports" : `${line.working} ${line.working === 1 ? "team works" : "teams work"}`)
@@ -425,8 +478,13 @@ export function teamWorks(team: Team): boolean {
   return team.sessions.some((session) => session.line !== null && (session.line.state === "works" || session.line.state === "queued") && session.needs === null);
 }
 
+/** asksUser: something stands still until the user answers. What a general lead offers waits for nobody. */
+export function asksUser(session: Pick<TeamConversation, "needs">): boolean {
+  return session.needs !== null && session.needs !== "decision";
+}
+
 export function questionsOf(teams: readonly Team[]): number {
-  return teams.reduce((sum, team) => sum + team.sessions.filter((session) => session.needs !== null).length, 0);
+  return teams.reduce((sum, team) => sum + team.sessions.filter(asksUser).length, 0);
 }
 
 /** projectLine is "2 teams work, 1 question for you". */
@@ -449,6 +507,35 @@ export function teamsAt(teams: readonly Team[], place: TeamPlace): readonly Team
   return teams
     .filter((team) => (team.projectId ?? NO_PLACE) === place)
     .sort((a, b) => Number(b.general) - Number(a.general) || a.name.localeCompare(b.name));
+}
+
+export interface TeamNode {
+  readonly team: Team;
+  /** The teams that report to it. */
+  readonly under: readonly Team[];
+}
+
+/** inTree puts the teams that report to the general lead of their project inside it. */
+export function inTree(teams: readonly Team[]): readonly TeamNode[] {
+  const lead = (team: Team): Team | undefined => (team.general || !team.toGeneral ? undefined : teams.find((one) => one.general && one.projectId === team.projectId));
+  return teams.filter((team) => lead(team) === undefined).map((team) => ({ team, under: teams.filter((one) => lead(one) === team) }));
+}
+
+/** isLive is a conversation that works or waits for the user. */
+export function isLive(session: TeamConversation): boolean {
+  return asksUser(session) || session.line?.state === "works" || session.line?.state === "queued";
+}
+
+/** foldedState is what the title of a folded team says: first what waits for the user, then what works. */
+export function foldedState(teams: readonly Team[]): ConversationState | null {
+  const inside = teams.flatMap((team) => team.sessions.map((session) => ({ session, general: team.general })));
+  const first = inside.find(({ session }) => asksUser(session)) ?? inside.find(({ session }) => isLive(session));
+  return first === undefined ? null : conversationState(first.session, first.general);
+}
+
+/** generalOver is the general lead of the project of a team; null for itself and without one. */
+export function generalOver(teams: readonly Team[], team: Pick<Team, "id" | "projectId"> | null): Team | null {
+  return team === null ? null : (teams.find((one) => one.general && one.projectId === team.projectId && one.id !== team.id) ?? null);
 }
 
 /** findTeams looks for conversations. The name of a team finds all of its conversations. */
@@ -509,10 +596,10 @@ export interface KeptCard {
   readonly job?: string;
 }
 
-type Kept = Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
+export type KeptStorage = Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
 const CARD_KEY = "konsolai.web.team.card";
 
-export function readKeptCard(storage: Kept): KeptCard | null {
+export function readKeptCard(storage: KeptStorage): KeptCard | null {
   try {
     const value: unknown = JSON.parse(storage?.getItem(CARD_KEY) ?? "null");
     if (!isRecord(value) || !isRecord(value["card"])) {
@@ -526,7 +613,7 @@ export function readKeptCard(storage: Kept): KeptCard | null {
 }
 
 /** keepText keeps a text for this tab, and forgets an empty one. */
-function keepText(storage: Kept, key: string, text: string): void {
+function keepText(storage: KeptStorage, key: string, text: string): void {
   try {
     if (text.length === 0) {
       storage?.removeItem(key);
@@ -538,14 +625,61 @@ function keepText(storage: Kept, key: string, text: string): void {
   }
 }
 
-export function keepCard(storage: Kept, kept: KeptCard | null): void {
+export function keepCard(storage: KeptStorage, kept: KeptCard | null): void {
   keepText(storage, CARD_KEY, kept === null ? "" : JSON.stringify(kept));
+}
+
+/** sameCard reports that two cards say the same. */
+export function sameCard(one: TeamCard, other: TeamCard): boolean {
+  return one === other || JSON.stringify(one) === JSON.stringify(other);
+}
+
+/** The changes of a saved card that are not saved yet. */
+export interface TeamEdit {
+  /** The card that was changed, to see whether it is another one meanwhile. */
+  readonly base: TeamCard;
+  readonly card: TeamCard;
+  readonly reports: boolean;
+  readonly moved: { readonly id: TeamPlace; readonly folder: string } | null;
+  /** The teams that a general lead gets, or loses. */
+  readonly turned: ReadonlyMap<number, boolean>;
+}
+
+const editKey = (team: number): string => `konsolai.web.team.edit.${team}`;
+
+export function readTeamEdit(storage: KeptStorage, team: number): TeamEdit | null {
+  try {
+    const value: unknown = JSON.parse(storage?.getItem(editKey(team)) ?? "null");
+    if (!isRecord(value) || !isRecord(value["base"]) || !isRecord(value["card"])) {
+      return null;
+    }
+    const moved = isRecord(value["moved"]) ? value["moved"] : null;
+    const id = moved === null ? null : readNumber(moved["id"]);
+    return {
+      base: readCard(value["base"]),
+      card: readCard(value["card"]),
+      reports: value["reports"] === true,
+      moved: moved === null || id === null ? null : { id, folder: readTrimmed(moved["folder"]) },
+      turned: new Map(
+        readArray(value["turned"]).flatMap((row): readonly (readonly [number, boolean])[] => {
+          const at = Array.isArray(row) ? readNumber(row[0]) : null;
+          return Array.isArray(row) && at !== null ? [[at, row[1] === true]] : [];
+        }),
+      ),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function keepTeamEdit(storage: KeptStorage, team: number, edit: TeamEdit | null): void {
+  keepText(storage, editKey(team), edit === null ? "" : JSON.stringify({ ...edit, turned: [...edit.turned] }));
 }
 
 const wordsKey = (place: TeamPlace): string => `konsolai.web.team.new.${place}`;
 
 /** readTeamWords is what was typed for a new team in this project. */
-export function readTeamWords(storage: Kept, place: TeamPlace): string {
+export function readTeamWords(storage: KeptStorage, place: TeamPlace): string {
   try {
     return storage?.getItem(wordsKey(place)) ?? "";
   } catch {
@@ -553,48 +687,17 @@ export function readTeamWords(storage: Kept, place: TeamPlace): string {
   }
 }
 
-export function keepTeamWords(storage: Kept, place: TeamPlace, text: string): void {
+export function keepTeamWords(storage: KeptStorage, place: TeamPlace, text: string): void {
   keepText(storage, wordsKey(place), text);
 }
 
 /** dropTeamWords forgets the words of a team that is saved now, in whichever project they were typed. */
-export function dropTeamWords(storage: Kept, places: readonly TeamPlace[], job: string): void {
+export function dropTeamWords(storage: KeptStorage, places: readonly TeamPlace[], job: string): void {
   for (const place of places) {
     if (readTeamWords(storage, place).trim() === job.trim()) {
       keepTeamWords(storage, place, "");
     }
   }
-}
-
-/** How much of the work of a team its page shows: that of the last message, or all. */
-export type WorkScope = "last" | "all";
-const SCOPE_KEY = "konsolai.web.team.work";
-
-export function readWorkScope(storage: Kept): WorkScope {
-  try {
-    return storage?.getItem(SCOPE_KEY) === "all" ? "all" : "last";
-  } catch {
-    return "last";
-  }
-}
-
-export function keepWorkScope(storage: Kept, scope: WorkScope): void {
-  keepText(storage, SCOPE_KEY, scope === "all" ? scope : "");
-}
-
-const BOX_KEY = "konsolai.web.box";
-
-/** readBoxText is what was typed in the message box and not sent, also after a reload of this tab. */
-export function readBoxText(storage: Kept): string {
-  try {
-    return storage?.getItem(BOX_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
-
-export function keepBoxText(storage: Kept, text: string): void {
-  keepText(storage, BOX_KEY, text);
 }
 
 /** sentence begins with a capital letter and ends with a full stop. */
@@ -611,10 +714,11 @@ export interface WaitingRow {
 }
 
 export function waitingRows(teams: readonly Team[], projects: readonly SharedProject[]): readonly WaitingRow[] {
+  const through = askedThrough(teams);
   return teams
     .flatMap((team) =>
       team.sessions
-        .filter((session) => session.needs !== null)
+        .filter((session) => asksUser(session) && !through.has(session.id))
         .map((session) => {
           const why = session.needs === "go_on" ? sentence(session.line?.why ?? "") : "";
           return {
@@ -630,6 +734,11 @@ export function waitingRows(teams: readonly Team[], projects: readonly SharedPro
     )
     .sort((a, b) => b.at.localeCompare(a.at))
     .map(({ row }) => row);
+}
+
+/** askedThrough are the conversations whose question stands in that of a general lead, so the user is told once. */
+export function askedThrough(teams: readonly Team[]): ReadonlySet<string> {
+  return new Set(teams.flatMap((team) => team.sessions.flatMap((session) => session.asksFor ?? [])));
 }
 
 /** teamOf is the team of a conversation in the list. */

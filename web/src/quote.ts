@@ -1,5 +1,6 @@
-// "Mention": a marked part of an answer goes out as a quote with a question. The
-// text of the quote, the message, and where the button stands. No markup.
+// "Mention": a marked part of an answer waits above the message box with a comment,
+// and goes out as a quote with the next message. The text of the quote, the message,
+// and where the button stands. No markup.
 
 /** The most a quote can have, in characters. */
 export const MAX_QUOTE = 2000;
@@ -90,12 +91,36 @@ export function clipQuote(text: string): { readonly text: string; readonly cut: 
   return { text: `${(whole.length > 0 ? whole : part).trimEnd()}...`, cut: true };
 }
 
-/** quoteMessage is what goes out: a normal message that begins with the quote. */
-export function quoteMessage(quote: string, question: string): string {
+/** A marked part that waits for the next message. */
+export interface Mention {
+  readonly quote: string;
+  /** What the user says about it, or "". */
+  readonly comment: string;
+}
+
+export const MENTION_TEXT_NEEDED = "Write what you want to know about the mentioned part before you send it.";
+
+/** So many parts go with one message. */
+export const MOST_MENTIONS = 5;
+
+/**
+ * mentionMessage is what goes out: a normal message that begins with the marked
+ * parts. All of them stand in the one quote at the start, since only that is not
+ * taken for words of the user (internal/quote). It is "" when nothing is said.
+ */
+export function mentionMessage(mentions: readonly Mention[], text: string): string {
+  const many = mentions.length > 1;
+  const mark = (at: number): string => (many ? `[${at + 1}] ` : "");
+  const comments = mentions.flatMap((mention, at) => (mention.comment.trim().length > 0 ? [`${mark(at)}${mention.comment.trim()}`] : []));
+  const said = [comments.join("\n"), text.trim()].filter((part) => part.length > 0).join("\n\n");
+  if (mentions.length === 0 || said.length === 0) {
+    return said;
+  }
+  const quote = mentions.map((mention, at) => `${mark(at)}${mention.quote}`).join("\n\n");
   return `${quote
     .split("\n")
     .map((line) => `> ${line}`)
-    .join("\n")}\n\n${question.trim()}`;
+    .join("\n")}\n\n${said}`;
 }
 
 /**

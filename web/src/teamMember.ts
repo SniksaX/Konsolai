@@ -3,6 +3,7 @@
 
 import { readAgentRuns } from "./agents.ts";
 import type { LiveAgent } from "./agents.ts";
+import { keep, readKeptText } from "./kept.ts";
 import { isRecord, readArray, readNumber, readText, readTrimmed } from "./read.ts";
 import type { BoardMember, TeamRun } from "./teamBoard.ts";
 import type { Message } from "./types.ts";
@@ -20,9 +21,18 @@ export type MemberPart =
 const WROTE = "The user wrote to you: ";
 const NOW = ", who reads it now";
 
+/** What Konsolai puts below words about an element of a page, see internal/design. */
+const ABOUT = "\n\n<picked_element ";
+
 /** toMember is a message to a worker as the conversation of the team has it. */
 export function toMember(title: string, text: string): string {
   return `To ${title}: ${text}`;
+}
+
+/** saidText is how the user reads a message to a worker. That it was read at once is for the lead. */
+export function saidText(text: string): string {
+  const head = text.slice(0, text.indexOf(": ") + 2);
+  return head.startsWith("To ") && head.endsWith(`${NOW}: `) ? `${head.slice(0, -NOW.length - 2)}: ${text.slice(head.length)}` : text;
 }
 
 /** wordsFor is the text of a message to this worker, or null. reads: the worker got it itself. */
@@ -35,19 +45,13 @@ export function wordsFor(title: string, text: string): { readonly text: string; 
   return null;
 }
 
-/** What was typed to a member and not sent, while another view hides its box. */
-const typed = new Map<string, string>();
-
+/** typedTo is what was typed to a member and not sent. */
 export function typedTo(id: string): string {
-  return typed.get(id) ?? "";
+  return readKeptText(`tell ${id}`);
 }
 
 export function keepTyped(id: string, text: string): void {
-  if (text.length > 0) {
-    typed.set(id, text);
-  } else {
-    typed.delete(id);
-  }
+  keep(`tell ${id}`, text);
 }
 
 interface Task {
@@ -137,7 +141,7 @@ function partsOfTalk(row: Record<string, unknown>, id: string, running: boolean)
       parts.push({ by: "lead", key: `${id}-${parts.length}`, text: "", more: task?.more ?? head.trim() });
     }
     for (const text of wrote) {
-      parts.push({ by: "you", key: `${id}-${parts.length}`, text: text.trim() });
+      parts.push({ by: "you", key: `${id}-${parts.length}`, text: (text.split(ABOUT)[0] ?? "").trim() });
     }
   }
   flush(running);

@@ -158,6 +158,22 @@
   outline: 2px solid var(--accent);
 }
 
+/* While a file is over the box: what happens when one lets go. */
+.composer__drop {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--text);
+  background: color-mix(in srgb, var(--panel-3) 88%, transparent);
+  border-radius: inherit;
+  font-size: 14.5px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
 .composer__pictures {
   display: flex;
   flex-wrap: wrap;

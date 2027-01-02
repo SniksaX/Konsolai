@@ -16,10 +16,11 @@
 // FileView owns the fetch and the client-only effects (Esc, focus, scroll).
 
 import * as React from "react";
-import { cx } from "../format";
+import { cx, reveal } from "../format";
 import { IconClose, IconCopy, IconFile, IconRefresh } from "../icons";
 import { apiFetch } from "../key";
 import { workspaceFileURL } from "../mention";
+import { MOST_ROWS, readTable, tableMark } from "../table";
 
 
 /** FetchFile is the one injected fetch the Lead can wire to the web api client. */
@@ -49,6 +50,8 @@ export interface FileViewProps {
   /** Bootstrap capabilities.files; false keeps the panel closed/shut. */
   readonly filesCapability?: boolean;
   readonly onClose: () => void;
+  /** The tab over it has the cross. */
+  readonly tabbed?: boolean;
   /** Injected fetch (Lead wires the api client); the default is same-origin fetch. */
   readonly fetchFile?: FetchFile;
 }
@@ -531,7 +534,7 @@ function MarkdownModeToggle({
   readonly onChange?: (mode: MarkdownMode) => void;
 }): React.ReactElement {
   return (
-    <div className="tabs tabs--small" role="group" aria-label="Markdown view">
+    <div className="tabs tabs--small" role="group" aria-label="View of the file">
       <button
         type="button"
         className={cx("tab", mode === "rendered" && "tab--active")}
@@ -550,6 +553,35 @@ function MarkdownModeToggle({
       >
         Raw
       </button>
+    </div>
+  );
+}
+
+function TableText({ rows }: { readonly rows: readonly (readonly string[])[] }): React.ReactElement {
+  const [head, ...body] = rows;
+  return (
+    <div className="file-view__table-scroll" tabIndex={0} role="region" aria-label="Table">
+      <table>
+        <thead>
+          <tr>
+            {(head ?? []).map((cell, index) => (
+              <th key={index} scope="col">
+                {reveal(cell)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {body.map((row, index) => (
+            <tr key={index}>
+              {row.map((cell, at) => (
+                <td key={at}>{reveal(cell)}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {rows.length >= MOST_ROWS ? <p className="file-view__note">The first {MOST_ROWS} rows. Raw shows the whole text.</p> : null}
     </div>
   );
 }
@@ -584,7 +616,10 @@ export function FileViewBody(props: FileViewBodyProps): React.ReactElement {
   const language = languageLabel(file.language);
   const isImage = file.language === "image" && /^data:image\//.test(file.text);
   const isMarkdown = file.language === "markdown";
-  const mode: MarkdownMode = isMarkdown ? (props.markdownMode ?? "rendered") : "raw";
+  const mark = file.binary ? null : tableMark(path);
+  // A drawing in <img> runs no script and loads nothing.
+  const isDrawing = file.language === "svg" && !file.binary && !file.truncated;
+  const mode: MarkdownMode = isMarkdown || isDrawing || mark !== null ? (props.markdownMode ?? "rendered") : "raw";
   const note = file.truncated ? (
     <p className="file-view__note">
       {isImage ? "Preview truncated to the first 1 MB" : `Showing the first 1 MB of ${formatFileSize(file.size)}`}
@@ -592,7 +627,7 @@ export function FileViewBody(props: FileViewBodyProps): React.ReactElement {
   ) : null;
   return (
     <div className="file-view__body" data-state="ready">
-      {isMarkdown ? <MarkdownModeToggle mode={mode} onChange={props.onMarkdownModeChange} /> : null}
+      {isMarkdown || isDrawing || mark !== null ? <MarkdownModeToggle mode={mode} onChange={props.onMarkdownModeChange} /> : null}
       {note}
       {isImage ? (
         <img className="file-view__image" src={file.text} alt={path} />
@@ -602,6 +637,10 @@ export function FileViewBody(props: FileViewBodyProps): React.ReactElement {
         <div className="file-view__markdown" data-markdown-mode="rendered">
           {renderMarkdownText(file.text)}
         </div>
+      ) : isDrawing && mode === "rendered" ? (
+        <img className="file-view__image" src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(file.text)}`} alt={path} />
+      ) : mark !== null && mode === "rendered" ? (
+        <TableText rows={readTable(file.text, mark)} />
       ) : (
         <div className="file-view__code" data-markdown-mode={isMarkdown ? mode : undefined}>
           {language.length > 0 ? <p className="file-view__language">{language}</p> : null}
@@ -664,6 +703,9 @@ function isOverlayBreakpoint(): boolean {
     ? window.matchMedia("(max-width: 900px)").matches
     : false;
 }
+
+/** How far down each file was read, while the page is open: a tab comes back at its place. */
+const places = new Map<string, number>();
 
 /**
  * FileView is the wired view: it owns the fetch, the refresh, the markdown mode,
@@ -762,6 +804,29 @@ export function FileView(props: FileViewProps): React.ReactElement {
     return () => panel.removeEventListener("keydown", trap);
   }, [state.status]);
 
+  const place = `${sessionId} ${path}`;
+  const lined = lineStart !== undefined;
+  React.useEffect(() => {
+    const view = panelRef.current;
+    if (state.status !== "ready" || view === null) {
+      return undefined;
+    }
+    const before = places.get(place);
+    if (!lined && before !== undefined) {
+      // Text scrolls as a whole, code and a table in their own block.
+      view.querySelectorAll<HTMLElement>(".file-view__scroll, .file-view__code, .file-view__table-scroll").forEach((part) => {
+        part.scrollTop = before;
+      });
+    }
+    const keep = (event: Event): void => {
+      if (event.target instanceof HTMLElement) {
+        places.set(place, event.target.scrollTop);
+      }
+    };
+    view.addEventListener("scroll", keep, { capture: true, passive: true });
+    return () => view.removeEventListener("scroll", keep, { capture: true });
+  }, [state.status, place, lined]);
+
   const copyPath = (): void => {
     if (typeof navigator !== "undefined" && navigator.clipboard !== undefined) {
       void navigator.clipboard.writeText(path).then(
@@ -791,7 +856,7 @@ export function FileView(props: FileViewProps): React.ReactElement {
       : undefined;
 
   return (
-    <section className="file-view" ref={panelRef} tabIndex={-1} aria-label="File">
+    <section className={cx("file-view", props.tabbed === true && "file-view--tabbed")} ref={panelRef} tabIndex={-1} aria-label="File">
       <header className="file-view__header">
         <span className="file-view__title">
           <span className="file-view__icon" aria-hidden="true">
@@ -812,9 +877,11 @@ export function FileView(props: FileViewProps): React.ReactElement {
             <IconCopy />
           </button>
           {copied ? <span className="file-view__copied">Copied</span> : null}
-          <button type="button" className="icon-button" aria-label="Close the file" onClick={onClose}>
-            <IconClose />
-          </button>
+          {props.tabbed === true ? null : (
+            <button type="button" className="icon-button" aria-label="Close the file" onClick={onClose}>
+              <IconClose />
+            </button>
+          )}
         </span>
       </header>
       <div className="file-view__scroll" ref={highlightLineRef}>

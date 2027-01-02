@@ -75,10 +75,11 @@ export function SideSwitch({ side, waiting, teams = false, onSide }: SideSwitchP
   return (
     <div className={cx("side-switch", teams && "side-switch--teams")} role="radiogroup" aria-label="Kind of sessions" data-side={side} onKeyDown={onKeyDown}>
       <span className="side-switch__ground" aria-hidden="true" />
-      {sides.map(({ kind, name }, index) => {
+      {sides.map(({ kind, name, beta = false }, index) => {
         const chosen = kind === side;
         const waits = !chosen && waiting[kind] > 0;
-        const label = waits ? `${name}, ${waitingWords(kind, waiting[kind])}` : name;
+        const full = beta ? `${name} (beta)` : name;
+        const label = waits ? `${full}, ${waitingWords(kind, waiting[kind])}` : full;
         return (
           <React.Fragment key={kind}>
             {index > 0 ? (
@@ -105,7 +106,10 @@ export function SideSwitch({ side, waiting, teams = false, onSide }: SideSwitchP
             >
               <SideIcon side={kind} scale={2} />
               <span className="side-switch__name" aria-hidden="true">
-                <span>{name}</span>
+                <span>
+                  {name}
+                  {beta ? <span className="beta-mark">beta</span> : null}
+                </span>
               </span>
               {waits ? <span className="side-switch__wait" /> : null}
             </button>

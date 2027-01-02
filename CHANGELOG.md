@@ -1,3 +1,91 @@
+## v1.3.0
+
+### Added
+- A worker of a team sees the pages that it makes. "Changes files" is now "Builds and designs": the worker also chooses the style, opens its pages in a browser in the sandbox while it works, repairs what it sees and looks again. A model that cannot read pictures gets what is wrong as text. With more than one such worker, one of them makes all the pages.
+- You see the page of a worker while it works, on a phone and on a desktop. Click a part of the picture and write what should change: the worker gets both before its next step. The pictures are in memory only. The newest one stays when the run is over.
+- `see_page` clicks, hovers, types and presses keys before it looks, measures with JavaScript and takes one width of the screen. A worker that only reads has it too, without a command of its own. The lead orders no other browser.
+- A task that names a file which another worker has yet to make: the lead is asked once whether it needs that task.
+- A worker can look behind a sign-in with the test account that the app makes itself.
+- The lead gets the last pictures of the page with the work of the worker.
+- The page stands beside the chat while its worker works, like the chat and the work in one view: the newest picture, its last steps and what it thinks. Before the first picture nothing moves, and a close counts for the conversation.
+- A click on the lead in the card of the chat shows its steps and what it thinks. A click on a worker opens its conversation.
+- The lead of a team shows a small plan with one to three questions when the request leaves much open.
+- A worker that makes pages reads a good example first, and somebody else judges the page before it finishes, at most twice. `see_page` can save a real picture of an app for a page.
+- After Stop the lead says where each worker is and proposes what comes next. Nobody goes on before the answer.
+- A pause has a button for the limit that caused it, and a command that runs for more than a minute stands in the card.
+- When all tasks are over, the lead compares the result with all that the user asked for.
+- Each conversation keeps its own unsent message and pictures, also when you close the tab. When you come back you find the place where you read, the open file or page beside it, and Back in the browser goes to the page before.
+- A right click opens the menu of a conversation, an answer, a file, a worker or a part of a page. Three dots open the same menu. Text fields and selected text keep the menu of the browser.
+- The lead and the workers stand in a row at the top of a team: one click goes to any of them and back. A line over the message box says who works on what.
+- Tools over the page of a worker: desktop or phone, point or move, and the zoom.
+- The right side has tabs, as a browser or VS Code: the running app, the page of a designer and every file that you open, each in its own form (Markdown, pictures and drawings, CSV as a table, code with colours). The button in the bar hides the side and shows it again, and only the cross of a tab closes one. Each conversation keeps its tabs. The + lists what was made in the conversation and what you opened.
+- A command that runs outside the sandbox, or that can change a database, says in one plain sentence what it changes, and its yes is held for one second.
+- Undo after a picture is removed, "Settings saved", "2 new messages", and a word when the connection is gone.
+- A right click on a project in the list of the Teams side offers "Edit project".
+- The general lead stays with you: send a choice from its conversation, see there how the team stands, answer its question there, and read what came out when it is over.
+- Ask the general lead where the work is: it sees who does what now, the last step, what is done, what waits, why a team paused and what it costs. It follows all teams that report to it, also those that you started elsewhere.
+- One file, one team: a file that a team writes is refused to the other teams of the project until you kept or refused the work.
+- In the sidebar the teams stand inside the general lead and fold. A right click or the three dots on a team give New conversation, Edit and Delete.
+- "General lead" at the top of every team page leads back to its conversation.
+- A general lead can be there before the first team of a project.
+- A lost connection is waited for, up to a minute, and the work goes on by itself. After a change of the network no call hangs on the old connection any more.
+- Work of the general lead: all its teams, who does what, and one click to each of them.
+- Each page has its own address, without a reload between them.
+- Nothing that you type gets lost: answers, messages to a worker, cards and settings wait in the browser. A setting that is not saved has a mark. Keys and passwords are never kept.
+- Notifications, off until you switch them on in Settings: your system tells you when a conversation needs you or its work is over while you look at another window. In the page a short message with "Open" says the same about the other conversations.
+- Undo after a conversation is moved to another project.
+- A page that is ready is shown to you while the other workers go on: keep it, change something, or decide later.
+- A line over the message box says when the daily limit of a model is nearly used up, with a link to that setting.
+- The page says that Teams is in beta.
+- New dependency of the page: `lucide-react` (ISC), for the icons.
+- New: `page` in the board of a member, `pick` in the message to a worker, and the routes `/api/sessions/{id}/team/pages/{hash}`. Details in docs/web-api.md. There is no migration.
+
+### Changed
+- Mention sends nothing any more: the marked part waits over the message box with your comment and goes with your next message, up to five at once.
+- A click on Work in the conversation with a worker leads back to the whole team. What can be wrong on a page stands behind a button, so the page has the room.
+- A change in the card of a team counts only after Save. Changes that are not saved are kept in this browser. The same counts for the name of a project and for the settings: Configuration, the role of a model, the theme, the sound and the MCP servers. A theme is shown at once and stays when you save it.
+- Work shows the newest message whole and each older one as one line. Workers without a job share one line.
+- The conversation with a worker shows what it said, and below that one line for the steps that are over. The newest steps stay open while it works. The page that it makes stands beside it, large, in place of small pictures at the end.
+- A lead that waits for its workers sleeps on the page, and the line says for whom it waits. Its mark turned before, as if it worked.
+- A new page is shown first. Until you say that it is good, the team writes no tests of its looks and gives out no task to polish or audit it. What computes, saves or sends something is tested as always.
+- The page beside the chat follows who works on one.
+- The question about files that are not text says what they are, such as fonts or pictures, and what they are for.
+- Windows open over a blurred page, and buttons answer a press.
+- An empty list says what to do next, and a wrong price says it under its own field.
+- The lead knows that its workers check their pages in a browser, so it gives out no tool for that.
+- A new folder `scratch` in the project, where models put their own tries, is not kept unless you select it, and the workers of a team do not share it.
+- A project is made with a click on "Create the project". Before, the first letters of a name made it, and an empty name deleted it.
+
+### Fixed
+- After a change of the network each call waited two minutes on the old connection, until the team paused.
+- A folded team still showed its conversations that work. It hides all now, and its title says what goes on inside.
+- "Needs a decision" stood at a general lead that only offered choices. It says "Offers next steps" now, without a warning.
+- A paused team said that nothing was kept. It says that the team still has its work.
+- A team conversation opened slowly after some pauses, up to a minute. It opens at once now.
+- The picture of a page was gone after a pause. The newest one stays.
+- A conversation that the general lead began had the first words of a long order as its name. It has the short name of the work now.
+- A worker could take the same look at a page again and again until its steps were used up. The third look in the same way is not taken while nothing changed, and a worker that goes on asking ends its try early.
+- A question about a sentence that you selected could not be sent while the team worked.
+- Esc closed the open file and stopped the running turn with the same press. It does one thing now.
+- A question of the lead of a team never reached the user: it was skipped without a word.
+- "continue" could change the language of the answers. They stay in the first language of the user, until the user asks for another one in the chat.
+- An order of the lead with the same key twice was read in two ways, so the lead stopped good work. It is refused now.
+- A task that the lead gave again with better facts was refused. The worker gets the new words now.
+- The lead gave a task that makes a file to a worker that cannot write. It is told to choose another one.
+- The button of a question came only after about 30 seconds in the open conversation of the general lead. It comes at once.
+- A team that waits for a free place says so. Before, the general lead guessed another reason.
+- The view of a page for the phone showed the desktop after a look at one width.
+- A lead without network lost the packages that it had installed after a pause. It has them again for its checks.
+- A model that only thinks in the middle of its work is stopped earlier and told to take one small step.
+- The tries of a worker in `scratch` were gone after Stop, and it made them again.
+- The card showed an old look at the page after Stop.
+- A worker could not open a page that it made in `scratch`, and an address without a page looked like a white page. Now it is said.
+- The steps of a worker stood among those of the lead while the team worked.
+- A command that was refused for a path says how to go on. Models tried the same command again and again.
+- A lead that named the worker once for all tasks got an error.
+- Two workers that wanted the same site at the same time asked twice.
+- The tokens of a worker were stored as 0.
+
 ## v1.2.1
 
 ### Added

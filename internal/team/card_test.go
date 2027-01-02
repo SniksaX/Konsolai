@@ -54,6 +54,13 @@ func TestPageCard(t *testing.T) {
 	if back, err := ParseCard(file); err != nil || !reflect.DeepEqual(back, good) {
 		t.Errorf("YAML: %+v %v", back, err)
 	}
+	old := strings.NewReplacer(`"may":"changes"`, `"may":"designs"`, "may: changes", "may: designs")
+	if err := json.Unmarshal([]byte(old.Replace(string(raw))), &back); err != nil || !reflect.DeepEqual(back, good) {
+		t.Errorf("the older word in JSON: %+v %v", back, err)
+	}
+	if back, err := ParseCard([]byte(old.Replace(string(file)))); err != nil || !reflect.DeepEqual(back, good) {
+		t.Errorf("the older word in YAML: %+v %v", back, err)
+	}
 	with := func(edit func(c *Card)) Card {
 		c := pageCard(reader, web, maker)
 		edit(&c)

@@ -64,24 +64,24 @@ func (r *Runner) dayLimitGuard(name string) func(id string, input, output int) (
 
 func address(raw string) string { return strings.TrimRight(strings.TrimSpace(raw), "/") }
 
-// spentToday is what the calls of one model cost since midnight, as the
-// Consumption page counts them. The stored calls know the id of the model and
-// its address, not its name in the config.
-func (r *Runner) spentToday(profile, id string, m config.Model) (float64, error) {
-	svc := r.mem().Service()
-	if svc == nil {
-		return 0, errors.New("the history is not available")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+// usageReader gives the stored calls, see session.Service.
+type usageReader interface {
+	Usage(ctx context.Context, profile string, days []store.UsageDay) ([]store.UsageRow, error)
+}
+
+// callsToday are the calls of a profile since midnight, as the Consumption page counts them.
+func callsToday(ctx context.Context, svc usageReader, profile string) ([]store.UsageRow, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	year, month, day := time.Now().Date()
-	rows, err := svc.Usage(ctx, profile, []store.UsageDay{{
+	return svc.Usage(ctx, profile, []store.UsageDay{{
 		Day: "today", From: time.Date(year, month, day, 0, 0, 0, 0, time.Local), To: time.Date(year, month, day+1, 0, 0, 0, 0, time.Local),
 	}})
-	if err != nil {
-		return 0, errors.New("the history could not be read")
-	}
-	usd := 0.0
+}
+
+// costOf is what these calls of one model cost. The stored calls know the id of the model
+// and its address, not its name in the config.
+func costOf(rows []store.UsageRow, id string, m config.Model) (usd float64) {
 	for _, row := range rows {
 		// The address is stored with the end of a turn, so a new session has none.
 		if row.Model == id && (row.Endpoint == "" || address(row.Endpoint) == address(m.Endpoint)) {
@@ -89,5 +89,46 @@ func (r *Runner) spentToday(profile, id string, m config.Model) (float64, error)
 			usd += cost
 		}
 	}
-	return usd, nil
+	return usd
+}
+
+func (r *Runner) spentToday(profile, id string, m config.Model) (float64, error) {
+	svc := r.mem().Service()
+	if svc == nil {
+		return 0, errors.New("the history is not available")
+	}
+	rows, err := callsToday(context.Background(), svc, profile)
+	if err != nil {
+		return 0, errors.New("the history could not be read")
+	}
+	return costOf(rows, id, m), nil
+}
+
+// DayLimit is the daily limit of a model and what it used of it. It only tells: the guard of
+// each call decides.
+type DayLimit struct {
+	Limit float64 `json:"limit"`
+	Spent float64 `json:"spent"`
+}
+
+// DayLimits are those of the models that have one, by their name in the config.
+func DayLimits(ctx context.Context, svc usageReader, cfg config.Config, profile string) (map[string]DayLimit, error) {
+	out := map[string]DayLimit{}
+	for name, m := range cfg.Models {
+		if m.DayLimit > 0 {
+			out[name] = DayLimit{Limit: m.DayLimit}
+		}
+	}
+	if len(out) == 0 {
+		return out, nil
+	}
+	rows, err := callsToday(ctx, svc, profile)
+	if err != nil {
+		return nil, err
+	}
+	for name, one := range out {
+		one.Spent = costOf(rows, cfg.Models[name].Model, cfg.Models[name])
+		out[name] = one
+	}
+	return out, nil
 }

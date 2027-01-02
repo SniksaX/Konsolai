@@ -6,6 +6,7 @@
 // ../styles/settings.css. This file only sets palette colours from server data
 // as inline CSSOM properties on the appearance swatches.
 
+import { Bell, Boxes, Info, KeyRound, Palette, Plug, SlidersHorizontal } from "lucide-react";
 import * as React from "react";
 import "../styles/settings.css";
 import type {
@@ -24,6 +25,8 @@ import { cx } from "../format";
 import { describeApiError } from "../api";
 import type { WebClient } from "../api";
 import { isRecord } from "../read";
+import { keep, maySecret, onKept, readKept } from "../kept";
+import { ADD_MODEL_DRAFT, CONFIG_DRAFTS, LOOK_DRAFT, NOTICE_DRAFT, SERVER_DRAFTS, configDraftsToKeep, modelDraftName, readConfigDrafts, readModelDraft, unsavedKeys, unsavedSections } from "../settingsDrafts";
 import { readServers } from "../teams";
 import type { McpServer } from "../teams";
 import { IconCheck, IconChevron, IconClose, IconCloud, IconCopy, IconSearch, IconTrash } from "../icons";
@@ -101,11 +104,16 @@ export interface SettingsPageProps {
   readonly onSection: (section: SettingsSection) => void;
   readonly onClose: () => void;
   readonly onSaveConfig: (key: string, value: unknown) => void;
-  readonly onApplyTheme: (name: string) => void;
+  /** Saves the theme and the appearance, those of them that changed. */
+  readonly onSaveLook: (look: Partial<Look>) => void;
+  /** Shows a look that is not saved; null goes back to the saved one. */
+  readonly onTryLook?: (look: Look | null) => void;
   /** WEB-24 F11: question ding on/off (page storage, no config key). */
   readonly dingEnabled?: boolean;
+  /** Notifications of the system. onNotices gives the reason when the browser refuses, or "". */
+  readonly noticesOn?: boolean;
+  readonly onNotices?: (on: boolean) => Promise<string>;
   readonly onToggleDing?: (enabled: boolean) => void;
-  readonly onApplyAppearance: (mode: string) => void;
   readonly onSaveSecret: (name: string, value: string) => void;
   readonly onDeleteSecret?: (name: string) => void;
   readonly onSwitchProfile: (name: string) => void;
@@ -129,16 +137,22 @@ export interface SettingsPageProps {
   readonly initialRevealSecret?: string | null;
 }
 
+/** Look is how the page looks. */
+export interface Look {
+  readonly theme: string;
+  readonly appearance: string;
+}
+
 export type ServersClient = Pick<WebClient, "mcpServers" | "changeServer">;
 
-const SECTIONS: readonly { readonly id: SettingsSection; readonly label: string }[] = [
-  { id: "config", label: "Configuration" },
-  { id: "models", label: "Models and keys" },
-  { id: "servers", label: "MCP servers" },
-  { id: "profiles", label: "Profiles" },
-  { id: "appearance", label: "Appearance" },
-  { id: "notifications", label: "Notifications" },
-  { id: "about", label: "About" },
+const SECTIONS: readonly { readonly id: SettingsSection; readonly label: string; readonly Icon: typeof Info }[] = [
+  { id: "config", label: "Configuration", Icon: SlidersHorizontal },
+  { id: "models", label: "Models and keys", Icon: KeyRound },
+  { id: "servers", label: "MCP servers", Icon: Plug },
+  { id: "profiles", label: "Profiles", Icon: Boxes },
+  { id: "appearance", label: "Appearance", Icon: Palette },
+  { id: "notifications", label: "Notifications", Icon: Bell },
+  { id: "about", label: "About", Icon: Info },
 ];
 
 const VIEW_LABELS: Readonly<Record<SettingsSection, string>> = {
@@ -162,6 +176,11 @@ function classForDraft(dirty: boolean, readOnly: boolean, saved: boolean): strin
 
 function StatusChip({ children, tone }: { readonly children: React.ReactNode; readonly tone: string }): React.ReactElement {
   return <span className={cx("sx-chip", `sx-chip--${tone}`)}>{children}</span>;
+}
+
+/** UnsavedMark says that a change waits here for Save. */
+function UnsavedMark({ of }: { readonly of: string }): React.ReactElement {
+  return <span className="sx-unsaved" role="img" aria-label={`${of}: changed, not saved`} title="Changed, not saved" />;
 }
 
 function SourceBadges({ configKey }: { readonly configKey: ConfigKey }): React.ReactElement {
@@ -306,7 +325,6 @@ function KeyControl({
             aria-label={`${configKey.key} toggle`}
             onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
               onDraft(event.target.checked);
-              onSave(event.target.checked);
             }}
           />
           <span className="sx-switch__track" aria-hidden="true" />
@@ -323,7 +341,6 @@ function KeyControl({
           aria-label={`${configKey.key} choice`}
           onChange={(event: React.ChangeEvent<HTMLSelectElement>) => {
             onDraft(event.target.value);
-            onSave(event.target.value);
           }}
         >
           {(configKey.options ?? []).map((option) => (
@@ -422,7 +439,7 @@ function ConfigRow({
   const note = keyNote(configKey.key);
   const dirty = !readOnly && isFieldDirty(configKey, draft);
   const problem = configKey.type === "number" ? numberDraftProblem(configKey, draft) : null;
-  const autoSave = configKey.type === "switch" || configKey.type === "select";
+  const picks = configKey.type === "switch" || configKey.type === "select";
   const id = `sx-key-${domId(configKey.key)}`;
   return (
     <li className={classForDraft(dirty, readOnly, saved)} data-key={configKey.key}>
@@ -456,7 +473,12 @@ function ConfigRow({
           </p>
         ) : null}
         {problem !== null ? <p className="sx-row-error">{problem}</p> : null}
-        {!autoSave && dirty ? (
+        {dirty && !saving ? (
+          <p className="sx-row-status sx-row-status--unsaved">
+            <UnsavedMark of={configKey.key} /> Changed, not saved
+          </p>
+        ) : null}
+        {dirty ? (
           <div className="sx-row-actions">
             <button
               type="button"
@@ -483,7 +505,7 @@ function ConfigRow({
             </button>
           </div>
         ) : null}
-        {autoSave && !readOnly && isFieldDirty(configKey, draftFromDefault(configKey)) === true && !saved ? (
+        {picks && !dirty && !readOnly && isFieldDirty(configKey, draftFromDefault(configKey)) === true && !saved ? (
           <button type="button" className="button button--ghost button--small" disabled={saving} onClick={onReset}>
             Reset to default
           </button>
@@ -594,11 +616,13 @@ function ModelCard({
   readonly onSave: (model: ConfigModelsResponse["models"][number]) => void;
 }): React.ReactElement {
   const name = configuredModelName(model.name);
-  const [draft, setDraft] = React.useState(() => modelFieldDraft(model));
+  const saved = roleSelection(model.roles);
+  const [kept] = React.useState(() => readModelDraft(model, saved));
+  const [draft, setDraft] = React.useState(kept.fields);
   const [withKey, setWithKey] = React.useState(false);
-  const role = roleSelection(model.roles);
+  const [role, setRole] = React.useState<typeof saved>(kept.role === "main" || kept.role === "fast" ? kept.role : saved);
   const chip = probeChip(probe);
-  const next = modelFromDraft(model, draft);
+  const next = { ...modelFromDraft(model, draft), ...(role === saved || role === "" ? {} : { roles: [role] }) };
   const problem = PRICES.map(({ field }) => priceProblem(draft[field])).find((text) => text !== null) ?? null;
   const badLimit = model.remote ? dayLimitProblem(draft) : null;
   const badContext = next.context === model.context && draft.context === String(model.context) ? null : contextProblem(draft.context);
@@ -607,9 +631,13 @@ function ModelCard({
     problem === null &&
     badLimit === null &&
     badContext === null &&
-    (["model", "endpoint", "price_in", "price_cached", "price_out", "day_limit", "vision", "context"] as const).some((field) => next[field] !== model[field]);
+    (role !== saved || (["model", "endpoint", "price_in", "price_cached", "price_out", "day_limit", "vision", "context"] as const).some((field) => next[field] !== model[field]));
+  const unsaved = changed || problem !== null || badLimit !== null || badContext !== null;
+  React.useEffect(() => {
+    keep(modelDraftName(model.name), unsaved && !maySecret("", draft) ? { fields: draft, role } : null);
+  }, [model.name, unsaved, draft, role]);
   return (
-    <li className="sx-model-card" data-model={name} data-unsaved={changed || problem !== null || badLimit !== null || badContext !== null}>
+    <li className="sx-model-card" data-model={name} data-unsaved={unsaved}>
       <div className="sx-model-card__head">
         <h3 className="sx-model-name" title={name}>
           {name}
@@ -620,6 +648,7 @@ function ModelCard({
             <IconCloud size={12} /> remote
           </StatusChip>
         ) : null}
+        {unsaved ? <UnsavedMark of={name} /> : null}
         {keySet || model.remote ? <StatusChip tone={keySet ? "ok" : "warn"}>{keySet ? "key set" : "no key"}</StatusChip> : null}
         <StatusChip tone="muted">{modelRolesSummary(model)}</StatusChip>
         {chip !== null ? (
@@ -641,7 +670,7 @@ function ModelCard({
             aria-pressed={role === choice}
             disabled={busy}
             onClick={() => {
-              onSave({ ...next, roles: [choice] });
+              setRole(choice);
             }}
           >
             {choice === "main" ? "Main" : "Fast"}
@@ -726,6 +755,7 @@ function ModelCard({
                 placeholder="tokens, not set"
                 aria-label={`Context window of ${name}`}
                 aria-invalid={badContext !== null}
+                aria-describedby={badContext !== null ? `sx-bad-${domId(name)}-context` : undefined}
                 onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
                   const value = event.target.value;
                   setDraft((previous) => ({ ...previous, context: value }));
@@ -733,7 +763,7 @@ function ModelCard({
               />
             </label>
             {badContext !== null ? (
-              <p className="sx-row-error">{badContext}</p>
+              <p className="sx-row-error" id={`sx-bad-${domId(name)}-context`}>{badContext}</p>
             ) : draft.context.trim().length === 0 ? (
               <p className={cx("sx-note", windowNote.guess ? "sx-note--warn" : "sx-note--muted")}>{windowNote.text}</p>
             ) : null}
@@ -751,16 +781,20 @@ function ModelCard({
                     placeholder="not set"
                     aria-label={`${label} of ${name}`}
                     aria-invalid={priceProblem(draft[field]) !== null}
+                    aria-describedby={priceProblem(draft[field]) !== null ? `sx-bad-${domId(name)}-${field}` : undefined}
                     onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
                       const value = event.target.value;
                       setDraft((previous) => ({ ...previous, [field]: value }));
                     }}
                   />
+                  {priceProblem(draft[field]) !== null ? (
+                    <span className="sx-row-error" id={`sx-bad-${domId(name)}-${field}`}>
+                      {priceProblem(draft[field])}
+                    </span>
+                  ) : null}
                 </label>
               ))}
-              {problem !== null ? (
-                <p className="sx-row-error">{problem}</p>
-              ) : (
+              {problem !== null ? null : (
                 <p className="sx-note sx-note--muted">USD per million tokens. While the cached price is empty, cached tokens cost the input price.</p>
               )}
               <label className="sx-field">
@@ -773,6 +807,7 @@ function ModelCard({
                   placeholder="USD, no limit"
                   aria-label={`Daily limit of ${name}`}
                   aria-invalid={badLimit !== null}
+                  aria-describedby={badLimit !== null ? `sx-bad-${domId(name)}-limit` : undefined}
                   onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
                     const value = event.target.value;
                     setDraft((previous) => ({ ...previous, day_limit: value }));
@@ -780,7 +815,7 @@ function ModelCard({
                 />
               </label>
               {badLimit !== null ? (
-                <p className="sx-row-error">{badLimit}</p>
+                <p className="sx-row-error" id={`sx-bad-${domId(name)}-limit`}>{badLimit}</p>
               ) : draft.day_limit.trim().length > 0 ? (
                 <p className="sx-note sx-note--muted">
                   USD in a day. Konsolai stops before a call that could pass it, and keeps the work. It counts what the Consumption page shows for this model id at this address.
@@ -805,20 +840,33 @@ function ModelCard({
             ))}
             {draft.vision === undefined ? <span className="sx-note sx-note--muted">Not set: only deepseek-flash reads them.</span> : null}
           </div>
-          <div className="sx-row-actions">
-            <button
-              type="button"
-              className={cx("button", changed && "button--primary")}
-              disabled={busy || problem !== null || badLimit !== null || badContext !== null}
-              onClick={() => {
-                onSave(next);
-              }}
-            >
-              Save
-            </button>
-          </div>
         </div>
       </details>
+      {unsaved ? (
+        <div className="sx-row-actions">
+          <button
+            type="button"
+            className="button button--primary"
+            disabled={busy || !changed}
+            onClick={() => {
+              onSave(next);
+            }}
+          >
+            Save
+          </button>
+          <button
+            type="button"
+            className="button button--ghost"
+            disabled={busy}
+            onClick={() => {
+              setDraft(modelFieldDraft(model));
+              setRole(saved);
+            }}
+          >
+            Discard
+          </button>
+        </div>
+      ) : null}
     </li>
   );
 }
@@ -834,9 +882,17 @@ function ModelsView({
   const roles = props.models?.roles ?? { main: "", fast: null };
   const probe = readModelProbe(props.modelProbe);
   const [deleting, setDeleting] = React.useState<string | null>(props.initialDeleteModel ?? null);
-  const [name, setName] = React.useState("");
-  const [model, setModel] = React.useState("");
-  const [endpoint, setEndpoint] = React.useState("");
+  const [kept] = React.useState(() => {
+    const value = readKept(ADD_MODEL_DRAFT);
+    return isRecord(value) ? normalizeDrafts(value) : {};
+  });
+  const [name, setName] = React.useState(typeof kept["name"] === "string" ? kept["name"] : "");
+  const [model, setModel] = React.useState(typeof kept["model"] === "string" ? kept["model"] : "");
+  const [endpoint, setEndpoint] = React.useState(typeof kept["endpoint"] === "string" ? kept["endpoint"] : "");
+  React.useEffect(() => {
+    // The key of the model is never kept.
+    keep(ADD_MODEL_DRAFT, (name.length > 0 || model.length > 0 || endpoint.length > 0) && !maySecret("", endpoint) ? { name, model, endpoint } : null);
+  }, [name, model, endpoint]);
   const [apiKey, setApiKey] = React.useState("");
   const [keyOpen, setKeyOpen] = React.useState<string | null>(props.initialRevealSecret ?? null);
   const addProblem = addModelProblem({ name, model, endpoint });
@@ -901,7 +957,7 @@ function ModelsView({
           />
         ))}
       </ul>
-      <details className="sx-add-card" aria-label="Add a model" data-unsaved={name.length > 0 || model.length > 0 || endpoint.length > 0 || apiKey.length > 0}>
+      <details className="sx-add-card" open={Object.keys(kept).length > 0 ? true : undefined} aria-label="Add a model" data-unsaved={name.length > 0 || model.length > 0 || endpoint.length > 0 || apiKey.length > 0}>
         <summary className="sx-add-card__summary">
           <IconPlusish /> Add a model
         </summary>
@@ -1142,19 +1198,38 @@ function SecretForm({ name, onCancel, onSave }: { readonly name: string; readonl
   );
 }
 
+/** SaveRow ends a setting: nothing counts before a click on Save. */
+function SaveRow({ busy, onSave, onDiscard }: { readonly busy: boolean; readonly onSave: () => void; readonly onDiscard: () => void }): React.ReactElement {
+  return (
+    <div className="sx-row-actions sx-row-actions--block" data-unsaved="true">
+      <button type="button" className="button button--primary" disabled={busy} onClick={onSave}>
+        {busy ? "Saving…" : "Save"}
+      </button>
+      <button type="button" className="button button--ghost" disabled={busy} onClick={onDiscard}>
+        Discard
+      </button>
+    </div>
+  );
+}
+
 /** ServersView asks of each MCP server the one thing that decides who in a team can have it. */
 function ServersView({ client }: { readonly client: ServersClient }): React.ReactElement {
   const [servers, setServers] = React.useState<readonly McpServer[] | null>(null);
   const [note, setNote] = React.useState("");
   const [busy, setBusy] = React.useState("");
+  const [drafts, setDrafts] = React.useState<Readonly<Record<string, boolean>>>(() => Object.fromEntries(Object.entries(normalizeDrafts(readKept(SERVER_DRAFTS))).flatMap(([name, value]) => (typeof value === "boolean" ? [[name, value]] : []))));
+  React.useEffect(() => {
+    if (servers !== null) {
+      const changed = servers.flatMap((server) => (drafts[server.name] !== undefined && drafts[server.name] !== server.strangers ? [[server.name, drafts[server.name]] as const] : []));
+      keep(SERVER_DRAFTS, changed.length === 0 ? null : Object.fromEntries(changed));
+    }
+  }, [servers, drafts]);
   const read = (raw: unknown): void => setServers(readServers(isRecord(raw) ? raw["servers"] : null));
   React.useEffect(() => {
     client.mcpServers?.().then(read, (error: unknown) => setNote(readErrorMessage(describeApiError(error))));
   }, [client]);
-  const change = (server: McpServer, strangers: boolean): void => {
-    if (server.strangers === strangers || busy.length > 0) {
-      return;
-    }
+  const pick = (server: McpServer, strangers: boolean): void => setDrafts((previous) => ({ ...previous, [server.name]: strangers }));
+  const save = (server: McpServer, strangers: boolean): void => {
     setBusy(server.name);
     setNote("");
     client
@@ -1175,34 +1250,38 @@ function ServersView({ client }: { readonly client: ServersClient }): React.Reac
         </p>
       ) : null}
       {servers !== null && servers.length === 0 ? <p className="sx-empty">No MCP servers configured.</p> : null}
-      {(servers ?? []).map((server) => (
-        <section key={server.name} className="sx-block" aria-label={server.name}>
-          <h3 className="sx-block__title">
-            {server.name} {server.on ? null : <StatusChip tone="muted">off</StatusChip>}
-          </h3>
-          <p id={`strangers-${domId(server.name)}`} className="sx-note">
-            Can people you don't know write what this shows you?
-          </p>
-          <div className="sx-segmented" role="radiogroup" aria-labelledby={`strangers-${domId(server.name)}`}>
-            {[
-              { value: true, text: "Yes" },
-              { value: false, text: "No, only me or my team" },
-            ].map((option) => (
-              <button
-                key={option.text}
-                type="button"
-                role="radio"
-                aria-checked={server.strangers === option.value}
-                className={cx("sx-segment", server.strangers === option.value && "sx-segment--active")}
-                disabled={busy.length > 0}
-                onClick={() => change(server, option.value)}
-              >
-                {option.text}
-              </button>
-            ))}
-          </div>
-        </section>
-      ))}
+      {(servers ?? []).map((server) => {
+        const strangers = drafts[server.name] ?? server.strangers;
+        return (
+          <section key={server.name} className="sx-block" aria-label={server.name}>
+            <h3 className="sx-block__title">
+              {server.name} {server.on ? null : <StatusChip tone="muted">off</StatusChip>}
+            </h3>
+            <p id={`strangers-${domId(server.name)}`} className="sx-note">
+              Can people you don't know write what this shows you?
+            </p>
+            <div className="sx-segmented" role="radiogroup" aria-labelledby={`strangers-${domId(server.name)}`}>
+              {[
+                { value: true, text: "Yes" },
+                { value: false, text: "No, only me or my team" },
+              ].map((option) => (
+                <button
+                  key={option.text}
+                  type="button"
+                  role="radio"
+                  aria-checked={strangers === option.value}
+                  className={cx("sx-segment", strangers === option.value && "sx-segment--active")}
+                  disabled={busy.length > 0}
+                  onClick={() => pick(server, option.value)}
+                >
+                  {option.text}
+                </button>
+              ))}
+            </div>
+            {strangers !== server.strangers ? <SaveRow busy={busy.length > 0} onSave={() => save(server, strangers)} onDiscard={() => pick(server, server.strangers)} /> : null}
+          </section>
+        );
+      })}
     </div>
   );
 }
@@ -1249,25 +1328,43 @@ function ProfilesView({ props }: { readonly props: SettingsPageProps }): React.R
 function AppearanceView({ props }: { readonly props: SettingsPageProps }): React.ReactElement {
   const themes = props.themes;
   const options = props.appearanceOptions.length > 0 ? props.appearanceOptions : ["auto", "dark", "light"];
+  const [picked, setPicked] = React.useState<Partial<Look>>(() => {
+    const kept = normalizeDrafts(readKept(LOOK_DRAFT));
+    return {
+      ...(themes.some((one) => one.name === kept["theme"]) ? { theme: String(kept["theme"]) } : {}),
+      ...(options.some((one) => one === kept["appearance"]) ? { appearance: String(kept["appearance"]) } : {}),
+    };
+  });
+  const theme = picked.theme ?? props.themeName;
+  const appearance = picked.appearance ?? props.appearance;
+  const changed: Partial<Look> = { ...(theme !== props.themeName ? { theme } : {}), ...(appearance !== props.appearance ? { appearance } : {}) };
+  const unsaved = Object.keys(changed).length > 0;
+  const tryRef = React.useRef(props.onTryLook);
+  tryRef.current = props.onTryLook;
+  React.useEffect(() => {
+    tryRef.current?.(unsaved ? { theme, appearance } : null);
+    keep(LOOK_DRAFT, unsaved ? { theme, appearance } : null);
+  }, [theme, appearance, unsaved]);
+  React.useEffect(() => () => tryRef.current?.(null), []);
   return (
     <div className="sx-view sx-view--appearance">
       <section className="sx-block" aria-label="Theme">
         <h3 className="sx-block__title">Theme</h3>
         {themes.length === 0 ? <p className="sx-empty">No themes exported by this server.</p> : null}
         <div className="sx-swatches" role="radiogroup" aria-label="Theme">
-          {themes.map((theme) => {
-            const selected = theme.name === props.themeName;
+          {themes.map((one) => {
+            const selected = one.name === theme;
             return (
               <button
-                key={theme.name}
+                key={one.name}
                 type="button"
                 role="radio"
                 aria-checked={selected}
-                aria-label={themeOptionLabel(theme)}
+                aria-label={themeOptionLabel(one)}
                 className={cx("sx-swatch", selected && "sx-swatch--active")}
-                style={themeSwatchStyle(theme)}
+                style={themeSwatchStyle(one)}
                 onClick={() => {
-                  props.onApplyTheme(theme.name);
+                  setPicked((previous) => ({ ...previous, theme: one.name }));
                 }}
               >
                 <span className="sx-swatch__preview" aria-hidden="true">
@@ -1276,8 +1373,8 @@ function AppearanceView({ props }: { readonly props: SettingsPageProps }): React
                   <span className="sx-swatch__bar sx-swatch__bar--accent" />
                   <span className="sx-swatch__bar sx-swatch__bar--text" />
                 </span>
-                <span className="sx-swatch__label">{themeOptionLabel(theme)}</span>
-                {selected ? <StatusChip tone="ok">current</StatusChip> : null}
+                <span className="sx-swatch__label">{themeOptionLabel(one)}</span>
+                {one.name === props.themeName ? <StatusChip tone="ok">current</StatusChip> : null}
               </button>
             );
           })}
@@ -1291,24 +1388,49 @@ function AppearanceView({ props }: { readonly props: SettingsPageProps }): React
               key={option}
               type="button"
               role="radio"
-              aria-checked={props.appearance === option}
-              className={cx("sx-segment", props.appearance === option && "sx-segment--active")}
+              aria-checked={appearance === option}
+              className={cx("sx-segment", appearance === option && "sx-segment--active")}
               onClick={() => {
-                props.onApplyAppearance(option);
+                setPicked((previous) => ({ ...previous, appearance: option }));
               }}
             >
               {option.charAt(0).toUpperCase() + option.slice(1)}
             </button>
           ))}
         </div>
-        <p className="sx-note sx-note--muted">Theme and appearance apply immediately through the config route.</p>
+        <p className="sx-note sx-note--muted">You see a choice at once, and it stays when you save it.</p>
       </section>
+      {props.configError !== null ? (
+        <p className="sx-view-error" role="alert">
+          {readErrorMessage(props.configError)}
+        </p>
+      ) : null}
+      {unsaved ? <SaveRow busy={props.savingKey !== null} onSave={() => props.onSaveLook(changed)} onDiscard={() => setPicked({})} /> : null}
     </div>
   );
 }
 
 function NotificationsView({ props }: { readonly props: SettingsPageProps }): React.ReactElement {
-  const enabled = props.dingEnabled !== false;
+  const saved = props.dingEnabled !== false;
+  const [kept] = React.useState(() => normalizeDrafts(readKept(NOTICE_DRAFT)));
+  const [enabled, setEnabled] = React.useState(typeof kept["sound"] === "boolean" ? kept["sound"] : saved);
+  const savedNotices = props.noticesOn === true;
+  const [notices, setNotices] = React.useState(typeof kept["notices"] === "boolean" ? kept["notices"] : savedNotices);
+  React.useEffect(() => {
+    keep(NOTICE_DRAFT, enabled !== saved || notices !== savedNotices ? { sound: enabled, notices } : null);
+  }, [enabled, notices, saved, savedNotices]);
+  const [why, setWhy] = React.useState("");
+  const [asking, setAsking] = React.useState(false);
+  const save = async (): Promise<void> => {
+    if (enabled !== saved) {
+      props.onToggleDing?.(enabled);
+    }
+    if (notices !== savedNotices && props.onNotices !== undefined) {
+      setAsking(true);
+      setWhy(await props.onNotices(notices));
+      setAsking(false);
+    }
+  };
   return (
     <div className="sx-view sx-view--notifications">
       <section className="sx-block" aria-label="Notifications">
@@ -1321,13 +1443,47 @@ function NotificationsView({ props }: { readonly props: SettingsPageProps }): Re
             checked={enabled}
             aria-label="Play a short sound when a question needs you"
             onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
-              props.onToggleDing?.(event.target.checked);
+              setEnabled(event.target.checked);
             }}
           />
           <span className="sx-switch__track" aria-hidden="true" />
           <span className="sx-switch__label">Play a short sound when a question needs you</span>
         </label>
-        <p className="sx-note sx-note--muted">This preference is stored in this browser only; there is no config key.</p>
+        <h3 className="sx-block__title">When you look at something else</h3>
+        <label className="sx-switch sx-switch--labelled">
+          <input
+            type="checkbox"
+            role="switch"
+            className="sx-switch__input"
+            checked={notices}
+            aria-label="Show a notification when a conversation needs you or its work is over"
+            aria-describedby={why.length > 0 ? "sx-notices-why" : undefined}
+            onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+              setWhy("");
+              setNotices(event.target.checked);
+            }}
+          />
+          <span className="sx-switch__track" aria-hidden="true" />
+          <span className="sx-switch__label">Show a notification when a conversation needs you or its work is over</span>
+        </label>
+        {why.length > 0 ? (
+          <p className="sx-row-error" role="alert" id="sx-notices-why">
+            {why}
+          </p>
+        ) : null}
+        <p className="sx-note sx-note--muted">It shows the name of the conversation, and comes while this page is open, also behind another window.</p>
+        <p className="sx-note sx-note--muted">It counts for this browser only.</p>
+        {enabled !== saved || notices !== savedNotices ? (
+          <SaveRow
+            busy={asking}
+            onSave={() => void save()}
+            onDiscard={() => {
+              setEnabled(saved);
+              setNotices(savedNotices);
+              setWhy("");
+            }}
+          />
+        ) : null}
       </section>
     </div>
   );
@@ -1498,6 +1654,7 @@ function ConfigurationView({
 }): React.ReactElement {
   const options = configSectionOptions(props.config);
   const active = activeConfigSection(props.config, configSection);
+  const changed = unsavedKeys(props.config, drafts);
   if (props.configLoading && props.config === null) {
     return <LoadingView />;
   }
@@ -1516,6 +1673,7 @@ function ConfigurationView({
               }}
             >
               <span>{option.label}</span>
+              {props.config?.sections.find((section) => section.name === option.name)?.keys.some((key) => changed.includes(key.key)) === true ? <UnsavedMark of={option.label} /> : null}
               <span className="sx-subnav__count">{option.count}</span>
             </button>
           ))}
@@ -1560,7 +1718,21 @@ function ConfigurationView({
 export function SettingsPage(props: SettingsPageProps): React.ReactElement {
   const [search, setSearch] = React.useState<string>(props.initialSearch ?? "");
   const [configSection, setConfigSection] = React.useState<string | null>(props.initialConfigSection ?? null);
-  const [drafts, setDrafts] = React.useState<Readonly<Record<string, FieldDraft>>>(() => normalizeDrafts(props.drafts));
+  const [drafts, setDrafts] = React.useState<Readonly<Record<string, FieldDraft>>>(() => (props.drafts !== undefined ? normalizeDrafts(props.drafts) : readConfigDrafts()));
+  const config = props.config;
+  React.useEffect(() => {
+    if (config !== null) {
+      keep(CONFIG_DRAFTS, configDraftsToKeep(config, drafts));
+    }
+  }, [config, drafts]);
+  // The list marks where a change waits.
+  const [waiting, setWaiting] = React.useState<ReadonlySet<string>>(() => unsavedSections());
+  React.useEffect(() => {
+    const look = (): void => setWaiting(unsavedSections());
+    look();
+    return onKept(look);
+  }, []);
+  const unsavedConfig = unsavedKeys(config, drafts).length > 0;
   const [localSaved, setLocalSaved] = React.useState<readonly string[]>([]);
   const [attemptKey, setAttemptKey] = React.useState<string | null>(null);
   const savedKeys = props.savedKeys ?? localSaved;
@@ -1625,11 +1797,7 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
     props.onSaveConfig(key, value);
   };
   const resetKey = (configKey: ConfigKey): void => {
-    const next = draftFromDefault(configKey);
-    updateDraft(configKey.key, next);
-    if (configKey.type === "switch" || configKey.type === "select") {
-      saveKey(configKey.key, fieldPayload(configKey, next));
-    }
+    updateDraft(configKey.key, draftFromDefault(configKey));
   };
 
   // A saved chip appears when the in-flight write of the last attempt finished
@@ -1712,7 +1880,9 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
                     }}
                   >
                     {item.id === "config" ? <IconChevron size={12} className="sx-nav__chevron" /> : null}
+                    <item.Icon size={16} strokeWidth={1.7} className="sx-nav__icon" aria-hidden="true" />
                     {item.label}
+                    {(item.id === "config" && unsavedConfig) || waiting.has(item.id) ? <UnsavedMark of={item.label} /> : null}
                   </button>
                 </li>
               ))}

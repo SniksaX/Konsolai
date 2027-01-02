@@ -326,6 +326,32 @@ func (s *Store) TeamReports(ctx context.Context, profile string, projectID int64
 	return out, err
 }
 
+// GeneralOf is the conversation of a general lead that follows this conversation of a team:
+// the one from which the user or a plan began it, or else the last used one of the general
+// lead to which the team reports. It is "" without one.
+func (s *Store) GeneralOf(ctx context.Context, profile, sessionID string) (id string, err error) {
+	err = s.sharedTx(ctx, "general lead of a conversation", func(ctx context.Context, tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `
+			SELECT s.id::text FROM team_runs r JOIN sessions s ON s.id = r.session_id JOIN teams t ON t.id = s.team_id
+				CROSS JOIN LATERAL (SELECT jsonb_build_array(jsonb_build_object('session_id', $2::text)) AS one) w
+			WHERE t.profile = $1 AND t.general AND (r.state->'sent' @> w.one OR r.state->'plan'->'rows' @> w.one)
+			ORDER BY r.id DESC LIMIT 1`, profile, sessionID).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = tx.QueryRow(ctx, `
+				SELECT g.id::text FROM sessions s JOIN teams t ON t.id = s.team_id
+					JOIN teams l ON l.profile = t.profile AND l.general AND COALESCE(l.project_id, 0) = COALESCE(t.project_id, 0)
+					JOIN sessions g ON g.team_id = l.id
+				WHERE s.id::text = $2 AND t.profile = $1 AND t.to_general AND NOT t.general
+				ORDER BY g.last_activity_at DESC, g.id LIMIT 1`, profile, sessionID).Scan(&id)
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	return id, err
+}
+
 // teamsOfProject lists the names of the teams of a project, the general lead
 // included.
 func teamsOfProject(ctx context.Context, tx pgx.Tx, profile string, id int64) ([]string, error) {

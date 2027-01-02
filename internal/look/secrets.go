@@ -140,9 +140,14 @@ func (r *Report) Hide(secrets []Secret) (why string) {
 		v.Words, v.Before = "", ""
 		hide(&v.URL)
 		hide(&v.Title)
+		hide(&v.Measured)
 		for j := range v.Findings {
 			hide(&v.Findings[j].Said)
 			hide(&v.Findings[j].Note)
+		}
+		for j := range v.Parts {
+			hide(&v.Parts[j].Name)
+			hide(&v.Parts[j].Text)
 		}
 		for j := range v.Outside {
 			hide(&v.Outside[j])
@@ -158,6 +163,12 @@ func (r *Report) Hide(secrets []Secret) (why string) {
 		names = append(names[:3], "more")
 		fallthrough
 	case len(names) > 0:
+		// A script can write a value in another way, where no search finds it.
+		for i := range r.Views {
+			if r.Views[i].Measured != "" {
+				r.Views[i].Measured = hidden
+			}
+		}
 		return "a secret value is on the page or cannot be ruled out: " + strings.Join(names, ", ")
 	case unread:
 		return "the text of the page could not be read, so nobody knows whether it shows a secret value"

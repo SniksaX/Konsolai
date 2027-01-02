@@ -260,6 +260,7 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	// answer 204 instead of replaying the finished turn.
 	s.freeTurn(lt)
 	lt.finish(end.exitCode)
+	s.tellGeneral(tctx, lt, req, cancelled)
 }
 
 // callStartTurn runs the core with panic recovery: a turn goroutine must never
@@ -1545,6 +1546,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 	if !newSession && req.live == nil {
 		s.keepChoice(r.Context(), sessionID, req)
 	}
+	s.follow(r.Context(), sessionID, req.Team, req.FromGeneral)
 	lt, tctx := s.newTurn(r.Context(), sessionID, sessionCWD, req)
 	trace.Info("turn", "create", "turn", lt.id, "session", sessionID, "workspace", sessionCWD,
 		"profile", s.opts.Profile, "model", s.turnTraceModelID(req.Model))
@@ -1589,6 +1591,9 @@ func (s *Server) turnSessionID(w http.ResponseWriter, r *http.Request, req *Turn
 		return req.SessionID, sess.CWD, 0, "", ""
 	}
 	title := session.AutoTitle(said(req.Text))
+	if short, err := session.CleanSessionTitle(req.Title); err == nil && req.FromGeneral != "" && req.Team != 0 {
+		title = short
+	}
 	// The intent and serving model are only known after the turn's router runs,
 	// so the pre-created row carries schema-valid placeholders; the turn writes
 	// the routed values back (turn.Request.UpdateRouting).

@@ -7,6 +7,13 @@ import (
 	"strings"
 )
 
+// ScratchFolder is a folder in the project that models make for the files of their own
+// tries. Nobody needs it afterwards, unless the project had it before.
+const ScratchFolder = "scratch"
+
+// InScratch reports a path in that folder.
+func InScratch(rel string) bool { return strings.HasPrefix(rel, ScratchFolder+"/") }
+
 // TestLeftover reports a new file that a test command left behind and nobody
 // needs in the project: a log, the number of a process, cookies, or an answer that
 // was saved. cmd is the command without network that made it, or "".

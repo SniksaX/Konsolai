@@ -1,5 +1,5 @@
-// The page of one project: its name, folder, sessions, notes and files. It has
-// no Save button. A new project is made with the first thing that is saved.
+// The page of one project: its name, folder, sessions, notes and files. A
+// name counts after Save. A new project is made with the first thing that is saved.
 import * as React from "react";
 
 import "../styles/projects.css";
@@ -15,7 +15,6 @@ import {
   fileUseText,
   followNotes,
   hasMasked,
-  holdsNothing,
   knowsText,
   moveChoices,
   newName,
@@ -28,7 +27,7 @@ import {
   usedText,
   writeNoteDraft,
 } from "../shared";
-import type { NoteDraft, OpenProject, ProjectDetail, SharedFile, SharedProject } from "../shared";
+import type { ProjectDraft, OpenProject, ProjectDetail, SharedFile, SharedProject } from "../shared";
 import type { SessionKind, SessionSummary } from "../types";
 import { useEscape } from "../useEscape";
 import { basename, homePath, readSessions } from "../workspace";
@@ -56,8 +55,7 @@ export interface ProjectPageProps {
   /** Opens another project: the one that a chosen folder already has. */
   readonly onOpenProject: (open: OpenProject) => void;
   readonly onChanged: () => void;
-  /** empty: there was nothing in it. */
-  readonly onDeleted: (project: SharedProject, empty: boolean) => void;
+  readonly onDeleted: (project: SharedProject) => void;
   readonly onOpenSession: (id: string) => void;
   readonly onStart: (kind: SessionKind, project: SharedProject) => void;
   /** On the Teams side: a new team in this project. */
@@ -74,8 +72,6 @@ export interface ProjectPageProps {
 type Place = "name" | "text" | "open" | "folder" | "files" | "hosts" | "page";
 type Phase = "loading" | "ready" | "gone" | "failed";
 
-/** A pause in the typing that is long enough to save. */
-const PAUSE_MS = 600;
 const NO_NOTES: Readonly<Record<Place, readonly string[]>> = { name: [], text: [], open: [], folder: [], files: [], hosts: [], page: [] };
 
 function reason(error: unknown): string {
@@ -102,17 +98,16 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
   const [deleting, setDeleting] = React.useState(false);
 
   const first = initial?.project.name ?? (open.folder.length > 0 ? basename(open.folder) : "");
-  const [name, setName] = React.useState(first);
-  // What stands in the field, and what the server has of it.
-  const typed = React.useRef(first);
-  const saved = React.useRef(first);
-  const id = React.useRef(open.id);
-  const page = React.useRef<HTMLDivElement>(null);
-  const timer = React.useRef(0);
-  const stored = React.useRef<readonly string[]>(initial?.project.notes ?? []);
   const storage = props.storage ?? null;
   const key = React.useRef(draftKey(open.id, open.folder));
-  const [draft, setDraft] = React.useState<NoteDraft>(() => readNoteDraft(storage, key.current));
+  const [draft, setDraft] = React.useState<ProjectDraft>(() => readNoteDraft(storage, key.current));
+  const [name, setName] = React.useState(draft.name ?? first);
+  const [naming, setNaming] = React.useState(false);
+  // What stands in the field, and what the server has of it.
+  const typed = React.useRef(name);
+  const saved = React.useRef(first);
+  const id = React.useRef(open.id);
+  const stored = React.useRef<readonly string[]>(initial?.project.notes ?? []);
   const drafted = React.useRef(draft);
   const [saving, setSaving] = React.useState<"text" | "open" | null>(null);
   // One request after the other, so an older answer never overwrites newer text.
@@ -125,7 +120,7 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
     typed.current = text;
     setName(text);
   };
-  const keep = (next: NoteDraft): void => {
+  const keep = (next: ProjectDraft): void => {
     drafted.current = next;
     setDraft(next);
     const now = draftKey(id.current, open.folder);
@@ -134,6 +129,10 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
       key.current = now;
     }
     writeNoteDraft(storage, now, next);
+  };
+  const dropName = (): void => {
+    const { name: _, ...rest } = drafted.current;
+    keep(rest);
   };
   const inTurn = (place: Place, work: () => Promise<void>): Promise<void> => {
     queue.current = queue.current.then(work).catch((error: unknown) => {
@@ -157,6 +156,9 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
     saved.current = same ? typed.current : next.name;
     if (untouched && !same) {
       write(next.name);
+    }
+    if (same) {
+      dropName();
     }
   };
   const load = async (): Promise<void> => {
@@ -217,69 +219,42 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
     }
   };
 
-  const save = (last = false): void => {
-    window.clearTimeout(timer.current);
+  const save = (): void => {
+    const text = typed.current;
+    if (text.trim().length === 0 || naming || (text === saved.current && id.current !== null)) {
+      return;
+    }
+    setNaming(true);
     void inTurn("name", async () => {
-      const text = typed.current;
-      if (text === saved.current || text.trim().length === 0) {
-        note("name");
-        return;
-      }
       if (id.current === null) {
         await ensure();
       } else {
-        const next = readSharedProject(await client.changeProject(id.current, { name: text.trim() }, last));
+        const next = readSharedProject(await client.changeProject(id.current, { name: text.trim() }));
+        // What was typed since stays, and is not saved.
         saved.current = text;
         if (next !== null) {
           setProject(next);
         }
+        if (typed.current === text) {
+          dropName();
+        }
         latest.current.onChanged();
       }
       note("name");
-    });
+    }).finally(() => setNaming(false));
   };
-  /**
-   * leaveName is for a name that was made empty. A project with nothing in it goes; one
-   * with a session, a note, a file, a host or a folder gets its name back.
-   */
-  const leaveName = (closing: boolean): void => {
-    void inTurn("name", async () => {
-      const number = id.current;
-      if (number === null || typed.current.trim().length > 0) {
-        return;
-      }
-      const answer = await client.getProject(number);
-      const now = readProjectDetail(answer, readSessions);
-      const draft = drafted.current;
-      if (typed.current.trim().length > 0) {
-        return; // a new name came meanwhile
-      }
-      if (now === null || !holdsNothing(answer) || draft.text.trim().length > 0 || draft.open !== null) {
-        write(saved.current);
-        return;
-      }
-      try {
-        await client.deleteProject(number);
-      } catch (error) {
-        write(saved.current); // it has teams, or the server did not answer
-        throw error;
-      }
-      if (closing) {
-        latest.current.onChanged();
-      } else {
-        latest.current.onDeleted(now.project, true);
-      }
-    });
-  };
-  const leaveRef = React.useRef(leaveName);
-  leaveRef.current = leaveName;
   const type = (text: string): void => {
     write(text);
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(save, PAUSE_MS);
+    if (text === saved.current) {
+      dropName();
+    } else {
+      keep({ ...drafted.current, name: text });
+    }
   };
-  const saveRef = React.useRef(save);
-  saveRef.current = save;
+  const discardName = (): void => {
+    type(saved.current);
+    note("name");
+  };
 
   /** changeNotes sends one change of the notes and takes over what the server has then. */
   const changeNotes = (place: "text" | "open", change: () => Promise<unknown>, done: () => void): void => {
@@ -356,17 +331,6 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
       reload();
     }
   }, [stamp]);
-  React.useEffect(() => {
-    const now = (): void => saveRef.current(true);
-    window.addEventListener("pagehide", now);
-    return () => {
-      window.removeEventListener("pagehide", now);
-      now();
-      if (typed.current.trim().length === 0) {
-        leaveRef.current(true);
-      }
-    };
-  }, []);
   useEscape(props.onClose, sidebarOpen);
 
   const chooseFolder = (): void => {
@@ -452,7 +416,6 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
     });
   };
   const start = (kind: SessionKind): void => {
-    save();
     void inTurn("page", async () => {
       const number = await ensure();
       const next = readProjectDetail(await client.getProject(number), readSessions);
@@ -462,7 +425,6 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
     });
   };
   const newTeam = (): void => {
-    save();
     void inTurn("page", async () => {
       const next = readProjectDetail(await client.getProject(await ensure()), readSessions);
       if (next !== null) {
@@ -481,7 +443,7 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
     void inTurn("page", async () => {
       try {
         await client.deleteProject(project.id);
-        latest.current.onDeleted(project, false);
+        latest.current.onDeleted(project);
       } finally {
         setDeleting(false);
         setAsksDelete(false);
@@ -518,6 +480,8 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
 
   const folder = project?.folder ?? open.folder;
   const hosts = project?.hosts ?? [];
+  // With a name to save, that is the one main button.
+  const settled = project !== null && name === saved.current;
   const now = Date.now();
   const said = (place: Place): React.ReactElement | null =>
     notes[place].length === 0 ? null : (
@@ -528,7 +492,7 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
       </div>
     );
   return (
-    <div className="project-page" ref={page}>
+    <div className="project-page">
       {bar}
       <div className="project-page__scroll">
         <div className="project-page__body">
@@ -552,20 +516,21 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
                         save();
                       }
                     }}
-                    onBlur={(event: { readonly relatedTarget: EventTarget | null }) => {
-                      save();
-                      if (typed.current.trim().length === 0 && id.current !== null) {
-                        // Another control of this page needs the project, so its name comes back.
-                        if (event.relatedTarget !== null && page.current?.contains(event.relatedTarget as Node) === true) {
-                          write(saved.current);
-                        } else {
-                          leaveName(false);
-                        }
-                      }
-                    }}
                   />
                 </label>
               </h1>
+              {project === null || name !== saved.current ? (
+                <div className="project-page__save">
+                  <button type="button" className="button button--primary" disabled={naming || name.trim().length === 0} onClick={save}>
+                    {naming ? "Saving…" : project === null ? "Create the project" : "Save"}
+                  </button>
+                  {name !== saved.current ? (
+                    <button type="button" className="button button--ghost" disabled={naming} onClick={discardName}>
+                      Discard
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
               {said("name")}
               <div className="project-page__folder">
                 {folder.length > 0 ? <span className="project-page__path" title={folder}>{homePath(folder, home)}</span> : <span>No folder, so it has only chats.</span>}
@@ -577,7 +542,7 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
             </div>
             <div className="project-page__start">
               {props.onNewTeam !== undefined ? (
-                <button type="button" className="button button--primary" onClick={newTeam}>
+                <button type="button" className={cx("button", settled && "button--primary")} onClick={newTeam}>
                   New team
                 </button>
               ) : null}
@@ -585,7 +550,7 @@ export function ProjectPage(props: ProjectPageProps): React.ReactElement {
                 New chat
               </button>
               {folder.length > 0 ? (
-                <button type="button" className={cx("button", props.onNewTeam === undefined && "button--primary")} onClick={() => start("code")}>
+                <button type="button" className={cx("button", settled && props.onNewTeam === undefined && "button--primary")} onClick={() => start("code")}>
                   New coding session
                 </button>
               ) : null}

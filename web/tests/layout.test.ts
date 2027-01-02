@@ -54,7 +54,7 @@ test("Q3 the shell div only has the documented direct children", () => {
   const end = source.indexOf("\n    </div>\n", start);
   assert.notEqual(end, -1, "could not find the shell div close");
   const region = source.slice(start, end);
-  const allowedTags = new Set(["a", "Sidebar", "button", "main"]);
+  const allowedTags = new Set(["a", "Sidebar", "button", "main", "ContextMenuHost", "ToastHost"]); // the last two draw into the body
   const allowedConditionals = new Set([
     // 0.7.1 A13: the resize handle of the sidebar, positioned out of the grid.
     "sidebarOpen",
@@ -68,6 +68,8 @@ test("Q3 the shell div only has the documented direct children", () => {
     "undoOpen",
     // What the running app printed: a Dialog too.
     "outputOf",
+    // The question before a team is deleted: a Dialog too.
+    "deleteTeam",
   ]);
   const childLines = region.split("\n").filter((line) => /^      (<[A-Za-z]|\{)/.test(line));
   assert.equal(childLines.length >= 4, true, "no direct shell children found");

@@ -184,24 +184,29 @@ func Look(ctx context.Context, tools Tools, job Job, run Run) (Report, error) {
 	case err != nil:
 		return Report{Failed: "the sandbox did not run it"}, nil
 	}
-	return read(out.Bytes()), nil
+	return read(out.Bytes(), job.Width), nil
 }
 
 // read checks a report. The app can have written it.
-func read(text []byte) Report {
+func read(text []byte, width int) Report {
 	var r Report
 	if err := json.Unmarshal(text, &r); err != nil {
 		return Report{Failed: "the browser gave no answer"}
 	}
-	if r.Failed == "" && len(r.Views) == 0 || len(r.Views) > 2 {
+	if r.Failed == "" && len(r.Views) == 0 || len(r.Views) > len(screensOf(width)) {
 		return Report{Failed: "the browser gave no answer"}
 	}
 	r.Failed, r.Output = clean(r.Failed, 100), clean(r.Output, maxOutput)
 	for i := range r.Views {
 		v := &r.Views[i]
-		v.Name, v.Width = screens[i].name, screens[i].width
+		v.Name, v.Width = screensOf(width)[i].name, screensOf(width)[i].width
 		for j := range v.Findings {
 			v.Findings[j].Note = clean(v.Findings[j].Note, 150)
+		}
+		v.Parts = v.Parts[:min(len(v.Parts), maxParts)]
+		for j := range v.Parts {
+			p := &v.Parts[j]
+			p.Element, p.Name, p.Text = clean(p.Element, 40), clean(p.Name, 60), clean(p.Text, 80)
 		}
 		if len(v.Picture) == 0 {
 			continue

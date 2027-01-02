@@ -1,3 +1,4 @@
+import { CircleStop, Copy, FolderInput, MessageSquare, Pencil, Trash2 } from "lucide-react";
 import * as React from "react";
 import type { ProjectGroup, SessionKind, SessionSummary } from "../types";
 import type { RunningTurnView } from "../turns";
@@ -11,7 +12,10 @@ import { chatDays, onSide } from "../side";
 import type { Side } from "../side";
 import { useSteady } from "../steady";
 import { SideIcon, SideSwitch } from "./SideSwitch";
+import { openMenu } from "./ContextMenu";
 import { MenuButton } from "./Menu";
+import type { MenuThing } from "./Menu";
+import { copyOut } from "./Toast";
 import { IconTeam, PlaceMenu, TeamGroups } from "./TeamsSide";
 import type { TeamsSide } from "./TeamsSide";
 import { conversationState, findTeams, placeName, teamsAt } from "../teams";
@@ -226,8 +230,36 @@ function SessionRow({
   const canStop = turnId !== null && onStopTurn !== undefined && !selected;
   const canRename = session !== null && onRenameSession !== undefined;
   const canDelete = session !== null && onDeleteSession !== undefined;
+  const things: readonly MenuThing[] = [
+    ...(selected ? [] : [{ value: "open", name: "Open", Icon: MessageSquare }]),
+    ...(canRename ? [{ value: "rename", name: "Rename", Icon: Pencil }] : []),
+    ...(moves ?? []).map((move) => ({ value: `move:${move.to ?? ""}`, name: move.name, note: move.note, Icon: FolderInput })),
+    { value: "copy", name: "Copy the title", Icon: Copy },
+    ...(canStop ? [{ value: "stop", name: "Stop the turn", Icon: CircleStop, disabled: now?.stopping === true }] : []),
+    ...(canDelete ? [{ value: "delete", name: "Delete", Icon: Trash2, danger: true }] : []),
+  ];
+  const pick = (value: string): void => {
+    if (value === "open") {
+      onSelect(sessionId);
+    } else if (value === "copy") {
+      copyOut(title);
+    } else if (value === "stop") {
+      if (turnId !== null) {
+        onStopTurn?.(turnId);
+      }
+    } else if (session === null) {
+      return;
+    } else if (value === "rename") {
+      onRenameSession?.(session);
+    } else if (value === "delete") {
+      onDeleteSession?.(session);
+    } else {
+      const to = value.slice("move:".length);
+      onMoveSession?.(session, to.length > 0 ? Number(to) : null);
+    }
+  };
   return (
-    <div className={cx("sb-row", (now !== undefined || (state !== undefined && state.text.length > 0)) && "sb-row--now", selected && "sb-row--active")}>
+    <div onContextMenu={(event: React.MouseEvent<HTMLDivElement>) => openMenu(event, { label: `Menu of ${title}`, things, onPick: pick })} className={cx("sb-row", (now !== undefined || (state !== undefined && state.text.length > 0)) && "sb-row--now", selected && "sb-row--active")}>
       <button
         type="button"
         className="sb-row__open"
@@ -280,21 +312,8 @@ function SessionRow({
               label={`Menu of ${title}`}
               text=""
               value={null}
-              choices={[
-                ...(canRename ? [{ value: "rename", name: "Rename" }] : []),
-                ...moves.map((move) => ({ value: `move:${move.to ?? ""}`, name: move.name, note: move.note })),
-                ...(canDelete ? [{ value: "delete", name: "Delete" }] : []),
-              ]}
-              onPick={(value: string) => {
-                if (value === "rename") {
-                  onRenameSession?.(session);
-                } else if (value === "delete") {
-                  onDeleteSession?.(session);
-                } else {
-                  const to = value.slice("move:".length);
-                  onMoveSession?.(session, to.length > 0 ? Number(to) : null);
-                }
-              }}
+              choices={things}
+              onPick={pick}
             />
           ) : null}
           {canRename && moves === undefined ? (
@@ -680,7 +699,11 @@ export function Sidebar({
         teams={looking ? foundTeams : placeTeams}
         openCard={page === "team" ? team.openCard : null}
         onOpenCard={team.onOpenCard}
-        {...(looking ? { project: (one: Team) => placeName(one.projectId ?? 0, team.projects) } : {})}
+        onStart={team.onStart}
+        onDelete={team.onDelete}
+        folded={collapsedProjects}
+        isOpen={isOpen}
+        {...(looking ? { project: (one: Team) => placeName(one.projectId ?? 0, team.projects) } : { onFold: onToggleProject })}
         row={teamRow}
       />
     );
@@ -853,7 +876,18 @@ export function Sidebar({
           </>
         )}
         {side !== "team" ? teamList : null}
-        {nothing ? <p className="sb-empty">{looking ? `No sessions match ${search.trim()}` : side === "team" ? "No team here yet" : side === "chat" ? "No chats yet" : "No sessions yet"}</p> : null}
+        {nothing ? (
+          <div className="sb-empty">
+            <p>{looking ? `No sessions match ${search.trim()}` : side === "team" ? "No team here yet" : side === "chat" ? "No chats yet" : "No sessions yet"}</p>
+            {looking ? (
+              <button type="button" className="team-link" onClick={() => onSearch("")}>
+                Clear the search
+              </button>
+            ) : (
+              <p className="sb-empty__hint">{side === "team" ? "A team splits a big job. New team makes one." : side === "chat" ? "Ask anything. Your chats stay here." : "Say what to build or fix. Your sessions stay here."}</p>
+            )}
+          </div>
+        ) : null}
       </nav>
 
       <footer className="sb-foot">

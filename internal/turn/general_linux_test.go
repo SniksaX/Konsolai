@@ -25,9 +25,14 @@ type teamsService struct {
 	reports              []store.TeamReport
 	runs                 []store.TeamRun
 	of                   map[string][]store.TeamRun
+	sessions             []store.TeamSession
 }
 
 func (s *teamsService) Teams(context.Context, string) ([]store.Team, error) { return s.teams, nil }
+
+func (s *teamsService) TeamSessions(context.Context, string, int) ([]store.TeamSession, error) {
+	return s.sessions, nil
+}
 
 func (s *teamsService) SetTeamRun(_ context.Context, run store.TeamRun) error {
 	s.runs = append(s.runs, run)

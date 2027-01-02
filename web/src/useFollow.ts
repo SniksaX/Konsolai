@@ -2,6 +2,21 @@
 import * as React from "react";
 import { createFollowState, goesToEnd, innerTakes, keptTop, keyMove, leavesMore, nextFollow, placeOf, shiftOf, wheelMove } from "./follow";
 import type { Block, FollowEvent, Move, Place, ScrollBox } from "./follow";
+import type { ReadingPlace } from "./spots";
+
+/** Where the reader was on a page, also on an earlier visit. */
+export interface Keeper {
+  readonly read: (page: string) => ReadingPlace | null;
+  readonly keep: (page: string, place: ReadingPlace | null) => void;
+}
+
+const KEEP_AFTER = 300;
+
+function readingPlace(log: Element, place: Place): ReadingPlace | null {
+  const turn = place.blocks[0];
+  const seq = turn?.block instanceof HTMLElement ? Number(turn.block.dataset["seq"] ?? "") : 0;
+  return turn === undefined || !(seq > 0) ? null : { seq, into: Math.round(log.scrollTop - turn.at) };
+}
 
 export interface Follow {
   /** The ref of the scroller. */
@@ -54,13 +69,29 @@ function keyScrolls(event: KeyboardEvent, log: Element): boolean {
 /**
  * useFollow keeps the chat at its end while the reader is there. After any move
  * up it leaves the reader alone, and keeps the place when content above changes.
- * page: another session, or the view of an agent, starts at its end.
+ * page: another session, or the view of an agent, starts where the keeper says,
+ * else at its end.
  */
-export function useFollow(page: string): Follow {
+export function useFollow(page: string, keeper: Keeper | null = null): Follow {
   const [log, setLog] = React.useState<HTMLDivElement | null>(null);
   const [behind, setBehind] = React.useState(false);
   const state = React.useRef(createFollowState());
   const place = React.useRef<Place | null>(null);
+  const keeperRef = React.useRef(keeper);
+  keeperRef.current = keeper;
+  const pageRef = React.useRef(page);
+  const keeping = React.useRef<{ readonly timer: number; readonly now: () => void } | null>(null);
+  const keepSoon = React.useCallback((reading: ReadingPlace | null): void => {
+    const on = pageRef.current;
+    if (keeping.current !== null) {
+      window.clearTimeout(keeping.current.timer);
+    }
+    const now = (): void => {
+      keeping.current = null;
+      keeperRef.current?.keep(on, reading);
+    };
+    keeping.current = { timer: window.setTimeout(now, KEEP_AFTER), now };
+  }, []);
 
   const apply = React.useCallback(
     (event: FollowEvent): void => {
@@ -75,14 +106,39 @@ export function useFollow(page: string): Follow {
       }
       state.current = next;
       place.current = next.following ? null : placeOf(log, scrolls);
+      if (keeperRef.current !== null && event !== "placed") {
+        keepSoon(place.current === null ? null : readingPlace(log, place.current));
+      }
       setBehind(leavesMore(next));
     },
-    [log],
+    [log, keepSoon],
   );
 
   React.useLayoutEffect(() => {
-    apply("follow");
+    if (keeping.current !== null) {
+      window.clearTimeout(keeping.current.timer);
+      keeping.current.now();
+    }
+    pageRef.current = page;
+    const kept = log === null ? null : (keeperRef.current?.read(page) ?? null);
+    const turn = kept === null ? null : (log?.querySelector<HTMLElement>(`.turn[data-seq="${kept.seq}"]`) ?? null);
+    if (log === null || kept === null || turn === null) {
+      apply("follow");
+      return;
+    }
+    state.current = { ...createFollowState(), following: false };
+    log.scrollTop += turn.getBoundingClientRect().top - log.getBoundingClientRect().top + kept.into;
+    apply("placed");
   }, [apply, page]);
+
+  React.useEffect(() => {
+    const now = (): void => keeping.current?.now();
+    window.addEventListener("pagehide", now);
+    return () => {
+      window.removeEventListener("pagehide", now);
+      now();
+    };
+  }, []);
 
   React.useEffect(() => {
     if (log === null) {

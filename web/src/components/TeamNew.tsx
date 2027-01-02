@@ -16,7 +16,7 @@ export interface TeamNewProps {
   /** Why no team can start here, and what helps. */
   readonly why: string;
   readonly fix: string;
-  /** The project has teams and no general lead. */
+  /** The project has no general lead. */
   readonly canLead: boolean;
   /** Keeps the words for this tab. */
   readonly storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
@@ -35,6 +35,18 @@ export function MissingLine({ why, fix }: { readonly why: string; readonly fix: 
   return why.length === 0 ? null : (
     <p className="team-missing" role="status">
       {why} {fix}
+    </p>
+  );
+}
+
+/** DayLine says that a model of the team has nearly no money left today, and leads to the setting. */
+export function DayLine({ text, onLimits }: { readonly text: string; readonly onLimits: () => void }): React.ReactElement | null {
+  return text.length === 0 ? null : (
+    <p className="team-missing" role="status">
+      {text}{" "}
+      <button type="button" className="team-link" onClick={onLimits}>
+        Change the daily limit
+      </button>
     </p>
   );
 }
@@ -90,6 +102,7 @@ export function TeamNew({ client, place, why, fix, canLead, storage = null, kept
     <section className="team-new">
       <div className="team-new__column">
         <h2 className="team-new__title">What should the team do?</h2>
+        <p className="team-new__line">Teams is in beta: it works, and it is still being worked on.</p>
         <MissingLine why={why} fix={fix} />
         <div className="composer team-new__box">
           <label>
@@ -146,10 +159,11 @@ export function TeamNew({ client, place, why, fix, canLead, storage = null, kept
         ) : null}
         {canLead ? (
           <p className="team-new__line">
-            Already have teams?{" "}
+            More than one team?{" "}
             <button type="button" className="team-link" onClick={onGeneral}>
-              Put a general lead over them
+              Create the general lead
             </button>
+            . It follows all teams of the project, also the ones that come later.
           </p>
         ) : null}
       </div>

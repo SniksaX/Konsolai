@@ -143,8 +143,8 @@ test("files are open until many lines are drawn, and the rest is closed", () => 
   const rows = Array.from({ length: 390 }, (_, index) => `+row ${index}`).join("\n");
   const diff = Array.from({ length: 7 }, (_, index) => `diff --git a/f${index}.go b/f${index}.go\n--- a/f${index}.go\n+++ b/f${index}.go\n@@ -0,0 +1,391 @@\n${rows}\n+last of ${index}\n`).join("");
   const html = page({ question: ask(null, { diff }) });
-  assert.equal((html.match(/aria-expanded="true"/g) ?? []).length, 6);
-  assert.equal((html.match(/aria-expanded="false"/g) ?? []).length, 1);
+  assert.equal((html.match(/chg-file__toggle" aria-expanded="true"/g) ?? []).length, 6);
+  assert.equal((html.match(/chg-file__toggle" aria-expanded="false"/g) ?? []).length, 1);
   assert.match(html, /last of 5/);
   assert.equal(html.includes("last of 6"), false);
 });

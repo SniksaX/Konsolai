@@ -2,6 +2,8 @@
 
 import { clarifyAnswerLabel } from "./clarify.ts";
 import { decisionLabel } from "./format.ts";
+import { keep, readKept } from "./kept.ts";
+import { isRecord, readText } from "./read.ts";
 import type { AnswerRequest, Decision, Question } from "./types.ts";
 
 /** groupNumbers writes the checked groups of a keep_files question as "1,3". */
@@ -17,20 +19,15 @@ interface ReviewDraft {
   readonly text: string;
 }
 
-/** What was typed at each review question, while another view hides its card. */
-const reviewDrafts = new Map<string, ReviewDraft>();
-
+/** reviewDraft is what was typed at a question and not sent. */
 export function reviewDraft(id: string): ReviewDraft {
-  return reviewDrafts.get(id) ?? { typing: false, text: "" };
+  const kept = readKept(`answer ${id}`);
+  return isRecord(kept) ? { typing: kept["typing"] === true, text: readText(kept["text"]) } : { typing: false, text: "" };
 }
 
 /** keepReviewDraft stores what was typed; an untouched card stores nothing. */
 export function keepReviewDraft(id: string, draft: ReviewDraft): void {
-  if (draft.typing || draft.text.length > 0) {
-    reviewDrafts.set(id, draft);
-  } else {
-    reviewDrafts.delete(id);
-  }
+  keep(`answer ${id}`, draft.typing || draft.text.length > 0 ? draft : null);
 }
 
 /** The selected extras of each review question, as "1,3". The card in the chat and the Changes page show the same. */

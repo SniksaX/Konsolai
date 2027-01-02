@@ -1,0 +1,282 @@
+/* The general lead: its Work page, and the questions of its teams. */
+
+.team-news {
+  align-self: center;
+  margin: 0;
+  padding: 4px 12px;
+  color: var(--muted);
+  background: var(--panel-2);
+  border-radius: 999px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.team-choices__form {
+  display: flex;
+  flex: 1 1 100%;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.team-choices__text {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 96px;
+  padding: 12px 14px;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  font: inherit;
+  font-size: 14.5px;
+  line-height: 22px;
+  resize: vertical;
+  field-sizing: content;
+}
+
+.team-choices__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.team-follow {
+  margin-top: 4px;
+}
+
+.team-follow .team-run__row:last-child {
+  border-bottom: 0;
+}
+
+.team-follow__note {
+  border-top: 1px solid var(--border-soft);
+  padding-bottom: 8px;
+}
+
+.team-ask {
+  max-height: 60%;
+}
+
+.team-ask__who {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 0 4px 8px;
+  color: var(--text-soft);
+  font-size: 14px;
+}
+
+.team-ask__who strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* ---- its Work page -------------------------------------------------------- */
+
+.general-work {
+  box-sizing: border-box;
+  height: 100%;
+  padding: 0 24px;
+  overflow-y: auto;
+}
+
+.general-work__body {
+  display: flex;
+  flex-direction: column;
+  max-width: 1060px;
+  margin: 0 auto;
+  padding: 16px 0 28px;
+}
+
+.general-work__head {
+  padding-bottom: 20px;
+}
+
+.general-work__head h2 {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 34px;
+}
+
+.general-work__head p,
+.general-work__none {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 14.5px;
+  line-height: 22px;
+}
+
+.general-work__none {
+  padding-top: 16px;
+}
+
+.general-lead {
+  display: flex;
+  align-self: center;
+  align-items: center;
+  gap: 10px;
+  min-width: 220px;
+  padding: 12px 18px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.general-lead .general-team__state {
+  margin-left: auto;
+  padding: 0;
+}
+
+/* The line from the general lead to the rail, and from the rail to each team. */
+.general-work__teams {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 24px 16px;
+  margin: 0;
+  padding: 44px 0 0;
+  list-style: none;
+}
+
+.general-work__teams::before {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 1px;
+  height: 22px;
+  background: var(--border);
+  content: "";
+}
+
+.general-work__teams::after {
+  position: absolute;
+  top: 22px;
+  right: 24px;
+  left: 24px;
+  height: 1px;
+  background: var(--border);
+  content: "";
+}
+
+/* One team hangs right below the lead. */
+.general-work__teams:has(> :only-child) {
+  grid-template-columns: minmax(0, 480px);
+  justify-content: center;
+}
+
+.general-work__teams:has(> :only-child)::before {
+  height: 44px;
+}
+
+.general-work__teams:has(> :only-child)::after {
+  display: none;
+}
+
+.general-team {
+  min-width: 0;
+  padding: 6px;
+  background: var(--panel-2);
+  border: 1px solid var(--border-soft);
+  border-radius: 14px;
+}
+
+.general-team--works {
+  border-color: var(--accent);
+}
+
+.general-team--asks {
+  border-color: var(--warn);
+}
+
+.general-team__head,
+.general-member {
+  display: grid;
+  align-items: center;
+  gap: 2px 10px;
+  width: 100%;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.general-team__head {
+  grid-template-columns: 12px minmax(0, 1fr) 14px;
+  padding: 10px;
+}
+
+.general-team__head:hover,
+.general-member:hover {
+  background: var(--panel-3);
+}
+
+.general-team__name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.general-team__state {
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.general-team__head .general-team__state {
+  grid-column: 2 / -1;
+}
+
+.general-team__job {
+  margin: 0;
+  padding: 0 10px 8px 32px;
+  overflow: hidden;
+  color: var(--text-soft);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.general-team__members {
+  margin: 0;
+  padding: 6px 0;
+  border-top: 1px solid var(--border-soft);
+  list-style: none;
+}
+
+.general-member {
+  grid-template-columns: 12px minmax(64px, auto) minmax(0, 1fr);
+  min-height: 34px;
+  padding: 4px 10px;
+  font-size: 14px;
+}
+
+.general-member__name {
+  max-width: 130px;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.general-member__text {
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.general-team__foot {
+  margin: 0;
+  padding: 8px 10px 6px;
+  color: var(--muted);
+  border-top: 1px solid var(--border-soft);
+  font-size: 13px;
+}

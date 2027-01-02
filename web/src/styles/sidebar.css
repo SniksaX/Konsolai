@@ -106,7 +106,7 @@
 }
 
 .side-switch--teams[data-side="team"] {
-  grid-template-columns: minmax(0, 1fr) 10px minmax(0, 1fr) 10px minmax(0, 1.9fr);
+  grid-template-columns: minmax(0, 1fr) 10px minmax(0, 1fr) 10px minmax(0, 3fr);
 }
 
 /* The ground has the width of the open one, so 100% is 1.9 parts. */
@@ -118,8 +118,10 @@
   transform: translateX(calc(100% / 1.9 + 10px));
 }
 
+/* Teams has its name and the word beta, so it gets 3 parts. */
 .side-switch--teams[data-side="team"] .side-switch__ground {
-  transform: translateX(calc(100% / 1.9 * 2 + 20px));
+  width: calc((100% - 28px) / 5 * 3);
+  transform: translateX(calc(100% / 3 * 2 + 20px));
 }
 
 .side-switch__side {
@@ -449,6 +451,14 @@
   color: var(--muted);
 }
 
+.sb-empty p {
+  margin: 0 0 4px;
+}
+
+.sb-empty__hint {
+  font-size: 12px;
+}
+
 .sb-note {
   padding-left: 30px;
   font-size: 12px;
@@ -745,4 +755,87 @@
   .project__fold {
     opacity: 1;
   }
+}
+
+/* ---- teams: those that report to the general lead stand inside it ---------- */
+
+.team-group__fold {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 28px;
+  color: var(--muted);
+}
+
+.team-group__fold svg {
+  transform: rotate(90deg);
+}
+
+.team-group__fold--folded svg {
+  transform: none;
+}
+
+.team-group .project__open {
+  padding-left: 2px;
+}
+
+.team-group .project__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-group .sb-rows {
+  padding-left: 12px;
+}
+
+.team-group__under {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 0 9px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
+}
+
+.team-group__dots {
+  flex: none;
+  opacity: 0;
+}
+
+.team-group__dots .menu-dots {
+  width: 28px;
+  height: 28px;
+  color: var(--muted);
+}
+
+.project__title:hover .team-group__dots,
+.project__title:focus-within .team-group__dots {
+  opacity: 1;
+}
+
+.team-group__dot {
+  width: 6px;
+  height: 6px;
+  background: var(--accent);
+  border-radius: 50%;
+}
+
+@media (hover: none) {
+  .team-group__dots {
+    opacity: 1;
+  }
+}
+
+/* Says that a part of Konsolai is still being worked on. */
+.beta-mark {
+  margin-left: 5px;
+  padding: 1px 5px;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 500;
+  vertical-align: 1px;
 }

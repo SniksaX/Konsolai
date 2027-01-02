@@ -6,7 +6,7 @@
 
 import { humanKind, reveal } from "./format.ts";
 import { rateLimitTotalMs, readTrajectoryRateLimits } from "./trajectory.ts";
-import { frameAgent, isAgentFrame, reduceAgents } from "./agents.ts";
+import { frameAgent, isAgentFrame, isWorkerFrame, reduceAgents } from "./agents.ts";
 import type { LiveAgent } from "./agents.ts";
 import { withMemberNow } from "./memberNow.ts";
 import type { MembersNow } from "./memberNow.ts";
@@ -1404,7 +1404,7 @@ export function recordAnswer(
     waitingId.includes(item.id) ? { ...item, status: "running" as const } : item,
   );
   // The user stopped it, so the text so far is no answer when the work goes on.
-  const goesOn = question.review?.by_user === true && (decision === "continue" || decision === "change");
+  const goesOn = (question.review?.by_user === true || (question.review?.part ?? "").length > 0) && (decision === "continue" || decision === "change");
   return {
     ...state,
     ...(goesOn ? narrated(state) : {}),
@@ -1661,6 +1661,9 @@ export function reduceLive(state: LiveState, frame: unknown, options: ReduceOpti
     }
     return { ...base, agents, agentLive, reconnecting: false, waitedMs: waitedUntil(state, at), nowMs: at };
   }
+  if (isWorkerFrame(type, data)) {
+    return { ...base, reconnecting: false, waitedMs: waitedUntil(state, at), nowMs: at };
+  }
   const applied = applyFrame(base, type as StreamEventType, data, at, frameId);
   if (applied === state) {
     return state;
@@ -1766,13 +1769,18 @@ function applyFrame(
       };
     }
     case "model_retry": {
+      // Without a connection everybody waits, so this is said whoever noticed it.
+      const offline = data !== null && data["offline"] === true ? "There is no connection to the provider. The work goes on by itself as soon as it is back. After a minute it stops." : "";
+      if (offline.length > 0 && str(data?.["agent"]).trim().length > 0) {
+        return withNotice(withoutRetry(state), { level: "warn", text: offline, retry: true });
+      }
       // A sub-agent tries again by itself; its row stays as it is.
       const reason = data !== null && str(data["agent"]).trim().length === 0 ? str(data["reason"]).trim() : "";
       if (data === null || reason.length === 0) {
         return state;
       }
       const before = state.reasoningBreak ? state.reasoning.length : state.reasoningBefore;
-      const text = `${reason.charAt(0).toUpperCase()}${reason.slice(1)}. Trying again (${num(data["attempt"]) ?? 1} of ${num(data["of"]) ?? 1}).`;
+      const text = offline.length > 0 ? offline : `${reason.charAt(0).toUpperCase()}${reason.slice(1)}. Trying again (${num(data["attempt"]) ?? 1} of ${num(data["of"]) ?? 1}).`;
       return withNotice(
         {
           ...withoutRetry(state),

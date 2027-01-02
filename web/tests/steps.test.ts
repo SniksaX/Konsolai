@@ -8,7 +8,7 @@ import type { LiveAgent } from "../src/agents.ts";
 import { actionVerb, buildAnswerView } from "../src/answerView.ts";
 import type { FileChangeLike, WorkRow } from "../src/answerView.ts";
 import { buildConversation } from "../src/conversation.ts";
-import { isAgentItem, isWorkGroup, stepCount, stepItems } from "../src/transcript.ts";
+import { foldedLabel, isAgentItem, isWorkGroup, stepCount, stepItems, stepParts } from "../src/transcript.ts";
 import type { SessionAction, SessionDetail } from "../src/types.ts";
 import { changedPaths, stepsLine, turnTime, workingLine } from "../src/workSummary.ts";
 import { loadJSON } from "./v071/fixtures.ts";
@@ -112,6 +112,18 @@ test("the list: reads are one step, so are the agents of a call, an open questio
   assert.equal(stepItems([{ ...waiting, reason: "no plan yet" }]).length, 1);
 });
 
+test("the steps of a worker stand below its words, and only the newest stay open", () => {
+  const list = rows([
+    action(1, "write_file", "a.html"), action(2, "edit_file", "a.html"), action(3, "edit_file", "a.html"), action(4, "see_page", ""), action(5, "see_page", ""), action(6, "run_shell", "make", { is_error: true, exit_code: 1 }),
+  ]);
+  const said = (id: string): WorkRow => ({ ...(list[0] as WorkRow), id, target: id, narration: true });
+  const items = stepItems([list[0] as WorkRow, said("one"), ...list.slice(1), said("two"), ...list.slice(1)]);
+  const shape = (live: boolean): readonly unknown[] => stepParts(items, live).map((part) => [part.said?.target ?? "", part.folded.length, part.shown.length]);
+  assert.deepEqual(shape(true), [["", 0, 1], ["one", 5, 0], ["two", 0, 5]], "one step alone is not folded");
+  assert.deepEqual(shape(false), [["", 0, 1], ["one", 5, 0], ["two", 5, 0]]);
+  assert.equal(foldedLabel(stepItems(list.slice(1))), "Edited 1 file, ran 1 command, looked at its page 2 times, 1 did not work");
+});
+
 test("a web search shows its words on a line of its own, live and stored", () => {
   const stored = rows([action(1, "web_search", "go slices"), action(2, "web_search", "go maps")]);
   assert.deepEqual(stepItems(stored).map((item) => (isWorkGroup(item) || isAgentItem(item) ? "" : `${item.verb} ${item.target}`)), ["Searched the web go slices", "Searched the web go maps"]);
@@ -138,6 +150,11 @@ test("a turn that only searched the web says how often", () => {
   const said: WorkRow = { ...(rows([search(1)])[0] as WorkRow), kind: "other", narration: true };
   assert.equal(line([...rows([search(1)]), said]), "1 search", "what the model said does not count");
   assert.match(line(rows([search(1), action(2, "read_file", "a.ts")])), /^2 steps/);
+});
+
+test("the look of a designer at its page has words, not the name of the tool", () => {
+  const look = action(1, "see_page", "see_page", { path: "" });
+  assert.deepEqual(rows([look, { ...look, seq: 2, is_error: true }]).map((row) => [row.description, row.target]), [["Looked at its page", ""], ["Tried to look at its page", ""]]);
 });
 
 test("the steps that start sub-agents and wait for them have words, not tool names", () => {

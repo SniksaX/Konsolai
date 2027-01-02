@@ -3,60 +3,28 @@ package team
 import (
 	"testing"
 	"time"
-
-	"github.com/SniksaX/Konsolai/internal/interaction"
-	"github.com/SniksaX/Konsolai/internal/llm"
 )
 
-// The run knows when it waited for the user: at a question, and between a stop and the
-// moment when the user lets it go on.
-func TestWaits(t *testing.T) {
-	const pause = 300 * time.Millisecond
-	at := make(chan struct{})
-	b := newBench(t, sample, map[string][]step{
-		leadName: {agree("", nil), give(order{"id": "one", "worker": "a", "goal": "Write."}), joins("true")},
-		"a":      {func(a asked) llm.Message { close(at); <-a.gone; return llm.Message{} }},
+// The board says that the lead waits only while it does, so its mark does not turn for nothing.
+func TestBoardShowsThatTheLeadWaits(t *testing.T) {
+	var team *Team
+	state := func() string { return team.Board().Members[0].State }
+	var before, during, after string
+	b := newBench(t, map[string]string{"a.txt": "a\n"}, map[string][]step{
+		leadName: {
+			agree("", nil), give(order{"id": "one", "worker": "a", "goal": "One."}),
+			then(func() { before = state() }, do("team_wait", obj{})),
+			then(func() { after = state() }, do("team_join", obj{"task": "one"})), done("Done."),
+		},
+		"a": {then(func() {
+			for end := time.Now().Add(20 * time.Second); during != "waiting" && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+				during = state()
+			}
+		}, write("b.txt", "b\n")), done("Done.")},
 	})
-	b.user.answer = func(string, interaction.Question) interaction.Answer {
-		time.Sleep(pause)
-		return interaction.Answer{Choice: interaction.ChoiceApprove}
-	}
-	b.cut(card("a"), at)
-	time.Sleep(pause)
-	b.script("a", write("a.txt", "a\n"), done("Done."))
-	b.script(leadName, joins("true"))
-	team, err := Reopen(t.Context(), b.opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer team.Close()
+	team = b.start(card("a"))
 	b.goOn(team)
-	board := team.Board()
-	if len(board.Waits) != 2 || board.Waits[0].What != "" || board.Waits[1].What != leadName {
-		t.Fatalf("%+v", board.Waits)
-	}
-	for _, one := range board.Waits {
-		if long := one.To.Sub(one.From); long < pause || long > time.Minute {
-			t.Errorf("%q waited %v", one.What, long)
-		}
-	}
-	for _, one := range append(board.Tasks[0].Spans, board.Lead...) {
-		if one.To.IsZero() {
-			t.Errorf("a step has no end: %+v", one)
-		}
-	}
-}
-
-// A kill leaves steps without an end. They ended with the last word of the run.
-func TestStoodSince(t *testing.T) {
-	dir, ago := t.TempDir(), time.Now().Add(-time.Hour)
-	s := &State{Began: ago, Lead: []Span{{What: "agreement", From: ago, To: ago}, {What: "check", From: ago}},
-		Tasks: []*Task{{ID: "one", Spans: []Span{{From: ago}}}}, Waits: []Span{{What: "a", From: ago}}}
-	if err := writeState(dir, s); err != nil {
-		t.Fatal(err)
-	}
-	s.stoodSince(dir)
-	if len(s.Lead) != 1 || s.Tasks[0].Spans[0].To.IsZero() || len(s.Waits) != 2 || s.Waits[0].To.IsZero() || s.Waits[1].What != "" {
-		t.Errorf("%+v, %+v, %+v", s.Lead, s.Tasks[0].Spans, s.Waits)
+	if before != "working" || during != "waiting" || after != "working" || state() != "over" {
+		t.Errorf("the lead is %q before, %q while it waits, %q after and %q at the end", before, during, after, state())
 	}
 }

@@ -69,7 +69,14 @@ export const EXA_KEY = "exa_search";
 
 /** keyNote is what the page adds to the description of a config key, or "". */
 export function keyNote(key: string): string {
-  return key === "tools.web.search" ? `Exa needs no key. When its free limit is too small for you, add one under Models and keys as ${EXA_KEY}.` : "";
+  switch (key) {
+    case "tools.web.search":
+      return `Exa needs no key. When its free limit is too small for you, add one under Models and keys as ${EXA_KEY}.`;
+    case "language.mode":
+      return "The language of the answers. Auto keeps the first one that you write in, until you ask for another one in the chat.";
+    default:
+      return "";
+  }
 }
 
 /** readRemoteHosts reads the hosts that need no question; null when the server does not have them. */

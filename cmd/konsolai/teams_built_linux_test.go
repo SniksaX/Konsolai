@@ -102,6 +102,8 @@ func newTeamModels(t *testing.T) *teamModels {
 			who = n[1]
 		} else if strings.Contains(req.Messages[0].Content, isGeneral) {
 			who = "general"
+		} else if strings.Contains(req.Messages[0].Content, "The user pressed Stop.") {
+			who = "stopped lead"
 		} else if n := isLead.FindStringSubmatch(a.raw); n != nil {
 			who = "lead of " + n[1]
 		}
@@ -572,14 +574,27 @@ func TestBuiltTeamsTogether(t *testing.T) {
 	shop, dir := h.project("Shop", map[string]string{"list.txt": "one\ntwo\nthree\nfour\nfive\n"})
 	blog, other := h.project("Blog", map[string]string{"list.txt": "x\n"})
 	first, second, third := h.team(shop, "First", 5, "aa"), h.team(shop, "Second", 5, "bb"), h.team(blog, "Third", 5, "cc")
-	both, kept := make(chan struct{}), make(chan struct{})
+	both, kept, wrote, edited := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
 	script := func(lead, worker string, wait <-chan struct{}, text string) {
 		h.models.play("lead of "+lead, teamAgree("test -d ."), teamGive(fields{"id": "one", "worker": worker, "goal": "Change list.txt."}), teamJoins("test -d .", lead+" is ready."))
 		h.models.play(worker, teamWrite("list.txt", text), waitFirst(wait, teamDone("Done.")))
 	}
-	script("First", "aa", both, "ONE\ntwo\nthree\nfour\nfive\n")
-	script("Second", "bb", kept, "one\ntwo\nthree\nfour\nFIVE\n")
+	script("First", "aa", both, "")
+	script("Second", "bb", kept, "")
 	script("Third", "cc", both, "y\n")
+	// The file belongs to the first team until the user kept its work. Then the second one
+	// goes on from there.
+	h.models.play("aa", teamWrite("list.txt", "ONE\ntwo\nthree\nfour\nfive\n"), func(a teamAsked) llm.Message {
+		close(wrote)
+		return waitFirst(both, teamDone("Done."))(a)
+	})
+	change := teamWrite("list.txt", "ONE\ntwo\nthree\nfour\nFIVE\n")
+	h.models.play("bb", waitFirst(wrote, change), func(a teamAsked) llm.Message {
+		if !strings.Contains(a.last(), `the team "First" works on list.txt`) {
+			t.Errorf("two teams write one file: %s", a.last())
+		}
+		return waitFirst(kept, change)(a)
+	}, waitFirst(edited, teamDone("Done.")))
 	turns, talks := map[string]string{}, map[string]string{}
 	for name, id := range map[string]int64{"First": first, "Second": second} {
 		turns[name], talks[name] = h.say(fields{"text": "Go.", "team": id})
@@ -601,6 +616,13 @@ func TestBuiltTeamsTogether(t *testing.T) {
 		t.Errorf("%q, %q", fileText(t, dir, "list.txt"), fileText(t, other, "list.txt"))
 	}
 	close(kept)
+	h.until("the second team to write", func() bool { return strings.Count(h.models.got("bb"), "\n") >= 2 })
+	// The user changes the file meanwhile.
+	const mine = "ONE\nTWO\nthree\nfour\nfive\n"
+	if err := os.WriteFile(filepath.Join(dir, "list.txt"), []byte(mine), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	close(edited)
 	q := h.question(talks["Second"])
 	if q.Review == nil || !slices.Equal(q.Review.Conflicts, []string{"list.txt"}) {
 		t.Fatalf("%s", q.raw)
@@ -608,12 +630,12 @@ func TestBuiltTeamsTogether(t *testing.T) {
 	h.models.play("lead of Second", teamDo("run_shell", fields{"command": "test -d ."}), teamDo("finish", fields{"summary": "Both are in it.", "check": "test -d ."}))
 	h.answer(turns["Second"], q, "change", "Bring in the new files, then ask again.")
 	h.until("the second question", func() bool { return h.question(talks["Second"]).ID != q.ID })
-	if fileText(t, dir, "list.txt") != "ONE\ntwo\nthree\nfour\nfive\n" {
+	if fileText(t, dir, "list.txt") != mine {
 		t.Error("something was overwritten without a yes")
 	}
 	h.answer(turns["Second"], h.question(talks["Second"]), "approve", "")
 	h.finish(turns["Second"])
-	if got := fileText(t, dir, "list.txt"); got != "ONE\ntwo\nthree\nfour\nFIVE\n" {
+	if got := fileText(t, dir, "list.txt"); got != "ONE\nTWO\nthree\nfour\nFIVE\n" {
 		t.Errorf("%q", got)
 	}
 }
@@ -654,6 +676,9 @@ func TestBuiltTeamGoesOn(t *testing.T) {
 	// A stop by the user keeps the run too.
 	h.models.play("lead of App", teamAgree("test -f two.txt"), teamGive(fields{"id": "one", "worker": "api", "goal": "Write two.txt."}), teamJoins("test -f two.txt", "It is there."))
 	h.models.play("api", teamWrite("two.txt", "b\n"), waitFirst(never, teamDone("Done.")))
+	h.models.play("stopped lead", func(teamAsked) llm.Message {
+		return llm.Message{Role: llm.RoleAssistant, Content: "I propose to go on. Shall I?"}
+	})
 	before := strings.Count(h.models.got("api"), "\n")
 	turn, _ = h.say(fields{"text": "And two.txt.", "session_id": talk})
 	h.until("the second file", func() bool { return strings.Count(h.models.got("api"), "\n") >= before+2 })
@@ -661,6 +686,9 @@ func TestBuiltTeamGoesOn(t *testing.T) {
 	h.finish(turn)
 	if run := h.run(talk); run.Board.Line.State != "paused" || h.needs(talk) != "" {
 		t.Errorf("after the stop: %+v, needs %q", run, h.needs(talk))
+	}
+	if asked := h.models.got("stopped lead"); !strings.Contains(asked, "one (api): paused") {
+		t.Errorf("the lead proposed nothing after the stop: %q", asked)
 	}
 	h.models.play("lead of App", teamDo("team_wait", fields{}), teamJoins("test -f two.txt", "It is there."))
 	h.models.play("api", teamDone("Done."))

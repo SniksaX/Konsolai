@@ -391,9 +391,9 @@ func TestTryFirstAsksSingly(t *testing.T) {
 func TestTryFirstAsksOnceAboutDatabases(t *testing.T) {
 	b := newTryTurn(t, boxEngine(t))
 	b.at(pick(interaction.ChoiceKeepSome, "1"), pick(interaction.ChoiceApprove, ""))
-	b.run(write("w", "a.txt", "two\n"), sh("s", `mkdir -p scratch/one scratch/two
-for d in one two; do printf 'SQLite format 3\000x' > scratch/$d/app.db; printf '\067\177\006\202\000' > scratch/$d/app.db-wal; done
-printf 'SQLite format 3\000x' > scratch/run.db; chmod +x scratch/run.db`))
+	b.run(write("w", "a.txt", "two\n"), sh("s", `mkdir -p data/one data/two
+for d in one two; do printf 'SQLite format 3\000x' > data/$d/app.db; printf '\067\177\006\202\000' > data/$d/app.db-wal; done
+printf 'SQLite format 3\000x' > data/run.db; chmod +x data/run.db`))
 	if got := b.user.kinds(); got != "keep_files keep_files" {
 		t.Fatalf("asked %s\n%s", got, b.titles())
 	}
@@ -401,14 +401,14 @@ printf 'SQLite format 3\000x' > scratch/run.db; chmod +x scratch/run.db`))
 	if len(q.Options) != 2 || len(q.Matters) != 0 {
 		t.Fatalf("options %q, rows %+v", q.Options, q.Matters)
 	}
-	has(t, "the list", q.Title+"\n"+strings.Join(q.Options, "\n")+"\n"+q.Detail, "Which of these 2", "scratch/run.db · it is not text", "new file mode 0755", "scratch/ · 2 new databases, 4 files", "scratch/one/app.db-wal  (5 bytes)", "scratch/two/app.db  (17 bytes)")
+	has(t, "the list", q.Title+"\n"+strings.Join(q.Options, "\n")+"\n"+q.Detail, "Which of these 2", "data/run.db · it is not text", "new file mode 0755", "data/ · 2 new databases, 4 files", "data/one/app.db-wal  (5 bytes)", "data/two/app.db  (17 bytes)")
 	b.want("a.txt", "two\n")
 	for n, o := range q.Options {
-		if kept := n == 0; strings.HasPrefix(o, "scratch/run.db") {
-			b.want("scratch/run.db", map[bool]string{true: "SQLite format 3\x00x", false: "(none)"}[kept])
+		if kept := n == 0; strings.HasPrefix(o, "data/run.db") {
+			b.want("data/run.db", map[bool]string{true: "SQLite format 3\x00x", false: "(none)"}[kept])
 		} else {
-			b.want("scratch/two/app.db", map[bool]string{true: "SQLite format 3\x00x", false: "(none)"}[kept])
-			b.want("scratch/one/app.db-wal", map[bool]string{true: "7\x7f\x06\x82\x00", false: "(none)"}[kept])
+			b.want("data/two/app.db", map[bool]string{true: "SQLite format 3\x00x", false: "(none)"}[kept])
+			b.want("data/one/app.db-wal", map[bool]string{true: "7\x7f\x06\x82\x00", false: "(none)"}[kept])
 		}
 	}
 }

@@ -1108,9 +1108,25 @@ test("a dropped connection takes the half answer away, and the line about it goe
   // The extra try of a sub-agent is not about this answer.
   const other = frames(["text_delta", { text: "mine" }], ["model_retry", { agent: "a1", reason: "the connection to the provider dropped", attempt: 1, of: 3, wait_ms: 1 }]);
   assert.equal(other.streamText, "mine");
+  // Without a connection everybody waits: it is said, and the answer so far stays.
+  const gone = frames(["text_delta", { text: "mine" }], ["model_retry", { agent: "a1", reason: "x", attempt: 1, of: 3, wait_ms: 60000, offline: true }]);
+  assert.equal(gone.streamText, "mine");
+  assert.match(gone.notices[0]?.text ?? "", /no connection.*goes on by itself/);
   const ended = frames(...start, ["text_delta", { text: "half again" }], ["turn_ended", { status: "failed", exit_code: 1, reason: "x", go_on: true }]);
   assert.equal(ended.streamText, "");
   assert.equal(ended.trajectory.some((event) => event.id === "live-answer"), false);
   assert.equal(ended.outcome?.goOn, true);
   assert.deepEqual(ended.notices, []);
+});
+
+test("the steps of a worker with a name are none of the lead", () => {
+  const list: [string, Record<string, unknown>][] = [
+    ["agent_started", { agent: "ada", name: "Ada", task: "The page" }],
+    ["tool_started", { id: "w1", tool: "write_file", args: "index.html", summary: "index.html", agent: "ada" }],
+    ["tool_finished", { id: "w1", ok: true, summary: "index.html", agent: "ada" }],
+    ["tool_started", { id: "l1", tool: "run_shell", args: "npm test", summary: "npm test" }],
+  ];
+  const state = list.reduce((before, [type, data], index) => reduceLive(before, { id: String(index + 1), type: type as never, data }, { now: 1000 }), createLiveState());
+  assert.deepEqual(state.activity.map((step) => step.id), ["l1"]);
+  assert.deepEqual(state.agents, []);
 });

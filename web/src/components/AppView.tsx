@@ -51,10 +51,12 @@ export interface AppViewProps {
   readonly level?: Level | null;
   /** Asks to start the dev version; absent while that cannot be asked. */
   readonly onStartDev?: () => void;
+  /** The tab over it has the cross. */
+  readonly tabbed?: boolean;
   readonly onClose: () => void;
 }
 
-export function AppView({ app, hidden, alone, show, find, onPicked, level = null, onStartDev, onClose }: AppViewProps): React.ReactElement {
+export function AppView({ app, hidden, alone, show, find, onPicked, level = null, onStartDev, tabbed = false, onClose }: AppViewProps): React.ReactElement {
   const [origin, setOrigin] = React.useState<string | null>(null);
   const [note, setNote] = React.useState("");
   /** A new number is a new frame. */
@@ -310,7 +312,7 @@ export function AppView({ app, hidden, alone, show, find, onPicked, level = null
             <button type="button" className="button button--ghost button--small" onClick={onClose}>
               Back to the chat
             </button>
-          ) : (
+          ) : tabbed ? null : (
             <button type="button" className="icon-button" aria-label="Close the app view" title="Close" onClick={onClose}>
               <IconClose />
             </button>

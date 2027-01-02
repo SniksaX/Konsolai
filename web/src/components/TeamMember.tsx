@@ -7,62 +7,21 @@ import type { WebClient } from "../api";
 import { storedAgentAnswerView } from "../conversation";
 import { effortLabel, readEffort } from "../effort";
 import { IconChevron } from "../icons";
+import { hasPicture } from "../memberPage";
 import { isRecord, readArray } from "../read";
 import type { BoardMember, TeamRun } from "../teamBoard";
 import { sentence } from "../teams";
-import { keepTyped, memberParts, typedTo } from "../teamMember";
+import { memberParts } from "../teamMember";
 import type { MemberPart } from "../teamMember";
 import type { MemberNow } from "../memberNow";
+import type { Picked } from "../pick";
 import type { Message } from "../types";
 import { MemberNowView } from "./MemberNow";
+import { MemberPageView } from "./MemberPage";
 import { ModelName } from "./ModelName";
 import { TeamWords } from "./TeamWords";
+import { TellBox } from "./TellBox";
 import { WorkCard } from "./TurnView";
-
-/** TellBox writes to a member. It gives the text back when the message did not go. id names the box, so its text stays while it is hidden. */
-export function TellBox({ id, to, onTell }: { readonly id: string; readonly to: string; readonly onTell: (text: string) => Promise<void> | void }): React.ReactElement {
-  const [text, setText] = React.useState(() => typedTo(id));
-  const write = (next: string): void => {
-    keepTyped(id, next);
-    setText(next);
-  };
-  const [note, setNote] = React.useState("");
-  return (
-    <>
-      {note.length > 0 ? (
-        <p className="team-tell__note" role="alert">
-          {note}
-        </p>
-      ) : null}
-      <form
-        className="team-tell"
-        onSubmit={(event: React.FormEvent<HTMLFormElement>) => {
-          event.preventDefault();
-          const words = text.trim();
-          if (words.length === 0) {
-            return;
-          }
-          write("");
-          setNote("");
-          Promise.resolve(onTell(words)).catch((error: unknown) => {
-            write([words, typedTo(id)].filter((part) => part.length > 0).join(" "));
-            setNote(error instanceof Error ? error.message : "The message did not go.");
-          });
-        }}
-      >
-        <label>
-          <span className="sr-only">Message to {to}</span>
-          <input type="text" autoComplete="off" placeholder={`Write to ${to}`} value={text} onChange={(event: React.ChangeEvent<HTMLInputElement>) => write(event.target.value)} />
-        </label>
-        <button type="submit" className="composer__send" aria-label="Send" title="Send">
-          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
-          </svg>
-        </button>
-      </form>
-    </>
-  );
-}
 
 export function MemberPartView({ part, title, noSandbox, now }: { readonly part: MemberPart; readonly title: string; readonly noSandbox: boolean; readonly now: number }): React.ReactElement {
   if (part.by === "you") {
@@ -102,7 +61,7 @@ export function MemberPartView({ part, title, noSandbox, now }: { readonly part:
   }
   return (
     <>
-      {part.steps !== null ? <WorkCard view={storedAgentAnswerView(part.steps, now)} live={part.running} tryFirst={true} noSandbox={noSandbox} /> : null}
+      {part.steps !== null ? <WorkCard view={storedAgentAnswerView(part.steps, now)} live={part.running} tryFirst={true} noSandbox={noSandbox} inParts /> : null}
       {part.answer.length > 0 ? <TeamWords text={part.answer} label={`The answer of ${title}`} /> : null}
     </>
   );
@@ -143,7 +102,7 @@ function useTalks(client: Pick<WebClient, "teamTalk">, sessionId: string, name: 
 }
 
 export interface TeamMemberProps {
-  readonly client: Pick<WebClient, "teamTalk">;
+  readonly client: Pick<WebClient, "teamTalk" | "teamPageParts">;
   readonly sessionId: string;
   readonly member: BoardMember;
   readonly runs: readonly TeamRun[];
@@ -162,9 +121,14 @@ export interface TeamMemberProps {
   readonly question?: React.ReactNode;
   readonly asksForWork?: boolean;
   readonly onBack: () => void;
+  /** Its page stands beside this conversation. */
+  readonly pageShown?: boolean;
+  /** Puts its page there. */
+  readonly onShowPage?: ((member: string) => void) | undefined;
   readonly onOpenQuestion: () => void;
   readonly onStopWorker: (name: string) => void;
-  readonly onTell: (member: BoardMember, text: string) => Promise<void>;
+  /** pick is what the words are about, in the picture of its page. */
+  readonly onTell: (member: BoardMember, text: string, pick?: Picked) => Promise<void>;
 }
 
 export function TeamMember(props: TeamMemberProps): React.ReactElement {
@@ -176,7 +140,8 @@ export function TeamMember(props: TeamMemberProps): React.ReactElement {
   const atEnd = React.useRef(true);
   const last = parts.at(-1);
   const doesNow = works ? (props.doesNow ?? null) : null;
-  const shown = `${doesNow?.phase ?? ""} ${doesNow !== null && doesNow.text.length > 0} ${parts.length} ${last?.by === "member" ? `${last.steps?.transcript?.length ?? 0} ${last.answer.length}` : ""}`;
+  const page = member.page ?? null;
+  const shown = `${page?.at ?? ""} ${doesNow?.phase ?? ""} ${doesNow !== null && doesNow.text.length > 0} ${parts.length} ${last?.by === "member" ? `${last.steps?.transcript?.length ?? 0} ${last.answer.length}` : ""}`;
   React.useEffect(() => {
     if (atEnd.current && box.current !== null) {
       box.current.scrollTop = box.current.scrollHeight;
@@ -204,9 +169,14 @@ export function TeamMember(props: TeamMemberProps): React.ReactElement {
                 <ModelName name={member.model} />, {effortLabel(readEffort(member.effort)).toLowerCase()} effort
               </span>
             </div>
+            {hasPicture(page) && props.pageShown !== true ? (
+              <button type="button" className="button" onClick={() => props.onShowPage?.(member.name)}>
+                Show the page
+              </button>
+            ) : null}
             {works ? (
-              <button type="button" className="button button--ghost" onClick={() => props.onStopWorker(member.name)}>
-                Stop only this one
+              <button type="button" className="button button--ghost" title={`Stop only ${member.title}`} onClick={() => props.onStopWorker(member.name)}>
+                Stop
               </button>
             ) : null}
           </header>
@@ -215,6 +185,7 @@ export function TeamMember(props: TeamMemberProps): React.ReactElement {
               <MemberPartView part={part} title={member.title} noSandbox={props.noSandbox} now={props.now} />
             </div>
           ))}
+          {page !== null && !hasPicture(page) && props.pageShown !== true ? <MemberPageView sessionId={props.sessionId} page={page} title={member.title} /> : null}
           {doesNow !== null ? <MemberNowView now={doesNow} title={member.title} unread={last?.by === "you"} /> : null}
           {member.state === "stopped" && last?.by !== "you" ? <p className="team-talk__none">It is stopped. Write what it should do, and it gets that as new work.</p> : null}
           {parts.length === 0 ? <p className="team-talk__none">{missing ? "What it did could not be loaded." : rows === null ? "Loading what it did" : "It did nothing yet."}</p> : null}

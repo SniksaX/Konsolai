@@ -1,3 +1,4 @@
+import { Copy, FileDiff } from "lucide-react";
 import * as React from "react";
 import type { Decision, KeptData, Question, SessionDetail } from "../types";
 import type { ReviewedQuestion } from "../live";
@@ -12,7 +13,11 @@ import type { TurnEnd } from "../turnEnd";
 import { changedTurnSeq, lastTurn, lastTurnSeq, ofLastTurn } from "../undo";
 import { Glyph } from "../glyphs";
 import { CopyButton } from "./CodeBlock";
+import { openMenu } from "./ContextMenu";
 import { DiffBlock } from "./DiffBlock";
+import { MenuButton } from "./Menu";
+import type { MenuThing } from "./Menu";
+import { copyOut } from "./Toast";
 import { EndLine } from "./EndLine";
 import { ChangeField, ChangeForm, ExtraBox, Lines, LookRow, ReviewAnswers, TONE_GLYPH, useChangeText, useSelected } from "./QuestionCards";
 import { IconChevron, IconRefresh } from "../icons";
@@ -717,9 +722,14 @@ function ChangesPage({
     <ul className="chg-files">
       {list.map((card) => {
         const open = isOpen(card.key);
+        const things: readonly MenuThing[] = [
+          { value: "path", name: "Copy the path", Icon: Copy },
+          ...(card.diff !== null ? [{ value: "diff", name: "Copy the change", Icon: FileDiff }] : []),
+        ];
+        const pick = (value: string): void => copyOut(value === "diff" ? (card.diff ?? "") : plainName(card.path));
         return (
           <li key={card.key} className="chg-file" data-file={card.key}>
-            <div className="chg-file__head">
+            <div className="chg-file__head" onContextMenu={(event: React.MouseEvent<HTMLElement>) => openMenu(event, { label: `Menu of ${card.path}`, things, onPick: pick })}>
               <button
                 type="button"
                 className="chg-file__toggle"
@@ -736,6 +746,7 @@ function ChangesPage({
                 <IconChevron className={cx("chevron", open && "chevron--open")} />
               </button>
               {open && card.diff !== null ? <CopyButton text={card.diff} label={`Copy diff for ${card.path}`} /> : null}
+              <MenuButton dots align="right" label={`Menu of ${card.path}`} text="" value={null} choices={things} onPick={pick} />
             </div>
             {!open ? null : card.diff === null ? (
               <p className="chg-file__none">{card.noDiff}</p>

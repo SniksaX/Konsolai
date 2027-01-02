@@ -63,11 +63,20 @@ type May string
 const (
 	// MayRead sees the project and writes notes about it.
 	MayRead May = "reads"
-	// MayChange sees the project and changes files in its own copy.
+	// MayChange sees the project and changes files in its own copy. It decides how the pages
+	// that it makes look, and opens them in a browser in the sandbox while it works.
 	MayChange May = "changes"
 	// MayWeb reads the web and never sees the project.
 	MayWeb May = "web"
 )
+
+// UnmarshalText reads the word. "designs" is an older word for a worker that builds.
+func (m *May) UnmarshalText(text []byte) error {
+	if *m = May(text); *m == "designs" {
+		*m = MayChange
+	}
+	return nil
+}
 
 var mayTools = map[May][]string{
 	MayRead:   {"read_file", "list_dir", "find_files", "search", "outline"},

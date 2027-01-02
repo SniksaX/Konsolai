@@ -137,7 +137,7 @@ func (g *general) message(text string) (string, error) {
 	case sandbox.Visible(text) != text:
 		return "", errors.New("the message has characters that nobody can see; write it in plain text")
 	}
-	return text, nil
+	return text, complete(text)
 }
 
 // planned makes the rows of a plan.
